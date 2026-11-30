@@ -3974,6 +3974,7 @@ gl_Position = projectionMatrix * mvPosition;`;
       else { const sk = humanSkeleton(); sk.userData.fade = Math.max(0, Math.min(1, (life - age) / 1500)); g.add(sk); }
       return;
     }
+    if (kind === 'row') { const p = rowPose(t, true); human(body, tc, { ...dress, hands: p.hands, elbows: p.elbows, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds: p.grips }); return; }   // (at a boat's oars: the villager's stroke, his arms stowed)
     const p = SOLDIER_POSE[ut](kind, t, eq);
     if (p.bob) body.position.y = p.bob * UNIT_SCALE / PX;
     const swingArm = ut === 'militia' && eq.shield ? 1 : 0;   // first person: with a shield up, only the sword arm swings
@@ -5816,7 +5817,7 @@ gl_Position = projectionMatrix * mvPosition;`;
     const ut = e.utype;
     if (ut === 'fishingship') { const mv = isUnitMoving(e), tt = aTick / 30 + (e.id || 0) * 0.71, Q = (x, n) => Math.round(x * n) / n;   // (render-units drawFishingShipBody's rocking)
       const eq = { bob: Q(0.8 * Math.sin(tt * 1.7), 4), roll: Q(0.07 * Math.sin(tt * 1.3), 40), pitch: Q(mv ? 0.03 + 0.025 * Math.sin(tt * 2.6) : 0.02 * Math.sin(tt * 1.1), 40), sail: mv ? 1 : 0.35, flap: boatFlap(tt), net: e.task === 'fish' && !mv && e.gatherX >= 0 ? 1 : 0, load: boatLoad(e) };
-      { const L = boatLook(e); eq.oars = L.oars; eq.shipped = L.oars && L.fishing; eq.hang = L.oars && L.rider; eq.row = L.rows ? boatRowT(e, tt, mv) : 0; }   // (render-units' drawFishingShipBody: rowed till Sails)
+      { const L = boatLook(e); eq.oars = L.oars; eq.shipped = L.oars && L.fishing; eq.hang = L.oars && L.rider && !L.rows; eq.row = L.rows ? boatRowT(e, tt, mv) : 0; }   // (render-units' drawFishingShipBody: rowed till Sails)
       return { kind: mv ? 'walk' : 'idle', t: 0, opt: { unit: ut, eq } }; }
     if (ut === 'tradecart') { const mv = isUnitMoving(e); return { kind: mv ? 'walk' : 'idle', t: mv ? ((v.stride / MIL_STRIDE.cart) % 1 + 1) % 1 : workPhase(e, 'idle'), opt: { unit: ut, eq: null, load: e.carrying > 0 } }; } // the sack while it carries gold
     // (a throw by its phase; else its set-up stage's model, its parts moved to how far set up: trebLive)
@@ -6065,13 +6066,13 @@ gl_Position = projectionMatrix * mvPosition;`;
       if (!v.crews[i]) v.crews[i] = { obj: null, rig: null, key: '' };
       const r = v.crews[i], s = seats[i];
       if (!s) { if (r.obj) r.obj.visible = false; continue; }
-      const u = s.u, rider = u.utype !== 'villager', h = hop && hop.id === u.id ? hop : null, ra = rider && !h ? boatRiderAct(u, idleT) : null;   // (a soldier aboard: idle, or an archer shooting)
-      rigPose(r, h ? 'walk' : ra ? ra.kind : L.fishing ? 'haul' : L.rows ? 'row' : 'idle', h ? (h.k * 2) % 1 : ra ? ra.t : L.fishing ? boatHaulT(e, tt) : L.rows ? boatRowT(e, tt, isUnitMoving(e)) : idleT, !!u.female, rider ? { unit: u.utype, eq: soldierGear(u) } : {}, teamColor(e.team), VIL_STEPS * 4, fp && i === 0);   // (the haul on the catch's clock: render-units boatHaulT)
+      const u = s.u, rider = u.utype !== 'villager', h = hop && hop.id === u.id ? hop : null, rw = L.rows && !i, ra = rider && !h && !rw ? boatRiderAct(u, idleT) : null;   // (a soldier aboard: idle, or an archer shooting)
+      rigPose(r, h ? 'walk' : rw ? 'row' : ra ? ra.kind : L.fishing ? 'haul' : 'idle', h ? (h.k * 2) % 1 : rw ? boatRowT(e, tt, isUnitMoving(e)) : ra ? ra.t : L.fishing ? boatHaulT(e, tt) : idleT, !!u.female, rider ? { unit: u.utype, eq: soldierGear(u) } : {}, teamColor(e.team), VIL_STEPS * 4, fp && i === 0);   // (the haul on the catch's clock: render-units boatHaulT)
       const o = r.obj; if (!o) continue;
       const p = W(ax(s.at[0] * K), ar(s.at[1] * K + bob), ar(s.at[2] * K)); o.position.set(...p);
       // (an oarsman faces the stern; an archer turns to his mark)
       const mark = ra && ra.kind === 'attack' ? entitiesById.get(u.target) : null;
-      o.rotation.y = mark ? -Math.atan2(mark.y - e.y, mark.x - e.x) : rider ? v.yaw : L.fishing ? -Math.atan2(e.gatherY - e.y, e.gatherX - e.x) : L.rows ? v.yaw + Math.PI : v.yaw;
+      o.rotation.y = mark ? -Math.atan2(mark.y - e.y, mark.x - e.x) : rw ? v.yaw + Math.PI : rider ? v.yaw : L.fishing ? -Math.atan2(e.gatherY - e.y, e.gatherX - e.x) : L.rows ? v.yaw + Math.PI : v.yaw;
       o.scale.setScalar(BOAT_FISHER_K); o.visible = v.obj.visible && !(fp && i === 0 && !L.fishing);
       if (h) { const k = h.k, x0 = h.x0 + 0.5, z0 = h.y0 + 0.5, y0 = dockDeckH(h.x0, h.y0);   // (from their spot, arcing over the gunwale to the seat)
         o.position.set(x0 + (p[0] - x0) * k, y0 + (p[1] - y0) * k + Math.sin(Math.PI * k) * 0.35, z0 + (p[2] - z0) * k);
@@ -7587,10 +7588,12 @@ gl_Position = projectionMatrix * mvPosition;`;
       t.material = mat; t.matrix.copy(o.matrixWorld); t.matrixWorld.copy(o.matrixWorld); t.visible = true; };
     if (world) for (const s of selected) {
       if (!s || s.hp <= 0 || s.garrisonedIn || (s.id === followId && mode === 'eye')) continue;
-      const bld = s.type === 'building', root = bld ? (solids.get(s.id) || {}).obj : (villagers.get(s.id) || animals.get(s.id) || {}).obj;
+      const bld = s.type === 'building', rec = bld ? solids.get(s.id) : villagers.get(s.id) || animals.get(s.id), root = rec && rec.obj;
       if (!root || !root.visible) continue;
-      root.updateWorldMatrix(true, true);
-      root.traverseVisible(o => {
+      // (a boat's crew are models of their own: outlined with it, one shape)
+      const roots = [root, ...((rec.crews || []).map(r => r.obj).filter(o => o && o.visible))];
+      for (const r of roots) r.updateWorldMatrix(true, true);
+      for (const r of roots) r.traverseVisible(o => {
         if (!o.isMesh || o.isInstancedMesh || !o.geometry.attributes.position) return;
         const shell = o.material && o.material.side === THREE.BackSide, vw = o.geometry.userData.views;
         if (vw && !bld) { twin(o, 0, M.maskInk, vw.hull); twin(o, 1, M.mask, vw.body); twin(o, 2, M.rimU, vw.hull); }   // (a rig's one mesh: its shell and its body)

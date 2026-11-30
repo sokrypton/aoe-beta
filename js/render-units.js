@@ -1419,8 +1419,9 @@ function boatLook(e){
   const moving = isUnitMoving(e), fishing = e.task === 'fish' && !moving && e.gatherX >= 0;
   const dir = e.dir !== undefined ? e.dir : 7;
   const oars = !(isPlayerTeam(e.team) && hasUpgrade(e.team, 'sails'));   // (rowed till the Dock's Sails are researched)
-  const c = boatCrewOf(e), rider = !!c && c.utype !== 'villager';   // (a soldier aboard rides standing, facing ahead: the oars shipped)
-  if (!fishing) return { h: dir * Math.PI / 4, fishing, oars, rider, rows: oars && !rider, fd: oars && !rider ? (dir + 4) % 8 : dir, at: oars && !rider ? BOAT_ROWER : BOAT_FISHER };
+  const c = boatCrewOf(e), rider = !!c && c.utype !== 'villager';   // (soldiers aboard: the first rows under way; stopped, the oars hang)
+  const rows = oars && (!rider || moving);
+  if (!fishing) return { h: dir * Math.PI / 4, fishing, oars, rider, rows, fd: rows ? (dir + 4) % 8 : dir, at: rows ? BOAT_ROWER : BOAT_FISHER };
   const a = Math.atan2(e.gatherY - e.y, e.gatherX - e.x), q = Math.PI / 8;
   return { h: Math.round((a + Math.PI / 2) / q) * q, fishing, oars, rider: false, rows: false, fd: ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8, at: BOAT_HAULER };
 }
@@ -1463,7 +1464,7 @@ function boatRiderAct(crew, clkT){
 function drawFishingShipBody(e){
   const moving = isUnitMoving(e), t = animTick / 30 + (e.id || 0) * 0.71, L = boatLook(e), fishing = L.fishing, h = L.h;
   const Q = (v, n) => Math.round(v * n) / n;
-  const pose = { bob: Q(0.8 * Math.sin(t * 1.7), 4), roll: Q(0.07 * Math.sin(t * 1.3), 40), pitch: Q(moving ? 0.03 + 0.025 * Math.sin(t * 2.6) : 0.02 * Math.sin(t * 1.1), 40), sail: moving ? 1 : 0.35, flap: boatFlap(t), net: fishing ? 1 : 0, load: boatLoad(e), oars: L.oars, shipped: L.oars && L.fishing, hang: L.oars && L.rider, row: L.rows ? boatRowT(e, t, moving) : 0 };
+  const pose = { bob: Q(0.8 * Math.sin(t * 1.7), 4), roll: Q(0.07 * Math.sin(t * 1.3), 40), pitch: Q(moving ? 0.03 + 0.025 * Math.sin(t * 2.6) : 0.02 * Math.sin(t * 1.1), 40), sail: moving ? 1 : 0.35, flap: boatFlap(t), net: fishing ? 1 : 0, load: boatLoad(e), oars: L.oars, shipped: L.oars && L.fishing, hang: L.oars && L.rider && !L.rows, row: L.rows ? boatRowT(e, t, moving) : 0 };
   if (moving && !window._maskDraw) {   // the wake: two foam lines spreading back from the stern
     const k = projKit(h), K = BOAT_K, a = k.P(-14 * K, 0, 0), b1 = k.P(-34 * K, 0, -9 * K), b2 = k.P(-34 * K, 0, 9 * K), ph = (t * 2) % 1;
     X.save(); if (e.facing === -1) X.scale(-1, 1); X.strokeStyle = 'rgba(236,246,248,' + (0.55 - ph * 0.25).toFixed(2) + ')'; X.lineWidth = 1.6 / UNIT_SCALE; X.lineCap = 'round';
@@ -1496,7 +1497,7 @@ function drawFishingShipBody(e){
     const u = s.u, rider = u.utype !== 'villager', fk = e.id * 2 + s.i;
     let f = fisher2D.get(fk); if (!f) fisher2D.set(fk, f = { id: -5e7 - fk, type: 'unit', utype: 'villager', path: [], facing: 1, hp: 1, carrying: 0, gatherX: -1, gatherY: -1, __ride: true });
     Object.assign(f, { utype: u.utype, team: e.team, female: !!u.female, x: e.x, y: e.y, dir: s.i ? dir : L.fd, target: rider ? u.target : null,
-      __act: rider ? { ...boatRiderAct(u, idleT), opt: {} } : fishing ? { kind: 'haul', t: boatHaulT(e, t), opt: {} } : L.rows ? { kind: 'row', t: boatRowT(e, t, moving), opt: {} } : { kind: 'idle', t: idleT, opt: {} } });
+      __act: L.rows && !s.i ? { kind: 'row', t: boatRowT(e, t, moving), opt: {} } : rider ? { ...boatRiderAct(u, idleT), opt: {} } : fishing ? { kind: 'haul', t: boatHaulT(e, t), opt: {} } : L.rows ? { kind: 'row', t: boatRowT(e, t, moving), opt: {} } : { kind: 'idle', t: idleT, opt: {} } });
     const sp = k.P(...s.P); X.save(); X.translate(sp[0], sp[1]); X.scale(BOAT_FISHER_K, BOAT_FISHER_K); drawPerson2D(f); X.restore(); }
   paintParts(parts.front); X.save(); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineJoin = 'round'; parts.skin(); X.restore(); paintParts(parts.after);
   // a fish coming up in the net to his hands (boatCatch): silver, wriggling, over the side
@@ -3011,7 +3012,7 @@ function drawPerson2D(e){
   let wL = null;
   // dying: the weapon (and shield) drop beside the body
   if (soldier && dying) soldierDrops2D(e, eq, e.__deathAge, { tube, add, blob, P, faces, tc, nearer });
-  if (soldier && !dying) { wK = soldierWeapon2D(e.utype, o, eq, mG);
+  if (soldier && !dying && !o.stowed) { wK = soldierWeapon2D(e.utype, o, eq, mG);
     // (in front of the body or behind it by the fists that hold it: a spear held before a chest turned away is behind that
     // back, however far its shaft reaches toward us)
     toolFront = nearer(mG(...wK.hand)); grips.push(...wK.grips);
@@ -3023,7 +3024,7 @@ function drawPerson2D(e){
   // the shield, strapped on the left forearm: in front of the body or behind it by its own depth; its face toward us,
   // it covers that forearm and fist — its back toward us, the arm is in front of it
   let shieldL = null, shieldFace = false;
-  const shield = soldier && !dying && eq.shield ? shieldOf(o, eq.shield, !!horse) : null, shieldArm = -1;
+  const shield = soldier && !dying && !o.stowed && eq.shield ? shieldOf(o, eq.shield, !!horse) : null, shieldArm = -1;
   if (shield) { const S = shield, q0 = mG(...S.c), q1 = mG(...S.c.map((v, i) => v + S.n[i]));
     shieldFace = faces(q1.map((v, i) => v - q0[i])) > 0;
     shieldL = nearer(q0) ? (shieldFace ? NEAR_ARM + 5 : NEAR_ARM + 1) : (shieldFace ? BODY - 0.5 : FAR_ARM - 0.5); }
@@ -3127,6 +3128,7 @@ const SOLDIER_HELM = { great: [0, -14.6, 0, 4.5, 4.4, 4.5, '#c6cdd8'], hood: [-0
 const FOOT_SOLDIERS = new Set(['militia', 'spearman', 'archer']);
 // a soldier's pose this frame; attacking on the move, the legs keep walking underneath
 function soldierPose2D(ut, act, eq){
+  if (act.kind === 'row') return { ...rowPose(act.t), stowed: true };   // (at a boat's oars: the villager's stroke, his arms stowed)
   const p = SOLDIER_POSE[ut](act.kind, act.t, eq);
   if (act.legs) { const w = villagerWalkPose(act.legs.t); p.feet = w.feet; p.bob = w.bob; }
   return p;
