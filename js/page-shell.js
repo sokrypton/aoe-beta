@@ -71,7 +71,7 @@ window.SPRITE_CELLS = {
   // expand-sprites.py + BLDGS.researches). Shown as .research-tile icons — on the
   // parchment scroll (mobile) or plain command buttons (classic). Row 9 cols 6-7
   // hold the scroll roll caps (scroll-roll, scroll-roll-h); rows 8-9 filled up, so
-  // Bodkin Arrow opens row 10 (cols 5-7 spare — draw there before growing again).
+  // Bodkin Arrow opens row 10 (now full: the next icon grows the sheet).
   'up-forging':[0,8], 'up-iron_casting':[1,8], 'up-scale_armor':[2,8], 'up-chain_mail':[3,8],
   'up-fletching':[4,8], 'up-masonry':[5,8], 'up-fortified_wall':[6,8], 'up-horse_collar':[7,8],
   'up-heavy_plow':[0,9], 'up-double_bit_axe':[1,9], 'up-bow_saw':[2,9], 'up-gold_mining':[3,9],
@@ -79,6 +79,9 @@ window.SPRITE_CELLS = {
   // the map's dragon (gaia): its 2D art rendered into the cell (drawDragonBody)
   dragon:[2,10],
   CASTLE:[3,10], trebuchet:[4,10],
+  fishingship:[5,10], DOCK:[6,10], 'up-gillnets':[7,10],
+  // ---- row 11 (sheet grown 8x11 -> 8x12): the Dock's Sails (cols 1-7 spare)
+  'up-sails':[0,11],
   // research SCROLL roll caps (baked from scroll-ui.png): a vertical-cylinder roll
   // for the horizontal bottom-bar band (L/R caps, right one mirrored), and the
   // same roll rotated 90° for the vertical rail band (top/bottom caps). The paper
@@ -86,7 +89,7 @@ window.SPRITE_CELLS = {
   // so no paper cell is needed. Replaces the standalone scroll PNGs.
   'scroll-roll':[6,9], 'scroll-roll-h':[7,9],
 };
-// Sheet grid: 8 columns x 11 rows of 256px cells. background-size scales the
+// Sheet grid: 8 columns x 12 rows of 256px cells. background-size scales the
 // sheet so one cell fills the element, so position is a fraction col/(COLS-1),
 // row/(ROWS-1) — i.e. EVERY cell's position shifts when a row is added.
 // Growing the sheet must therefore change nothing but these two numbers, so the
@@ -94,7 +97,7 @@ window.SPRITE_CELLS = {
 // --cell-<key> per cell. CSS that can't carry an .icon-<key> class (::before /
 // ::after, e.g. the research scroll's roll caps) uses var(--cell-<key>) and
 // never a literal percentage.
-const SHEET_COLS = 8, SHEET_ROWS = 11;
+const SHEET_COLS = 8, SHEET_ROWS = 12;
 (function(){
   let vars = `--sprite-bg-size:${SHEET_COLS * 100}% ${SHEET_ROWS * 100}%;`, rules = '';
   for (const k in SPRITE_CELLS) {
@@ -421,6 +424,10 @@ document.body.insertAdjacentHTML('afterbegin', `
           <h3>Dragon</h3>
           <div class="opt-pills"><label class="opt-pill"><input type="radio" name="dragonmode" value="on" checked><span>On</span></label><label class="opt-pill"><input type="radio" name="dragonmode" value="off"><span>Off</span></label></div>
         </div>
+        <div class="setup-col" title="The sea round the island: Docks, Boats and fishing. Off: the land runs to the map's edge">
+          <h3>Water</h3>
+          <div class="opt-pills"><label class="opt-pill"><input type="radio" name="watermode" value="on"><span>On</span></label><label class="opt-pill"><input type="radio" name="watermode" value="off" checked><span>Off</span></label></div>
+        </div>
         <div class="setup-col" id="opt-speed-row">
           <h3>Speed</h3>
           <div class="opt-pills"><label class="opt-pill"><input type="radio" name="gamespeed" value="2" checked><span>Slow</span></label><label class="opt-pill"><input type="radio" name="gamespeed" value="4"><span>Fast</span></label></div>
@@ -582,6 +589,13 @@ document.body.insertAdjacentHTML('afterbegin', `
             <div class="segmented">
               <label class="segment"><input type="radio" name="lobbydragon" value="on" checked><span>On</span></label>
               <label class="segment"><input type="radio" name="lobbydragon" value="off"><span>Off</span></label>
+            </div>
+          </div>
+          <div class="setup-col">
+            <h3>Water</h3>
+            <div class="segmented">
+              <label class="segment"><input type="radio" name="lobbywater" value="on"><span>On</span></label>
+              <label class="segment"><input type="radio" name="lobbywater" value="off" checked><span>Off</span></label>
             </div>
           </div>
         </div>

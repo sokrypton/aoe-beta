@@ -214,11 +214,13 @@ function updateAI(ai){
   planAIDropSites(ai,aiTC,vils,profile);
   planAIMarket(ai,aiTC,vils,profile);          // Feudal Market — reserve wood BEFORE walls/towers/military drain it
   planAICastle(ai,aiTC);                        // Castle Age: one Castle once the stone is banked; it trains the trebuchets
+  planAIDock(ai,aiTC,vils,profile);             // a Dock on the shore by the fish, once the town can spare the wood
   planAIFarming(ai,aiTC,vils,profile);
   planAIWalls(ai,aiTC,vils,profile); // AI defensive wall ring + gate
   planAITowers(ai,aiTC,vils,profile); // AI Watch Tower planning
   planAIMilitaryBuildings(ai,aiTC,vils,barracks,profile);
   queueAITradeCarts(ai,profile);               // team games only: train carts up to the cap
+  queueAIFishingShips(ai,aiTC,profile);        // fishing ships up to the cap while there's fish to work
   planAIMarketExchange(ai);            // buy/sell commodities for gold
   planAIResearch(ai,profile);                  // techs at their owning buildings (age-up handled by planAIAgeUp above)
   queueAIMilitary(ai,readyBarracks,profile);
@@ -229,6 +231,7 @@ function updateAI(ai){
   controlAIMilitary(ai,mils,aiTC,profile);
   controlAIScouts(ai,mils,aiTC);
   controlAITradeCarts(aiUnits);             // route idle carts to an ally Market
+  controlAIFishingShips(aiUnits);           // an idle fishing ship to the nearest school
 }
 
 // ---- BEAR HUNT ----
@@ -454,7 +457,7 @@ function aiCanAffordBoth(team,a,b){
   for(let c of [a,b])for(let[k,v]of Object.entries(c||{}))need[k]=(need[k]||0)+v;
   return Object.entries(need).every(([k,v])=>st[resourceName(k)]>=v);
 }
-const AI_TECH_ORDER=['forging','scale_armor','fletching','wheelbarrow','double_bit_axe','horse_collar','gold_mining','iron_casting','bodkin_arrow','ballistics','chain_mail','bow_saw','heavy_plow','masonry','fortified_wall','guilds'];
+const AI_TECH_ORDER=['forging','scale_armor','fletching','wheelbarrow','double_bit_axe','horse_collar','gold_mining','iron_casting','bodkin_arrow','ballistics','chain_mail','bow_saw','heavy_plow','masonry','fortified_wall','guilds','gillnets','sails'];   // (the Dock's last: researched only where one stands)
 function planAIResearch(ai,profile){
   // While hoarding for the age-up, techs may still fire if the bank covers
   // the AGE COST *and* the tech — a hard stop here starved everything past
@@ -837,7 +840,7 @@ function breachAIWallRing(ai,plan,aiTC){
 function terrainBarrier(x,y){
   if(x<0||y<0||x>=MAP||y>=MAP)return true;
   let t=map[y]&&map[y][x]; if(!t)return true;
-  return t.t===TERRAIN.WATER||t.t===TERRAIN.FOREST||t.t===TERRAIN.GOLD||t.t===TERRAIN.STONE||t.t===TERRAIN.BERRIES;
+  return isSeaTile(t)||t.t===TERRAIN.FOREST||t.t===TERRAIN.GOLD||t.t===TERRAIN.STONE||t.t===TERRAIN.BERRIES;
 }
 
 // What already stands in a ring tile: one of our wall pieces (even an unstarted foundation — it's being built), or
@@ -1003,11 +1006,12 @@ function computeAIWallRing(ai,tc,radius){
     }
     rr[side]=bestOff;
   }
-  // The map edge is already a wall: a side that would leave only a narrow strip to it (≤ EDGE_LANE tiles) is
-  // OMITTED and the sides beside it run on to the edge — fewer tiles than the side, and no dead lane outside the
-  // wall that wastes stone and jams whoever walks it.
+  // The shore is already a wall (the sea, or the map's edge): a side that would leave only a narrow strip of land to it
+  // (≤ EDGE_LANE tiles, along the TC's row/column) is OMITTED and the sides beside it run on to the water — fewer tiles
+  // than the side, and no dead lane outside the wall that wastes stone and jams whoever walks it.
   const EDGE_LANE=6;
-  let hasN=cy-rr.N>EDGE_LANE, hasS=cy+rr.S<MAP-1-EDGE_LANE, hasW=cx-rr.W>EDGE_LANE, hasE=cx+rr.E<MAP-1-EDGE_LANE;
+  const lane=(x,y,dx,dy)=>{ let n=0; for(x+=dx,y+=dy;x>=0&&y>=0&&x<MAP&&y<MAP&&!isSeaTile(map[y][x])&&n<=EDGE_LANE;x+=dx,y+=dy)n++; return n; };
+  let hasN=lane(cx,cy-rr.N,0,-1)>EDGE_LANE, hasS=lane(cx,cy+rr.S,0,1)>EDGE_LANE, hasW=lane(cx-rr.W,cy,-1,0)>EDGE_LANE, hasE=lane(cx+rr.E,cy,1,0)>EDGE_LANE;
   // The seal flood is bounded by a single radius — use the widest side so the box still contains the whole ring
   // (aiBaseSealed floods 6 past it: an omitted side's strip, ≤ EDGE_LANE, lies inside it against the border).
   ai.wallRadiusUsed=Math.max(rr.N,rr.S,rr.W,rr.E); ai.wallCx=cx; ai.wallCy=cy;
@@ -1017,7 +1021,7 @@ function computeAIWallRing(ai,tc,radius){
   // chosen by side later (after we know where resources/the enemy actually
   // are) instead of being baked in as a fixed compass direction up front.
   let addTile=(x,y,side)=>{
-    if(x<0||y<0||x>=MAP||y>=MAP)return;
+    if(x<0||y<0||x>=MAP||y>=MAP||isSeaTile(map[y][x]))return;   // (the sea seals it)
     let key=x+','+y;
     if(seen.has(key))return;
     seen.add(key);
@@ -1028,7 +1032,7 @@ function computeAIWallRing(ai,tc,radius){
   // AI itself chops, so clearing trees can't spring a seam in it. It crosses
   // the resource band cosmetically, but gold/stone are impassable and seal
   // those segments; canPlace skips building ON them.
-  // (a side omitted by the edge rule above: the perpendicular sides extend to the edge to close the corridor)
+  // (a side omitted by the shore rule above: the perpendicular sides run on to the water to close the corridor)
   let xLo=hasW?cx-rr.W:0, xHi=hasE?cx+rr.E:MAP-1;
   let yLo=hasN?cy-rr.N:0, yHi=hasS?cy+rr.S:MAP-1;
   if(hasN)for(let x=xLo;x<=xHi;x++)addTile(x,cy-rr.N,'N');
@@ -1343,6 +1347,69 @@ function planAIMarket(ai,aiTC,vils,profile){
   }
   let pos=findAIBuildSpot(ai,aiTC,'MARKET');
   if(pos)placeAIBuilding(ai,'MARKET',pos.x,pos.y);
+}
+
+// ---- THE FLEET: a Dock and Fishing Ships (AoE2: the dock goes up on the shore by the fish once the economy runs) ----
+// The schools it knows of (explored: information parity) within AI_FISH_REACH of the TC; the nearest, or null.
+const AI_FISH_REACH=24;
+function aiNearestFish(ai,tc){
+  const c=footprintCenter(tc), cx=Math.floor(c.x), cy=Math.floor(c.y), R=Math.round(AI_FISH_REACH*aiScale()); let best=null,bd=Infinity;
+  for(let y=Math.max(0,cy-R);y<=Math.min(MAP-1,cy+R);y++)for(let x=Math.max(0,cx-R);x<=Math.min(MAP-1,cx+R);x++){
+    const t=map[y][x]; if(t.t!==TERRAIN.FISH||t.res<=0||tileHiddenForTeam(ai.team,y*MAP+x))continue;
+    const d=(x-cx)*(x-cx)+(y-cy)*(y-cy); if(d<bd){bd=d;best={x,y};} }   // (raster order, strict <: the first of the nearest)
+  return best&&bd<=R*R?best:null;
+}
+// The shore spot for its Dock: placeable (canPlace: on the sea against the land), its builders able to walk to the
+// land beside it from the TC, nearest the TC and the fish together. Raster order, strict <: deterministic.
+function findAIDockSpot(ai,tc,fish){
+  const c=footprintCenter(tc), cx=Math.floor(c.x), cy=Math.floor(c.y), R=Math.round(AI_FISH_REACH*aiScale()); let best=null,bs=Infinity;
+  for(let y=Math.max(0,cy-R);y<=Math.min(MAP-3,cy+R);y++)for(let x=Math.max(0,cx-R);x<=Math.min(MAP-3,cx+R);x++){
+    if(map[y][x].t!==TERRAIN.WATER)continue;
+    const mx=x+1.5, my=y+1.5, sc=Math.sqrt((mx-cx)*(mx-cx)+(my-cy)*(my-cy))+Math.sqrt((mx-fish.x-0.5)*(mx-fish.x-0.5)+(my-fish.y-0.5)*(my-fish.y-0.5));   // (Math.sqrt: exact on every engine)
+    if(sc>=bs||!canPlace('DOCK',x,y,ai.team))continue;
+    let reach=false;
+    for(let i=-1;i<=3&&!reach;i++)for(let j=-1;j<=3&&!reach;j++){ if(i>=0&&i<3&&j>=0&&j<3)continue; const lx=x+i, ly=y+j;
+      if(lx>=0&&ly>=0&&lx<MAP&&ly<MAP&&!isSeaTile(map[ly][lx])&&pathReaches(cx,cy,lx,ly,tc.id))reach=true; }
+    if(reach){bs=sc;best={x,y};}
+  }
+  return best;
+}
+const aiDock=team=>entities.find(b=>b.type==='building'&&b.team===team&&b.btype==='DOCK'&&b.hp>0);
+// One Dock, when the town has its villagers and spare wood (the barracks' first) and knows of fish in reach. Looked for
+// every few seconds a team (the search is the costly part), staggered by team.
+function planAIDock(ai,aiTC,vils,profile){
+  // (counted in its own decisions — they come on its team's phase: a global-tick cadence never met team 1's)
+  { const every=aiPace(profile.decisionInterval); if(Math.floor(ai.tick/every)%Math.max(1,Math.round(T30(150)/every))!==0)return; }
+  if(!(profile.maxFishingShips>0)||vils.length<profile.dockVil||aiDock(ai.team))return;
+  if(!canAfford(ai.team,BLDGS.DOCK.cost)||!aiBarracksFundClear(ai,BLDGS.DOCK.cost.w))return;
+  const fish=aiNearestFish(ai,aiTC); if(!fish)return;
+  const pos=findAIDockSpot(ai,aiTC,fish); if(pos)placeAIBuilding(ai,'DOCK',pos.x,pos.y);
+}
+function queueAIFishingShips(ai,aiTC,profile){
+  const dock=aiDock(ai.team); if(!dock||!dock.complete||dock.queue.length||dock.research)return;
+  if(ai.savingForAge&&!aiUnderRealPressure(ai))return;   // (the age-up first, as the carts)
+  let n=0; for(let i=0;i<entities.length;i++){ const e=entities[i]; if(e.team===ai.team&&e.utype==='fishingship'&&e.hp>0)n++; }
+  if(n>=profile.maxFishingShips||!aiNearestFish(ai,aiTC)||!canAfford(ai.team,UNITS.fishingship.cost))return;
+  queueUnit(dock,'fishingship');
+}
+// An empty boat gets a villager (the nearest free one: not building, not belled, not already boarding — by the
+// player's own garrison command); an idle crewed one (its school fished out and none near, or just launched) goes to
+// the nearest school it can reach.
+function controlAIFishingShips(aiUnits){
+  for(const s of aiUnits){
+    if(s.utype!=='fishingship'||s.hp<=0)continue;
+    if(isCrewlessBoat(s)){
+      if(aiUnits.some(u=>u.task==='garrison'&&u.garrisonTarget===s.id))continue;   // (one on its way)
+      let best=null,bd=Infinity;
+      for(const u of aiUnits){ if(u.utype!=='villager'||u.hp<=0||u.garrisonedIn||u.task==='garrison'||u.task==='build'||u.target)continue;
+        const d=(u.x-s.x)*(u.x-s.x)+(u.y-s.y)*(u.y-s.y); if(d<bd||(d===bd&&u.id<best.id)){bd=d;best=u;} }
+      if(best) execGarrison({bldgId:s.id, unitIds:[best.id]}, s.team);
+      continue;
+    }
+    if(s.task||s.path.length)continue;
+    const g=findNearTile(s,TERRAIN.FISH); if(!g)continue;
+    s.task='fish'; s.gatherX=g.x; s.gatherY=g.y; pathToGatherNode(s,g.x,g.y);
+  }
 }
 
 // Team games only: train Trade Carts up to the difficulty cap once a Market
@@ -2533,7 +2600,7 @@ function pickExploreWaypoint(team, homePt){
   for(let attempt=0;attempt<8;attempt++){
     let x=simRandInt(margin,MAP-1-margin);
     let y=simRandInt(margin,MAP-1-margin);
-    if(!map[y]||!map[y][x]||map[y][x].t===TERRAIN.WATER)continue;
+    if(!map[y]||!map[y][x]||isSeaTile(map[y][x]))continue;
     let score=0;
     if(eg){
       for(let dy=-3;dy<=3;dy+=3)for(let dx=-3;dx<=3;dx+=3){

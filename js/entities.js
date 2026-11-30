@@ -11,6 +11,7 @@ function applyUnitTechStats(e){
   if (FORGE_UNITS.has(e.utype)) e.atk = base.atk + upgradeAtkBonus(e.team);
   else if (e.utype === 'archer') e.atk = base.atk + archerAtkBonus(e.team);
   if (e.utype === 'archer') e.range = base.range + archerAtkBonus(e.team);   // (the same two cards: +1 range each)
+  if (e.utype === 'fishingship') e.speed = base.speed * (hasUpgrade(e.team, 'sails') ? SAILS_SPEED : 1);   // (rowed till Sails)
   if (e.utype === 'villager') {
     e.speed = base.speed * (hasUpgrade(e.team, 'wheelbarrow') ? 1.1 : 1);
     e.carryMax = 10 + (hasUpgrade(e.team, 'wheelbarrow') ? 3 : 0);
@@ -21,7 +22,7 @@ function createUnit(type,x,y,team){
   let u=UNITS[type];
   let e={id:nextId++,type:'unit',utype:type,x,y,fromX:x,fromY:y,tx:x,ty:y,team,hp:u.hp,maxHp:u.hp,
     atk:u.atk,range:u.range,speed:u.speed,path:[],task:null,target:null,
-    carrying:0,carryType:null,carryMax:10,atkCooldown:0,moveT:0,
+    carrying:0,carryType:null,carryMax:u.carryMax||10,atkCooldown:0,moveT:0,
     order:null, // THE exclusive standing order (issueOrder, js/commands.js) — any new order replaces it
     gatherCooldown:0,buildTarget:null,gatherX:-1,gatherY:-1,
     stance: (type !== 'villager' && type !== 'sheep' && type !== 'bear' && type !== 'dragon' && type !== 'tradecart') ? 'aggressive' : undefined,
@@ -33,6 +34,7 @@ function createUnit(type,x,y,team){
     // Villagers are randomly male or female (cosmetic only, like AoE2)
     female: type === 'villager' ? simRandom() < 0.5 : undefined};
   applyUnitTechStats(e);
+  if(u.naval)navalAfloat=true;   // (its first path may be this very tick: js/pathfinding.js)
   entities.push(e);
   entitiesById.set(e.id, e);
   return e;

@@ -2,23 +2,25 @@
 // its SPRITE_CELLS cell; cells without a recipe (UI chrome: back, cancel, scroll caps, …) keep the sheet's current art.
 //   node tools/build-icons.js            → sprites.png (then optimized: Pillow, if python3 has it)
 //   node tools/build-icons.js out.png    → elsewhere
+//   node tools/build-icons.js sprites.png up-sails DOCK   → only those cells (the rest kept as they are: a render
+//                                                           differs a little every run)
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const { ROOT, requireChromium, startServer, launchBrowser } = require('./lib/harness');
-const out = path.resolve(process.argv[2] || path.join(ROOT, 'sprites.png'));
+const out = path.resolve(process.argv[2] || path.join(ROOT, 'sprites.png')), only = process.argv.slice(3);
 (async () => {
   const srv = await startServer('/icons.html'), b = await launchBrowser(requireChromium(), false);
   const p = await (await b.newContext()).newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto(`http://127.0.0.1:${srv.address().port}/icons.html`);
   await p.waitForFunction(() => window.__iconsReady, null, { timeout: 300000 });
-  const res = await p.evaluate(async () => {
+  const res = await p.evaluate(async only => {
     const sheet = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = 'sprites.png?' + Date.now(); });
     const C = sheet.width / 8, c = document.createElement('canvas'); c.width = sheet.width; c.height = sheet.height;
     const x = c.getContext('2d'); x.drawImage(sheet, 0, 0); const done = [];
-    for (const k of window.__iconKeys()) { const cell = window.SPRITE_CELLS[k]; if (!cell) continue;
+    for (const k of window.__iconKeys()) { const cell = window.SPRITE_CELLS[k]; if (!cell || (only.length && !only.includes(k))) continue;
       const im = await new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.src = window.__icon(k); });
       x.clearRect(cell[0] * C, cell[1] * C, C, C); x.drawImage(im, cell[0] * C, cell[1] * C, C, C); done.push(k); }
     return { png: c.toDataURL('image/png'), done };
-  });
+  }, only);
   fs.writeFileSync(out, Buffer.from(res.png.split(',')[1], 'base64'));
   console.log(`${res.done.length} cells rendered → ${path.relative(ROOT, out)}`, errs.length ? errs : '');
   await b.close(); srv.close();

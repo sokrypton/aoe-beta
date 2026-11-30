@@ -122,6 +122,14 @@ function _outlineExtent(e){
   };
 }
 
+// A picked resource's (input.js selectedResource) — its art (a tree, ore, a bush) round its tile's top corner, as
+// drawTreeEntity/drawTileResource draw it; a school (fish swim, no standing art): its tile.
+function _outlineExtentRes(r){
+  if(!r) return null;
+  const p=mapToScreen(r.x,r.y), sx=Math.round(p.sx), sy=Math.round(p.sy), cssPx=SIL_BLDG_SIZE, anchorX=cssPx/2, anchorY=cssPx*0.62;
+  if(isOffscreen(sx,sy,cssPx)) return null;
+  return { res:r, isUnit:false, cssPx, anchorX, anchorY, sx, sy, left:sx-anchorX, top:sy-anchorY, right:sx+(cssPx-anchorX), bottom:sy+(cssPx-anchorY) };
+}
 // Step 1 of a ring: every entity of `infos` drawn into ctx (already transformed to the buffer's logical space), each
 // at its own offset from the buffer origin (originLeft, originTop) — the shared mask a ring dilates.
 function _drawInfosMask(ctx, infos, originLeft, originTop, stubs=false){
@@ -143,7 +151,12 @@ function _drawInfosMask(ctx, infos, originLeft, originTop, stubs=false){
       // buffer — its anchor offset by the buffer's screen origin instead
       // of always (anchorX,anchorY).
       const bufAnchorX = sx-originLeft, bufAnchorY = sy-originTop;
-      if(isUnit){
+      if(info.res){ const r=info.res, iso=toIso(r.x,r.y);
+        camX=iso.ix+W/2-bufAnchorX; camY=iso.iy+H/2-bufAnchorY;
+        if(r.t===TERRAIN.FOREST) drawTreeEntity(r.x,r.y);
+        else if(r.t===TERRAIN.FISH){ const q=mapToScreen(r.x,r.y); X.fillStyle='#000'; X.beginPath(); X.moveTo(q.sx,q.sy); X.lineTo(q.sx+HALF_TW,q.sy+HALF_TH); X.lineTo(q.sx,q.sy+TH); X.lineTo(q.sx-HALF_TW,q.sy+HALF_TH); X.closePath(); X.fill(); }
+        else drawTileResourceAt(r.x,r.y);
+      } else if(isUnit){
         const {ox,oy}=getUnitGroupOffset(e.id);
         const iso=toIso(e.x,e.y);
         camX=iso.ix+W/2-(bufAnchorX-ox);
@@ -399,7 +412,7 @@ function _renderBehindRings(jobs){
 // — _outlineExtent drops off-screen ones — so clamping the union box to
 // the viewport loses nothing, and far-apart rings still don't touch.)
 function drawOutlines(){
-  if(!selected.length) return;
+  if(!selected.length){ const info=_outlineExtentRes(selectedResource()); if(info) _renderRingGroup([info], info.left, info.top, info.cssPx, info.cssPx); return; }
   let infos = selected.map(_outlineExtent).filter(Boolean);
   if(infos.length===0) return;
 

@@ -46,7 +46,14 @@ C.style.width=W+'px';C.style.height=window.innerHeight+'px';
 X.scale(dpr,dpr);
 
 // ---- CONSTANTS ----
-const MAP_SIZES={small:60,medium:90,large:120,huge:160};
+// The map an island: COAST_BELT tiles of real sea (WATER, genMap) round the land on every side; the sizes are the land's
+// (60/90/120/160) plus the belt both sides. The match's Water option (window.waterDisabled) sets it in setMapSize:
+// off, the land runs to the map's edge (the sea past it only art).
+const SEA_BELT=6, LAND_SIZES={small:60,medium:90,large:120,huge:160};
+let COAST_BELT=SEA_BELT;
+const MAP_SIZES={};
+function setSeaBelt(on){ COAST_BELT=on?SEA_BELT:0; for(const k in LAND_SIZES)MAP_SIZES[k]=LAND_SIZES[k]+2*COAST_BELT; }
+setSeaBelt(true);
 // The smallest size that fits a player count: each base needs room for its resource kit (genMap).
 function minMapSizeFor(n){ return n>6?'huge':n>4?'large':n>2?'medium':'small'; }
 let MAP=MAP_SIZES.small;
@@ -70,11 +77,12 @@ function setMapSize(sizeKey, alliances){
   // host/single-player draws a fresh one.
   newMatchSeed(window.__pendingMatchSeed);
   window.__pendingMatchSeed = null;
+  setSeaBelt(!window.waterDisabled);
   // The map is at least big enough for the players: e.g. four corner resource kits (reach ~12*scale
   // tiles each) plus the contested-center deposits collide on a 60-tile map.
   if((MAP_SIZES[sizeKey]||MAP_SIZES.medium)<MAP_SIZES[minMapSizeFor(NUM_TEAMS)])sizeKey=minMapSizeFor(NUM_TEAMS);
   MAP=MAP_SIZES[sizeKey]||MAP_SIZES.medium;
-  let lo=10, hi=MAP-13;
+  let lo=10+COAST_BELT, hi=MAP-13-COAST_BELT;
   let corners=[[lo,lo],[hi,lo],[lo,hi],[hi,hi]];
   let c=corners[simRandInt(0,3)];
   if(NUM_TEAMS<=2){
@@ -100,7 +108,7 @@ function setMapSize(sizeKey, alliances){
     let ring=[c, a, opp(c), opp(a)];
     // 5-10 players: bases evenly round a circle about the map centre (the dragon's), at a random rotation.
     if(NUM_TEAMS>4){
-      let R=MAP/2-13, rot=simRandom()*Math.PI*2;
+      let R=MAP/2-13-COAST_BELT, rot=simRandom()*Math.PI*2;
       ring=Array.from({length:NUM_TEAMS},(_,i)=>{ let th=rot+i*2*Math.PI/NUM_TEAMS;
         return [Math.round(MAP/2+simCos(th)*R)-1, Math.round(MAP/2+simSin(th)*R)-1]; });
     }
@@ -354,7 +362,14 @@ const UPGRADES = {
   // against a 0.45 impact radius, so cavalry outruns arrows. No apply sweep:
   // the aim point is computed per shot.
   ballistics: {age:2, cost:{f:300, w:175}, researchTicks:T30(1800), name:'Ballistics', desc:'Archers and towers lead moving targets'},
+  // At the Dock (AoE2 DE data: 100F 125W, 30 s; DE: fishing ships work 25% faster). No sweep: live, gatherCooldownFor.
+  gillnets: {age:1, cost:{f:100, w:125}, researchTicks:T30(900), name:'Gillnets', desc:'Boats fish 25% faster'},
+  // At the Dock: the fleet rigged with sails (till then rowed). Ours, no AoE2 counterpart — its speed SAILS_SPEED ×.
+  sails: {age:1, cost:{w:150}, researchTicks:T30(900), name:'Sails', desc:'Boats hoist sails and become Sailboats: they move 20% faster', apply(team){
+    entities.forEach(u => { if (u.type==='unit' && u.team===team && u.hp>0 && u.utype==='fishingship') u.speed = UNITS.fishingship.speed * SAILS_SPEED; });
+  }},
 };
+const SAILS_SPEED = 1.2;
 // Stable bit index per tech (UPGRADES registry order) — teamTechs is a
 // per-team bitmask of researched cards. 16 techs fit a 32-bit int.
 const UPGRADE_BITS = {};
@@ -365,6 +380,8 @@ function techMask(keys){ return keys.reduce((m, k) => m | (1 << UPGRADE_BITS[k])
 // upgrade can't be researched until its predecessor is (AoE2 blacksmith lines).
 const TECH_PREREQ = { iron_casting:'forging', chain_mail:'scale_armor', bow_saw:'double_bit_axe', heavy_plow:'horse_collar', bodkin_arrow:'fletching' };
 // A researched tech is a set bit in the per-team teamTechs bitmask.
+// A unit's name as its team sees it: a Boat rigged with Sails is a Sailboat.
+function unitName(utype, team){ return utype === 'fishingship' && hasUpgrade(team, 'sails') ? 'Sailboat' : (UNITS[utype] ? UNITS[utype].name : utype); }
 function hasUpgrade(team, key){
   let bit = UPGRADE_BITS[key];
   return bit !== undefined && teamTechs && isPlayerTeam(team) && (teamTechs[team] & (1 << bit)) !== 0;
@@ -493,6 +510,8 @@ function gatherCooldownFor(team, resource, baseCooldown){
     if (hasUpgrade(team,'bow_saw')) rate *= 1.2;
   } else if (resource === 'gold') {
     if (hasUpgrade(team,'gold_mining')) rate *= 1.15;
+  } else if (resource === 'fish') {
+    if (hasUpgrade(team,'gillnets')) rate *= 1.25;
   }
   return rate === 1 ? baseCooldown : Math.round(baseCooldown / rate);
 }
@@ -775,9 +794,30 @@ let GAME_SPEED = 2;
 // behind-a-building outline check in render.js).
 const BLDG_HEIGHTS = {
   TC: 80, BARRACKS: 32, HOUSE: 26, LCAMP: 26, MCAMP: 26,
-  MILL: 32, FARM: 6, TOWER: 58, PTOWER: 48, WALL: 26, GATE: 32
+  MILL: 32, FARM: 6, TOWER: 58, PTOWER: 48, WALL: 26, GATE: 32, DOCK: 40
 };
-const TERRAIN={GRASS:0,FOREST:1,GOLD:2,STONE:3,WATER:4,FARM:5,BERRIES:6};
+// FISH: a school in the sea — a water tile holding food (a fishing ship works it from beside it, as a villager a tree).
+// Codes fit 3 bits (the ground art packs a tile's kind in K & 7).
+const TERRAIN={GRASS:0,FOREST:1,GOLD:2,STONE:3,WATER:4,FARM:5,BERRIES:6,FISH:7};
+// Sea, a school or not: what a boat floats on and a walker never treads.
+function isSeaTile(t){ return t.t===TERRAIN.WATER||t.t===TERRAIN.FISH; }
+// a terrain worked where it stands (trees, ore, bushes, schools) — what a click on it means to the gatherers; farms aside
+function isResourceTerrain(k){ return k===TERRAIN.FOREST||k===TERRAIN.GOLD||k===TERRAIN.STONE||k===TERRAIN.BERRIES||k===TERRAIN.FISH; }
+const FISH_FOOD=225;   // a school's food (AoE2's deep fish)
+// A Dock's frame: which face of its 3×3 has the shore (most land beside it; z0, x0, z1, x1 tie order), and T: its layout's
+// (u along the shore, v out to sea, 0..3) → tile-local (x, z). Sim state: terrain, and land/sea never changes under a Dock.
+function dockSide(x,y){
+  const land=(tx,ty)=>tx>=0&&ty>=0&&tx<MAP&&ty<MAP&&map[ty]&&!isSeaTile(map[ty][tx])?1:0, n={z0:0,z1:0,x0:0,x1:0};
+  for(let i=0;i<3;i++){ n.z0+=land(x+i,y-1); n.z1+=land(x+i,y+3); n.x0+=land(x-1,y+i); n.x1+=land(x+3,y+i); }
+  return ['z0','x0','z1','x1'].reduce((a,b)=>n[b]>n[a]?b:a,'z0');
+}
+function dockFrameT(side){ return side==='z0'?(u,v)=>[u,v]:side==='z1'?(u,v)=>[3-u,3-v]:side==='x0'?(u,v)=>[v,3-u]:(u,v)=>[3-v,u]; }
+// Its open water — the tiles between the hut, the walk and the head (render-buildings' DOCK_LAY), in the frame: boats
+// moor in them once it stands (tilePassable), its outline and click leave them out (footParts).
+const DOCK_BERTHS=[[2,0],[0,1],[2,1]];
+function dockBerthTiles(b){ const T=dockFrameT(dockSide(b.x,b.y));
+  return DOCK_BERTHS.map(([i,j])=>{ const q=T(i+0.5,j+0.5); return [b.x+Math.floor(q[0]), b.y+Math.floor(q[1])]; }); }
+function isDockBerth(b,x,y){ return b.btype==='DOCK'&&b.complete&&dockBerthTiles(b).some(q=>q[0]===x&&q[1]===y); }
 const TCOL={
   [TERRAIN.GRASS]:['#4a8c2a','#52942e','#468828','#4e9030'],
   [TERRAIN.FOREST]:['#2a5c1a','#306020','#28581a'],
@@ -785,7 +825,8 @@ const TCOL={
   [TERRAIN.STONE]:['#6a6a6a','#727272','#626262'],
   [TERRAIN.WATER]:['#4499dd','#3b90d0','#3585c5'],
   [TERRAIN.FARM]:['#8a7a50','#7e7048','#927e54'],
-  [TERRAIN.BERRIES]:['#4a8c2a','#52942e']
+  [TERRAIN.BERRIES]:['#4a8c2a','#52942e'],
+  [TERRAIN.FISH]:['#4499dd','#3b90d0','#3585c5']
 };
 
 const BLDGS={
@@ -832,7 +873,11 @@ const BLDGS={
   // AoE2 Castle (DE): 650 stone, 4800 hp, 11 pierce at range 8, armor 8/11, garrison 20, 200 s; it looses 5 arrows
   // unmanned (baseArrows: the AoE2 castle's default 4 extra), one more per garrisoned archer's worth (maxArrows).
   CASTLE:{name:'Castle',w:4,h:4,hp:4800,cost:{s:650},builds:['knight','trebuchet'],buildTime:T30(6000),range:8,atk:11,baseArrows:5,garrisonCap:20,maxArrows:21,armor:{m:8,p:11},desc:'Fortress: shoots a volley of arrows at nearby enemies and trains Knights and Trebuchets. Garrison units for more arrows. Requires the Castle Age.',icon:'🏯'},
-  MARKET:{name:'Market',w:3,h:3,hp:1800,hpAge:[1800,1800,2100],cost:{w:175},builds:['tradecart'],researches:['guilds'],buildTime:T30(1500),armor:{m:0,p:7},walkable:true,desc:'Trains Trade Carts, trades resources for gold, and researches Guilds. Requires the Feudal Age.',icon:'⚖️'}
+  MARKET:{name:'Market',w:3,h:3,hp:1800,hpAge:[1800,1800,2100],cost:{w:175},builds:['tradecart'],researches:['guilds'],buildTime:T30(1500),armor:{m:0,p:7},walkable:true,desc:'Trains Trade Carts, trades resources for gold, and researches Guilds. Requires the Feudal Age.',icon:'⚖️'},
+  // The Dock (AoE2 DE data: 150W, 1800 HP, 35 s, 0/7 armor, LOS 8): built ON the sea against the shore (onWater:
+  // canPlace) by villagers on the land beside it; trains Fishing Ships and banks their catch (navalDrop — a villager
+  // never drops at it, nor a boat anywhere else).
+  DOCK:{name:'Dock',w:3,h:3,hp:1800,cost:{w:150},onWater:true,navalDrop:'food',builds:['fishingship'],researches:['gillnets','sails'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Built on water against the shore. Trains Boats, takes in their catch, and researches Gillnets and Sails.',icon:'⚓'}
   // Research is distributed to the buildings that "own" each tech (AoE2-style):
   // see the `researches` arrays above — Barracks (military/armor/fortification),
   // Mill (farming), Lumber Camp (wood), Mining Camp (gold), Market (Guilds),
@@ -890,6 +935,9 @@ const UNITS={
   // defenceless: it shuttles between its home Market and another player's
   // Market, delivering gold scaled by the distance between them (see
   // updateTradeCart in logic.js). Costs 1 pop like any unit.
+  // Fishing Ship (AoE2 DE data: 75W, 50 HP, 1/1 armor, speed 1.26, LOS 5, 40 s): works the schools (TERRAIN.FISH) from
+  // beside them and banks at a Dock (carryMax 15). Cost and train time a third of AoE2's: its crew is a 50-food villager. It floats: the sea is its ground (isNavalUnit, js/pathfinding.js).
+  fishingship:{name:'Boat',hp:50,atk:0,range:0,speed:1.26,rof:T30(60),armor:{m:1,p:1},cost:{w:25},trainTime:T30(400),naval:true,carryMax:15,garrisonCap:2,desc:'Launched empty: a villager crews it alone and fishes, bringing the catch back to a Dock; or two soldiers on foot ride it along the coast (archers shoot from it when it stops).',icon:'⛵'},
   tradecart:{name:'Trade Cart',hp:70,atk:0,range:0,speed:1.0,rof:T30(60),armor:{m:0,p:0},cost:{w:100,g:50},trainTime:T30(1530),desc:'Earns gold trading between your Market and another player’s. Farther Markets pay more.',icon:'🛒'}
 };
 
@@ -903,12 +951,21 @@ function isHarmlessAnimal(u){ return HARMLESS_ANIMALS.has(u.utype); }
 // Gaia hunters with their own leashed behaviour (bear, dragon): not soldiers, no pop, no stance.
 function isWildPredator(u){ return u.utype === 'bear' || u.utype === 'dragon'; }
 function isWoodVehicle(u){ return WOOD_VEHICLES.has(u.utype); }
+// Afloat: the sea is its ground, the land its wall (tilePassable). A unit, or a walker stand-in ({team, naval}).
+function isNavalUnit(u){ return !!u && (u.naval === true || !!(UNITS[u.utype] && UNITS[u.utype].naval)); }
+// Works, never fights: the villager and its fleet counterpart.
+function isWorkerUnit(u){ return u.utype === 'villager' || u.utype === 'fishingship'; }
+// A boat with nobody aboard: launched empty, it waits for someone on foot to board (canGarrisonIn) — it can't sail, fish or bank.
+function isCrewlessBoat(u){ return isNavalUnit(u) && !(u.garrison && u.garrison.length); }
+// Who rows it: the one aboard (any unit on foot); only a villager fishes — a soldier aboard is carried, not crew at the net.
+function boatCrewOf(u){ return isNavalUnit(u) && u.garrison && u.garrison.length ? entitiesById.get(u.garrison[0]) || null : null; }
+function boatFishes(u){ const c = boatCrewOf(u); return !!c && c.utype === 'villager'; }
 // A SOLDIER fights on its own initiative — auto-engages, answers a sieged
 // ally's call. Not a villager (works), not an animal (bears run their own
 // leashed aggro), not a vehicle (carts are unarmed; rams strike only what
 // they're ordered onto).
 function isSoldierUnit(u){
-  return u.type === 'unit' && u.utype !== 'villager' && !isWildPredator(u)
+  return u.type === 'unit' && !isWorkerUnit(u) && !isWildPredator(u)
     && !isHarmlessAnimal(u) && !isWoodVehicle(u);
 }
 // Who may ride inside a ram: soldiers on foot (militia, spearmen, archers) — not villagers (AoE2), not cavalry.
@@ -959,6 +1016,8 @@ const AI_BASE = {
   attackAdvantage: 0.9,
   maxTradeCarts: 8,
   marketVil: 10,
+  dockVil: 12,              // a Dock once the town has this many villagers (and fish in reach)
+  maxFishingShips: 5,
   ecoRatios: {forage:4,chop:4,mine_gold:4,mine_stone:1},
   farmShare: 4,
   targetFarms: 4,

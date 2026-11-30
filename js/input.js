@@ -214,6 +214,7 @@ document.addEventListener('keydown',e=>{
       else if(key==='t') { placing='MCAMP'; showMsg('Place Mining Camp'); return; }
       else if(key==='y' && isUnlocked(myTeam,'MARKET')) { placing='MARKET'; showMsg('Place Market'); return; }
       else if(key==='u' && !teamHasTC(myTeam)) { placing='TC'; showMsg('Place Town Center'); return; }
+      else if(key==='i' && COAST_BELT>0) { placing='DOCK'; showMsg('Place Dock — on the water, against the shore'); return; }
     } else if(window.currentVillagerMenu === 'mil') {
       // Locked types are hidden from the menu, so their hotkeys are inert
       // (silent) too. E/R always place the BEST unlocked wall/gate material
@@ -1299,7 +1300,7 @@ function __handleTapInner(sx,sy,shift){
           else window.playSound('select_military');
         }
       }
-    }
+    } else selectResourceUnder(sx, sy);   // (a tree, a mine, a bush or a school: its card)
     return;
   }
 
@@ -1307,8 +1308,8 @@ function __handleTapInner(sx,sy,shift){
   let haveUnits=selected.some(s=>s.type==='unit'&&s.team===myTeam);
   let haveVillagers=selected.some(s=>s.type==='unit'&&s.utype==='villager'&&s.team===myTeam);
   if(haveUnits){
-    // Tapped on own sheep with villagers → harvest command
-    if(tappedOwn&&tappedOwn.utype==='sheep'&&haveVillagers){
+    // Tapped on own sheep with villagers → harvest command; an own empty boat → they crew it
+    if(tappedOwn&&((tappedOwn.utype==='sheep'&&haveVillagers)||boatWantsCrew(tappedOwn))){
       doCommand(sx,sy);
       finishMobileUnitCommand();
       return;
@@ -1385,9 +1386,9 @@ function __handleTapInner(sx,sy,shift){
     window.settingRally=false;
     selected=[tappedEnemy];
   } else {
-    // Tapped empty map -> deselect
+    // Tapped empty map -> deselect (a resource there: picked)
     window.settingRally=false;
-    selected=[];
+    if (!selectResourceUnder(sx, sy)) selected=[];
   }
 }
 
@@ -1717,13 +1718,9 @@ function getResourceUnderCursor(sx, sy) {
       let t0 = map[ty][tx];
       if (!t0) continue;
       
-      let isForest = t0.t === TERRAIN.FOREST;
-      let isGold = t0.t === TERRAIN.GOLD;
-      let isStone = t0.t === TERRAIN.STONE;
-      let isBerries = t0.t === TERRAIN.BERRIES;
-      let isFarm = t0.t === TERRAIN.FARM;
-      
-      if (isForest || isGold || isStone || isBerries || isFarm) {
+      const isForest = t0.t === TERRAIN.FOREST, isGold = t0.t === TERRAIN.GOLD, isStone = t0.t === TERRAIN.STONE,
+        isBerries = t0.t === TERRAIN.BERRIES, isFarm = t0.t === TERRAIN.FARM;
+      if (isResourceTerrain(t0.t) || isFarm) {
         let tp = mapToScreen(tx + 0.5, ty + 0.5);
         let ts = logicalToScreen(Math.round(tp.sx), Math.round(tp.sy) + HALF_TH);
         let scrx = ts.sx, scry = ts.sy;
@@ -1748,6 +1745,10 @@ function getResourceUnderCursor(sx, sy) {
           w = 28 * ZOOM;
           hStart = 8 * ZOOM;
           hEnd = -8 * ZOOM;
+        } else if (t0.t === TERRAIN.FISH) {   // (a school lies flat on the water, its fish over the whole tile: the tile's diamond box)
+          w = 20 * ZOOM;
+          hStart = 0;
+          hEnd = -30 * ZOOM;
         }
         
         let clickDx = sx - scrx;
@@ -1765,6 +1766,28 @@ function getResourceUnderCursor(sx, sy) {
   return bestRes;
 }
 
+// A resource picked with a left-click (a tree, a mine, a bush, a school): VIEWER-ONLY, never sim state. Held against
+// the very (empty) selection array it was made with, so any new selection — a fresh array — drops it, no clear at
+// every site that sets `selected`.
+let resSel = null;
+function selectResourceAt(x, y){ selected = []; resSel = { x, y, sel: selected }; }
+// { x, y, t, res } while it's still the selection and still there (as last seen, in the fog), else null
+function selectedResource(){
+  if (!resSel || resSel.sel !== selected || selected.length) return null;
+  const t = seenTile(resSel.x, resSel.y);
+  return t && isResourceTerrain(t.t) && t.res > 0 ? { x: resSel.x, y: resSel.y, t: t.t, res: t.res } : null;
+}
+// a click on a resource (explored) picks it; true if it did — the one test for both pages' click paths
+function selectResourceUnder(sx, sy){
+  const r = getResourceUnderCursor(sx, sy), rt = r && map[r.y] && map[r.y][r.x];
+  if (!(r && rt && isResourceTerrain(rt.t) && fog[r.y] && fog[r.y][r.x])) return false;
+  selectResourceAt(r.x, r.y); return true;
+}
+// An own boat with a free seat while units on foot are selected: a click on it means "board it", not "select it"
+function boatWantsCrew(u){
+  return u && u.utype === 'fishingship' && u.team === myTeam
+    && selected.some(s => s.type === 'unit' && isFootUnit(s.utype) && s.team === myTeam && garrisonHasRoom(u, s));
+}
 function doSelect(sx,sy,shift){
   if(gameOver)return; // match is over — See Map is view-only (pan/zoom stay live)
   let tile=screenToTile(sx,sy);
@@ -1794,6 +1817,7 @@ function doSelect(sx,sy,shift){
       }
     }
   } else {
+    if (selectResourceUnder(sx, sy)) return;   // (AoE2: a click on a tree, a mine, a bush or a school selects it)
     if (selected.length > 0 && selected[0].team === myTeam) {
       showMsg("Use Right-Click (or Ctrl+Click on Mac) to move/command units!");
     }
@@ -1902,8 +1926,8 @@ function doCommand(sx,sy){
         showMsg('Rally point set to '+ BLDGS[rTarget.btype].name);
       } else {
         let t0=map[tile.y]&&map[tile.y][tile.x];
-        if(t0&&(t0.t===TERRAIN.FOREST||t0.t===TERRAIN.GOLD||t0.t===TERRAIN.STONE||t0.t===TERRAIN.BERRIES||t0.t===TERRAIN.FARM)){
-          let resNames={[TERRAIN.FOREST]:'wood',[TERRAIN.GOLD]:'gold',[TERRAIN.STONE]:'stone',[TERRAIN.BERRIES]:'food',[TERRAIN.FARM]:'food (farm)'};
+        if(t0&&(isResourceTerrain(t0.t)||t0.t===TERRAIN.FARM)){
+          let resNames={[TERRAIN.FOREST]:'wood',[TERRAIN.GOLD]:'gold',[TERRAIN.STONE]:'stone',[TERRAIN.BERRIES]:'food',[TERRAIN.FISH]:'food (fish)',[TERRAIN.FARM]:'food (farm)'};
           showMsg('Rally point set to gather '+resNames[t0.t]);
         } else {
           showMsg('Rally point set to location');
@@ -1932,7 +1956,7 @@ function doCommand(sx,sy){
   let t0=map[tile.y]&&map[tile.y][tile.x];
   let seen = window.fogDisabled || window.seeMapMode || (fog[tile.y] && fog[tile.y][tile.x] !== 0);
   let markerColor='#0f0';
-  if(seen&&t0&&(t0.t===TERRAIN.FOREST||t0.t===TERRAIN.GOLD||t0.t===TERRAIN.STONE||t0.t===TERRAIN.BERRIES||t0.t===TERRAIN.FARM))markerColor='#ff0';
+  if(seen&&t0&&(isResourceTerrain(t0.t)||t0.t===TERRAIN.FARM))markerColor='#ff0';
   // Check if targeting enemy OR own sheep for harvesting OR own unit to follow
   let target=null;
   let buildTarget=null;
@@ -1954,6 +1978,8 @@ function doCommand(sx,sy){
     } else if (isWildPredator(clickedUnit)) {
       // Wild bear / dragon (gaia): right-click means attack, never follow
       target = clickedUnit;
+    } else if (boatWantsCrew(clickedUnit)) {
+      target = clickedUnit;   // an own empty boat with walkers selected: one boards it (execUnitCommand's boarding branch)
     } else {
       // Click-to-board and click-to-escort are DISABLED: a friendly unit under
       // the cursor is NOT a target — left/right-clicking it is a plain move.
@@ -1996,7 +2022,7 @@ function doCommand(sx,sy){
   if(buildTarget)followTarget=null;
   if(target && target.utype==='sheep_carcass')markerColor='#ff0';
   else if(target && target.type==='building' && target.btype==='MARKET' && target.team!==myTeam)markerColor='#0af'; // trade, not attack
-  else if(target && target.utype==='ram' && target.team===myTeam)markerColor='#0af'; // board, not attack
+  else if(target && (target.utype==='ram' || target.utype==='fishingship') && target.team===myTeam)markerColor='#0af'; // board, not attack
   else if(target)markerColor='#f44';
   else if(buildTarget)markerColor='#0af';
   else if(followTarget)markerColor='#0f8';
@@ -2024,7 +2050,7 @@ function doCommand(sx,sy){
   {
     prunePendingOrders();
     let t0p = map[tile.y] && map[tile.y][tile.x];
-    let GATHERABLE_T = t0p && (t0p.t === TERRAIN.FOREST || t0p.t === TERRAIN.GOLD || t0p.t === TERRAIN.STONE || t0p.t === TERRAIN.BERRIES || t0p.t === TERRAIN.FARM);
+    let GATHERABLE_T = t0p && (isResourceTerrain(t0p.t) || t0p.t === TERRAIN.FARM);
     let unexplored = !seen; // `seen` (viewer fog) computed above for the marker color
     let plainWalk = !target && !buildTarget && !followTarget;
     // A farm click fills the free farmer places near it; villagers past them get no farm (the engine says so) and
@@ -2036,7 +2062,9 @@ function doCommand(sx,sy){
       : Infinity;
     movers.forEach(s => {
       let farmFull = s.utype === 'villager' && farmSlots !== Infinity && farmSlots-- <= 0;
-      let keep = unexplored || farmFull || (plainWalk && !(s.utype === 'villager' && GATHERABLE_T));
+      // (boarding a boat: they stay selected, so the selection passes to the boat as they step in — enterGarrison)
+      let boarding = target && target.utype === 'fishingship' && target.team === myTeam && isFootUnit(s.utype);
+      let keep = unexplored || farmFull || boarding || (plainWalk && !(GATHERABLE_T && (s.utype === 'villager' || gatherTaskFor(s, t0p.t))));
       if(!keep) committedTask = true;
       pendingOrderUI.set(s.id, { t: tick, keep, farmFull });
     });

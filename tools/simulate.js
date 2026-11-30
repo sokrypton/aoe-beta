@@ -14,7 +14,7 @@
 // Args are key=value (order-independent):
 //   script0=X script1=Y  AI scripts per side (alternating in 2v2): a name in ai-scripts/ (rusher, my-plan) or a file path
 //   mode=1v1|2v2   diff=easy|standard|hard (or comma list: easy,hard)
-//   map=small|medium|large   ticks=N   seed=N   rollback=1   fog=off   sidestep=0|1 (walkers keep right: WALKER_SIDESTEP, on by default)
+//   map=small|medium|large   ticks=N   seed=N   rollback=1   fog=off   water=off   sidestep=0|1 (walkers keep right: WALKER_SIDESTEP, on by default)
 //   runs=N         run N matches (seed varied per run) and print a summary
 //   jobs=N         parallel matches for runs>1 (default: min(runs, cores-2, 6);
 //                  jobs=1 = sequential — use for honest per-run tps numbers)
@@ -150,7 +150,9 @@ function aggregate(reports) {
       // Compact per-team end state — batch mode drops `final`, but wall/tower
       // counts are exactly what defensive-AI comparisons are measured on.
       final: (r.end.final || []).map(t => ({ age: t.age, vils: t.vils, walls: t.swalls + t.pwalls,
-        towers: t.towers, mills: t.mills, techs: (t.techs||[]).length, wood: t.wood, stone: t.stone, defeated: t.defeated })),
+        towers: t.towers, mills: t.mills, techs: (t.techs||[]).length, wood: t.wood, stone: t.stone, defeated: t.defeated,
+        docks: t.docks, ships: t.ships, fishing: t.fishing })),
+      probe: r.end.probe,   // (ai.js aiProbe counters: unhashed diagnostics)
       watchdogFires: r.health.watchdogFires || 0, watchdogSamples: r.health.watchdogSamples || [],
       findings: r.findings, jsErrors: r.health.jsErrors,
     })),
@@ -175,9 +177,11 @@ function aggregate(reports) {
     seed: a.seed != null ? parseInt(a.seed, 10) : null,
     rollback: a.rollback === '1',
     bears: a.bears, // 'bears=0' disables wild bears (isolate eco/wave behavior from fauna losses)
+    water: a.water, // 'water=off': no sea belt
     fog: a.fog,     // 'fog=off' runs an All-Visible match (the fog match-option's no-fog paths)
     sidestep: a.sidestep == null ? null : a.sidestep === '1', // 'sidestep=0': AoE2's pass-through instead of keeping right (WALKER_SIDESTEP, js/pathfinding.js; on in the game)
     scenario, // parsed scenario spec, or null
+    set: a.set,     // 'set=name:value,…': page globals an experiment switches on (tools/sim.html)
     // AI scripts per side (js/aiscript.js; the page compiles the text and fails loudly on errors)
     scripts: [a.script0, a.script1].map(v => v == null ? null : readAIScript(v)),
   };

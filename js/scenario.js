@@ -16,7 +16,7 @@
 //     ages: [0, 2],                        // per-team age 0/1/2 (Dark/Feudal/Castle); default all 0
 //     resources: [ {food,wood,gold,stone,prepaidFarms?}, ... ], // per-team start stockpiles;
 //                                          //   default 200/200/100/200. Missing team/field → default.
-//     terrain: [ {t:'FOREST'|'GOLD'|'STONE'|'BERRIES'|'WATER'|'FARM', x, y, w?, h?, amount?} ],
+//     terrain: [ {t:'FOREST'|'GOLD'|'STONE'|'BERRIES'|'WATER'|'FISH'|'FARM', x, y, w?, h?, amount?} ],
 //                                          // w/h: fill a rectangle
 //     entities:[ {u:'knight', x, y, team, stance?, tag?}  // a unit
 //              | {b:'TC',     x, y, team, w?, h?, tag?} ]  // a (complete) building
@@ -35,7 +35,7 @@
 // full save (js/save.js) holds — so a minimal file round-trips team state too.
 // Coordinates are integer tiles (a settled unit rests on an integer — the tile
 // center; see js/pathfinding.js stepUnitAlongPath).
-const SCENARIO_RES_DEFAULT = { FOREST:100, GOLD:800, STONE:350, BERRIES:125, WATER:0, FARM:0, GRASS:0 };
+const SCENARIO_RES_DEFAULT = { FOREST:100, GOLD:800, STONE:350, BERRIES:125, WATER:0, FISH:FISH_FOOD, FARM:0, GRASS:0 };
 
 function parseScenarioController(c){
   if(typeof c==='string' && c.indexOf('ai')===0){
@@ -51,6 +51,7 @@ function loadScenario(spec){
   // setMapSize consumes __pendingMatchSeed via newMatchSeed → deterministic map
   // + PRNG. Must run BEFORE restartGame (its init()/genMap use the seeded PRNG).
   window.__pendingMatchSeed = (spec.seed != null ? spec.seed : 1) >>> 0;
+  window.waterDisabled = false;   // (authored on the island's sizes, whatever the menu's Water)
   setMapSize(spec.map || 'medium');
   // Fog OFF by default in scenarios: the whole authored map should be visible,
   // and (crucially) the human-team auto-acquire is fog-gated — with fog on,

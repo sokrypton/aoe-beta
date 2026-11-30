@@ -166,6 +166,7 @@ function execCommand(cmd, team, seat = team){
     case 'eject-garrison': {
       let bldg = entitiesById.get(cmd.bldgId);
       if (bldg && bldg.team === team) {
+        if (isNavalUnit(bldg) && !boatNearShore(bldg)) { feedbackFor(team, () => showMsg('Sail closer to the shore to put the crew ashore')); break; }
         // cmd.all → release EVERYONE (falsy filter ejects all); else one unit.
         ejectGarrison(bldg, cmd.all ? null : gu => gu.id === cmd.unitId);
         if (team === myTeam && typeof updateUI === 'function') updateUI();
@@ -283,11 +284,11 @@ function execCommand(cmd, team, seat = team){
       break;
     }
     case 'deposit': {
-      // A steered villager against a drop-off banks its load on the spot (character mode, js/pov3d.js); the same
+      // A steered worker (a villager; a fishing ship at its Dock) against a drop-off banks its load on the spot (character mode, js/pov3d.js); the same
       // banking as a return trip (logic.js updateVillagerDropoff), without walking one.
       const u = entitiesById.get(cmd.unitId), b = entitiesById.get(cmd.bldgId);
-      if (!u || u.utype !== 'villager' || u.team !== team || !u.possessed || u.hp <= 0 || u.garrisonedIn || !(u.carrying > 0) || !u.carryType) break;
-      if (!b || b.type !== 'building' || b.team !== u.team || !b.complete || b.hp <= 0 || !dropAccepts(b, u.carryType) || !adjToBuilding(u.x, u.y, b)) break;
+      if (!u || !isWorkerUnit(u) || u.team !== team || !u.possessed || u.hp <= 0 || u.garrisonedIn || !(u.carrying > 0) || !u.carryType) break;
+      if (!b || b.type !== 'building' || b.team !== u.team || !b.complete || b.hp <= 0 || !dropAcceptsFrom(u, b, u.carryType) || !adjToBuilding(u.x, u.y, b)) break;   // (a boat: at a Dock)
       resourceStore(u.team)[u.carryType] += u.carrying; u.carrying = 0;
       if (u.task === 'return') { u.task = u.prevTask || null; u.prevTask = null; }
       break;
@@ -407,7 +408,7 @@ function guardEligible(u){
 // can never double-book seats differently.
 function ramSeatsFree(container){
   let walkers = 0;
-  for (const u of entities) if (u.type === 'unit' && u.task === 'garrison' && u.garrisonTarget === container.id) walkers++;
+  for (const u of entities) if (u.type === 'unit' && u.task === 'garrison' && u.garrisonTarget === container.id) walkers += garrisonSeats(container, u);
   return Math.max(0, garrisonCap(container) - garrisonCount(container) - walkers);
 }
 
@@ -746,7 +747,7 @@ function execRally(cmd){
     bldg.rallyResourceType = null;
   } else {
     let t0 = map[ry] && map[ry][rx];
-    if (t0 && (t0.t === TERRAIN.FOREST || t0.t === TERRAIN.GOLD || t0.t === TERRAIN.STONE || t0.t === TERRAIN.BERRIES || t0.t === TERRAIN.FARM)) {
+    if (t0 && Object.values(GATHER_TASKS).some(c => c.terrain === t0.t)) {   // (a resource some worker gathers: the Dock's flag on a school too)
       bldg.rallyResourceType = t0.t;
       bldg.rallyTargetId = null;
     } else {
@@ -777,16 +778,17 @@ function execUnitCommand(cmd){
   // trade-cart Market click) because `target` is nulled for own-team
   // entities above.
   let ramTarget = cmd.targetId != null ? entitiesById.get(cmd.targetId) : null;
-  if (!(ramTarget && ramTarget.type === 'unit' && ramTarget.utype === 'ram'
+  if (!(ramTarget && ramTarget.type === 'unit' && (ramTarget.utype === 'ram' || ramTarget.utype === 'fishingship')   // (a boat: one on foot boards it)
         && ramTarget.team === myTeam && ramTarget.hp > 0 && !ramTarget.garrisonedIn)) ramTarget = null;
   // Slot accounting across the whole selection (same idea as ringTownBell's
   // per-container reservations): seats already taken plus riders already
   // WALKING to board count against the cap, and each boarding order issued
   // below consumes one — surplus infantry fall through to the follow branch
   // (escort) instead of marching to a full ram and idling there.
-  let movers = selected.filter(s => s.type === 'unit');
+  let movers = selected.filter(s => s.type === 'unit' && !isCrewlessBoat(s));   // (an empty boat waits for its crew)
+  if (movers.length < selected.filter(s => s.type === 'unit').length) feedbackFor(myTeam, () => showMsg('Someone must board the boat first'));
   // (seats the selection's own walkers already hold are theirs again — re-clicking the ram turned all 4 away)
-  let ramRoom = ramTarget ? ramSeatsFree(ramTarget) + movers.filter(m => m.task === 'garrison' && m.garrisonTarget === ramTarget.id).length : 0;
+  let ramRoom = ramTarget ? ramSeatsFree(ramTarget) + movers.filter(m => m.task === 'garrison' && m.garrisonTarget === ramTarget.id).reduce((n, m) => n + garrisonSeats(ramTarget, m), 0) : 0;
 
   // Group-move destinations / follow stations: the shared formation
   // concept (formationOffsets above). Following a unit anchors the
@@ -850,10 +852,10 @@ function execUnitCommand(cmd){
       if (target && dragonBurns(s, target)) s.flyTarget = target.id; else { s.flyTarget = undefined; s.flyX = tileX; s.flyY = tileY; }
       return;
     }
-    if (ramTarget && s.id !== ramTarget.id && canRideRam(s) && canGarrisonIn(ramTarget, s.team, s) && ramRoom > 0) {
+    if (ramTarget && s.id !== ramTarget.id && canGarrisonIn(ramTarget, s.team, s) && ramRoom >= garrisonSeats(ramTarget, s)) {   // (canGarrisonIn: riders into a ram, walkers into a boat — a villager fills it)
       // Ride the ram: same walk-to-container flow as the town bell
       // (task='garrison' + garrisonTarget; enterGarrison seats on arrival).
-      ramRoom--;
+      ramRoom -= garrisonSeats(ramTarget, s);
       s.target = null; s.task = 'garrison'; s.garrisonTarget = ramTarget.id;
       pathUnitTo(s, Math.round(ramTarget.x), Math.round(ramTarget.y));
       return;
@@ -956,12 +958,11 @@ function execUnitCommand(cmd){
     } else {
       s.target = null;
       let t = map[tileY] && map[tileY][tileX];
-      if (s.utype === 'villager' && t) {
-        // Group spread (AoE2 DE): each villager claims its own tile of the
-        // clicked resource — claims are visible to the next villager in this
+      if (isWorkerUnit(s) && t) {
+        // Group spread (AoE2 DE): each worker claims its own tile of the
+        // clicked resource — claims are visible to the next one in this
         // same loop via gatherX, so the group fans out tile by tile.
-        let TASK_BY_TERRAIN = { [TERRAIN.FOREST]: 'chop', [TERRAIN.GOLD]: 'mine_gold', [TERRAIN.STONE]: 'mine_stone', [TERRAIN.BERRIES]: 'forage', [TERRAIN.FARM]: 'farm' };
-        let gTask = TASK_BY_TERRAIN[t.t];
+        let gTask = gatherTaskFor(s, t.t);
         // A villager can only be TASKED onto a resource it can actually see:
         // if the tile is still UNEXPLORED for this team, the player doesn't
         // know what's there, so the click is a plain WALK — the villager

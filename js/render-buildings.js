@@ -548,6 +548,105 @@ function drawPennant(px,py,color,darken){
   X.moveTo(px,py-8);X.lineTo(px+7,py-6);X.lineTo(px,py-4);X.closePath();X.fill();X.stroke();
 }
 
+// ---- The Dock (both views: pov3d's MODELS.DOCK lays out the same) ----
+// A fishing stage. Laid out in its own frame: u along the shore (0..3), v out to sea (0: the shore edge); dockFrame turns
+// that to the footprint's tile-local (x, z) by which side has the land. A hut on stilts at the shore; a narrow walk of
+// planks out to a T-shaped head; on the head two racks of fish hung to dry, a couple of barrels. Every deck in planks
+// (gapped, their ends uneven) on pilings under its corners. Viewer-only.
+const DOCK_LAY = { y: 0.15, t: 0.035,
+  decks: [{ r: [0.15, 0, 1.22, 0.95], w: 0.16, rag: 0.05 }, { r: [1.22, 0, 1.78, 2.3], w: 0.14, rag: 0.01 }, { r: [0.25, 2.3, 2.75, 2.92], w: 0.16, rag: 0.04 }],
+  house: [0.2, 0.08, 1.05, 0.85], wallH: 0.34, rise: 0.24,
+  piles: [[0.15, 0.05], [1.22, 0.05], [1.78, 0.05], [0.15, 0.9], [1.22, 0.9], [1.22, 1.6], [1.78, 1.6], [0.25, 2.35], [2.75, 2.35], [0.25, 2.88], [2.75, 2.88]],
+  racks: [[0.45, 2.62, 0.95], [2.0, 2.62, 2.5]], rackH: 0.55, fish: 4, fishLen: 0.32, barrels: [[1.0, 2.5, 0.07], [1.9, 2.75, 0.06]] };
+const DOCK_WOODS = ['#b8925f', '#a98455', '#bf9a66', '#9f7b4e'], DOCK_PILE = '#5c4330', DOCK_ROPE = '#c9ad78';
+// a deck's planks: [u0, v0, u1, v1] each — gapped, every third set in a little, their seaward ends uneven by the dock's spot
+function dockPlanks(e, d){ const [u0, v0, u1, v1] = d.r, out = []; let i = 0;
+  for (let u = u0; u < u1 - 0.02; u += d.w, i++) { const h = ((e.x * 7 + e.y * 3 + i * 5) % 7) / 7;
+    out.push({ r: [u + 0.012, v0 + (i % 3 === 1 ? 0.02 : 0), Math.min(u1, u + d.w) - 0.012, v1 - d.rag * h], col: DOCK_WOODS[i % DOCK_WOODS.length] }); }
+  return out; }
+// What a walker stands on over a finished Dock's deck (pathfinding lets it walk there): the deck's top, in tiles; 0 off
+// it (a berth, the sea, the land). Sim coords (integer = tile centre); viewer-only.
+function dockDeckH(x, y){
+  const tx = Math.round(x), ty = Math.round(y), t = map[ty] && map[ty][tx]; if (!t || !t.occupied || !isSeaTile(t)) return 0;
+  const d = entitiesById.get(t.occupied); return d && d.btype === 'DOCK' && d.complete && !isDockBerth(d, tx, ty) ? DOCK_LAY.y : 0;
+}
+function dockFrame(e){
+  const o = e.at || e, side = dockSide(o.x, o.y), T = dockFrameT(side);   // (the sim's frame: core.js)
+  // a rect in the frame → [x0, z0, x1, z1] tile-local; sea: the face (and the axis) the sea side of a rect looks on
+  const R = ([u0, v0, u1, v1]) => { const a = T(u0, v0), b = T(u1, v1); return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]; };
+  const sea = { z0: 'z1', z1: 'z0', x0: 'x1', x1: 'x0' }[side], ridgeX = side === 'x0' || side === 'x1';
+  return { side, T, R, sea, ridgeX };
+}
+function drawDock2D(e, sx, sy, darken, tc, age = 1){
+  const F = dockFrame(e), L = DOCK_LAY, HP = TREE_HPX, dk = c => darken ? darkenColor(c) : c, Y = L.y;
+  const W = (x, y, z) => [sx + (x - z) * HALF_TW, sy + (x + z) * HALF_TH - y * HP];
+  const poly = (pts, col, line = true) => { X.fillStyle = dk(col); X.beginPath(); X.moveTo(...pts[0]); for (const q of pts.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); if (line) X.stroke(); };
+  // a box: its top, and the two faces the view sees (+z on the left, +x on the right: top > left > right)
+  const box = ([x0, z0, x1, z1], y0, y1, top, left, right) => {
+    poly([W(x0, y0, z1), W(x1, y0, z1), W(x1, y1, z1), W(x0, y1, z1)], left);
+    poly([W(x1, y0, z0), W(x1, y0, z1), W(x1, y1, z1), W(x1, y1, z0)], right);
+    poly([W(x0, y1, z0), W(x1, y1, z0), W(x1, y1, z1), W(x0, y1, z1)], top); };
+  const post = (u, v, y0, y1, r, col, rope) => { const [x, z] = F.T(u, v), a = W(x, y0, z), b = W(x, y1, z), w = r * HALF_TW * 1.2;
+    X.fillStyle = dk(col); X.beginPath(); X.moveTo(a[0] - w, b[1]); X.lineTo(a[0] - w, a[1]); X.ellipse(a[0], a[1], w, w * 0.5, 0, Math.PI, 0, true); X.lineTo(a[0] + w, b[1]); X.closePath(); X.fill(); X.stroke();
+    if (rope) { const q = W(x, y1 - 0.055, z); X.fillStyle = dk(DOCK_ROPE); X.fillRect(q[0] - w, q[1] - 2, 2 * w, 3); }
+    X.beginPath(); X.ellipse(b[0], b[1], w, w * 0.5, 0, 0, Math.PI * 2); X.fillStyle = dk('#a8845a'); X.fill(); X.stroke(); };
+  X.strokeStyle = '#000'; X.lineWidth = 1.1; X.lineJoin = 'round';
+  // back to front: the pilings under the decks, the planks, the hut, the racks, the barrels
+  const depth = (u, v) => { const [x, z] = F.T(u, v); return x + z; };
+  const piles = L.piles.slice().sort((a, b) => depth(...a) - depth(...b));
+  for (const [u, v] of piles) post(u, v, -0.04, Y - L.t, 0.045, DOCK_PILE, false);
+  const planks = L.decks.flatMap(d => dockPlanks(e, d)).map(p => ({ ...p, b: F.R(p.r) })).sort((a, b) => (a.b[0] + a.b[1]) - (b.b[0] + b.b[1]));
+  // (the planks' seams light and thin: a full outline round each read as a dark fill)
+  X.save(); X.strokeStyle = 'rgba(40,24,10,0.45)'; X.lineWidth = 0.6;
+  for (const p of planks) box(p.b, Y - L.t, Y, p.col, shadeHex(p.col, 0.85), shadeHex(p.col, 0.72));
+  X.restore();
+  // the hut on its stilts: walls, the roof (far slope, the gable the view sees, the near slope), the door to the sea
+  const hb = F.R(L.house), H = L.wallH, [hx0, hz0, hx1, hz1] = hb, top = Y + H, R = top + L.rise, ov = 0.06;
+  // its walls (no top face or top edge: ink there showed under the gable), horizontal boards as the 3D's '|planks', in light seams
+  const faceL = [W(hx0, Y, hz1), W(hx1, Y, hz1), W(hx1, top, hz1), W(hx0, top, hz1)], faceR = [W(hx1, Y, hz0), W(hx1, Y, hz1), W(hx1, top, hz1), W(hx1, top, hz0)];
+  for (const [f, col] of [[faceL, WOOD.plankL], [faceR, WOOD.plankR]]) { poly(f, col, false); X.beginPath(); X.moveTo(...f[3]); X.lineTo(...f[0]); X.lineTo(...f[1]); X.lineTo(...f[2]); X.stroke();   // (its top unlined: the eaves or the gable sit on it)
+    X.save(); X.strokeStyle = 'rgba(0,0,0,0.2)'; X.lineWidth = 0.8; X.beginPath();
+    for (let i = 1; i < 5; i++) { const k = i / 5, a = [f[0][0], f[0][1] + (f[3][1] - f[0][1]) * k], b = [f[1][0], f[1][1] + (f[2][1] - f[1][1]) * k]; X.moveTo(...a); X.lineTo(...b); }
+    X.stroke(); X.restore(); }
+  // a gable end: the boards run on up it; inked only along its slopes (its foot is the wall's top, no seam there)
+  const bh = H / 5 * HP, gable = ([p, q, r], col) => { poly([p, q, r], col, false);
+    X.save(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.closePath(); X.clip(); X.strokeStyle = 'rgba(0,0,0,0.2)'; X.lineWidth = 0.8; X.beginPath();
+    for (let y = p[1] - bh; y > q[1] - 2 * bh; y -= bh) { X.moveTo(p[0], y); X.lineTo(r[0], y + (r[1] - p[1])); }
+    X.stroke(); X.restore(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.stroke(); };
+  const thatch = age === 0, far = thatch ? THATCH_2D_DARK : shadeHex(tc, 0.72), pt = q => ({ x: q[0], y: q[1] });
+  const near = (r0, r1, e1, e0, col) => { poly([e0, e1, r1, r0], thatch ? THATCH_2D : col);
+    if (thatch) { drawThatch2D(pt(r0), pt(r1), pt(e1), pt(e0), e.id, tc, darken); X.strokeStyle = '#000'; X.lineWidth = 1.1; } else drawShingles2D(r0, r1, e1, e0); };   // (the ridge roll leaves its colour on the pen)
+  if (F.ridgeX) { const zm = (hz0 + hz1) / 2, a = hx0 - ov, b = hx1 + ov;
+    poly([W(a, top, hz0 - ov), W(b, top, hz0 - ov), W(b, R, zm), W(a, R, zm)], far);
+    gable([W(hx1, top, hz0), W(hx1, R, zm), W(hx1, top, hz1)], WOOD.plankR);
+    near(W(a, R, zm), W(b, R, zm), W(b, top, hz1 + ov), W(a, top, hz1 + ov), tc);
+  } else { const xm = (hx0 + hx1) / 2, a = hz0 - ov, b = hz1 + ov;
+    poly([W(hx0 - ov, top, a), W(hx0 - ov, top, b), W(xm, R, b), W(xm, R, a)], far);
+    gable([W(hx0, top, hz1), W(xm, R, hz1), W(hx1, top, hz1)], WOOD.plankL);
+    near(W(xm, R, a), W(xm, R, b), W(hx1 + ov, top, b), W(hx1 + ov, top, a), shadeHex(tc, 0.85)); }
+  if (F.sea === 'z1' || F.sea === 'x1') { const u0 = 0.32, u1 = 0.68, dh = H * 0.8;
+    const at = (f, y) => F.sea === 'z1' ? W(hx0 + (hx1 - hx0) * f, y, hz1) : W(hx1, y, hz0 + (hz1 - hz0) * f);
+    poly([at(u0, Y), at(u1, Y), at(u1, Y + dh), at(u0, Y + dh)], '#3a2a1c'); }
+  if (!e.complete) return;
+  // the drying racks: two posts and a bar, the fish hung from it head down, each on its string
+  const rack = ([u0, v, u1]) => {
+    // back to front: the far post, the bar, the fish far to near, the near post
+    const nearU1 = depth(u1, v) > depth(u0, v), farU = nearU1 ? u0 : u1, nearU = nearU1 ? u1 : u0;
+    post(farU, v, Y, Y + L.rackH, 0.02, DOCK_PILE, false);
+    const a = F.T(u0, v), b = F.T(u1, v), A = W(a[0], Y + L.rackH - 0.02, a[1]), B = W(b[0], Y + L.rackH - 0.02, b[1]);
+    X.save(); X.strokeStyle = dk(DOCK_PILE); X.lineWidth = 2; X.beginPath(); X.moveTo(...A); X.lineTo(...B); X.stroke(); X.restore();
+    for (let j = 0; j < L.fish; j++) { const i = nearU1 ? j : L.fish - 1 - j; const k = (i + 0.5) / L.fish, x = a[0] + (b[0] - a[0]) * k, z = a[1] + (b[1] - a[1]) * k, tp = W(x, Y + L.rackH - 0.02, z), fp = W(x, Y + L.rackH - 0.06 - L.fishLen / 2, z);
+      X.save(); X.strokeStyle = dk(DOCK_ROPE); X.lineWidth = 0.8; X.beginPath(); X.moveTo(...tp); X.lineTo(fp[0], fp[1] - L.fishLen * HP * 0.5); X.stroke();
+      X.translate(fp[0], fp[1]); X.rotate(Math.PI / 2 + (i % 2 ? 0.08 : -0.06)); if (darken) X.globalAlpha *= 0.7; drawFishSide(L.fishLen * HP * 1.15); X.restore(); }
+    post(nearU, v, Y, Y + L.rackH, 0.02, DOCK_PILE, false); };
+  const barrel = ([u, v, r]) => { const [x, z] = F.T(u, v), c = W(x, Y, z), w = r * HALF_TW * 1.3, hh = r * HP * 2.2;
+    X.fillStyle = dk('#8a6440'); X.beginPath(); X.moveTo(c[0] - w, c[1] - hh); X.lineTo(c[0] - w * 0.9, c[1]); X.ellipse(c[0], c[1], w * 0.9, w * 0.45, 0, Math.PI, 0, true); X.lineTo(c[0] + w, c[1] - hh); X.closePath(); X.fill(); X.stroke();
+    X.beginPath(); X.ellipse(c[0], c[1] - hh, w, w * 0.5, 0, 0, Math.PI * 2); X.fillStyle = dk('#a8845a'); X.fill(); X.stroke(); };
+  // the racks and barrels in one back-to-front order (a rack by its middle)
+  const props = L.racks.map(r => ({ d: depth((r[0] + r[2]) / 2, r[1]), draw: () => rack(r) })).concat(L.barrels.map(b => ({ d: depth(b[0], b[1]), draw: () => barrel(b) })));
+  for (const q of props.sort((a, b) => a.d - b.d)) q.draw();
+}
+
 // Draws animated chimney smoke puffs
 // The near roof slope of each house as last drawn (screen points) — a wall run into it redraws the roof over its end.
 const houseRoof2D = new WeakMap();
@@ -1137,6 +1236,8 @@ function buildingSolidBlocks(e){
   else if (bt === 'LCAMP' || bt === 'MCAMP') blocks = [[rect(x + 1 - 0.625, y, x + 1, y + 0.625), 0.5]];                  // (campHut's box)
   else if (bt === 'MILL') { const r = 0.36 * w; blocks = [[Array.from({ length: 12 }, (_, i) => [x + w / 2 + r * Math.cos(i * Math.PI / 6), y + h / 2 + r * Math.sin(i * Math.PI / 6)]), 1]]; }
   else if (bt === 'CASTLE') blocks = CASTLE_PARTS.flat().filter(q => q.kind !== 'crown').map(q => [rect(x + q.b[0], y + q.b[1], x + q.b[2], y + q.b[3]), (q.kind === 'roof' ? q.y0 + q.rise * 0.6 : q.y1) / ART_HPX]);
+  else if (bt === 'DOCK') { const F = dockFrame(e), L = DOCK_LAY, R = r => { const q = F.R(r); return rect(x + q[0], y + q[1], x + q[2], y + q[3]); };   // (its decks, low; the hut on them)
+    blocks = L.decks.map(d => [R(d.r), L.y]).concat(e.complete === false ? [] : [[R(L.house), L.y + L.wallH + L.rise * 0.6]]); }
   else if (isTowerBtype(bt)) blocks = [[rect(x + 0.5 - 0.27, y + 0.5 - 0.27, x + 0.5 + 0.27, y + 0.5 + 0.27), 1.1]];   // (its shaft: narrower than its tile)
   else if (isWallBtype(bt)) blocks = wallShadowBlocks(e);
   else if (isGateBtype(bt)) {   // its two end posts, the door between (pov3d's wallModel: posts 14/32 wide, 28px tall; door 16px)
@@ -1147,8 +1248,12 @@ function buildingSolidBlocks(e){
   return blocks;
 }
 // A building's footprint as its selection takes it (both views' outline and click area), in tiles from its corner: the
-// whole, but a Town Center's open front court — under neither awning — is the ground's, and a tower takes none (its shape).
+// whole, but a Town Center's open front court — under neither awning — is the ground's, a Dock's berths the sea's, and a
+// tower takes none (its shape).
 function footParts(e, w, h){ if (isTowerBtype(e.btype)) return [];   // (a tower: its own shape alone, as a wall's)
+  if (e.btype === 'DOCK' && e.complete) { const B = dockBerthTiles(e).map(([x, y]) => (x - e.x) + ',' + (y - e.y)), out = [];   // (its berths: the sea's)
+    for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) if (!B.includes(x + ',' + z)) out.push([x, z, x + 1, z + 1]);
+    return out; }
   if (e.btype !== 'TC') return [[0, 0, w, h]]; const m = w / 2;
   return [[0, 0, m, m], [m, 0, w, m], [0, m, m, h]]; }
 // A wall piece's solid parts, as its model draws them (tile-centric: wallPiece, pov3d's wallArms): a stretch from its
@@ -2150,6 +2255,7 @@ function drawBuilding(e, part = null){
     // (HP/progress bars), so those draw once per market, on top.
     if(part !== null && part !== 'wares'){ X.globalAlpha=1; return; }
   }
+  else if(e.btype==='DOCK'){ bh=34; drawDock2D(e, sx, sy, darken, tc, ownerAge); }
   else if(e.btype==='LCAMP'){
     bh=30;
     // Worn dirt clearing, enlarged past the tile so the oversized props

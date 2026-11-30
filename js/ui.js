@@ -239,13 +239,14 @@ function appendGarrisonLoadBtn(act, container){
   // the return arrow (deselectAll clears settingGarrison), not this button.
   btn.className='act-btn'+(armed?' stance-on':'');
   btn.dataset.tipType='action';
-  btn.dataset.tipLabel='Garrison';
-  btn.dataset.tipDesc='Tap this, then tap units to send them inside for shelter (archers add arrows). Use Ungarrison to send them back out.';
-  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-garrison-in"></div><div class="btn-label">Garrison</div>`;
+  const boat=container.utype==='fishingship';   // (a boat's seat is its crew's)
+  btn.dataset.tipLabel=boat?'Crew':'Garrison';
+  btn.dataset.tipDesc=boat?'Tap this, then tap a villager to board the boat: it fishes once someone is aboard.':'Tap this, then tap units to send them inside for shelter (archers add arrows). Use Ungarrison to send them back out.';
+  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-garrison-in"></div><div class="btn-label">${boat?'Crew':'Garrison'}</div>`;
   btn.onclick=()=>{
     if(gameOver)return;
     window.settingGarrison = container.id; // arm (idempotent); stop via the return arrow
-    if(typeof showMsg==='function') showMsg('Tap units to garrison — press the return arrow when done');
+    if(typeof showMsg==='function') showMsg(boat?'Tap a villager to board the boat':'Tap units to garrison — press the return arrow when done');
     updateUI();
   };
   act.appendChild(btn);
@@ -257,9 +258,10 @@ function appendGarrisonEjectBtn(act, container){
   let btn=document.createElement('div');
   btn.className='act-btn';
   btn.dataset.tipType='action';
-  btn.dataset.tipLabel='Ungarrison';
-  btn.dataset.tipDesc='Send everyone inside back out.';
-  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-garrison-out"></div><div class="btn-label">Ungarrison</div>`;
+  const boat=container.utype==='fishingship';
+  btn.dataset.tipLabel=boat?'Ashore':'Ungarrison';
+  btn.dataset.tipDesc=boat?'Put the crew ashore, onto the land or a Dock\'s deck close by. The boat waits there for another.':'Send everyone inside back out.';
+  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-garrison-out"></div><div class="btn-label">${boat?'Ashore':'Ungarrison'}</div>`;
   btn.onclick=()=>{
     if(gameOver)return;
     submitCommand({kind:'eject-garrison', bldgId:container.id, all:true});
@@ -267,9 +269,15 @@ function appendGarrisonEjectBtn(act, container){
   act.appendChild(btn);
 }
 
+// A resource's selection card (by terrain): its name, portrait and bar colour
+const RES_CARD = { [TERRAIN.FOREST]: { key: 'FOREST', name: 'Tree', res: 'wood', icon: 'wood', emoji: '🌲', bar: '#a0703c' },
+  [TERRAIN.GOLD]: { key: 'GOLD', name: 'Gold Mine', res: 'gold', icon: 'gold', emoji: '🪙', bar: '#e2b13c' },
+  [TERRAIN.STONE]: { key: 'STONE', name: 'Stone Mine', res: 'stone', icon: 'stone', emoji: '🪨', bar: '#9a9a9a' },
+  [TERRAIN.BERRIES]: { key: 'BERRIES', name: 'Forage Bush', res: 'food', icon: 'food', emoji: '🫐', bar: '#e2b13c' },
+  [TERRAIN.FISH]: { key: 'FISH', name: 'Fish', res: 'food', icon: 'food', emoji: '🐟', bar: '#e2b13c' } };
 // Villager task -> resource carried, used by the selection card, the tile
 // tooltip and the topbar villager counts alike.
-const TASK_RES = { chop: 'wood', mine_gold: 'gold', mine_stone: 'stone', forage: 'food', farm: 'food' };
+const TASK_RES = { chop: 'wood', mine_gold: 'gold', mine_stone: 'stone', forage: 'food', farm: 'food', fish: 'food' };
 
 // THE skin-detection signal — everything in this file keys off this one
 // binding (page-shell.js sets both window.UI_VARIANT and the body class
@@ -336,6 +344,7 @@ function costChips(cost, extraCls){
 }
 
 function iconKey(type, team = myTeam){
+  if (type === 'fishingship' && hasUpgrade(team, 'sails')) return 'up-sails';   // (a Sailboat: the Sails icon is one)
   let v = AGE_ICON_VARIANTS[type];
   let k = v && teamAge ? v[teamAge[team]] : null;
   return k || type;
@@ -543,7 +552,7 @@ function updateUI(){
   // as they cycled between eating (no task) and returning (task 'return').
   let vilRes = {food:0, wood:0, gold:0, stone:0};
   for (let e of entities) {
-    if (e.team === myTeam && e.type === 'unit' && e.utype === 'villager') {
+    if (e.team === myTeam && e.type === 'unit' && isWorkerUnit(e)) {   // (fishing ships count under food)
       let r = e.task === 'return'
         ? (TASK_RES[e.prevTask] || (e.carrying > 0 ? e.carryType : null))
         : TASK_RES[e.task];
@@ -564,6 +573,8 @@ function updateUI(){
   
   // Selected detail key
   let currentSelectionDetails = '';
+  const selRes = selectedResource();
+  if (selRes) currentSelectionDetails = `res${selRes.x},${selRes.y}:${selRes.res}`;
   if (selected.length > 0) {
     let e = selected[0];
     currentSelectionDetails = `${e.id}:${e.hp}:${e.maxHp}:${e.complete ? 1 : 0}:${e.buildProgress || 0}`;
@@ -1023,6 +1034,15 @@ function updateUI(){
     return;
   }
 
+  if(selected.length===0 && selRes){   // a resource picked (input.js selectedResource): its kind, what's left of it
+    const R = RES_CARD[selRes.t], max = Math.max(selRes.res, SCENARIO_RES_DEFAULT[R.key] || 0), pct = Math.round(selRes.res / max * 100);
+    if (port) { setPortraitIcon(port, R.icon, R.emoji); port.classList.remove('cam-locked'); }
+    byId('sel-name').textContent = R.name;
+    const bar = `<div class="hp-bar-bg"><div class="hp-bar-fill" style="width: ${pct}%; background-color: ${R.bar};"></div></div>`;
+    setSelHp(isClassicUI ? bar + `<div class="hp-num">${selRes.res}/${max}</div>` : '');
+    byId('sel-details').innerHTML = isClassicUI ? '' : `<span class="res-mini-icon icon-${R.res}"></span> ${selRes.res}/${max}` + bar;
+    return;
+  }
   if(selected.length===0){
     setSelHp('');
     // Nothing selected: the modern skin (index.html) surfaces the current
@@ -1182,7 +1202,7 @@ function updateUI(){
             :`<div class="btn-emoji">${u.icon||''}</div>`;
           // "Free" reuses the SAME cost-chip box (border/background) as a normal
           // cost, just with text instead of a resource icon+number.
-          btn.innerHTML=`${trainIcon}<div class="btn-label">${u.name}</div>${isFree?'<span class="cost cost-chips"><span class="cost-chip cost-free">Free</span></span>':costChips(effCost)}`;
+          btn.innerHTML=`${trainIcon}<div class="btn-label">${unitName(ut, myTeam)}</div>${isFree?'<span class="cost cost-chips"><span class="cost-chip cost-free">Free</span></span>':costChips(effCost)}`;
           let queued=e.queue?e.queue.filter(q=>q===ut).length:0;
           if(queued>0){
             btn.innerHTML+=`<div class="queue-count" title="${queued} queued">${queued}</div>`;
@@ -1423,16 +1443,16 @@ function updateUI(){
     // a group label.
     const UNIT_PLURALS = {villager:'Villagers', militia:'Militia', spearman:'Spearmen',
       archer:'Archers', scout:'Scout Cavalry', sheep:'Sheep', sheep_carcass:'Sheep Carcasses', bear:'Bears'};
-    let unitName = UNITS[e.utype] ? UNITS[e.utype].name : e.utype;
+    let uName = unitName(e.utype, e.team);
     if (selected.length > 1) {
       let allSame = selected.every(s => s.utype === e.utype);
       if (allSame) {
-        unitName = UNIT_PLURALS[e.utype] || unitName;
+        uName = UNIT_PLURALS[e.utype] || (e.utype === 'fishingship' ? uName + 's' : uName);
       } else {
-        unitName = selected.every(s => s.utype !== 'villager' && s.utype !== 'sheep' && s.utype !== 'sheep_carcass') ? 'Army' : 'Mixed Group';
+        uName = selected.every(s => s.utype !== 'villager' && s.utype !== 'sheep' && s.utype !== 'sheep_carcass') ? 'Army' : 'Mixed Group';
       }
     }
-    byId('sel-name').textContent = unitName + (selected.length > 1 ? ` (${selected.length})` : '');
+    byId('sel-name').textContent = uName + (selected.length > 1 ? ` (${selected.length})` : '');
     let hpPct = Math.max(0, Math.min(100, Math.floor(e.hp / e.maxHp * 100)));
     let hpColor = '#2b8a3e';
     if (hpPct < 20) hpColor = '#cc3333';
@@ -1509,7 +1529,7 @@ function updateUI(){
     // Ungarrison (release everyone, while it holds riders). Both can show for a
     // partially-loaded ram.
     if(rebuildActions && selected.length===1 && selected[0].type==='unit'
-       && selected[0].utype==='ram' && selected[0].team===myTeam){
+       && (selected[0].utype==='ram' || selected[0].utype==='fishingship') && selected[0].team===myTeam){   // (a boat: its crew)
       let ram=selected[0];
       if(ramSeatsFree(ram)>0) appendGarrisonLoadBtn(act, ram);
       if(ram.garrison && ram.garrison.length>0) appendGarrisonEjectBtn(act, ram);
@@ -1633,8 +1653,9 @@ function updateUI(){
           {type:'MILL',label:'Mill',key:'R'},
           {type:'MCAMP',label:'Mining Camp',key:'T'},
           {type:'MARKET',label:'Market',key:'Y'}, // Feudal-gated; hidden until then by the filter below
-          {type:'TC',label:'Town Center',key:'U'}
-        ].filter(bi=>isUnlocked(myTeam,bi.type)&&(bi.type!=='TC'||!teamHasTC(myTeam))); // future-proofed via AGE_REQ
+          {type:'TC',label:'Town Center',key:'U'},
+          {type:'DOCK',label:'Dock',key:'I'}
+        ].filter(bi=>isUnlocked(myTeam,bi.type)&&(bi.type!=='TC'||!teamHasTC(myTeam))&&(bi.type!=='DOCK'||COAST_BELT>0)); // future-proofed via AGE_REQ; no sea, no Dock
         builds.forEach(bi=>{
           let btn=document.createElement('div');btn.className='act-btn';
           btn.dataset.tipType='building';
@@ -1724,6 +1745,7 @@ function updateUI(){
 // The selection GRID (the multi-select tile strip and its garrison row).
 // Keyed rebuilds off currentSelListKey; myAgeUpBldg feeds the age tile.
 function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
+  const selRes = selectedResource();   // (a picked resource: input.js)
   let selInfo=byId('sel-info');
   let selGrid=byId('sel-grid');
   let isMulti=selected.length>1;
@@ -1731,7 +1753,7 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
   // with units inside reuses the multi-select grid to show its garrison
   // (AoE2-style); clicking an icon releases one of them.
   let garrisonSel = !isMulti && selected.length===1
-    && (selected[0].type==='building' || selected[0].utype==='ram')
+    && (selected[0].type==='building' || selected[0].utype==='ram' || selected[0].utype==='fishingship')
     && selected[0].team===myTeam && selected[0].garrison && selected[0].garrison.length>0
     ? selected[0] : null;
   // Mobile skin: SINGLE selections render through the same grid as groups —
@@ -1778,7 +1800,8 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
   if (idleCrest) {
     // myAgeUpBldg was already computed for the age dirty-key at the top of
     // this function — no second full-entities scan.
-    gridKey += ':idleage' + (myAgeUpBldg ? 'adv' + myAgeUpBldg.research.target : teamAge[myTeam]);
+    gridKey += ':idleage' + (myAgeUpBldg ? 'adv' + myAgeUpBldg.research.target : teamAge[myTeam])
+      + ':res' + (selRes ? selRes.t : '');   // (a picked resource's tile stands in for the crest)
   }
   if (gameOverTile) gridKey += ':over' + (iWonOutcome ? 1 : 0);
   if (garrisonSel) gridKey += ':gar' + garrisonSel.garrison.map(id => {
@@ -1815,7 +1838,7 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
       // skip its tooltip (it would duplicate that).
       if(!singleGrid){
         icon.dataset.tileIds=g.members.map(m=>m.id).join(',');
-        icon.dataset.tipName=(g.data&&g.data.name||g.key)+(g.members.length>1?' ×'+g.members.length:'');
+        icon.dataset.tipName=(g.members[0].type==='unit'?unitName(g.key,g.members[0].team):g.data&&g.data.name||g.key)+(g.members.length>1?' ×'+g.members.length:'');
       }
       let avgHpPct=Math.max(0,Math.min(100,Math.round(
         g.members.reduce((sum,u)=>sum+u.hp/u.maxHp,0)/g.members.length*100)));
@@ -1884,7 +1907,8 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
       let crestIdx = advU ? advU.research.target : teamAge[myTeam];
       let icon = document.createElement('div');
       icon.className = 'sel-unit-icon';
-      setPortraitIcon(icon, 'age-' + AGES[crestIdx].key, '🏛️');
+      if (selRes) setPortraitIcon(icon, RES_CARD[selRes.t].icon, RES_CARD[selRes.t].emoji);   // (a picked resource: its own tile)
+      else setPortraitIcon(icon, 'age-' + AGES[crestIdx].key, '🏛️');
       // No tooltip: the expanded card (desktop) shows the age name beside the
       // crest; narrow widths keep the crest alone.
       selGrid.appendChild(icon);
@@ -2276,7 +2300,7 @@ window.cancelReseed = cancelReseed;
       // villager reads "Free" here too, not its normal 50-food price.
       let cost = u.cost;
       if (el.dataset.cost) { try { cost = JSON.parse(el.dataset.cost); } catch(_){} }
-      d = { name: u.name, desc: u.desc || null, stats, cost, free: el.dataset.free === '1' };
+      d = { name: unitName(tipKey, myTeam), desc: u.desc || null, stats, cost, free: el.dataset.free === '1' };
     } else if (tipType === 'building') {
       const b = BLDGS[tipKey];
       if (!b) return null;

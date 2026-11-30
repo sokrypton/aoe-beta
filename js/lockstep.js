@@ -179,6 +179,7 @@ function hostStartLockstepMatch(){
   // (the flag is hashed, js/determinism.js).
   window.fogDisabled = !!(ls && ls.fog);
   window.dragonDisabled = !!ls && ls.dragon === false;   // (shipped below: every peer must build the same world)
+  window.waterDisabled = !(ls && ls.water);     // (setMapSize: the sea belt — the map's size; off unless chosen)
   // Each player's ALLIANCE drives the spawn adjacency (js/core.js
   // setMapSize) — every peer must build STARTS from the SAME array, so
   // it's taken from the lobby seats here and sent in lockstep-start below
@@ -205,7 +206,7 @@ function hostStartLockstepMatch(){
   // guests so every screen renders the agreed labels/colors consistently.
   // Per-guest send: yourSeat is how each guest learns which seat it plays —
   // the ONE per-recipient field in an otherwise identical payload.
-  let startPayload = { type: 'lockstep-start', seed: matchSeed, mapSize: sizeKey, speed: GAME_SPEED, fog: !!window.fogDisabled, dragon: !window.dragonDisabled, numTeams: NUM_TEAMS, co: coSeats, controllers: teamControllers, alliances: teamAlliance, names: teamNames, colors: teamColorMap };
+  let startPayload = { type: 'lockstep-start', seed: matchSeed, mapSize: sizeKey, speed: GAME_SPEED, fog: !!window.fogDisabled, dragon: !window.dragonDisabled, water: !window.waterDisabled, numTeams: NUM_TEAMS, co: coSeats, controllers: teamControllers, alliances: teamAlliance, names: teamNames, colors: teamColorMap };
   for (const s of netConnectedGuestSeats()) {
     sendToGuest(s, Object.assign({}, startPayload, { yourSeat: s }));
   }
@@ -219,6 +220,7 @@ onNetMessage((msg, src) => {
     // (initFog seeds from it) and match the host exactly — it's hashed.
     window.fogDisabled = !!msg.fog;
     window.dragonDisabled = msg.dragon === false;
+    window.waterDisabled = !msg.water;
     // Which seat this guest plays — assigned by the host (replaces the old
     // hardcoded guest=1). Must land before restartGame/fog/camera below,
     // all of which read myTeam.

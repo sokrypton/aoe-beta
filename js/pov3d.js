@@ -268,28 +268,43 @@ gl_Position = projectionMatrix * mvPosition;`;
   // groundArt — the ground mesh wears the ring); past that, the deep checker on out past any view. Over both, the waves
   // rolling in and the fog's veil past the map's edge (render-terrain fogVeil — the 2D's): SEA_GLSL. Viewer-only (the
   // waves ride the render clock).
-  let sea = null, veilTex = null;
+  let sea = null, veilTex = null, coastTex = null, coastFor = null;
   const seaU = { seaT: { value: 0 }, seaN: { value: 0 }, seaPx: { value: 32 }, veilT: { value: null }, veilOn: { value: 0 }, veilM: { value: 0 }, veilN: { value: 1 },
-    cDp0: { value: null }, cDp1: { value: null }, cFoam: { value: null } };
-  const SEA_GLSL_PARS = `varying vec2 vSea; uniform float seaT, seaN, seaPx, veilOn, veilM, veilN; uniform sampler2D veilT; uniform vec3 cDp0, cDp1, cFoam;
+    coastT: { value: null }, coastM: { value: 0 }, coastN: { value: 1 }, cDp0: { value: null }, cDp1: { value: null }, cFoam: { value: null } };
+  // The shore's field (render-terrain _coastField) as a texture: a texel a tile corner, read between them; −14..2 tiles in a byte
+  const COAST_LO = -14, COAST_SPAN = 16;
+  function updateCoast(){
+    const A = typeof groundArt === 'function' ? groundArt() : null, S = A && A.sd; if (!S || coastFor === S) return; coastFor = S;
+    const d = new Uint8Array(S.n * S.n * 4);
+    for (let k = 0; k < S.n * S.n; k++) d[k * 4] = Math.round(Math.min(1, Math.max(0, (S.f[k] - COAST_LO) / COAST_SPAN)) * 255);
+    if (coastTex) coastTex.dispose();
+    coastTex = new THREE.DataTexture(d, S.n, S.n); coastTex.magFilter = coastTex.minFilter = THREE.LinearFilter; coastTex.needsUpdate = true;
+    seaU.coastT.value = coastTex; seaU.coastM.value = S.m; seaU.coastN.value = S.n;
+  }
+  const SEA_GLSL_PARS = `varying vec2 vSea; uniform float seaT, seaN, seaPx, veilOn, veilM, veilN, coastM, coastN; uniform sampler2D veilT, coastT; uniform vec3 cDp0, cDp1, cFoam;
+    float coastAt(vec2 p){ return texture2D(coastT, (p + coastM + 0.5) / coastN).r * ${COAST_SPAN.toFixed(1)} + ${COAST_LO.toFixed(1)}; }
     float sHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float sNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       return mix(mix(sHash(i), sHash(i + vec2(1, 0)), f.x), mix(sHash(i + vec2(0, 1)), sHash(i + vec2(1, 1)), f.x), f.y); }`;
-  // (q: the ground art's pixel there; sd: tiles out past the map's edge — the sea's only: on the land it does nothing)
+  // (q: the ground art's pixel there; sd: tiles out from the shore — the sea's only: on the land it does nothing; the veil
+  // past the map's edge, the land's fog within it)
   const SEA_GLSL = () => `
           vec2 q = (floor(vSea * seaPx) + 0.5) / seaPx;
-          float sd = max(max(-q.x, q.x - seaN), max(-q.y, q.y - seaN));
+          float sd = -coastAt(q), past = max(max(-q.x, q.x - seaN), max(-q.y, q.y - seaN));
           if (sd > 0.0) {
             float wn = sNoise(q / 1.6) * 0.75 + sNoise(q * 1.9) * 0.25;   // (the waves rolling in, wandering as the coast does — 2D: drawSeaWaves)
-            if (sd > ${(SEA_SHALLOW[0] + 0.25).toFixed(2)} + (wn - 0.5) * ${SEA_SHALLOW[1].toFixed(2)} && sd < ${SEA_WAVE_OUT.toFixed(1)} && fract((sd + (wn - 0.5) * 1.5 + seaT * ${SEA_WAVE_V.toFixed(2)}) / ${SEA_WAVE_GAP.toFixed(2)}) < ${SEA_WAVE_W.toFixed(3)})
-              diffuseColor.rgb = mix(diffuseColor.rgb, cFoam, 0.22);
-            if (veilOn > 0.5) { vec2 vu = vec2((floor(vSea.x) + 0.5 + veilM) / veilN, 1.0 - (floor(vSea.y) + 0.5 + veilM) / veilN);   // (the veil: black till seen, shaded once out of sight; past it, black)
+            float wd = sd + (wn - 0.5) * 1.5 * smoothstep(0.35, 2.0, sd);   // (the wander settles to the shore's own line as it comes in)
+            if (sd > 0.4 && sd < ${SEA_WAVE_OUT.toFixed(1)} && fract((wd + seaT * ${SEA_WAVE_V.toFixed(2)}) / ${SEA_WAVE_GAP.toFixed(2)}) < ${SEA_WAVE_W.toFixed(3)} * (1.0 + 0.8 * smoothstep(2.4, 1.4, sd))) {
+              // (render-terrain seaWaveFade, seaWaveShore: brighter over the shallows, fading away as it reaches the beach)
+              float sh = sd < 1.4 ? smoothstep(0.4, 1.4, sd) * 1.8 : sd < 2.4 ? 1.8 - (sd - 1.4) * 0.8 : 1.0;
+              diffuseColor.rgb = mix(diffuseColor.rgb, cFoam, min(0.6, 0.22 * sh * (1.0 - smoothstep(${SEA_WAVE_FADE.toFixed(1)}, ${SEA_WAVE_OUT.toFixed(1)}, sd)))); }
+            if (veilOn > 0.5 && past > 0.0) { vec2 vu = vec2((floor(vSea.x) + 0.5 + veilM) / veilN, 1.0 - (floor(vSea.y) + 0.5 + veilM) / veilN);   // (the veil: black till seen, shaded once out of sight; past it, black)
               diffuseColor.rgb *= any(lessThan(vu, vec2(0.0))) || any(greaterThan(vu, vec2(1.0))) ? 0.0 : 1.0 - texture2D(veilT, vu).a; } }`;
   const seaVert = sh => sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vSea;').replace('#include <project_vertex>', '#include <project_vertex>\nvSea = (modelMatrix * vec4(transformed, 1.0)).xz;');
   function buildSea(){
     if (sea) { scene.remove(sea); sea.geometry.dispose(); }
     const rgb = c => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
-    seaU.seaN.value = MAP; seaU.seaPx.value = GROUND_PX; seaU.cDp0.value = rgb(TOON_DEEP[0]); seaU.cDp1.value = rgb(TOON_DEEP[1]); seaU.cFoam.value = rgb(TOON_FOAM);
+    updateCoast(); seaU.seaN.value = MAP; seaU.seaPx.value = GROUND_PX; seaU.cDp0.value = rgb(TOON_DEEP[0]); seaU.cDp1.value = rgb(TOON_DEEP[1]); seaU.cFoam.value = rgb(TOON_FOAM);
     const P = 240, fr = [[-P, -P, MAP + 2 * P, P], [-P, MAP, MAP + 2 * P, P], [-P, 0, P, MAP], [MAP, 0, P, MAP]]
       .map(([x, z, w, d]) => new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(x + w / 2, 0, z + d / 2));
     const m = noHill(new THREE.MeshBasicMaterial({ color: '#ffffff', depthWrite: false }));
@@ -300,7 +315,36 @@ gl_Position = projectionMatrix * mvPosition;`;
     sea = new THREE.Mesh(merged(fr), m); sea.renderOrder = -1.5; sea.frustumCulled = false; scene.add(sea);   // (over the black void, under the ground and its ring)
   }
   // each frame: the waves' clock
-  function updateSea(){ if (sea) seaU.seaT.value = performance.now() / 1000; }
+  // The schools (render-terrain drawSchools: the same fish, FISH_SWIM, on the same circles): one instanced mesh of flat
+  // dark fish on the water — hidden on unexplored ground, dimmed under the fog. Their tiles re-read every half second.
+  let fishMesh = null, fishTiles = [], fishScan = 0; const leapers = [];
+  function updateFish(){
+    const now = performance.now();
+    if (now - fishScan > 500 || !map || map.length !== MAP) { fishScan = now; fishTiles = [];
+      if (map && map.length === MAP) for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) if (map[y][x].t === TERRAIN.FISH) fishTiles.push(x, y); }
+    const n = fishTiles.length / 2 * FISH_SWIM.length;
+    if (!fishMesh || fishMesh.instanceMatrix.count < n) {
+      if (fishMesh) { scene.remove(fishMesh); fishMesh.dispose(); }
+      const sh = new THREE.Shape(FISH_SHAPE.map(([u, v]) => new THREE.Vector2(u * FISH_LEN, v * FISH_LEN)));   // (render-terrain's fish, FISH_LEN)
+      const geo = new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2);   // (face up: seen from above)
+      fishMesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.5, depthWrite: false }), Math.max(64, n * 2));
+      fishMesh.renderOrder = -0.5; fishMesh.frustumCulled = false; scene.add(fishMesh); }
+    const t = now / 1000, M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1), Qp = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), C = new THREE.Color();
+    // the leapers (fishJump): a fish (fishModel) along its arc — a few at a time: a small pool, the rest hidden
+    let j = 0;
+    for (let q = 0; q < fishTiles.length; q += 2) { const x = fishTiles[q], y = fishTiles[q + 1], f = window.fogDisabled ? 2 : (fog[y] && fog[y][x]) || 0; if (f !== 2) continue;
+      const J = fishJump(x, y, t); if (!J) continue;
+      if (j >= leapers.length) { const m = fishModel(FISH_LEN); m.rotation.order = 'YZX'; scene.add(m); leapers.push(m); }
+      const m = leapers[j++]; m.visible = true; m.position.set(J.x, J.h, J.y); m.rotation.set(0, -J.hd, J.tip); }
+    for (let k = j; k < leapers.length; k++) leapers[k].visible = false;
+    let k = 0;
+    for (let q = 0; q < fishTiles.length; q += 2) { const x = fishTiles[q], y = fishTiles[q + 1], f = window.fogDisabled ? 2 : (fog[y] && fog[y][x]) || 0; if (!f) continue;
+      C.set('#16345c'); if (f === 1) C.multiplyScalar(0.55);
+      for (let i = 0; i < FISH_SWIM.length; i++) { const [fx, fy, hd] = fishAt(x, y, i, t);
+        Q.setFromAxisAngle(Y, -hd); P.set(fx, 0.004, fy); M4.compose(P, Q, S); fishMesh.setMatrixAt(k, M4); fishMesh.setColorAt(k, C); k++; } }
+    fishMesh.count = k; fishMesh.instanceMatrix.needsUpdate = true; if (fishMesh.instanceColor) fishMesh.instanceColor.needsUpdate = true;
+  }
+  function updateSea(){ if (sea) { seaU.seaT.value = performance.now() / 1000; if (typeof _gart !== 'undefined' && _gart && _gart.sd !== coastFor) updateCoast(); } }   // (the editor's water: the shore moved)
   // the veil past the map's edge: with the land's fog (refreshGround, on its cadence) — a frame of its own, the sea
   // unfogged ahead of the land beside it
   function updateSeaVeil(){
@@ -355,13 +399,14 @@ gl_Position = projectionMatrix * mvPosition;`;
     gm.onBeforeCompile = sh => { sh.uniforms.fowMap = { value: fowTex }; Object.assign(sh.uniforms, seaU); sh.vertexShader = seaVert(sh);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D fowMap;\n' + SEA_GLSL_PARS)
         .replace('#include <map_fragment>', `#include <map_fragment>
-          // the sea laps: past the map's edge the picture is read shifted to and fro along the shore's normal — its painted
-          // bands slosh (nothing at the edge itself, so the coast stays put)
-          // (the second read only past the edge, its mip level from the pixel's own derivatives, taken before the branch: in a
+          // the sea laps: in the water the picture is read shifted to and fro along the shore's normal — its painted
+          // bands slosh (nothing at the shore itself, so the coast stays put)
+          // (the second read only in the water, its mip level from the pixel's own derivatives, taken before the branch: in a
           // branch a plain read took the wrong level along the edge — a dotted line of land and sea blended. WebGL1 has no
           // textureGrad: there, every pixel reads, the shift nought on the land)
-          { vec2 sq = (floor(vSea * seaPx) + 0.5) / seaPx; vec4 o4 = vec4(-sq.x, sq.x - seaN, -sq.y, sq.y - seaN); float ssd = max(max(o4.x, o4.y), max(o4.z, o4.w));
-            vec2 nrm = ssd == o4.x ? vec2(-1.0, 0.0) : ssd == o4.y ? vec2(1.0, 0.0) : ssd == o4.z ? vec2(0.0, -1.0) : vec2(0.0, 1.0);
+          { vec2 sq = (floor(vSea * seaPx) + 0.5) / seaPx; float ssd = -coastAt(sq);
+            vec2 nrm = vec2(coastAt(sq + vec2(0.5, 0.0)) - coastAt(sq - vec2(0.5, 0.0)), coastAt(sq + vec2(0.0, 0.5)) - coastAt(sq - vec2(0.0, 0.5)));
+            nrm = nrm / max(length(nrm), 1e-3);   // (the shore's normal: its field's slope)
             vec2 luv = vMapUv + vec2(nrm.x, -nrm.y) * 0.16 * sin(seaT * 0.9 + (sq.x + sq.y) * 0.35) * smoothstep(0.0, 0.7, ssd) / ${GN.toFixed(1)};
           #if __VERSION__ >= 300
             vec2 gdx = dFdx(vMapUv), gdy = dFdy(vMapUv);
@@ -1826,6 +1871,28 @@ gl_Position = projectionMatrix * mvPosition;`;
       }
       const fp = BP(30, 0); // on the far gable's ridge end
       if (e.complete) flag(g, fp.x, fp.z + 0.02, wallH + roofH, 22 * s / HPX, tc);
+    },
+    // render-buildings' DOCK_LAY in its frame (dockFrame: u along the shore, v out to sea): a fishing stage — pilings under
+    // the decks' corners, the plank decks (dockPlanks), the hut on its stilts with its door to the
+    // sea, the drying racks with their fish, the barrels.
+    DOCK(g, e){
+      const F = dockFrame(e), L = DOCK_LAY, Y = L.y, o = r => { const q = F.R(r); return [e.x + q[0], e.y + q[1], e.x + q[2], e.y + q[3]]; }, at = (u, v) => { const [x, z] = F.T(u, v); return [e.x + x, e.y + z]; };
+      for (const [u, v] of L.piles) { const [x, z] = at(u, v); round(g, DOCK_PILE, x, z, 0.045, 0.045, -0.04, Y - L.t, 10, 'hull', '#a8845a'); }   // (posts: their silhouette alone — no facet lines)
+      for (const d of L.decks) for (const p of dockPlanks(e, d)) boxAt(g, p.col + '|planksR', ...o(p.r), Y - L.t, Y, 'hull');
+      const hb = o(L.house), H = L.wallH, f = houseFaces(hb[0], hb[1], hb[2], hb[3], H, L.rise, F.ridgeX, !e.complete || e.openTop);
+      f[F.sea].holes.push(hole(F.sea, hb, 0.5, SILL, (F.sea[0] === 'x' ? hb[3] - hb[1] : hb[2] - hb[0]) * 0.4, H * 0.8));
+      for (const fc of Object.values(f)) { fc.loop = fc.loop.map(([px, py, pz]) => [px, py + Y, pz]); for (const h of fc.holes || []) h.at = [h.at[0], h.at[1] + Y, h.at[2]]; }
+      solid(g, '#b89868|planks', Object.values(f));
+      if (ageOf(e) === 0) thatchRoof(piece(g), teamColor(e.team), hb, Y + H, L.rise, F.ridgeX);   // (Dark Age: thatch, as every first-age roof; later the team's shingles)
+      else roofOn(piece(g), teamColor(e.team) + '|shingles', hb, Y + H, L.rise, 0.035, F.ridgeX, 0.07, 0.07, 0.07);
+      if (!e.complete) return;   // (a site: the decks and the hut rise; the racks and barrels come with it finished)
+      for (const [u0, v, u1] of L.racks) { const [ax_, az] = at(u0, v), [bx, bz] = at(u1, v), top = Y + L.rackH;
+        for (const [x, z] of [[ax_, az], [bx, bz]]) pole(g, DOCK_PILE, [x, Y, z], [x, top, z], 0.016);
+        pole(g, DOCK_PILE, [ax_, top - 0.02, az], [bx, top - 0.02, bz], 0.012);
+        for (let i = 0; i < L.fish; i++) { const k = (i + 0.5) / L.fish, x = ax_ + (bx - ax_) * k, z = az + (bz - az) * k, fy = top - 0.06 - L.fishLen / 2;
+          const fish = fishModel(L.fishLen); fish.rotation.set(0, -Math.atan2(bz - az, bx - ax_), -Math.PI / 2 + (i % 2 ? 0.08 : -0.06)); fish.position.set(x, fy, z); g.add(fish);   // (hung head down)
+          pole(g, DOCK_ROPE, [x, top - 0.02, z], [x, fy + L.fishLen * 0.45, z], 0.004); } }
+      for (const [u, v, r] of L.barrels) { const [x, z] = at(u, v); round(g, '#8a6440', x, z, r * 0.9, r, Y, Y + r * 2.2, 12, 'hull', '#a8845a'); round(g, '#4a3a2a', x, z, r * 1.02, r * 1.02, Y + r * 0.6, Y + r * 0.75, 12, false); }
     },
     // Hut with a door in its right face and a team pennant; in front, a log
     // pile (three logs along SE) and a chopping stump (drawBuilding LCAMP).
@@ -3416,6 +3483,77 @@ gl_Position = projectionMatrix * mvPosition;`;
   // drawTradeCartCorpse's order — the wheels tip off outward, the bed drops and
   // its walls fall open, the sack slumps out; the ox, a beat later, goes down on
   // its side (its bones at the skeleton stage). Weathered: grey.
+  // The Fishing Ship: render-units' BOAT_HULL lofted into one hull (each face turned outward), its deck, a dark strake,
+  // the mast and yard, the team's bellied sail; posed (bob, roll, pitch) as boatRig2D is. Art px → tiles: ax / ar.
+  // A fish (the hauled catch, the one coming up in the net, the leapers): built as the animals are, of outlined ellipsoids —
+  // a slim blue-grey body over a pale belly, a forked tail, a dorsal fin, an eye each side. L tiles long, head to +x, its
+  // side in the x-y plane (up +y). The 2D's colours (render-terrain drawFishSide).
+  function fishModel(L){
+    const g = new THREE.Group(), r = v => v * L;
+    blob(g, '#8fa6b2', 0, r(0.015), 0, r(0.36), r(0.13), r(0.075));                          // the body, its back
+    blob(g, '#dfe7ea', r(0.03), r(-0.035), 0, r(0.3), r(0.085), r(0.068));                   // the belly
+    for (const s of [-1, 1]) { const t = blob(g, '#6f8796', r(-0.43), s * r(0.07), 0, r(0.12), r(0.035), r(0.02)); t.rotation.z = -s * 0.6; }   // the tail's fork: each lobe flaring out to its tip
+    const d = blob(g, '#6f8796', r(-0.02), r(0.14), 0, r(0.1), r(0.05), r(0.015)); d.rotation.z = -0.35;       // the dorsal fin
+    for (const s of [-1, 1]) blob(g, '#111111', r(0.26), r(0.04), s * r(0.06), r(0.022), r(0.022), r(0.012));   // the eyes
+    g.traverse(o => { if (o.isMesh) o.userData.hullGeo = null; });   // (no outline: its colours alone — as the 2D's)
+    return g;
+  }
+  function boatModel(tc, pose = {}){
+    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+    const T = ([x, y, z]) => new THREE.Vector3(ax(x * BOAT_K), ar(y * BOAT_K), ar(z * BOAT_K));
+    // an open hull: its outer planking and bottom, a rim along the gunwale, the inside of its planking down to a floor
+    // (BOAT_FLOOR: its crew stands on it, below the gunwale) — each face turned to the side it's seen from
+    const n = BOAT_HULL.length, FL = BOAT_FLOOR, IN = 0.86, pts = [];
+    BOAT_HULL.forEach(([x, w, y]) => pts.push(T([x, y, -w]), T([x, 0, -w * BOAT_FLARE]), T([x, 0, w * BOAT_FLARE]), T([x, y, w]),
+      T([x, y, -w * IN]), T([x, FL, -w * BOAT_FLARE * IN]), T([x, FL, w * BOAT_FLARE * IN]), T([x, y, w * IN])));
+    const GP = 0, WP = 1, WS = 2, GS = 3, IP = 4, FP = 5, FS = 6, IS = 7, at = (i, k) => i * 8 + k;
+    const groups = [[], [], []], outer = [];   // (hull / rim and floor / the inside; outer: the closed shell its outline wraps)
+    const face = (q, d, g, shell) => { const [A, B, C] = q.map(i => pts[i]), nn = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3().subVectors(C, A));
+      const r = nn.dot(new THREE.Vector3(...d)) < 0 ? q.slice().reverse() : q, tri = [r[0], r[1], r[2], r[0], r[2], r[3]];
+      if (g != null) groups[g].push(...tri); if (shell) outer.push(...tri); };
+    for (let i = 0; i + 1 < n; i++) { const j = i + 1;
+      face([at(i, GP), at(j, GP), at(j, WP), at(i, WP)], [0, 0, -1], 0, true); face([at(i, GS), at(j, GS), at(j, WS), at(i, WS)], [0, 0, 1], 0, true);
+      face([at(i, WP), at(j, WP), at(j, WS), at(i, WS)], [0, -1, 0], 0, true);
+      face([at(i, GP), at(j, GP), at(j, GS), at(i, GS)], [0, 1, 0], null, true);                                   // (the shell's lid)
+      face([at(i, GP), at(j, GP), at(j, IP), at(i, IP)], [0, 1, 0], 1); face([at(i, GS), at(j, GS), at(j, IS), at(i, IS)], [0, 1, 0], 1);
+      face([at(i, IP), at(j, IP), at(j, FP), at(i, FP)], [0, 0, 1], 2); face([at(i, IS), at(j, IS), at(j, FS), at(i, FS)], [0, 0, -1], 2);
+      face([at(i, FP), at(j, FP), at(j, FS), at(i, FS)], [0, 1, 0], 1); }
+    for (const [i, d] of [[0, -1], [n - 1, 1]]) {   // the transom and the bow's end: outside, rim, inside
+      face([at(i, GP), at(i, WP), at(i, WS), at(i, GS)], [d, 0, 0], 0, true);
+      face([at(i, GP), at(i, IP), at(i, IS), at(i, GS)], [0, 1, 0], 1);
+      face([at(i, IP), at(i, FP), at(i, FS), at(i, IS)], [-d, 0, 0], 2); }
+    const idx = groups[0].concat(groups[1], groups[2]), geo = new THREE.BufferGeometry().setFromPoints(pts); geo.setIndex(idx);
+    geo.addGroup(0, groups[0].length, 0); geo.addGroup(groups[0].length, groups[1].length, 1); geo.addGroup(groups[0].length + groups[1].length, groups[2].length, 2); geo.computeVertexNormals();
+    const shell = new THREE.BufferGeometry().setFromPoints(pts); shell.setIndex(outer); shell.computeVertexNormals();
+    const hull = new THREE.Mesh(own(geo), [mat(BOAT_COL.hull), mat(BOAT_COL.deck), mat(BOAT_COL.inside)]); hull.userData.hullGeo = own(shell); body.add(hull);
+    // the catch on its floor (render-units' BOAT_CATCH): a silver body and a tail a fish
+    for (let i = 0; i < (pose.load || 0); i++) { const [fx, fz, fa] = BOAT_CATCH[i], f = new THREE.Group(), K = BOAT_K; f.position.copy(T([fx, FL + 1 + i * 0.45, fz])); f.rotation.y = -fa; body.add(f);   // (heaped, as the 2D's)
+      const fish = fishModel(FISH_LEN); fish.rotation.x = -Math.PI / 2; f.add(fish); }   // (lying on its side, as the 2D's)
+    // the strake: a band just proud of each side
+    const sp = [], si = [];
+    for (const sd of [-1, 1]) { const o = sp.length; BOAT_HULL.forEach(([x, w, y]) => sp.push(T([x, y - 1.2, sd * (w * 0.98 + 0.25)]), T([x, y - 2.4, sd * (w * 0.93 + 0.25)])));
+      for (let i = 0; i + 1 < n; i++) { const a = o + i * 2, b = a + 2; if (sd < 0) si.push(a, b, b + 1, a, b + 1, a + 1); else si.push(a, a + 1, b + 1, a, b + 1, b); } }
+    const sg = new THREE.BufferGeometry().setFromPoints(sp); sg.setIndex(si); sg.computeVertexNormals(); body.add(new THREE.Mesh(own(sg), mat(BOAT_COL.strake, true)));
+        // rowed (till Sails): the oars (render-units boatOars: from his hands through their oarlocks), no mast
+    if (pose.oars) { for (const o of boatOars(pose)) { const d = o.blade.map((v, j) => v - o.lock[j]), L3 = Math.hypot(...d) || 1, ux = d[0] / L3, uy = d[1] / L3, uz = d[2] / L3;
+        pole(body, BOAT_OAR.shaft, T(oarEnd(o)).toArray(), T([o.blade[0] - ux * 3.2, o.blade[1] - uy * 3.2, o.blade[2] - uz * 3.2]).toArray(), ar(BOAT_OAR.r * BOAT_K));   // (thin: his fists close round it)
+        // the paddle (as the 2D's): a flat blade on along the shaft — its slope too — wider across it
+        const c = T([o.blade[0] - ux * 1.7, o.blade[1] - uy * 1.7, o.blade[2] - uz * 1.7]), p = blob(body, BOAT_OAR.blade, c.x, c.y, c.z, ar(2 * BOAT_K), ar(0.3 * BOAT_K), ar(1.7 * BOAT_K));
+        p.rotation.order = 'YZX'; p.rotation.y = -Math.atan2(uz, ux); p.rotation.z = Math.atan2(uy, Math.hypot(ux, uz)); }
+      body.rotation.order = 'ZXY'; body.rotation.x = pose.roll || 0; body.rotation.z = pose.pitch || 0; body.position.y = ar(pose.bob || 0);
+      return g; }
+    const [mx, mh] = BOAT_MAST, Sl = BOAT_SAIL, bl = Sl.belly * (pose.sail == null ? 1 : pose.sail);
+    const Tp = q => T(q).toArray();
+    pole(body, BOAT_COL.mast, Tp([mx, FL, 0]), Tp([mx, mh, 0]), ar(1.1 * BOAT_K));
+    pole(body, BOAT_COL.mast, Tp([mx + 0.6, Sl.y1 + 0.8, -Sl.half - 1]), Tp([mx + 0.6, Sl.y1 + 0.8, Sl.half + 1]), ar(0.8 * BOAT_K));
+    const vp = [], vi = [], N = 8;
+    for (let i = 0; i <= N; i++) { vp.push(T(boatSailAt(i, false, pose)), T(boatSailAt(i, true, pose))); if (i) { const a = (i - 1) * 2; vi.push(a, a + 1, a + 3, a, a + 3, a + 2); } }   // (render-units boatSailAt: the 2D's sail)
+    const sailG = new THREE.BufferGeometry().setFromPoints(vp); sailG.setIndex(vi); sailG.computeVertexNormals();
+    for (let q = 0; q < N; q++) sailG.addGroup(q * 6, 6, Math.floor(q / 2) % 2);   // (the Town Center's canvas: team and tan stripes, TC_CANVAS)
+    const sail = new THREE.Mesh(own(sailG), [mat(tc, true), mat(TC_CANVAS.tan, true)]); sail.userData.hullGeo = sailG; body.add(sail);
+    body.rotation.order = 'ZXY'; body.rotation.x = pose.roll || 0; body.rotation.z = pose.pitch || 0; body.position.y = ar(pose.bob || 0);
+    return g;
+  }
   function cartModel(tc, pose = {}){
     const g = new THREE.Group(), k = 1.32, X = x => ax(x, k), Yh = y => chh(-y + 5, k) - chh(5, k), R = r => ar(r, k);
     const Wr = pose.wreck, age = Wr ? Wr.age : 0, grey = !!(Wr && Wr.weathered), cl = v => Math.max(0, Math.min(1, v));
@@ -3985,6 +4123,10 @@ gl_Position = projectionMatrix * mvPosition;`;
       if (kind === 'die') { const age = t * DIE_LAB.life; g.add(cartModel(tc, { load: opt.load !== false, wreck: { age, weathered: age >= DIE_LAB.skel } })); g.userData.fade = age < DIE_LAB.skel ? 1 : cl((DIE_LAB.life - age) / 1500); // the sack spills only if it died loaded
         addHulls(g, true); fadeTo(g, g.userData.fade); return g; }
       g.add(cartModel(tc, pose)); addHulls(g, true); return g; }
+    if (opt.unit === 'fishingship') { // its pose rides opt.eq (soldierPose); the lab's: a slow rock, or making way
+      const e2 = opt.eq || { bob: 0.8 * Math.sin(2 * Math.PI * t), roll: 0.07 * Math.sin(2 * Math.PI * t + 1), pitch: kind === 'walk' ? 0.04 : 0, sail: kind === 'walk' ? 1 : 0.35, net: 0 };
+      if (kind === 'die') { const u = Math.min(1, t * 1.2); g.add(boatModel(tc, { bob: -6 * u * u, roll: 0.45 * u, pitch: 0.3 * u * u, sail: 0 })); g.userData.fade = 1 - u; addHulls(g, true); fadeTo(g, g.userData.fade); return g; }
+      g.add(boatModel(tc, e2)); addHulls(g, true); return g; }
     if (opt.unit === 'trebuchet') { // the game's pose rides opt.eq; the lab's comes from the action and its phase
       const eq = opt.eq, lab = kind === 'setup' ? { s: t < 0.45 ? t / 0.45 : t < 0.55 ? 1 : (1 - t) / 0.45 } :   // (setup: unpacking, a beat set up, packing again — as lab2d's loop)
          kind === 'attack' ? trebShot(t) : kind === 'walk' ? { s: 0 } : { s: 1, stone: true };
@@ -4032,7 +4174,9 @@ gl_Position = projectionMatrix * mvPosition;`;
     if (kind === 'carry') { const p = walkPose(t), lift = p.bob * UNIT_SCALE / PX; body.position.y = lift;
       human(body, tc, { ...who, feet: p.feet, hands: CARRY_HANDS, holds: CARRY_HOLDS });
       load(body, LD, at(0.3, -18.1 - LOAD_SIT[LD])).rotation.x = 0.08 * Math.sin(4 * Math.PI * t); }
-    if (kind === 'forage') { const p = foragePose(t); person(p); if (p.berry) blob(body, '#cc3344', ...at(p.berry[0] + 0.8, p.berry[1] - 0.6, p.berry[2]), ar(1.1)); }
+    if (kind === 'row') { const p = rowPose(t, true); person(p, p.grips); }   // (a rowed boat's oarsman, render-units rowPose: his fists round the oars' handles)
+    if (kind === 'haul') { person(haulPose(t)); }   // (a fishing ship's fisherman at his net: render-units haulPose)
+    if (kind === 'forage') { const p = foragePose(t); person(p); if (p.berry && !opt.haul) blob(body, '#cc3344', ...at(p.berry[0] + 0.8, p.berry[1] - 0.6, p.berry[2]), ar(1.1)); }
     if (kind === 'butcher' || kind === 'fight') { const p = (kind === 'fight' ? fightPose : butcherPose)(t); person(p, [{ at: p.knife, dir: kind === 'fight' ? p.kdir : p.kdir.map(v => -v), hand: 1 }]); /* (the butcher's ice-pick grip: the blade out of the little finger's end) */ knife(body, at(...p.knife), p.kdir); }
     if (kind === 'repair') { const p = repairPose(t); person(p, [{ at: p.grip, dir: p.dir, edge: p.edge, roll: gripRoll('repair', repairPose), hand: 1 }]); tool(body, 'mallet', at(...p.grip), p.dir, {}, p.edge); }
     if (kind === 'drop') { const p = dropPose(t, LD); person(p);
@@ -4060,7 +4204,7 @@ gl_Position = projectionMatrix * mvPosition;`;
   // The 3D animation lab (lab3d.html): the same builders, posed at any phase.
   window.__pov3dLab = {
     load: () => loadThree().then(() => { initShared(); return THREE; }),
-    unitKinds: { villager: null, militia: ['idle', 'walk', 'attack', 'die'], spearman: ['idle', 'walk', 'attack', 'die'], archer: ['idle', 'walk', 'attack', 'die'], scout: ['idle', 'walk', 'gallop', 'attack', 'die'], knight: ['idle', 'walk', 'gallop', 'attack', 'die'], ram: ['idle', 'walk', 'attack', 'die'], trebuchet: ['idle', 'walk', 'setup', 'attack', 'die'], tradecart: ['idle', 'walk', 'die'] },
+    unitKinds: { villager: null, militia: ['idle', 'walk', 'attack', 'die'], spearman: ['idle', 'walk', 'attack', 'die'], archer: ['idle', 'walk', 'attack', 'die'], scout: ['idle', 'walk', 'gallop', 'attack', 'die'], knight: ['idle', 'walk', 'gallop', 'attack', 'die'], ram: ['idle', 'walk', 'attack', 'die'], trebuchet: ['idle', 'walk', 'setup', 'attack', 'die'], tradecart: ['idle', 'walk', 'die'], fishingship: ['idle', 'walk', 'die'] },
     equip: soldierEquip,
     // Animals: built once, posed live by animateAnimal from a stand-in entity (their game path), one action at phase t.
     animals: { sheep: ['idle', 'walk', 'graze', 'die'], bear: ['idle', 'walk', 'attack', 'die'], dragon: ['sleep', 'wake', 'idle', 'walk', 'roar', 'breathe', 'die'] },
@@ -4417,7 +4561,7 @@ gl_Position = projectionMatrix * mvPosition;`;
       const v = RIG_DIRV[c.dir] || [1, 0]; vilCorpses.set(c.id, r = { obj: null, key: '', blood, yaw: -Math.atan2(v[1], v[0]) });
     }
     // the lab's death on the corpse's age: the fall (≤1.8s, 50ms steps), then the bones (or the weathered wreck)
-    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
+    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' || ut === 'fishingship' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
     if (ut === 'tradecart') opt.load = (c.carrying || 0) > 0;                  // the corpse keeps the load it died with
     const bones = age >= CORPSE_SKEL, lab = bones ? DIE_LAB.skel + 10 : Math.min(age, 1800), step = bones ? -1 : Math.floor(lab / 50);
     r.x = c.x + 0.5; r.z = c.y + 0.5;                                              // (where it lies: the rig's detail follows the distance, as a living unit's)
@@ -4740,7 +4884,7 @@ gl_Position = projectionMatrix * mvPosition;`;
   // A model's key: what shapes it
   function modelKey(e, hurt){
     return (AGELESS.has(e.btype) ? '-' : ageOf(e)) + ':' + teamColor(e.team) + ':' + (e.w || 0) + 'x' + (e.h || 0) + ':' + (e.complete ? 1 : 0) + (hurt ? ':hurt' : '')
-      + (e.btype === 'FARM' ? (e.exhausted ? ':x' : '') : e.btype === 'HOUSE' ? ':' + (houseFlush(e) || []).map(Number).join('') : '');
+      + (e.btype === 'FARM' ? (e.exhausted ? ':x' : '') : e.btype === 'HOUSE' ? ':' + (houseFlush(e) || []).map(Number).join('') : e.btype === 'DOCK' ? ':' + dockSide(e.x, e.y) : '');   // (a Dock: which way it faces — its site, its model)
   }
   function refreshModel(e){
     const hurt = isHurt(e);
@@ -5663,13 +5807,17 @@ gl_Position = projectionMatrix * mvPosition;`;
   // clock (atkCooldown resets to rof ON the hit — render-units' convention), each
   // swing placed so its blow lands on that reset. Gear: the team's age and forge
   // lines, by soldierEquip's rules.
-  const RIG_UNITS = ut => ut !== 'ram' && ut !== 'tradecart' && ut !== 'trebuchet'; // vehicles keep the pose cache (their building-style parts carry ink lines)
+  const RIG_UNITS = ut => ut !== 'ram' && ut !== 'tradecart' && ut !== 'trebuchet' && ut !== 'fishingship'; // vehicles keep the pose cache (their building-style parts carry ink lines)
   const VIL_SOUND = { chop: 'chop', split: 'chop', mine: 'mine', build: 'build', repair: 'build' }; // the 2D work sounds, by 3D action
-  const MIL3D = new Set(['militia', 'spearman', 'archer', 'scout', 'knight', 'ram', 'tradecart', 'trebuchet']);
+  const MIL3D = new Set(['militia', 'spearman', 'archer', 'scout', 'knight', 'ram', 'tradecart', 'trebuchet', 'fishingship']);
   // (MIL_IMPACT, soldierEquip, the soldier poses: render-units — shared with the 2D)
   const MIL_STRIDE = { walk: 0.62, gallop: 1.3, roll: 0.76, cart: CART_STRIDE }; // cart: one ox stride = 1/6 of a wheel turn (r ≈ 0.27, circumference 1.695)                 // ground per cycle (the ram: one wheel turn)
   function soldierPose(e, v){
     const ut = e.utype;
+    if (ut === 'fishingship') { const mv = isUnitMoving(e), tt = aTick / 30 + (e.id || 0) * 0.71, Q = (x, n) => Math.round(x * n) / n;   // (render-units drawFishingShipBody's rocking)
+      const eq = { bob: Q(0.8 * Math.sin(tt * 1.7), 4), roll: Q(0.07 * Math.sin(tt * 1.3), 40), pitch: Q(mv ? 0.03 + 0.025 * Math.sin(tt * 2.6) : 0.02 * Math.sin(tt * 1.1), 40), sail: mv ? 1 : 0.35, flap: boatFlap(tt), net: e.task === 'fish' && !mv && e.gatherX >= 0 ? 1 : 0, load: boatLoad(e) };
+      { const L = boatLook(e); eq.oars = L.oars; eq.shipped = L.oars && L.fishing; eq.hang = L.oars && L.rider; eq.row = L.rows ? boatRowT(e, tt, mv) : 0; }   // (render-units' drawFishingShipBody: rowed till Sails)
+      return { kind: mv ? 'walk' : 'idle', t: 0, opt: { unit: ut, eq } }; }
     if (ut === 'tradecart') { const mv = isUnitMoving(e); return { kind: mv ? 'walk' : 'idle', t: mv ? ((v.stride / MIL_STRIDE.cart) % 1 + 1) % 1 : workPhase(e, 'idle'), opt: { unit: ut, eq: null, load: e.carrying > 0 } }; } // the sack while it carries gold
     // (a throw by its phase; else its set-up stage's model, its parts moved to how far set up: trebLive)
     if (ut === 'trebuchet') { const p = trebPose(e), opt = { unit: ut, eq: p.p != null ? { p: p.p } : { s: trebStage(p.s), live: true } }; if (p.p == null) opt.art = p.s;
@@ -5680,7 +5828,7 @@ gl_Position = projectionMatrix * mvPosition;`;
       return swing != null ? { kind: 'attack', t: swing, opt } : { kind: 'idle', t: workPhase(e, 'idle'), opt }; }
     const a = soldierAction(e, v.stride, aTick); if (a.kind === 'attack') a.target = true; return a;   // (render-units: one reading for both views)
   }
-  const vilKey = (kind, step, female, opt) => (opt.unit ? opt.unit + JSON.stringify(opt.eq) + (opt.load === false ? '|e' : '') + '|' : '') + kind + '|' + step + '|' + (female ? 'f' : 'm') + '|' + (opt.load || '') + '|' + (opt.tool || '') + '|' + (opt.up ? (opt.up.double ? 'd' : '') + (opt.up.bright ? 'b' : '') : '') + (opt.noBlood ? '|nb' : '') + (opt.noFly ? '|nf' : '');
+  const vilKey = (kind, step, female, opt) => (opt.unit ? opt.unit + JSON.stringify(opt.eq) + (opt.load === false ? '|e' : '') + '|' : '') + kind + '|' + step + '|' + (female ? 'f' : 'm') + '|' + (opt.load || '') + '|' + (opt.tool || '') + '|' + (opt.up ? (opt.up.double ? 'd' : '') + (opt.up.bright ? 'b' : '') : '') + (opt.noBlood ? '|nb' : '') + (opt.noFly ? '|nf' : '') + (opt.haul ? '|h' : '');
   function useVilFrame(rec, key, f, tc){
     if (rec.key === key) return;
     if (rec.obj) { scene.remove(rec.obj); disposeFaded(rec.obj); vilRefs.set(rec.key, (vilRefs.get(rec.key) || 1) - 1); }
@@ -5887,6 +6035,7 @@ gl_Position = projectionMatrix * mvPosition;`;
     if (v.throw) { nx = v.x; nz = v.z; }                                            // (held at the drop while it throws)
     if (!T) v.stride += Math.hypot(nx - v.x, nz - v.z);
     v.x = nx; v.z = nz;
+    if (e.utype === 'fishingship') { const L = boatLook(e); if (L.fishing) ty = -L.h; }   // (fishing: broadside to its school, render-units boatLook)
     v.yaw += Math.atan2(Math.sin(ty - v.yaw), Math.cos(ty - v.yaw)) * Math.min(1, dt * 8);
     const fpv = e.id === followId && eyeView() && RIG_UNITS(e.utype) && !isMountedUnit(e.utype);   // seen through its own eyes: arms as a viewmodel
     if (RIG_UNITS(e.utype)) { if (!rigPose(v, p.kind, p.t, e.female, p.opt, teamColor(e.team), VIL_STEPS, e.id === followId && eyeView(), p.legs, true)) return false; }
@@ -5896,8 +6045,54 @@ gl_Position = projectionMatrix * mvPosition;`;
       if (!v.obj) return false;
       if (p.opt && p.opt.art != null && v.key === key) trebLive(v.obj, p.opt.eq.s, p.opt.art); }
     if (fpv) viewmodel(v, e);
-    else { if (v.obj.userData.vm) { v.obj.matrixAutoUpdate = true; v.obj.userData.vm = false; } v.obj.position.set(v.x, 0, v.z); v.obj.rotation.y = v.yaw; }
+    else { if (v.obj.userData.vm) { v.obj.matrixAutoUpdate = true; v.obj.userData.vm = false; } v.obj.position.set(v.x, dockDeckH(e.x, e.y), v.z); v.obj.rotation.y = v.yaw; }   // (on a Dock's deck: up on its planks)
+    if (e.utype === 'fishingship') boatCrew(v, e);
+    else if (e.utype === 'villager') lastStood.set(e.id, { x: e.x, y: e.y });   // (where a boarder hops from: render-units boatBoarding)
     return true;
+  }
+  // A fishing ship's fisherman (render-units' drawFishingShipBody, the same look): a villager of its team on the rig,
+  // standing on its floor and riding its bob — aft at the tiller under way; fishing, at the side to its school, turned to
+  // the net and hauling. Its net out on the water then: cork floats round a ring (BOAT_NET), bobbing. Viewer-only.
+  function boatCrew(v, e){
+    const L = boatLook(e), K = BOAT_K, tt = aTick / 30 + (e.id || 0) * 0.71, bob = Math.round(0.8 * Math.sin(tt * 1.7) * 4) / 4, c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
+    const W = (x, y, z) => [v.x + x * c + z * sn, y, v.z - x * sn + z * c];   // (the boat's frame, as its model's rotation.y)
+    // (through his eyes: his own arms and hands at the net, the head folded away — a villager's first person, fp)
+    const fp = e.id === followId && eyeView();
+    const hop = boatBoarding(e, aTick);   // (just stepping aboard: a hop from where they stood, render-units — asked every frame, so it sees the boat empty first)
+    const idleT = (((aTick * VIL_RATE.idle + e.id * 0.37) % 1) + 1) % 1, seats = boatAboard(e, L);   // (who is aboard: none, an empty boat)
+    if (!v.crews) v.crews = [];
+    for (let i = 0; i < Math.max(seats.length, v.crews.length); i++) {
+      if (!v.crews[i]) v.crews[i] = { obj: null, rig: null, key: '' };
+      const r = v.crews[i], s = seats[i];
+      if (!s) { if (r.obj) r.obj.visible = false; continue; }
+      const u = s.u, rider = u.utype !== 'villager', h = hop && hop.id === u.id ? hop : null, ra = rider && !h ? boatRiderAct(u, idleT) : null;   // (a soldier aboard: idle, or an archer shooting)
+      rigPose(r, h ? 'walk' : ra ? ra.kind : L.fishing ? 'haul' : L.rows ? 'row' : 'idle', h ? (h.k * 2) % 1 : ra ? ra.t : L.fishing ? boatHaulT(e, tt) : L.rows ? boatRowT(e, tt, isUnitMoving(e)) : idleT, !!u.female, rider ? { unit: u.utype, eq: soldierGear(u) } : {}, teamColor(e.team), VIL_STEPS * 4, fp && i === 0);   // (the haul on the catch's clock: render-units boatHaulT)
+      const o = r.obj; if (!o) continue;
+      const p = W(ax(s.at[0] * K), ar(s.at[1] * K + bob), ar(s.at[2] * K)); o.position.set(...p);
+      // (an oarsman faces the stern; an archer turns to his mark)
+      const mark = ra && ra.kind === 'attack' ? entitiesById.get(u.target) : null;
+      o.rotation.y = mark ? -Math.atan2(mark.y - e.y, mark.x - e.x) : rider ? v.yaw : L.fishing ? -Math.atan2(e.gatherY - e.y, e.gatherX - e.x) : L.rows ? v.yaw + Math.PI : v.yaw;
+      o.scale.setScalar(BOAT_FISHER_K); o.visible = v.obj.visible && !(fp && i === 0 && !L.fishing);
+      if (h) { const k = h.k, x0 = h.x0 + 0.5, z0 = h.y0 + 0.5, y0 = dockDeckH(h.x0, h.y0);   // (from their spot, arcing over the gunwale to the seat)
+        o.position.set(x0 + (p[0] - x0) * k, y0 + (p[1] - y0) * k + Math.sin(Math.PI * k) * 0.35, z0 + (p[2] - z0) * k);
+        o.rotation.y = -Math.atan2(p[2] - z0, p[0] - x0); o.scale.setScalar(1 + (BOAT_FISHER_K - 1) * k); o.visible = v.obj.visible; } }   // (through his eyes: at the tiller, nothing of him; hauling, his arms)
+    if (!v.net) { const g = new THREE.Group(), N = 9, R = 8, [cx, cz] = BOAT_NET, fl = [];
+      for (let i = 0; i < N; i++) { const a = -Math.PI * 0.35 + i / (N - 1) * Math.PI * 1.7 + Math.PI, m = new THREE.Mesh(own(new THREE.SphereGeometry(ar(1.3), 8, 6)), mat('#e0a84a'));
+        m.position.set(ax((cx + Math.cos(a) * R * 1.15) * K), 0.01, ar((cz + Math.sin(a) * R) * K)); m.scale.y = 0.6; g.add(m); fl.push(m); }
+      const lp = []; for (let i = 0; i < N; i++) lp.push(fl[i].position.clone(), fl[(i + 3) % N].position.clone());   // (the mesh: lines across the ring)
+      // the rope: from his hands at the gunwale, sagging down to the near floats
+      const H = new THREE.Vector3(ax(BOAT_HANDS[0] * K), ar(BOAT_HANDS[1] * K), ar(BOAT_HANDS[2] * K));
+      for (const f of [fl[0], fl[N - 1]]) { const q = f.position, mid = H.clone().add(q).multiplyScalar(0.5); mid.y -= 0.06;
+        const tube = new THREE.Mesh(own(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(H, mid, q.clone()), 10, 0.006, 5)), mat('#5a4630')); g.add(tube); }
+      // a fish coming up in the net (render-units boatCatch / boatCatchAt): silver, double-sided, the fish's own outline
+      const fm = fishModel(FISH_LEN);
+      fm.name = 'catch'; g.add(fm); g.userData.catchFish = fm;
+      g.add(new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(lp)), new THREE.LineBasicMaterial({ color: '#3a3226', transparent: true, opacity: 0.55 })));
+      g.userData.fl = fl; scene.add(g); v.net = g; }
+    v.net.visible = L.fishing && v.obj.visible;
+    if (v.net.visible) { v.net.position.set(v.x, 0, v.z); v.net.rotation.y = v.yaw; v.net.userData.fl.forEach((m, i) => { m.position.y = 0.01 + ar(0.6 * Math.sin(tt * 2.1 + i * 1.3)); });
+      const fm = v.net.userData.catchFish, cu = boatCatch(e, tt); fm.visible = cu != null;
+      if (cu != null) { const C = boatCatchAt(cu); fm.position.set(ax(C.p[0] * K), ar(C.p[1] * K), ar(C.p[2] * K)); fm.rotation.set(0, 0, C.wig * 0.35); fm.scale.setScalar(Math.max(0.01, C.fade)); } }   // (held across his hands, side-on along the gunwale, wriggling; into the boat: shrinking away)
   }
   // First person, as games do it: forearms, hands and what they hold ride with the camera (a viewmodel), so they're
   // always in view looking up or down. Framed on the hands: the arm turns forward about the shoulder line to lift
@@ -6339,7 +6534,8 @@ gl_Position = projectionMatrix * mvPosition;`;
   function disposeRig(r){ disposeFaded(r.root); if (r.sk.boneTexture) r.sk.boneTexture.dispose(); }
   function takeRig(T, tc){ const m = rigPool.get(T), L = m && m.get(tc), r = L && L.length ? L.pop() : null; if (r) r.root.visible = true; return r; }
   function dropRig(v){ if (!v.rig) return; if (v.rigs) { for (const r of v.rigs.values()) freeRig(r); v.rigs = null; } else freeRig(v.rig); v.rig = null; v.obj = null; }
-  const dropVillager = v => { if (v.rig) { dropRig(v); return; } if (v.obj) { scene.remove(v.obj); disposeFaded(v.obj); vilRefs.set(v.key, (vilRefs.get(v.key) || 1) - 1); } };
+  const dropVillager = v => { if (v.crews) { v.crews.forEach(dropVillager); v.crews = null; } if (v.net) { scene.remove(v.net); v.net.traverse(o => { if (o.geometry && o.geometry.userData.own) o.geometry.dispose(); }); v.net = null; }   // (only its own: the fish's shapes are shared)   // (a fishing ship's: boatCrew)
+    if (v.rig) { dropRig(v); return; } if (v.obj) { scene.remove(v.obj); disposeFaded(v.obj); vilRefs.set(v.key, (vilRefs.get(v.key) || 1) - 1); } };
   // Frame interpolation (viewer-only). The sim ticks inside the frame loop, so
   // ticks land in bursts on frame boundaries (at 40 ticks/s on a 60Hz screen:
   // gaps of 34, 16, 34, 16ms…). A render clock (rTick, in ticks) runs steadily
@@ -6423,7 +6619,7 @@ gl_Position = projectionMatrix * mvPosition;`;
     const near = [];
     for (const e of entities) {
       if (e.type !== 'unit') continue;
-      if (e.id === followId && eyeView() && !(RIG_UNITS(e.utype) && (e.utype === 'villager' || MIL3D.has(e.utype)))) { // seen through its eyes: a rigged person shows its arms and tool (fp); anything else (an animal too) nothing
+      if (e.id === followId && eyeView() && e.utype !== 'fishingship' && !(RIG_UNITS(e.utype) && (e.utype === 'villager' || MIL3D.has(e.utype)))) { // seen through its eyes: a rigged person shows its arms and tool (fp); a boat stays — he stands in it (boatCrew hides him); anything else (an animal too) nothing
         const a = animals.get(e.id);                                            // (HIDDEN, not just left un-updated: a sheep's own body sat
         if (a) a.obj.visible = false;                                           // over the camera, bobbing with every step)
         continue;
@@ -6448,10 +6644,10 @@ gl_Position = projectionMatrix * mvPosition;`;
     for (const { e, d2 } of near.slice(0, world ? MAX_UNITS_WORLD : MAX_UNITS)) {
       used.add(e.id); const su0 = SU.n;
       if (e.utype !== 'sheep_carcass') { // a soft contact shadow under every standing unit
-        const r = e.utype === 'bear' ? 0.42 : e.utype === 'sheep' ? 0.3 : isMountedUnit(e.utype) || e.utype === 'ram' || e.utype === 'tradecart' ? 0.4 : e.utype === 'trebuchet' ? 0.6 * TREB_K / 1.5 : 0.2;
+        const r = e.utype === 'bear' ? 0.42 : e.utype === 'sheep' ? 0.3 : isMountedUnit(e.utype) || e.utype === 'ram' || e.utype === 'tradecart' || e.utype === 'fishingship' ? 0.4 : e.utype === 'trebuchet' ? 0.6 * TREB_K / 1.5 : 0.2;
         const a = animals.get(e.id) || villagers.get(e.id);
-        const bs = e.utype === 'dragon' ? null : bodyShadow(e);   // (a long body: the 2D's oval, along its heading over the whole of it)
-        if (bs) { const h = worldFacing(e); put('shadowU', (a ? a.x : e.x + 0.5) + Math.cos(h) * bs.fwd, 0.007, (a ? a.z : e.y + 0.5) + Math.sin(h) * bs.fwd, 2 * bs.len, 1, 2 * bs.wid, -h); }
+        const bs = e.utype === 'dragon' ? null : bodyShadow(e), cs = unitShadowCast(e);   // (a long body: the 2D's oval, along its heading over the whole of it; a hull's thrown along the light)
+        if (bs) { const h = worldFacing(e); put('shadowU', (a ? a.x : e.x + 0.5) + Math.cos(h) * bs.fwd + cs[0], 0.007, (a ? a.z : e.y + 0.5) + Math.sin(h) * bs.fwd + cs[1], 2 * bs.len, 1, 2 * bs.wid, -h); }
         else if (e.utype === 'dragon') put('shadowU', a ? a.x : e.x + 0.5, 0.007, a ? a.z : e.y + 0.5, 2 * UNIT_SHADOW.dragon.len, 1, 2 * UNIT_SHADOW.dragon.wid, -worldFacing(e)); // (2D's oval, along its heading)
         else put('shadowU', a ? a.x : e.x + 0.5, 0.007, a ? a.z : e.y + 0.5, 2 * r, 1, 2 * r);
       }
@@ -6586,7 +6782,7 @@ gl_Position = projectionMatrix * mvPosition;`;
     }
   }
 
-  const RES_TILE = new Set([TERRAIN.FOREST, TERRAIN.GOLD, TERRAIN.STONE, TERRAIN.BERRIES]);
+  const RES_TILE = new Set([TERRAIN.FOREST, TERRAIN.GOLD, TERRAIN.STONE, TERRAIN.BERRIES, TERRAIN.FISH]);   // (isResourceTerrain's; a school picked at its foot, flat on the sea)
   // The nearest thing in front (a 108° cone): enemies and animals to attack;
   // for a villager also resources to gather and own sites to build/repair/farm.
   function act(e){
@@ -6597,14 +6793,15 @@ gl_Position = projectionMatrix * mvPosition;`;
     if (e.utype === 'dragon') { if (e.rideLeft !== undefined) submitCommand({ kind: 'dragon-fire', unitId: e.id, ang: +yaw.toFixed(3) }); return false; }
     const reach = e.range > 0 ? e.range + 1 : 2.5, cone = Math.cos(Math.PI * 0.3);
     const fx = Math.cos(yaw), fy = Math.sin(yaw), vil = e.utype === 'villager';
-    // Loaded and against a drop-off that takes the load: bank it (moving or not).
-    if (vil && e.carrying > 0) for (const b of entities) {
-      if (b.type !== 'building' || b.team !== e.team || !b.complete || b.hp <= 0 || !dropAccepts(b, e.carryType)) continue;
+    // Loaded and against a drop-off that takes the load: bank it (moving or not) — a boat's at a Dock (dropAcceptsFrom)
+    const work = isWorkerUnit(e);
+    if (work && e.carrying > 0) for (const b of entities) {
+      if (b.type !== 'building' || b.team !== e.team || !b.complete || b.hp <= 0 || !dropAcceptsFrom(e, b, e.carryType)) continue;
       if (edgeDistToBuilding(e.x, e.y, b) <= 1.2) { submitCommand({ kind: 'deposit', unitId: e.id, bldgId: b.id }); return false; } // the throw plays, not a swing
     }
     // On the move a melee character swings as it goes: a 'strike' lands on the nearest enemy in reach ahead
     // (commands.js) and the walk carries on; standing still, the act below is an ordinary order.
-    if (!(e.range > 0) && (isUnitMoving(e) || held.has('fwd') || held.has('back') || Math.abs(joy.y) > 0.25)) {
+    if (!(e.range > 0) && !isNavalUnit(e) && (isUnitMoving(e) || held.has('fwd') || held.has('back') || Math.abs(joy.y) > 0.25)) {   // (a boat never strikes)
       let tgt = null, td = Infinity;
       for (const t of entities) {
         if (t.hp <= 0 || t.garrisonedIn || sameSide(t.team, e.team) || (t.type === 'unit' ? isHarmlessAnimal(t) || !unitVisible(t) || e.utype === 'ram' : !bldgVisible(t))) continue;
@@ -6635,12 +6832,12 @@ gl_Position = projectionMatrix * mvPosition;`;
           offer(c.x - 0.5, c.y - 0.5, r, { buildTargetId: t.id, ...tile });
       }
     }
-    if (vil) {
+    if (work) {   // (the resources it works: a villager's on the land, a fishing ship's schools — gatherTaskFor)
       const R = Math.ceil(reach);
       for (let y = Math.round(e.y) - R; y <= Math.round(e.y) + R; y++) for (let x = Math.round(e.x) - R; x <= Math.round(e.x) + R; x++) {
         if (x < 0 || y < 0 || x >= MAP || y >= MAP || !fog[y][x]) continue;
         const tile = map[y][x];
-        if (tile.res > 0 && RES_TILE.has(tile.t)) offer(x, y, reach, { tileX: x, tileY: y });
+        if (tile.res > 0 && (RES_TILE.has(tile.t) && gatherTaskFor(e, tile.t))) offer(x, y, reach, { tileX: x, tileY: y });
       }
     }
     if (best) submitCommand({ kind: 'command', unitIds: [e.id], ...best });
@@ -6735,6 +6932,7 @@ gl_Position = projectionMatrix * mvPosition;`;
   }
   // A mode or character switch glides the camera from where it was to the new view (position, the shortest turn, lens)
   // rather than cutting; each frame blends toward the live target, so the view it lands on is the one it keeps.
+  let haulTilt = 0;   // (a fishing ship's eyes, hauling: tipped down — updateCamera)
   const BLEND_MS = 600; let camFrom = null, camKey = null, camLast = null, _bq = null, blendMs = BLEND_MS;
   // Through the eyes for drawing: the mode is 'eye' AND the camera has got there — the glide in from behind shows the
   // whole body until the last stretch (collapsing it the moment the mode flipped left a headless body in view).
@@ -6782,7 +6980,9 @@ gl_Position = projectionMatrix * mvPosition;`;
     else { const c = mapCenter(); tx = c.x + 0.5; ty = c.y + 0.5; }
     if (!eye) { eye = { x: tx, y: ty }; yaw = e ? worldFacing(e) : 0; }
     eye.x += (tx - eye.x) * k; eye.y += (ty - eye.y) * k;
-    if (e && !steerActive() && !steeredFacing(e) && performance.now() > lookUntil) { let dy = worldFacing(e) - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw += dy * 0.12; } // riding along: turn with the unit
+    // (a fishing ship at its school: its fisherman's eyes turn to the net, not along the boat lying broadside)
+    const boatHaul = e && e.utype === 'fishingship' && boatLook(e).fishing;
+    if (e && !steerActive() && !steeredFacing(e) && performance.now() > lookUntil) { let dy = (boatHaul ? Math.atan2(e.gatherY - e.y, e.gatherX - e.x) : worldFacing(e)) - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw += dy * 0.12; } // riding along: turn with the unit
     const cx = Math.cos(yaw), cy = Math.sin(yaw);
     let far = RANGE + 6;
     if (mode === 'orbit' || !e) {
@@ -6807,17 +7007,24 @@ gl_Position = projectionMatrix * mvPosition;`;
       let h = mounted ? 1.2 : e.utype === 'ram' ? 0.8 : e.utype === 'trebuchet' ? 1.3 * TREB_K / 1.5 : 0.58;
       // the dragon: from its back — over the treetops and roofs once aloft (eased with the take-off and the landing)
       if (e.utype === 'dragon') { const to = dragonAloft(e) ? 3.6 : 1.7; rideH += (to - rideH) * Math.min(1, camDt * 1.6); h = rideH; }
+      // a fishing ship: from its fisherman's eyes — where he stands in it (boatLook: aft at the tiller, or at the side
+      // hauling), his height on its floor, riding its bob; placed by the boat's own heading
+      let ox = cx * fwd, oz = cy * fwd;
+      if (e.utype === 'fishingship') { const v = villagers.get(e.id); if (v) { const L = boatLook(e), K = BOAT_K, tt = aTick / 30 + (e.id || 0) * 0.71, c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
+        const lx = ax(L.at[0] * K), lz = ar(L.at[2] * K), bob = Math.round(0.8 * Math.sin(tt * 1.7) * 4) / 4;
+        ox = lx * c + lz * sn; oz = -lx * sn + lz * c; h = ar(L.at[1] * K + bob) + 0.55 * BOAT_FISHER_K; } }
       camAt = { x: eye.x, y: eye.y };
-      camera.position.set(eye.x + cx * fwd, h, eye.y + cy * fwd);
-      const pc = Math.cos(fpPitch);
-      camera.lookAt(eye.x + cx * pc * 10, h + Math.sin(fpPitch) * 10, eye.y + cy * pc * 10);
+      camera.position.set(eye.x + ox, h, eye.y + oz);
+      haulTilt += ((boatHaul ? -0.42 : 0) - haulTilt) * Math.min(1, camDt * 3);   // (hauling: the view tips down to his hands and the net)
+      const pc = Math.cos(fpPitch + haulTilt);
+      camera.lookAt(eye.x + ox + cx * pc * 10, h + Math.sin(fpPitch + haulTilt) * 10, eye.y + oz + cy * pc * 10);
     }
     const orbit = mode === 'orbit' || !e, fov = orbit ? ORBIT_FOV : mode === 'chase' ? 55 : isMountedUnit(e.utype) ? 60 : 70;
     const sky = skyForce != null ? skyForce && !orbit : mode === 'eye' && !!window.fogDisabled, bg = sky ? SKY_H : VOID;   // (the sky behind a unit or through its eyes; the map view keeps black beyond the map, as 2D)
     if (camera.far !== far || camera.fov !== fov) { camera.far = far; camera.fov = fov; camera.updateProjectionMatrix();
       scene.fog.near = orbit ? far * 0.8 : far * 0.45; scene.fog.far = orbit ? far + 20 : far - 6; } // the world view: only a light haze
     if (scene.background !== bg) { scene.background = bg; scene.fog.color = bg; }
-    clouds.visible = skyDome.visible = sky; updateSea(); thickCache.clear();
+    clouds.visible = skyDome.visible = sky; updateSea(); updateFish(); thickCache.clear();
     blendCamera();
     if (camShake > 1e-3) { const t = performance.now() * 0.001;
       camera.position.x += Math.sin(t * 71) * camShake; camera.position.y += Math.sin(t * 93 + 1) * camShake * 0.7; camera.position.z += Math.sin(t * 57 + 2) * camShake;
@@ -6928,7 +7135,7 @@ gl_Position = projectionMatrix * mvPosition;`;
   // the ordinary input functions through window.__pick3D (iso.js / input.js),
   // so selection, commands, placement, rally/guard/garrison stay one set of rules.
   let _ray = null, _ndc = null, _v3 = null;
-  const PICK_H = { villager: 0.32, militia: 0.32, spearman: 0.32, archer: 0.32, scout: 0.55, knight: 0.55, sheep: 0.2, sheep_carcass: 0.2, bear: 0.35, ram: 0.35, tradecart: 0.35, dragon: 1.0 }; // (half the drawn height: the HP bar sits over the head)
+  const PICK_H = { villager: 0.32, militia: 0.32, spearman: 0.32, archer: 0.32, scout: 0.55, knight: 0.55, sheep: 0.2, sheep_carcass: 0.2, bear: 0.35, ram: 0.35, tradecart: 0.35, fishingship: 0.45, dragon: 1.0 }; // (half the drawn height: the HP bar sits over the head)
   function project(x, y, z){ _v3.set(x, elevAny ? y + groundH(x, z) - camLift : y, z).project(camera);   // (what stands at (x, z) is drawn that much higher: initHills)
     const r = renderer.domElement.getBoundingClientRect();
     return { x: r.left + (_v3.x + 1) / 2 * r.width, y: r.top + (1 - _v3.y) / 2 * r.height, z: _v3.z }; }
@@ -6952,7 +7159,7 @@ gl_Position = projectionMatrix * mvPosition;`;
           const p = project(_v3.x, _v3.y, _v3.z); if (p.z > 1) behind = true;
           r.x0 = Math.min(r.x0, p.x); r.x1 = Math.max(r.x1, p.x); r.y0 = Math.min(r.y0, p.y); r.y1 = Math.max(r.y1, p.y); } });
       return behind || r.x0 > r.x1 ? null : r; }
-    const h = PICK_H[u.utype] || 0.32, b = project(x, 0, z), t = project(x, h * 2, z);
+    const h = PICK_H[u.utype] || 0.32, lift = dockDeckH(u.x, u.y), b = project(x, lift, z), t = project(x, lift + h * 2, z);   // (on a Dock's deck: as drawn, up on it)
     if (b.z > 1 || t.z > 1) return null;
     const w = Math.max(8, b.y - t.y) * (u.utype === 'scout' || u.utype === 'knight' ? 0.9 : 0.55);
     return { x0: Math.min(b.x, t.x) - w, x1: Math.max(b.x, t.x) + w, y0: t.y, y1: b.y };
@@ -6987,7 +7194,7 @@ gl_Position = projectionMatrix * mvPosition;`;
     let unit = null, ud = Infinity;
     for (const { u, d: dd } of pickUnits((u, R, x, z) => {
       if (cx < R.x0 - slack || cx > R.x1 + slack || cy < R.y0 - slack || cy > R.y1 + slack) return null;
-      return camera.position.distanceTo(_v3.set(x, PICK_H[u.utype] || 0.32, z)); // its body, not its feet
+      return camera.position.distanceTo(_v3.set(x, (PICK_H[u.utype] || 0.32) + dockDeckH(u.x, u.y), z)); // its body, not its feet
     })) if (dd < ud) { ud = dd; unit = u; }
     // buildings: a real raycast on their models
     let building = null, bd = Infinity;
@@ -7196,14 +7403,14 @@ gl_Position = projectionMatrix * mvPosition;`;
         ovx.fillStyle = 'rgba(0,0,0,0.6)'; ovx.fillRect(p.sx + 3, fy - 2, tw, 15); ovx.fillStyle = '#ffd700'; ovx.fillText(label, p.sx + 7, fy + 9);
       }
     } finally { window.__pick3D = null; X = sv.X; W = sv.W; H = sv.H; topH = sv.topH; ZOOM = sv.ZOOM; mapToScreen = sv.m2s; worldSegmentScreen = sv.seg; }
-    // units: HP bar when damaged (2D: 18×5 over the head), idle villager's "?"
+    // units: HP bar when damaged (2D: 18×5 over the head), an idle worker's "?"
     ovx.lineWidth = 2;
     const marks = { q: [], lock: [] };
     for (const u of entities) {
       if (u.type !== 'unit' || u.hp <= 0 || u.garrisonedIn || !unitVisible(u)) continue;
       if (u.id === followId && mode === 'eye') continue;
       if (world && !drawnUnits.has(u.id)) continue;                              // (no bar floating where no model is drawn)
-      const idle = u.team === myTeam && u.utype === 'villager' && !u.task && !u.target;
+      const idle = u.team === myTeam && isWorkerUnit(u) && !(isNavalUnit(u) && !boatFishes(u)) && !u.task && !u.target;   // (a crewed fishing ship's too: its villager idle aboard)
       if (u.hp >= u.maxHp && !idle) continue;
       const [x, z] = drawnAt(u); if ((x - camAt.x) ** 2 + (z - camAt.y) ** 2 > RANGE * RANGE) continue;
       const top = ovProj(x, (PICK_H[u.utype] || 0.32) * 2 + 0.06, z); if (top.behind) continue;
@@ -7395,7 +7602,20 @@ gl_Position = projectionMatrix * mvPosition;`;
         used.add(o);
       });
     }
+    // a picked resource (input.js selectedResource): outlined as a building — its standing parts, each instance a
+    // stand-in at that instance's matrix; a school (fish swim: no standing art), a flat slab over its tile
+    const r = world && !selected.length ? selectedResource() : null;
+    if (r) for (const o of resProxies(r)) { twin(o, 0, M.mask, o.geometry); twin(o, 1, M.rimB, smoothNormals(o.geometry)); used.add(o); }
     for (const [o, pr] of sTwins) if (!used.has(o)) { for (const t of pr) if (t) selG.remove(t); sTwins.delete(o); }
+  }
+  const resProxy = new Map(); let resSlab = null;   // (kept: a twin is keyed by its source, so one per instance, reused)
+  function resProxies(r){
+    const ti = r.y * MAP + r.x, out = [], get = (k, geo) => { let o = resProxy.get(k); if (!o) resProxy.set(k, o = { isMesh: true, geometry: geo, matrixWorld: new THREE.Matrix4() }); o.geometry = geo; return o; };
+    if (r.t === TERRAIN.FISH) { resSlab = resSlab || new THREE.BoxGeometry(1, 0.03, 1);
+      const o = get('slab', resSlab); o.matrixWorld.makeTranslation(r.x + 0.5, 0.015, r.y + 0.5); return [o]; }
+    for (const n of RES_PARTS) { const f = feat[n]; if (!f) continue;
+      for (let i = 0; i < f.n; i++) if (f.tiles[i] === ti) { const o = get(n + ':' + i, f.mesh.geometry); f.mesh.getMatrixAt(i, o.matrixWorld); o.matrixWorld.premultiply(f.mesh.matrixWorld); out.push(o); } }
+    return out;
   }
   // The building being placed, as its real model in a see-through green (fits) or red (doesn't), on the hovered tile;
   // a wall drag, a box per tile.
@@ -7426,7 +7646,7 @@ gl_Position = projectionMatrix * mvPosition;`;
     if (isWallBtype(placing) || isGateBtype(placing) || isTowerBtype(placing)) for (const p of pieces) if (ok && p.ok !== false) {
       for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) ghostAt.set(y * MAP + x, p); ghostSig += p.x + ',' + p.y + ',' + p.w + ',' + p.h + ';'; }
     if (ghostSig) ghostSig = placing + ':' + ghostSig;
-    const key = placing + ':' + ageBonus(myTeam) + ':' + ok + ':' + pieces.map(p => p.x + ',' + p.y + ',' + p.w + ',' + p.h + ',' + p.ok).join(';');
+    const key = placing + ':' + ageBonus(myTeam) + ':' + ok + ':' + pieces.map(p => p.x + ',' + p.y + ',' + p.w + ',' + p.h + ',' + p.ok).join(';') + (placing === 'DOCK' ? ':' + dockFrame(pieces[0]).side : '');   // (a Dock faces its shore)
     if (!ghost || ghost.key !== key) {
       if (ghost) dropGhost();
       const g = new THREE.Group(), parts = [];
@@ -7438,7 +7658,7 @@ gl_Position = projectionMatrix * mvPosition;`;
         for (const p of pieces) { const o = wallModel(p, wallArms(p, look, n => ghostAt.has(p.y * MAP + p.x) ? !isTowerBtype(n.btype) : at.has(n.y * MAP + n.x) && n.btype === placing)).obj; g.add(o); parts.push([o, p.ok]); }
       } else {
         const p = pieces[0];
-        try { MODELS[placing](g, { ...p, x: 0, y: 0 }); } catch (err) { boxAt(g, '#ffffff', 0, 0, p.w, p.h, 0, 0.5); }
+        try { MODELS[placing](g, { ...p, x: 0, y: 0, at: { x: p.x, y: p.y } }); } catch (err) { boxAt(g, '#ffffff', 0, 0, p.w, p.h, 0, 0.5); }   // (at: its spot — a Dock reads its shore there)
         g.position.set(p.x, 0, p.y); parts.push([g, ok]);
       }
       // see-through in its own colours (2D: the art at 55%); outline shells and the TC's under-deck shade sheets hidden — a

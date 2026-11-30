@@ -80,7 +80,7 @@ function logicalToScreen(lx,ly){
 function unitAnchorLogical(en){
   const p=mapToScreen(en.x,en.y);
   const {ox,oy}=getUnitGroupOffset(en.id);
-  return{x:Math.round(p.sx)+ox, y:Math.round(p.sy+HALF_TH)+oy};
+  return{x:Math.round(p.sx)+ox, y:Math.round(p.sy+HALF_TH-dockDeckH(en.x,en.y)*TREE_HPX)+oy};   // (on a Dock's deck: up on its planks)
 }
 
 function getMiniTransform(mw,mh){

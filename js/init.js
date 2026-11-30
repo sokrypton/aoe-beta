@@ -199,6 +199,7 @@ function applyGameSettings(){
   let playersSel = document.querySelector('input[name="players"]:checked');
   let fogSel = document.querySelector('input[name="fogmode"]:checked');
   let dragonSel = document.querySelector('input[name="dragonmode"]:checked');
+  let waterSel = document.querySelector('input[name="watermode"]:checked');
   try {
     if (diffSel) localStorage.setItem('aoeDifficulty', diffSel.value);
     if (sizeSel) localStorage.setItem('aoeMapSize', sizeSel.value);
@@ -206,6 +207,7 @@ function applyGameSettings(){
     if (playersSel) localStorage.setItem('aoePlayers', playersSel.value);
     if (fogSel) localStorage.setItem('aoeFogMode', fogSel.value);
     if (dragonSel) localStorage.setItem('aoeDragon', dragonSel.value);
+    if (waterSel) localStorage.setItem('aoeWaterMode', waterSel.value);
   } catch (e) {}
 }
 
@@ -234,7 +236,7 @@ function applyGameSettings(){
 // core.js having initialized.
 (function restoreGameSettings(){
   try {
-    [['aoeDifficulty','difficulty'], ['aoeMapSize','mapsize'], ['aoeGameSpeed','gamespeed'], ['aoePlayers','players'], ['aoeFogMode','fogmode'], ['aoeDragon','dragonmode']]
+    [['aoeDifficulty','difficulty'], ['aoeMapSize','mapsize'], ['aoeGameSpeed','gamespeed'], ['aoePlayers','players'], ['aoeFogMode','fogmode'], ['aoeDragon','dragonmode'], ['aoeWaterMode','watermode']]
       .forEach(([key, name]) => {
         let v = localStorage.getItem(key);
         if (!v) return;
@@ -395,6 +397,8 @@ function onStartClicked(){
   // restartGame (which sizes every per-team structure from NUM_TEAMS).
   let playersSelected = document.querySelector('input[name="players"]:checked');
   NUM_TEAMS = playersSelected && +playersSelected.value === 4 ? 4 : 2;   // 1v1 or 2v2 (larger matches are the multiplayer lobby's)
+  let waterSel = document.querySelector('input[name="watermode"]:checked');
+  window.waterDisabled = !!(waterSel && waterSel.value === 'off');   // (setMapSize reads it: the sea belt)
   let sizeSelected = document.querySelector('input[name="mapsize"]:checked');
   setMapSize(sizeSelected ? sizeSelected.value : 'medium');
   let speedSelected = document.querySelector('input[name="gamespeed"]:checked');

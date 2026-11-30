@@ -129,6 +129,7 @@ function serializeGame(){
     currentVillagerMenu: window.currentVillagerMenu || 'main',
     settingRally: !!window.settingRally,
     fogDisabled: !!window.fogDisabled,
+    water: COAST_BELT > 0,   // (the map's size key: MAP_SIZES)
     // Which enemy buildings THIS client has ever scouted — js/core.js's
     // scoutedByMe Set, not stored on individual entities (see its comment
     // for why). Saved as a plain array since Sets aren't JSON-safe.
@@ -243,6 +244,7 @@ function applySavedGame(data, opts){
   }
   try {
     MAP = data.MAP;
+    window.waterDisabled = data.water === false; setSeaBelt(!window.waterDisabled);
     // Math.round, not a bare assignment: a save taken from the GUEST side
     // can have a fractional tick (js/init.js's gameLoop() deliberately
     // nudges the guest's own local `tick` by a fractional amount every

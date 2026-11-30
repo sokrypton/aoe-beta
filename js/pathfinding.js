@@ -8,6 +8,10 @@ const MAX_PATH_ITERS=2200;
 // (load, rollback, resync) drop them.
 // findPath uses them to answer "no route" without searching; they never decide anything findPath wouldn't.
 let passEpoch=0, _regMap=null, _regEpoch=-1, _regByTeam=new Map();
+// Any boat afloat? Set when one is made (createUnit) and re-read at each tick's start (update): while false, tilePassable
+// never looks its walker up for the sea's rule.
+let navalAfloat=false;
+function refreshNavalAfloat(){ navalAfloat=false; for(let i=0;i<entities.length;i++){ const e=entities[i]; if(e.type==='unit'&&e.hp>0&&isNavalUnit(e)){ navalAfloat=true; return; } } }
 function passabilityChanged(){ passEpoch++; }
 // Passability changed on a rect of tiles (a footprint stamped/cleared, a site hardening or finishing, a farm, a gate, a
 // resource used up): the cached labellings are mended in place — cost by the change, not the map (huge maps, and it is
@@ -91,9 +95,9 @@ function regionSplit(R,L,tiles){
 // own footprint open to it: the AI's reach-from-the-TC tests), or null
 function regionsFor(w){
   if(_regMap!==map||_regEpoch!==passEpoch){ _regMap=map; _regEpoch=passEpoch; _regByTeam.clear(); }
-  const bld=w&&w.type==='building', key=!w?'-':bld?'b'+w.id:'t'+w.team;
+  const bld=w&&w.type==='building', nav=!bld&&isNavalUnit(w), key=!w?'-':bld?'b'+w.id:(nav?'n':'t')+w.team;   // (a fleet's sea: its own labels)
   let R=_regByTeam.get(key); if(R) return R;
-  const N=MAP*MAP, lab=new Int32Array(N), pass=new Uint8Array(N), size=[0], Q=new Int32Array(N), stand=!w?null:bld?w:{team:w.team}, ig=bld?w.id:null;
+  const N=MAP*MAP, lab=new Int32Array(N), pass=new Uint8Array(N), size=[0], Q=new Int32Array(N), stand=!w?null:bld?w:nav?{team:w.team,naval:true}:{team:w.team}, ig=bld?w.id:null;
   for(let y=0;y<MAP;y++)for(let x=0;x<MAP;x++) pass[x+y*MAP]=tilePassable(x,y,ig,stand)?1:0;
   const P=(x,y)=>x>=0&&y>=0&&x<MAP&&y<MAP&&pass[x+y*MAP]===1;
   for(let k0=0;k0<N;k0++){ if(!pass[k0]||lab[k0])continue;
@@ -216,9 +220,16 @@ function walkable(x,y,ignore,ignoreUnits){
 // `walker` given — the regions' stand-in for a team) finds them. Units only ever block MORE (walkable ⊆ this).
 function tilePassable(x,y,ignore,walkerGiven){
   let t=map[y][x];
+  // A boat: the sea is its ground — over a school too (every footprint solid but a Dock's berths), the land its wall. A unit is
+  // looked up only while one floats (navalAfloat): a walker's search never pays for it.
+  { const w=walkerGiven!==undefined?walkerGiven:navalAfloat&&ignore!=null?entitiesById.get(ignore):null;   // (a stand-in walker: always asked)
+    if(w&&isNavalUnit(w))return isSeaTile(t)&&(!t.occupied||isDockBerth(entitiesById.get(t.occupied)||{},x,y)); }   // (a Dock's berths: open water)
   if(t.t===TERRAIN.FARM)return true;
 
-  let isResource=t.t===TERRAIN.WATER||t.t===TERRAIN.FOREST||t.t===TERRAIN.GOLD||t.t===TERRAIN.STONE||t.t===TERRAIN.BERRIES;
+  let isResource=isSeaTile(t)||t.t===TERRAIN.FOREST||t.t===TERRAIN.GOLD||t.t===TERRAIN.STONE||t.t===TERRAIN.BERRIES;
+  // A finished Dock's decks are a walker's ground over the sea (its berths stay open water: the boats'); its tiles stay
+  // occupied, so nothing is built there. A villager walks out on them to board a boat moored alongside.
+  if(t.occupied&&isSeaTile(t)){ const d=entitiesById.get(t.occupied); if(d&&d.btype==='DOCK'&&d.complete&&!isDockBerth(d,x,y))return true; }
   let blockedByOccupant=t.occupied&&t.occupied!==ignore;
   if(!isResource&&!blockedByOccupant)return true;
 
@@ -227,7 +238,7 @@ function tilePassable(x,y,ignore,walkerGiven){
   // was freshly placed or a wall/gate/tower upgraded in place (an upgrade is
   // just a new foundation). Once construction begins (buildProgress > 0) it
   // blocks normally.
-  if(t.occupied){
+  if(t.occupied&&!isResource){   // (a footprint on the sea — the Dock's — is never ground to a walker)
     let occ = entitiesById.get(t.occupied);
     if(occ && occ.type === 'building' && !occ.complete && !occ.buildProgress) {
       return true;
@@ -266,8 +277,8 @@ function tilePassable(x,y,ignore,walkerGiven){
   // above; sheep are units with their own harvest exception.) This is what
   // caps villagers-per-node and rings them around the tile instead of stacking.
   // Allow builders to stand on the building foundation they are constructing
-  if(t.occupied && walker && walker.buildTarget === t.occupied) return true;
   if(isResource)return false;
+  if(t.occupied && walker && walker.buildTarget === t.occupied) return true;
 
   // Let same-side units (own team or allies) or anyone (if open) pass
   // through gates — UNLESS the gate is locked, which seals the doorway to
@@ -650,14 +661,16 @@ function legPx(ax,ay,bx,by){
 // Head-on walkers pass, as in AoE2. Derived from positions alone: no new state.
 // Each body as drawn, along its heading, in tiles: [ahead, behind, half-width] (measured off the 3D models; the 2D draws
 // the same shapes, a trade cart recentred on its anchor as the 2D's CART_RECENTER) — a packed trebuchet is long both ways
-// (its art ×TREB_K 1.9: render-units.js — a viewer constant, so written out here). A follower
+// (its art ×TREB_K 1.9: render-units.js — a viewer constant, so written out here), as a fishing ship's hull (BOAT_HULL ×BOAT_K). A follower
 // keeps its own front plus the leader's back behind it; units off the lane by more than their two half-widths pass.
-const WALK_BODY = { tradecart: [0.85, 0.82, 0.27], ram: [0.7, 0.5, 0.33], trebuchet: [0.92, 0.84, 0.47], bear: [0.75, 0.45, 0.3], sheep: [0.4, 0.3, 0.26] },
+const WALK_BODY = { fishingship: [0.66, 0.56, 0.29], tradecart: [0.85, 0.82, 0.27], ram: [0.7, 0.5, 0.33], trebuchet: [0.92, 0.84, 0.47], bear: [0.75, 0.45, 0.3], sheep: [0.4, 0.3, 0.26] },
   WALK_BODY_MOUNTED = [0.6, 0.45, 0.28], WALK_BODY_FOOT = [0.25, 0.25, 0.25], WALK_REACH = 1.8, SIDESTEP_REACH = 2.45;   // (the longest front + back; front + front + SIDESTEP_LEAD)
 const walkBody = u => WALK_BODY[u.utype] || (isMountedUnit(u.utype) ? WALK_BODY_MOUNTED : WALK_BODY_FOOT);
 // Standing, its facing is the viewer's (never sim state): a round body between its length and its width — two foot
 // units 0.5 apart as ever, a cart or a trebuchet kept off its neighbour (separateUnits, js/loop.js).
-const standRadius = u => { const b = walkBody(u); return ((b[0] + b[1]) / 2 + b[2]) / 2; }, STAND_R_MAX = 0.68;   // (max: the trebuchet's)
+// A boat fishing lies end to end with the next round a school: half its length as the 2D draws it (×UNIT_SCALE 1.25,
+// render-units.js), not the round mean.
+const standRadius = u => { if (u.utype === 'fishingship') return 0.77; const b = walkBody(u); return ((b[0] + b[1]) / 2 + b[2]) / 2; }, STAND_R_MAX = 0.77;   // (max: the boat's)
 function crowdedAhead(e){
   const n = e.path[0]; let hx = n.x - e.x, hy = n.y - e.y; const hl = Math.sqrt(hx*hx + hy*hy);
   if (hl < 1e-4) return false; hx /= hl; hy /= hl;

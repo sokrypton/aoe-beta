@@ -15,7 +15,7 @@ function genMap(){
   let starts=STARTS.map(s=>({team:s.team,x:s.x,y:s.y,cx:s.x+1,cy:s.y+1}));
   // Resource distances below were tuned for the original 60x60 map; scale them
   // so larger maps spread bases/resources out instead of leaving empty grass.
-  let scale=MAP/60;
+  let scale=(MAP-2*COAST_BELT)/60;   // (the land's size: the belt round it is sea)
   // 5+ starts sit on a ring (setMapSize): kits stay medium-map tight so neighbours' kits never collide.
   let ringLayout=starts.length>4, kitScale=ringLayout?Math.min(scale,1.5):scale;
 
@@ -165,12 +165,32 @@ function genMap(){
     let offset=polar(angle,dist);
     placeMirrored(offset,(x,y)=>placeForestLine(x,y,angle+Math.PI/2,len,wid));
   }
+  // The sea round the island: every tile within the coast's depth of the map's edge is WATER — first, so nothing is
+  // placed in it. The depth wanders along each side (a slow swell and a quick ripple, eased between knots: no trig),
+  // the corners rounded; point-symmetric about the centre as the mirrored kits are (a fair coast). Sim RNG: map state.
+  function carveCoast(){
+    const B=COAST_BELT; if(!B)return;
+    const knots=(step,amp)=>{ let k=[]; for(let i=0;i<=Math.ceil(MAP/step)+1;i++)k.push((simRandom()*2-1)*amp); return a=>{
+      let f=a/step, i=Math.floor(f), t=f-i; t=t*t*(3-2*t); return k[i]+(k[i+1]-k[i])*t; }; };
+    const side=()=>{ const slow=knots(13,1.8), quick=knots(5,0.45); return a=>B+slow(a)+quick(a); };
+    const N=side(), Wd=side(), RC=B+9;
+    const S=a=>N(MAP-1-a), E=a=>Wd(MAP-1-a);
+    for(let y=0;y<MAP;y++)for(let x=0;x<MAP;x++){
+      let ex=Math.min(x,MAP-1-x), ey=Math.min(y,MAP-1-y), corner=ex<RC&&ey<RC;
+      // (round a corner: the distance in from a circle's rim, its depth eased between the two sides')
+      let d=corner?RC-Math.sqrt((RC-ex)*(RC-ex)+(RC-ey)*(RC-ey)):Math.min(ex,ey);
+      let dNS=y<MAP/2?N(x):S(x), dWE=x<MAP/2?Wd(y):E(y);
+      let w=corner?Math.max(0,Math.min(1,0.5+(ex-ey)/(2*RC))):ey<=ex?1:0;
+      if(d+0.5<w*dNS+(1-w)*dWE)map[y][x]={t:TERRAIN.WATER,res:0,occupied:null};
+    }
+  }
   function placeNeutralPair(dx,dy,placeFn){
     let cx=MAP/2,cy=MAP/2;
     placeFn(cx+dx,cy+dy);
     placeFn(cx-dx,cy-dy);
   }
 
+  carveCoast();
   starts.forEach(s=>clearArea(s.cx,s.cy,6));
 
   // Per-base resource kits. TWO starts keep the original mirrored layout
@@ -227,8 +247,8 @@ function genMap(){
     // findClearSpot's local search can't recover from an out-of-bounds
     // center — the patch would silently vanish.
     let atStart=(i,offset,fn)=>fn(
-      Math.max(3,Math.min(MAP-4,starts[i].cx+offset.x)),
-      Math.max(3,Math.min(MAP-4,starts[i].cy+offset.y)));
+      Math.max(3+COAST_BELT,Math.min(MAP-4-COAST_BELT,starts[i].cx+offset.x)),
+      Math.max(3+COAST_BELT,Math.min(MAP-4-COAST_BELT,starts[i].cy+offset.y)));
     let eachStart=fn=>{for(let i=0;i<starts.length;i++)fn(i,sAngle[i],sSide[i]);};
 
     eachStart((i,ang,side)=>atStart(i,polar(ang+side*1.0+randFloat(-0.25,0.25),randFloat(5.8,7.5)*kitScale),placeBerries));
@@ -272,7 +292,7 @@ function genMap(){
     let x=MAP/2+Math.round(simCos(angle)*dist);
     let y=MAP/2+Math.round(simSin(angle)*dist);
     // (ring layout: scatter over the whole map — the centre-out band leaves the corners bare)
-    if(ringLayout){ x=simRandInt(4,MAP-5); y=simRandInt(4,MAP-5); if(distXY(x,y,MAP/2,MAP/2)<9*scale)continue; }
+    if(ringLayout){ x=simRandInt(4+COAST_BELT,MAP-5-COAST_BELT); y=simRandInt(4+COAST_BELT,MAP-5-COAST_BELT); if(distXY(x,y,MAP/2,MAP/2)<9*scale)continue; }
     if(starts.some(s=>distXY(x,y,s.cx,s.cy)<13*kitScale))continue;
     placeForestLine(x,y,randFloat(0,Math.PI),simRandInt(4,7),simRandInt(2,3));
   }
@@ -299,4 +319,31 @@ function genMap(){
 
   starts.forEach(s=>clearArea(s.cx,s.cy,3));
   if(ringLayout)clearArea(Math.floor(MAP/2),Math.floor(MAP/2),6);   // the dragon's lair (placeDragonLair, js/init.js)
+  placeFish();
+
+  // Fish in the sea: two schools off each town's shore (10–18 tiles from its TC), then neutral schools along the coast.
+  // A school sits 2–4 tiles out (room for boats all round it). Two starts: each placed for the first and mirrored
+  // through the centre, as the coast is (carveCoast) — a fair sea. Last of the map's draws: the land is as before.
+  function placeFish(){
+    if(!COAST_BELT)return;
+    const D=new Int16Array(MAP*MAP).fill(-1), q=[];   // (8-neighbour steps out from the land)
+    for(let y=0;y<MAP;y++)for(let x=0;x<MAP;x++)if(!isSeaTile(map[y][x])){D[x+y*MAP]=0;q.push(x+y*MAP);}
+    for(let h=0;h<q.length;h++){ const k=q[h], x=k%MAP, y=(k/MAP)|0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ const nx=x+dx, ny=y+dy; if(nx<0||ny<0||nx>=MAP||ny>=MAP)continue;
+        const nk=nx+ny*MAP; if(D[nk]<0){D[nk]=D[k]+1;q.push(nk);} } }
+    const schools=[];
+    const open=(x,y)=>x>=1&&y>=1&&x<MAP-1&&y<MAP-1&&map[y][x].t===TERRAIN.WATER&&D[x+y*MAP]>=2&&D[x+y*MAP]<=4;
+    const clearOf=(x,y,r)=>schools.every(p=>Math.max(Math.abs(p.x-x),Math.abs(p.y-y))>r);
+    const SHAPE=[[0,0],[1,0],[0,1],[1,1],[-1,0],[0,-1]];
+    const school=(cx,cy,n)=>{ let k=0; for(const [dx,dy] of SHAPE){ if(k>=n)break; const x=cx+dx, y=cy+dy;
+      if(open(x,y)){ map[y][x]={t:TERRAIN.FISH,res:FISH_FOOD,occupied:null}; k++; } } schools.push({x:cx,y:cy}); };
+    const mirror=(x,y,n)=>{ school(x,y,n); if(starts.length===2&&open(MAP-1-x,MAP-1-y))school(MAP-1-x,MAP-1-y,n); };
+    // (a random pick among the fitting tiles, scanned in raster order: deterministic)
+    const pick=ok=>{ const c=[]; for(let y=1;y<MAP-1;y++)for(let x=1;x<MAP-1;x++)if(open(x,y)&&ok(x,y))c.push(x,y); if(!c.length)return null; const i=simRandInt(0,c.length/2-1); return {x:c[2*i],y:c[2*i+1]}; };
+    const own=starts.length===2?starts.slice(0,1):starts;
+    for(let n=0;n<2;n++)own.forEach(st=>{ const p=pick((x,y)=>{ const d=distXY(x,y,st.cx,st.cy); return d>=10&&d<=18&&clearOf(x,y,5); });
+      if(p)mirror(p.x,p.y,3); });
+    const extra=Math.round(MAP*4/30);   // (along the coast: about one a 30 tiles of shore)
+    for(let n=0;n<extra;n++){ const p=pick((x,y)=>clearOf(x,y,8)&&starts.every(st=>distXY(x,y,st.cx,st.cy)>20)); if(p)mirror(p.x,p.y,2); }
+  }
 }

@@ -3,6 +3,7 @@ function update(){
   if(gameOver||!gameStarted)return;
   detEnterSim(); // no-op unless DET.strict — traps un-migrated Math.random in sim code
   tick++;
+  refreshNavalAfloat();   // (any boat afloat: the sea's rule in tilePassable — js/pathfinding.js)
   // Vision FIRST: every sim read this tick (commands, gates, arrow impacts, units) sees the refreshed grid — after a
   // rollback/resync the forced rebuild lands before them too, so no peer reads a grid left from another timeline.
   updateTeamVision(); // deterministic per-team visibility for SIM reads (js/core.js)
@@ -430,7 +431,7 @@ function separateUnits(){
   let gathering=_sepGather; gathering.length=units.length;
   for(let i=0;i<units.length;i++){
     let a=units[i];
-    gathering[i]=(a.gatherX >= 0 && a.path.length === 0) ||
+    gathering[i]=(a.gatherX >= 0 && a.path.length === 0 && !isNavalUnit(a)) ||   // (a boat isn't pinned to its stand: crowded, they drift apart on the water)
                  (a.buildTarget !== null && a.path.length === 0) ||
                  (a.target && a.path.length === 0 && a.utype === 'villager' && isButchering(a)) || // spaces itself round the carcass
                  a.possessed === true; // a steered character holds its spot (others make way): shoved, it shook under the controls

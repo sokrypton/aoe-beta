@@ -186,8 +186,43 @@ const TOON_GRASS = [98, 168, 58], TOON_GRASS2 = [93, 162, 55], TOON_DIRT = [196,
 // same water tones, so the two meet seamlessly.
 const TOON_SAND = [[226, 200, 146], [220, 194, 141]], TOON_SAND_IN = [206, 178, 124], TOON_WET = [178, 156, 112], TOON_FOAM = [236, 246, 248],
   TOON_SHALLOW = [[118, 200, 214], [112, 194, 209]], TOON_SEA = [[70, 156, 210], [66, 150, 204]], TOON_DEEP = [[46, 112, 172], [43, 107, 166]];
-// (the waterline sits SHORE_IN tiles inside a coast's edge, wandering ±SHORE_JIT: past the map's edge it's always water)
-const SHORE_IN = 0.45, SHORE_JIT = 0.36, SHORE_R = 2;
+// (the waterline sits SHORE_IN tiles out in the water from the shore, wandering ±SHORE_JIT — never onto a land tile:
+// what stands on the land stands on the beach, never in the sea)
+const SHORE_IN = -0.3, SHORE_JIT = 0.15, SHORE_R = 2;
+// The coast as a signed distance, in tiles, at every tile CORNER of the picture: + on land, to the nearest water (off the
+// map is sea); − in the water, to the nearest land; 0 where they meet. Read between corners (bilinear), the shoreline runs
+// smooth across the tiles' steps, and the sea's bands and waves follow it. { f, n: corners a side, m: the ring } (corner
+// (i, j) is tile point (i − m, j − m)). Viewer-only.
+const COAST_CAP_L = 3, COAST_CAP_W = 14;
+function _coastField(K, M){
+  const N = MAP + 2 * M + 1, f = new Float32Array(N * N), WATER = TERRAIN.WATER, FISH = TERRAIN.FISH;
+  const wet = (x, y) => x < 0 || y < 0 || x >= MAP || y >= MAP || (K[y * MAP + x] & 7) === WATER || (K[y * MAP + x] & 7) === FISH;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const vx = i - M, vy = j - M;
+    const a = wet(vx - 1, vy - 1), b = wet(vx, vy - 1), c = wet(vx - 1, vy), d = wet(vx, vy), n = a + b + c + d;
+    if (n > 0 && n < 4) continue;   // (on the shore: 0)
+    const inW = n === 4, cap = inW ? COAST_CAP_W : COAST_CAP_L; let best = cap;
+    // (ring by ring outward: a tile on ring r lies at least r − 1 away — past the best, done)
+    for (let r = 2; r <= cap + 1 && r - 1 < best; r++) for (let y = vy - r; y < vy + r; y++) {
+      const edgeRow = y === vy - r || y === vy + r - 1;
+      for (let x = vx - r; x < vx + r; x += edgeRow ? 1 : 2 * r - 1) { if (wet(x, y) === inW) continue;
+        const dx = Math.max(x - vx, 0, vx - x - 1), dy = Math.max(y - vy, 0, vy - y - 1), dd = Math.sqrt(dx * dx + dy * dy); if (dd < best) best = dd; } }
+    f[j * N + i] = inW ? -best : best; }
+  // smoothed ([1, 2, 1] twice each way): a diagonal shore's tile steps would show through its bands as a sawtooth — but
+  // only ever out into the water (the larger of the two: a step's inner corners filled, its land never cut), so the shore
+  // runs smooth past its land tiles' outer corners and what stands on the land stands on it
+  const raw = f.slice(), tmp = new Float32Array(N * N);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const o = j * N + i; tmp[o] = (f[o - (i > 0)] + 2 * f[o] + f[o + (i < N - 1)]) / 4; }
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const o = j * N + i; f[o] = (tmp[o - (j > 0) * N] + 2 * tmp[o] + tmp[o + (j < N - 1) * N]) / 4; } }
+  for (let o = 0; o < N * N; o++) if (raw[o] > f[o]) f[o] = raw[o];
+  return { f, n: N, m: M };
+}
+// the field's value at a point (tiles), between its corners
+function _coastAt(S, x, y){
+  const lim = S.n - 1.0001; x = Math.min(Math.max(x + S.m, 0), lim); y = Math.min(Math.max(y + S.m, 0), lim);
+  const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, o = j * S.n + i, F = S.f;
+  return F[o] + (F[o + 1] - F[o]) * u + (F[o + S.n] - F[o]) * v + (F[o] - F[o + 1] - F[o + S.n] + F[o + S.n + 1]) * u * v;
+}
 // A grass or dirt pixel: its tile's shade of the checkerboard (as the old per-tile ground).
 function _toonGrass(px, py){
   return ((Math.floor(px / GROUND_PX) + Math.floor(py / GROUND_PX)) & 1) ? TOON_GRASS2 : TOON_GRASS;   // (a checkerboard: every other tile a shade deeper)
@@ -222,17 +257,14 @@ function _gPaint(A, tx0, ty0, tx1, ty1){   // repaint the tiles tx0..tx1 × ty0.
   const kAt = (x, y) => { const ax = Math.floor(x), ay = Math.floor(y); return K[(ay < 0 ? 0 : ay > MAP - 1 ? MAP - 1 : ay) * MAP + (ax < 0 ? 0 : ax > MAP - 1 ? MAP - 1 : ax)]; };   // (the code of the tile at a point, clamped to the map)
   const J3 = L(1.3, false, 3), J4 = L(1.3, false, 4), P1 = L(6.5, true, 1), P2 = L(2.3, true, 2), P6 = L(1.4, false, 6), E13 = L(2.6, false, 13), G9 = L(3.1, false, 9), G10 = L(4, true, 10);
   const L11 = GROUND_WEAR_ON ? L(2.1, true, 11) : null, L12 = GROUND_WEAR_ON ? L(1.3, false, 12) : null;
-  const C14 = L(1.6, true, 14), C15 = L(1.9, false, 15), wsrc = [];   // (the coast's wander; the water tiles near a tile)
+  const C14 = L(1.6, true, 14), C15 = L(1.9, false, 15), SD = A.sd;   // (the coast's wander; its field — _coastField)
   const PAL = [0, 1, 2, 3, 4, 5, 6, 7].map(_gKind), FOREST = TERRAIN.FOREST, BERRIES = TERRAIN.BERRIES, FARM = TERRAIN.FARM, GOLD = TERRAIN.GOLD, STONE = TERRAIN.STONE, GRASS = TERRAIN.GRASS;
   // tile by tile: what wears the ground near it — the built tiles and deposits within reach — is gathered once a tile,
   // not looked for again at each of its pixels
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-  src.length = 0; wsrc.length = 0;
-  // the coast: near the map's edge (past it, sea) or near a water tile
-  const nearEdge = tx < SHORE_R || ty < SHORE_R || tx >= MAP - SHORE_R || ty >= MAP - SHORE_R;
-  for (let y = ty - SHORE_R; y <= ty + SHORE_R; y++) for (let x = tx - SHORE_R; x <= tx + SHORE_R; x++) {
-    if (x >= 0 && y >= 0 && x < MAP && y < MAP && (K[y * MAP + x] & 7) === TERRAIN.WATER) wsrc.push(x, y); }
-  const coast = nearEdge || wsrc.length > 0;
+  src.length = 0;
+  // the coast: a tile the shore's field reaches (a corner within SHORE_R of the water, or in it)
+  const sO = (ty + SD.m) * SD.n + tx + SD.m, coast = Math.min(SD.f[sO], SD.f[sO + 1], SD.f[sO + SD.n], SD.f[sO + SD.n + 1]) < SHORE_R;
   if (GROUND_WEAR_ON) for (let y = ty - R; y <= ty + R; y++) for (let x = tx - R; x <= tx + R; x++) { if (x < 0 || y < 0 || x >= MAP || y >= MAP) continue;
     const k = K[y * MAP + x], ore = (k & 7) === GOLD || (k & 7) === STONE, w = k & 8 ? W : k & 64 ? FIELD : ore ? ORE : 0; if (w) src.push(x, y, w); }
   for (let py = ty * G; py < (ty + 1) * G; py++) { const j = py - py0, wy = (py + 0.5) / G;
@@ -269,14 +301,13 @@ function _gPaint(A, tx0, ty0, tx1, ty1){   // repaint the tiles tx0..tx1 × ty0.
       else c = m > 0.62 ? GROUND_DIRT : m > 0.44 ? GROUND_THIN : m > 0.27 ? GROUND_STRAW : m > 0.1 ? GROUND_DRY : c;
     }
     // the coast, as a patch's edge is drawn: a wandering line cut into bands — grass, a rim, sand, wet sand, foam, then
-    // shallows (flat, as the sea beyond: no mottle on the water) — the waterline SHORE_IN inside the edge of the water
+    // shallows (flat, as the sea beyond: no mottle on the water) — the waterline SHORE_IN out in the water
     let flat = false;
     if (coast) {
-      let d = nearEdge ? Math.min(wx, wy, MAP - wx, MAP - wy) : 9;   // (past the map's edge: negative, tiles out)
-      for (let q = 0; q < wsrc.length; q += 2) { const x = wsrc[q], y = wsrc[q + 1];
-        const dx = Math.max(x - wx, 0, wx - x - 1), dy = Math.max(y - wy, 0, wy - y - 1), dd = Math.sqrt(dx * dx + dy * dy); if (dd < d) d = dd; }
+      // (tiles from the shore: past it, negative)
+      const d = _coastAt(SD, wx, wy);
       const dj = d - SHORE_IN + ((C14(i, j) - 0.5) * 0.75 + (C15(i, j) - 0.5) * 0.25) * SHORE_JIT * 2, odd = ((Math.floor(px / G) + Math.floor(py / G)) & 1);
-      // the water: shallows, sea, deep by how far past the map's edge (sd) — the band edges wandering with the coast's own
+      // the water: shallows, sea, deep by how far out from the shore (sd) — the band edges wandering with the coast's own
       if (dj < 0) { const sd = -d, wn = C14(i, j) * 0.75 + C15(i, j) * 0.25;
         c = (sd < SEA_SHALLOW[0] + (wn - 0.5) * SEA_SHALLOW[1] ? TOON_SHALLOW : sd < SEA_OPEN[0] + (wn - 0.5) * SEA_OPEN[1] ? TOON_SEA : TOON_DEEP)[odd]; flat = true; }
       else if (dj < 0.07) { c = TOON_FOAM; flat = true; }
@@ -308,10 +339,10 @@ function _gPaintAway(A){
   if (!_gWorkers) { try {
     const consts = { TERRAIN, GROUND_DIRT, GROUND_THIN, GROUND_STRAW, GROUND_DRY, GROUND_SOIL, GROUND_SPENT, GROUND_WEAR, GROUND_WEAR_ON, GROUND_TOON, TOON_GRASS, TOON_GRASS2, TOON_DIRT, TOON_DIRT2, TOON_DIRT_IN, TOON_RIM,
       TOON_SAND, TOON_SAND_IN, TOON_WET, TOON_FOAM, TOON_SHALLOW, TOON_SEA, TOON_DEEP, SHORE_IN, SHORE_JIT, SHORE_R, SEA_SHALLOW, SEA_OPEN };
-    const src = Object.entries(consts).map(([k, v]) => 'const ' + k + ' = ' + JSON.stringify(v) + ';').join('\n') + '\nlet MAP, GROUND_PX, _PAL, _K, _id; const _gKind = t => _PAL[t];\nconst _gHash = ' + _gHash + ';\n' + _gLayer + '\n' + _toonGrass + '\n' + _toonDirt + '\n' + _gPaint
+    const src = Object.entries(consts).map(([k, v]) => 'const ' + k + ' = ' + JSON.stringify(v) + ';').join('\n') + '\nlet MAP, GROUND_PX, _PAL, _K, _SD, _id; const _gKind = t => _PAL[t];\nconst _gHash = ' + _gHash + ';\n' + _coastAt + '\n' + _gLayer + '\n' + _toonGrass + '\n' + _toonDirt + '\n' + _gPaint
       // (a job's map codes come once a worker; then its blocks, each painted into a buffer of its own and handed back)
-      + '\nonmessage = e => { const m = e.data; if (m.K) { MAP = m.MAP; GROUND_PX = m.G; _PAL = m.PAL; _K = m.K; _id = m.id; return; } if (m.id !== _id) return;'
-      + ' const G = GROUND_PX, nw = (m.tx1 - m.tx0 + 1) * G, A = { kind: _K, ox: m.tx0 * G, oy: m.ty0 * G, nw, d: { data: new Uint8ClampedArray(nw * (m.ty1 - m.ty0 + 1) * G * 4) } };'
+      + '\nonmessage = e => { const m = e.data; if (m.K) { MAP = m.MAP; GROUND_PX = m.G; _PAL = m.PAL; _K = m.K; _SD = m.SD; _id = m.id; return; } if (m.id !== _id) return;'
+      + ' const G = GROUND_PX, nw = (m.tx1 - m.tx0 + 1) * G, A = { kind: _K, sd: _SD, ox: m.tx0 * G, oy: m.ty0 * G, nw, d: { data: new Uint8ClampedArray(nw * (m.ty1 - m.ty0 + 1) * G * 4) } };'
       + ' _gPaint(A, m.tx0, m.ty0, m.tx1, m.ty1); postMessage({ id: m.id, tx0: m.tx0, ty0: m.ty0, tx1: m.tx1, ty1: m.ty1, near: m.near, mend: m.mend, buf: A.d.data.buffer }, [A.d.data.buffer]); };';
     const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })), n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
     _gWorkers = Array.from({ length: n }, () => new Worker(url));
@@ -322,7 +353,7 @@ function _gPaintAway(A){
   A.x.fillStyle = 'rgb(' + TOON_SEA[0] + ')'; A.x.fillRect(0, 0, A.c.width, A.c.height);   // (the sea ring, till painted)
   for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) { const k = A.kind[y * MAP + x], t = k & 7, odd = (x + y) & 1;
     // (the cartoon ground: the checkerboard it will be — green, or tan where something is built or mined — so it only gains its patches)
-    const c = GROUND_TOON ? (k & 64 ? GROUND_SOIL : k & 24 || t === TERRAIN.GOLD || t === TERRAIN.STONE ? (odd ? TOON_DIRT2 : TOON_DIRT) : odd ? TOON_GRASS2 : TOON_GRASS)
+    const c = t === TERRAIN.WATER || t === TERRAIN.FISH ? TOON_SEA[0] : GROUND_TOON ? (k & 64 ? GROUND_SOIL : k & 24 || t === TERRAIN.GOLD || t === TERRAIN.STONE ? (odd ? TOON_DIRT2 : TOON_DIRT) : odd ? TOON_GRASS2 : TOON_GRASS)
       : k & 64 ? GROUND_SOIL : k & 16 || t === TERRAIN.GOLD || t === TERRAIN.STONE ? GROUND_DIRT : PAL[t === TERRAIN.FOREST || t === TERRAIN.BERRIES || t === TERRAIN.FARM ? TERRAIN.GRASS : t];
     A.x.fillStyle = 'rgb(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ')'; A.x.fillRect((x + M) * G, (y + M) * G, G, G); }
   // The order: ground the player has explored first (the rest is under the veil: nobody sees it painted), nearest the
@@ -346,7 +377,7 @@ function _gPaintAway(A){
     A.away--; if (m.near && --near === 0 || A.away === 0) { A.ver++; A.dirty = null; } }; });
   A.workers = true;
   const K = A.kind.slice();
-  _gWorkers.forEach(w => w.postMessage({ id, MAP, G, PAL, K }));
+  _gWorkers.forEach(w => w.postMessage({ id, MAP, G, PAL, K, SD: A.sd }));
   blocks.forEach((b, i) => _gWorkers[i % n].postMessage({ id, tx0: b.x0, ty0: b.y0, tx1: b.x1, ty1: b.y1, near: b.near }));
   return true;
 }
@@ -360,7 +391,7 @@ function groundShowsField(e){ const A = _gart; return !!(A && A.shown && A.shown
 // Tiles tx0..tx1 × ty0..ty1 painted into a buffer of their own and put on the picture (no copy of the whole is kept: the
 // canvas holds it — a medium map's picture is 44MB). mend: a change, for the 3D ground's next upload.
 function _gBlock(A, tx0, ty0, tx1, ty1, mend){
-  const G = GROUND_PX, nw = (tx1 - tx0 + 1) * G, rows = (ty1 - ty0 + 1) * G, B = { kind: A.kind, ox: tx0 * G, oy: ty0 * G, nw, d: { data: new Uint8ClampedArray(nw * rows * 4) } };
+  const G = GROUND_PX, nw = (tx1 - tx0 + 1) * G, rows = (ty1 - ty0 + 1) * G, B = { kind: A.kind, sd: A.sd, ox: tx0 * G, oy: ty0 * G, nw, d: { data: new Uint8ClampedArray(nw * rows * 4) } };
   _gPaint(B, tx0, ty0, tx1, ty1); _gPut(A, (tx0 + ART_M) * G, (ty0 + ART_M) * G, nw, rows, B.d.data, mend);
 }
 // A painted block onto the picture at pixel (px, py); a mend's kept, with its pixels, for the 3D ground's next upload
@@ -376,6 +407,7 @@ function groundArt(){
   if (!_gart || _gart.n !== MAP || _gart.map !== map) { const G = GROUND_PX, M = ART_M, c = document.createElement('canvas'); c.width = c.height = (MAP + 2 * M) * G; const x = c.getContext('2d');
     _gart = { n: MAP, map, c, x, kind: new Uint16Array(MAP * MAP), ver: 0 };
     for (let y = 0; y < MAP; y++) for (let x2 = 0; x2 < MAP; x2++) _gart.kind[y * MAP + x2] = _gCode(x2, y, 0);
+    _gart.sd = _coastField(_gart.kind, M);
     _gart.shown = _gart.kind.slice(); _gart.pend = [];   // (shown: the codes as painted — a mend in a worker lands later)
     if (!_gPaintAway(_gart)) for (let y = -M; y < MAP + M; y += GROUND_BLOCK) for (let x2 = -M; x2 < MAP + M; x2 += GROUND_BLOCK)   // (no workers: here, a block at a time)
       _gBlock(_gart, x2, y, Math.min(MAP + M, x2 + GROUND_BLOCK) - 1, Math.min(MAP + M, y + GROUND_BLOCK) - 1, false);
@@ -383,7 +415,10 @@ function groundArt(){
   const A = _gart, K = A.kind, R0 = GROUND_WEAR_ON ? Math.ceil(GROUND_WEAR) + 1 : 1, ch = []; let x0, y0, x1, y1;
   if (A.away > 0) return A;   // (being painted in the workers: mended once it's all in — the tiles' codes wait till then)
   // (a change mends as far round as a building wears the ground)
-  for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) { const o = K[y * MAP + x], k = _gCode(x, y, o); if (k !== o) { K[y * MAP + x] = k; ch.push(x, y, R0); } }
+  let wetCh = false;
+  for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) { const o = K[y * MAP + x], k = _gCode(x, y, o); if (k !== o) { K[y * MAP + x] = k;
+    const sea = c => (c & 7) === TERRAIN.WATER || (c & 7) === TERRAIN.FISH, wc = sea(o) !== sea(k); if (wc) wetCh = true; ch.push(x, y, wc ? COAST_CAP_W + 1 : R0); } }
+  if (wetCh) { A.sd = _coastField(K, ART_M); A.sdVer = (A.sdVer || 0) + 1; }   // (the editor's water: the shore moved — the sea's bands round it repainted)
   // (repainted in boxes, each round changes that lie together: a building is one box, a felled tree a small one —
   // never one box round two changes at opposite ends of the map)
   const boxes = [];
@@ -393,7 +428,7 @@ function groundArt(){
   // a later mend of a spot never lands under an earlier one; the codes go with them)
   const W0 = A.workers && boxes.length ? _gWorkers[0] : null;
   const snap = W0 ? K.slice() : K;
-  if (W0) W0.postMessage({ id: A.id, MAP, G: GROUND_PX, PAL: [0, 1, 2, 3, 4, 5, 6, 7].map(_gKind), K: snap });
+  if (W0) W0.postMessage({ id: A.id, MAP, G: GROUND_PX, PAL: [0, 1, 2, 3, 4, 5, 6, 7].map(_gKind), K: snap, SD: A.sd });
   for (const b of boxes) { const G = GROUND_PX, R = b[4]; x0 = Math.max(0, b[0] - R); y0 = Math.max(0, b[1] - R); x1 = Math.min(MAP - 1, b[2] + R); y1 = Math.min(MAP - 1, b[3] + R);
     if (W0) { W0.postMessage({ id: A.id, tx0: x0, ty0: y0, tx1: x1, ty1: y1, mend: true }); A.pend.push([x0, y0, x1, y1, snap]); continue; }
     _gBlock(A, x0, y0, x1, y1, true); _gShown(A, x0, y0, x1, y1, K); }
@@ -403,9 +438,15 @@ function groundArt(){
 // The sea past the map (the map an island): the ground's own picture paints it out to ART_M tiles (groundArt: shallows,
 // sea, deep in bands whose edges wander with the coast); past that, the deep checker on out of sight. Wave lines roll in
 // over it (2D: drawSeaWaves; 3D: pov3d's shaders, the same constants). Viewer-only.
-const SEA_SHALLOW = [1.3, 1.2], SEA_OPEN = [4.6, 3.0];   // [band edge, its wander] in tiles past the map's edge (the open sea's edge stays inside ART_M)
+const SEA_SHALLOW = [1.3, 1.2], SEA_OPEN = [4.6, 3.0];   // [band edge, its wander] in tiles out from the shore
 // the waves rolling in: tiles a second shoreward, tiles apart, a line's width (of the gap); and how far out they're drawn
-const SEA_WAVE_V = 0.22, SEA_WAVE_GAP = 1.7, SEA_WAVE_W = 0.05, SEA_WAVE_OUT = 12;
+// (fading out from SEA_WAVE_FADE to SEA_WAVE_OUT tiles: well inside the shore field's reach, COAST_CAP_W — where it
+// stops measuring it lies flat, and a line run along a flat field curls into loops and blots)
+const SEA_WAVE_V = 0.22, SEA_WAVE_GAP = 1.7, SEA_WAVE_W = 0.05, SEA_WAVE_FADE = 5.5, SEA_WAVE_OUT = 9;
+// (rolling in, a line grows brighter over the shallows — × 1.8 at its peak, 1.4 tiles out — then fades away to nothing
+// as it reaches the beach)
+const seaWaveShore = d => { if (d < 0.4) return 0; if (d < 1.4) { const u = (d - 0.4) / 1.0; return u * u * (3 - 2 * u) * 1.8; } return d < 2.4 ? 1.8 - (d - 1.4) * 0.8 : 1; };
+const seaWaveFade = d => { const u = Math.min(1, Math.max(0, (d - SEA_WAVE_FADE) / (SEA_WAVE_OUT - SEA_WAVE_FADE))); return 1 - u * u * (3 - 2 * u); };
 // The fog of war's veil — ONE image for the land and the sea round it, a pixel a tile: black till seen, shaded once out
 // of sight (the land: fog; the sea: seaFog, core.js — lit by the same sight); { c, n: its side in tiles, m: its margin,
 // ver }, null with the fog off. A hill's tiles are clear here (drawHillGround veils them, lifted). 2D lays it; 3D's ground
@@ -432,18 +473,115 @@ function drawSeaBeyond(o){
   X.fillStyle = X.createPattern(_seaDeep, 'repeat'); X.fillRect(-MAP * 4, -MAP * 4, MAP * 9, MAP * 9);   // (1 px a tile)
   X.restore();
 }
-// the waves as lines sliding shoreward, each a little wavy, a shade lighter
-function drawSeaWaves(o){
+// the waves as lines sliding shoreward along the shore's own lines (contours of its field, each wandering a little), a
+// shade lighter — marched square by square over the tiles in view
+let _waveF = null;
+function _waveField(A){
+  const S = A.sd; if (_waveF && _waveF.sd === S) return _waveF.f;
+  const N = S.n, f = new Float32Array(N * N), nz = (x, y, s) => { const i = Math.floor(x), j = Math.floor(y); let u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    const a = _gHash(i, j, s), b = _gHash(i + 1, j, s), c = _gHash(i, j + 1, s), d = _gHash(i + 1, j + 1, s); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = i - S.m, y = j - S.m;
+    const sd = -S.f[j * N + i], k = Math.min(1, Math.max(0, (sd - 0.35) / 1.65)), sm = k * k * (3 - 2 * k);
+    f[j * N + i] = sd + (nz(x / 3.2, y / 3.2, 21) - 0.5) * 1.6 * sm; }   // (a slow wander only — the field's a corner a tile — settling to the shore's line as it comes in)
+  _waveF = { sd: S, f }; return f;
+}
+function drawSeaWaves(o, x0, x1, y0, y1){
+  const A = _gart; if (!A || !A.sd) return; const S = A.sd, N = S.n, M = S.m, F = _waveField(A), SF = S.f;
+  const t = performance.now() / 1000, gap = SEA_WAVE_GAP, ph = (t * SEA_WAVE_V) % gap, lo = 0.35 + ((-ph % gap) + gap) % gap - gap;   // (from the foam out)
+  x0 = Math.max(x0, -M); y0 = Math.max(y0, -M); x1 = Math.min(x1, N - 2 - M); y1 = Math.min(y1, N - 2 - M);
   X.save(); X.transform(HALF_TW, HALF_TH, -HALF_TW, HALF_TH, Math.round(o.sx), Math.round(o.sy));
-  const t = performance.now() / 1000, gap = SEA_WAVE_GAP, ph = (t * SEA_WAVE_V) % gap, wob = (a, b) => 0.18 * Math.sin(a * 0.55 + b) + 0.1 * Math.sin(a * 1.3 - b * 0.7);
-  X.strokeStyle = 'rgba(' + TOON_FOAM + ',0.22)'; X.lineWidth = gap * SEA_WAVE_W; X.beginPath();
-  for (let d = SEA_SHALLOW[0] + 0.9 - ph + gap; d < SEA_WAVE_OUT; d += gap) for (let side = 0; side < 4; side++) {
-    let first = true;
-    for (let a = side < 2 ? -d : 0; a <= (side < 2 ? MAP + d : MAP); a += 0.5) {   // (the top and bottom lines run on past the corners; the sides' stop at them)
-      const r = d + wob(a, d * 2.1 + side), x = side < 2 ? a : side === 2 ? -r : MAP + r, y = side === 0 ? -r : side === 1 ? MAP + r : a;
-      if (first) { X.moveTo(x, y); first = false; } else X.lineTo(x, y); } }
-  X.stroke();
+  X.lineWidth = gap * SEA_WAVE_W;
+  const P = [0, 0, 0, 0, 0, 0, 0, 0], lv = [];   // (the segments by level: each level its own fade)
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const o0 = (y + M) * N + x + M;
+    if (Math.min(-SF[o0], -SF[o0 + 1], -SF[o0 + N], -SF[o0 + N + 1]) < 0.2) continue;   // (up to the foam at the shore)
+    const a = F[o0], b = F[o0 + 1], c = F[o0 + N + 1], d = F[o0 + N], mn = Math.min(a, b, c, d), mx = Math.max(a, b, c, d);
+    if (mx < lo || mn > SEA_WAVE_OUT) continue;
+    for (let k = Math.max(0, Math.ceil((mn - lo) / gap)), L = lo + k * gap; L <= mx && L < SEA_WAVE_OUT; L += gap, k++) {
+      // (the square's corners a (x,y), b (x+1,y), c (x+1,y+1), d (x,y+1): where the level crosses each side)
+      let n = 0; const cut = (p, q, px, py, qx, qy) => { if ((p < L) !== (q < L)) { const s = (L - p) / (q - p); P[n++] = px + (qx - px) * s; P[n++] = py + (qy - py) * s; } };
+      cut(a, b, x, y, x + 1, y); cut(b, c, x + 1, y, x + 1, y + 1); cut(c, d, x + 1, y + 1, x, y + 1); cut(d, a, x, y + 1, x, y);
+      const seg = lv[k] || (lv[k] = []); for (let q = 0; q + 3 < n; q += 4) seg.push(P[q], P[q + 1], P[q + 2], P[q + 3]); } }
+  lv.forEach((seg, k) => { const d = lo + k * gap, sh = seaWaveShore(d), f = seaWaveFade(d) * sh; if (f <= 0.01 || !seg.length) return;
+    X.lineWidth = gap * SEA_WAVE_W * (1 + Math.max(0, sh - 1) * 1.2);   // (breaking: thicker as it comes in)
+    X.strokeStyle = 'rgba(' + TOON_FOAM + ',' + Math.min(0.6, 0.22 * f).toFixed(3) + ')'; X.beginPath();
+    for (let q = 0; q < seg.length; q += 4) { X.moveTo(seg[q], seg[q + 1]); X.lineTo(seg[q + 2], seg[q + 3]); } X.stroke(); });
   X.restore();
+}
+// The schools (TERRAIN.FISH): a few dark fish circling under the surface of each, a ring now and then where one rises —
+// drawn flat on the water (the ground's own projection), under the veil. Viewer-only. FISH_SWIM: per fish [radius,
+// turns a second, phase] (pov3d's updateFish swims the same).
+const FISH_SWIM = [[0.2, 0.32, 0], [0.13, -0.45, 2.1], [0.24, 0.26, 4.2]];
+const FISH_LEN = 0.32;   // every fish's length, tiles (both views: the schools, the leapers, a boat's catch)
+// A fish's outline (both views, every fish: the schools, the leapers): head to +x, length 1 — a round head, the body
+// tapering to a forked tail. [x, y] across its side
+const FISH_SHAPE = [[0.5, 0], [0.44, 0.1], [0.3, 0.17], [0.06, 0.19], [-0.2, 0.13], [-0.36, 0.05], [-0.52, 0.2], [-0.46, 0], [-0.52, -0.2], [-0.36, -0.05], [-0.2, -0.13], [0.06, -0.19], [0.3, -0.17], [0.44, -0.1]];
+// A fish seen from its side, at the origin, head to +x, L px long (a leaper; one hauled aboard): its dorsal fin, a pale
+// belly under a blue-grey back, the gill, the eye
+function drawFishSide(L){   // (no outline: its colours alone — as its 3D's)
+  const sh = (u, v) => [u * L, -v * L], path = () => { X.beginPath(); FISH_SHAPE.forEach(([u, v], j) => j ? X.lineTo(...sh(u, v)) : X.moveTo(...sh(u, v))); X.closePath(); };
+  X.fillStyle = '#6f8796'; X.beginPath(); X.moveTo(...sh(0.12, 0.17)); X.quadraticCurveTo(...sh(-0.02, 0.36), ...sh(-0.14, 0.3)); X.lineTo(...sh(-0.12, 0.14)); X.fill();
+  path(); X.fillStyle = '#dfe7ea'; X.fill();
+  X.save(); path(); X.clip(); X.fillStyle = '#8fa6b2'; X.fillRect(-L, -L, 2 * L, L * 0.97); X.restore();
+  X.strokeStyle = 'rgba(27,42,54,0.5)'; X.lineWidth = Math.max(0.6, L * 0.03); X.beginPath(); X.moveTo(...sh(0.3, 0.13)); X.quadraticCurveTo(...sh(0.34, 0), ...sh(0.3, -0.12)); X.stroke();
+  X.fillStyle = '#000'; X.beginPath(); X.arc(...sh(0.39, 0.05), Math.max(0.8, L * 0.045), 0, Math.PI * 2); X.fill();
+}
+function fishAt(x, y, i, t){ const [r, w, ph] = FISH_SWIM[i], a = ph + (x * 1.7 + y * 2.3) + t * w * Math.PI * 2;
+  return [x + 0.5 + Math.cos(a) * r, y + 0.5 + Math.sin(a) * r, a + (w > 0 ? Math.PI / 2 : -Math.PI / 2)]; }
+// Now and then one leaps from its school (each its own beat): an arc out of the water and back, a ring where it leaves
+// and one where it lands. null between leaps; else { x, y: where it is (tiles), h: its height (tiles), hd: its heading,
+// tip: its pitch along the arc (rad), u: 0..1 through the leap, x0/y0, x1/y1: where it left and lands }.
+const FISH_LEAP = { every: 4.5, dur: 0.9, len: 1.15, h: 0.7 };
+function fishJump(x, y, t){
+  const L = FISH_LEAP, ph = t / L.every + ((x * 0.61 + y * 0.37) % 1), u = (ph % 1) * L.every / L.dur; if (u >= 1) return null;
+  const hd = ((Math.floor(ph) * 2.399 + x * 1.3 + y * 0.7) % (Math.PI * 2)), c = Math.cos(hd), s = Math.sin(hd);
+  const x0 = x + 0.5 - c * L.len / 2, y0 = y + 0.5 - s * L.len / 2;
+  return { x: x0 + c * L.len * u, y: y0 + s * L.len * u, h: L.h * 4 * u * (1 - u), hd, tip: Math.atan(L.h * 4 * (1 - 2 * u) / L.len), u, x0, y0, x1: x0 + c * L.len, y1: y0 + s * L.len };
+}
+function drawSchools(o, x0, x1, y0, y1){
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(MAP - 1, x1); y1 = Math.min(MAP - 1, y1);
+  const t = performance.now() / 1000; let any = false;
+  for (let y = y0; y <= y1 && !any; y++) for (let x = x0; x <= x1; x++) if (map[y][x].t === TERRAIN.FISH) { any = true; break; }
+  if (!any) return;
+  X.save(); X.transform(HALF_TW, HALF_TH, -HALF_TW, HALF_TH, Math.round(o.sx), Math.round(o.sy));
+  X.fillStyle = 'rgba(12,34,66,0.62)'; X.beginPath();
+  const L0 = FISH_LEN, glints = [];
+  // each fish swimming: its tail beating, its body flexing with it (the outline bent about its middle), a size of its own
+  const bentAt = (u, v, wag) => { const b = wag * (u < -0.05 ? (u + 0.05) * (u + 0.05) * 3.2 : 0); return [u, v + b]; };
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (map[y][x].t !== TERRAIN.FISH) continue;
+    for (let i = 0; i < FISH_SWIM.length; i++) { const [fx, fy, hd] = fishAt(x, y, i, t), sz = L0 * (0.85 + ((x * 3 + y * 5 + i * 7) % 4) * 0.1);
+      const c = Math.cos(hd) * sz, s = Math.sin(hd) * sz, wag = 0.35 * Math.sin(t * 7 + x * 1.9 + y * 2.7 + i * 2.2);
+      FISH_SHAPE.forEach(([u0, v0], j) => { const [u, v] = bentAt(u0, v0, wag), px = fx + u * c - v * s, py = fy + u * s + v * c; j ? X.lineTo(px, py) : X.moveTo(px, py); }); X.closePath();
+      glints.push(fx, fy, c, s, wag, Math.sin(t * 1.3 + x * 2.1 + y * 1.7 + i * 2.4) > 0.75 ? 1 : 0); } }
+  X.fill();
+  // a pale line along each back (light on it under the water); brighter on one turning its flank to the light
+  X.lineCap = 'round';
+  for (const bright of [0, 1]) { X.strokeStyle = bright ? 'rgba(215,235,245,0.6)' : 'rgba(120,165,200,0.35)'; X.lineWidth = (bright ? 0.05 : 0.034) * FISH_LEN; X.beginPath();
+    for (let q = 0; q < glints.length; q += 6) { if (glints[q + 5] !== bright) continue; const [fx, fy, c, s, wag] = glints.slice(q, q + 5);
+      const at = (u, v) => { const b = wag * (u < -0.05 ? (u + 0.05) * (u + 0.05) * 3.2 : 0); return [fx + u * c - (v + b) * s, fy + u * s + (v + b) * c]; };
+      X.moveTo(...at(0.32, 0.02)); X.quadraticCurveTo(...at(0.05, 0.06), ...at(-0.28, 0.02)); }
+    X.stroke(); }
+  X.lineCap = 'butt';
+  // rings: where one rose (each school's slow beat), and a leap's own as it leaves the water and lands
+  X.strokeStyle = 'rgba(236,246,248,0.6)'; X.lineWidth = 0.03;
+  const ring = (cx, cy, ph, r) => { X.globalAlpha = Math.max(0, 1 - ph); X.beginPath(); X.ellipse(cx, cy, 0.05 + ph * r, 0.05 + ph * r, 0, 0, Math.PI * 2); X.stroke(); };
+  const leaps = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (map[y][x].t !== TERRAIN.FISH) continue;
+    const ph = (t / 2.6 + (x * 0.37 + y * 0.61)) % 1; if (ph < 0.5) ring(x + 0.35 + ((x * 7 + y) % 3) * 0.15, y + 0.4 + ((x + y * 5) % 3) * 0.1, ph * 2, 0.2);
+    const J = fishJump(x, y, t); if (!J) continue; leaps.push(J);
+    ring(J.x0, J.y0, Math.min(1, J.u * 1.6), 0.35); if (J.u > 0.85) ring(J.x1, J.y1, (J.u - 0.85) / 0.15 * 0.6, 0.35); }
+  X.restore();
+  // the spray thrown up as one leaves the water and as it lands: drops on little arcs of their own
+  X.fillStyle = 'rgba(236,246,248,0.85)';
+  for (const J of leaps) for (const [cx, cy, u0] of [[J.x0, J.y0, 0], [J.x1, J.y1, 0.8]]) { const v = (J.u - u0) / 0.35; if (v < 0 || v > 1) continue;
+    for (let k = 0; k < 6; k++) { const a = J.hd + Math.PI + (k - 2.5) * 0.45, r = v * (0.18 + (k % 3) * 0.05), up = 0.22 * 4 * v * (1 - v) * (0.7 + (k % 2) * 0.5);
+      const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r, sx = o.sx + (px - py) * HALF_TW, sy = o.sy + (px + py) * HALF_TH - up * TREE_HPX;
+      X.beginPath(); X.arc(sx, sy, 1.8 * (1 - v * 0.5), 0, Math.PI * 2); X.fill(); } }
+  // the leapers, in the air: a silver fish along its arc, drawn upright on the screen (its height lifts it)
+  for (const J of leaps) { const sx = o.sx + (J.x - J.y) * HALF_TW, sy = o.sy + (J.x + J.y) * HALF_TH - J.h * TREE_HPX;
+    const dx = (Math.cos(J.hd) - Math.sin(J.hd)) * HALF_TW, dy = (Math.cos(J.hd) + Math.sin(J.hd)) * HALF_TH, a = Math.atan2(dy - Math.tan(J.tip) * TREE_HPX * Math.hypot(Math.cos(J.hd), Math.sin(J.hd)), dx);
+    X.save(); X.translate(sx, sy); X.rotate(a); if (Math.abs(a) > Math.PI / 2) X.scale(1, -1);
+    drawFishSide(FISH_LEN * TREE_PX);
+    X.restore(); }
 }
 // 2D: the veil over all (past it — past the sea's fog ring — nothing sees: black)
 function drawFogVeil(o){
@@ -463,7 +601,8 @@ function drawGround(minX, maxX, minY, maxY){
   if (seaInView) drawSeaBeyond(o);   // (the deep sea out past the picture's ring)
   X.save(); X.transform(HALF_TW, HALF_TH, -HALF_TW, HALF_TH, Math.round(o.sx), Math.round(o.sy)); X.imageSmoothingEnabled = false;
   X.drawImage(groundArt().c, -M, -M, MAP + 2 * M, MAP + 2 * M); X.restore();   // (the picture: the map and its sea ring; crisp)
-  if (seaInView) drawSeaWaves(o);
+  drawSeaWaves(o, minX <= 0 ? -M : minX, maxX >= MAP - 1 ? MAP + M : maxX, minY <= 0 ? -M : minY, maxY >= MAP - 1 ? MAP + M : maxY);
+  drawSchools(o, minX, maxX, minY, maxY);
   // The trees' shadows: an oval under each (as the 3D's), all in ONE fill — a forest's don't pile up into black. Under
   // the veil: a shrouded wood's are dimmed with it. A felled tree's: under its stump, and along it as it goes down and lies.
   X.fillStyle = SHADOW_FILL; X.beginPath();

@@ -64,6 +64,8 @@ window.addEventListener('unhandledrejection', e => window.__errors.push('unhandl
 // unresponsive-tab killer and the driver can enforce its own timeout.
 window.runSimulation = async function(opts){
   opts = opts || {};
+  // set=name:value[,name:value]: page globals for an experiment's switches (the code reads window.<name>)
+  for (const kv of String(opts.set || '').split(',').filter(Boolean)) { const i = kv.indexOf(':'); window[kv.slice(0, i)] = kv.slice(i + 1); }
   const cfg = {
     mode: opts.mode || '1v1',
     diff: opts.diff || 'standard',       // single value, or comma list per team: 'easy,hard'
@@ -81,6 +83,7 @@ window.runSimulation = async function(opts){
     // omniscient, the vision grids are unmaintained, snapshots/checksum skip
     // them — the exact code paths the fog match-option enables.
     fog: opts.fog === 'off' ? 'off' : 'on',
+    water: !(opts.water === 'off' || opts.water === '0' || opts.water === false),   // 'water=off': no sea belt
     scenario: opts.scenario || null, // parsed scenario spec (js/scenario.js); overrides the procedural match
     scripts: opts.scripts || null,   // AI scripts per side (js/aiscript.js): script file text or objects
   };
@@ -102,6 +105,7 @@ window.runSimulation = async function(opts){
     window.__noBears = !cfg.bears; // consumed by placeWildBears (js/init.js); set before restartGame → init()
     window.dragonDisabled = !cfg.dragon; // placeDragonLair (js/init.js): off unless asked, so AI self-play baselines stay comparable
     window.fogDisabled = cfg.fog === 'off'; // match fog setting — before restartGame (initFog reads it)
+    window.waterDisabled = !cfg.water;  // (setMapSize: the sea belt)
     setMapSize(cfg.map);
     restartGame(cfg.diff.split(',')[0]);
     if (window.__simFFA) teamAlliance = teams();
@@ -184,6 +188,8 @@ window.runSimulation = async function(opts){
         swalls: bldgs.filter(b => b.btype === 'SWALL' || b.btype === 'SGATE').length,
         pwalls: bldgs.filter(b => b.btype === 'WALL' || b.btype === 'GATE').length,
         mills: bldgs.filter(b => b.btype === 'MILL').length,
+        docks: bldgs.filter(b => b.btype === 'DOCK').map(b => b.complete ? 1 : 0.5).reduce((a, b) => a + b, 0),
+        ships: units.filter(u => u.utype === 'fishingship').length, fishing: units.filter(u => u.utype === 'fishingship' && u.task === 'fish').length,
         popUsed: teamPopUsed(t), popCap: teamPopCap(t),
         tcIdle: bldgs.filter(b => b.btype === 'TC' && b.complete && !(b.queue && b.queue.length) && !b.research).length,
         researching: bldgs.filter(b => b.research).length,

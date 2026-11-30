@@ -646,6 +646,19 @@ async function withPage(browser, port, entry, fn){
       return T;
     })),
 
+    // ---------------------------------------------- the Water option
+    // Off: no sea belt — the land runs to the map's edge, no water or fish, the map the land's size, no Dock button.
+    'water-option': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(async () => {
+      const T = window.__T, wet = () => { let n = 0; for (const r of map) for (const c of r) if (isSeaTile(c)) n++; return n; };
+      await runSimulation({ map: 'medium', seed: 5, ticks: 40, water: 'off' });
+      T.ok('water off: the map is the land\'s size (90)', MAP === 90 && COAST_BELT === 0 && MAP_SIZES.medium === 90);
+      T.ok('water off: no sea or fish', wet() === 0);
+      T.ok('water off: both towns stand', [0, 1].every(t => entities.some(e => e.team === t && e.btype === 'TC')));
+      await runSimulation({ map: 'medium', seed: 5, ticks: 40 });
+      T.ok('water on: the belt round the land (102)', MAP === 102 && COAST_BELT === 6 && wet() > 0);
+      return T;
+    })),
+
     // ---------------------------------------------- 5-8 player ring layout
     // More than four players sit on a ring round the map centre: the map is raised to fit them, every base has
     // room and its own resources, allies are neighbours, and the centre stays clear for the dragon.
@@ -1264,7 +1277,7 @@ async function withPage(browser, port, entry, fn){
       const T = window.__T;
       const ents = [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 },
         { b: 'MARKET', x: 20, y: 18, team: 0 }, { b: 'MARKET', x: 20, y: 44, team: 1 }];
-      for (let x = 0; x < 60; x++) if (x < 20 || x > 22) ents.push({ b: 'SWALL', x, y: 26, team: 0 });
+      for (let x = 0; x < MAP_SIZES.small; x++) if (x < 20 || x > 22) ents.push({ b: 'SWALL', x, y: 26, team: 0 });
       ents.push({ b: 'SGATE', x: 20, y: 26, w: 3, h: 1, team: 0 });
       loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2], entities: ents });
       const [m0, m1] = ['MARKET'].flatMap(k => entities.filter(e => e.btype === k)).sort((a, b) => a.team - b.team);
@@ -1280,6 +1293,151 @@ async function withPage(browser, port, entry, fn){
       T.ok('gate unlocked: the cart goes on and delivers', resourceStore(0).gold > gold0);
       return T;
     })),
+
+    // The Dock, end to end through the player's own commands: placed only on the sea against the shore, built by a
+    // villager standing on the land, it launches a Ship that works a school and banks at it — the boat never
+    // leaves the sea, the villager never enters it.
+    'dock-fishing': async (page) => {
+      const a = await withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1],
+        resources: [{ food: 500, wood: 1000, gold: 0, stone: 0 }],
+        terrain: [{ t: 'WATER', x: 40, y: 0, w: 32, h: 72 }, { t: 'FISH', x: 49, y: 28 }, { t: 'FISH', x: 49, y: 29 }],
+        entities: [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 20, y: 60, team: 1 }] });
+      myTeam = 0;
+      T.ok('no Dock on land', !canPlace('DOCK', 30, 30, 0));
+      T.ok('no Dock out at sea, off the shore', !canPlace('DOCK', 44, 30, 0));
+      T.ok('a Dock on the sea against the shore', canPlace('DOCK', 40, 30, 0));
+      T.ok('nothing else on the sea', !canPlace('HOUSE', 41, 30, 0));
+      const v = createUnit('villager', 36, 31, 0);
+      selected = [v]; execBuildPlacement({ btype: 'DOCK', tileX: 40, tileY: 30 });
+      const dock = entities.find(e => e.btype === 'DOCK');
+      T.ok('placed', !!dock);
+      let wet = false;
+      for (let i = 0; i < T30(4000) && dock && !dock.complete; i++) { update(); if (map[Math.round(v.y)][Math.round(v.x)].t !== TERRAIN.GRASS) wet = true; }
+      T.ok('built from the shore', dock && dock.complete && !wet);
+      execTrainUnit(dock, 'fishingship');
+      let ship = null;
+      for (let i = 0; i < T30(1500) && !ship; i++) { update(); ship = entities.find(e => e.utype === 'fishingship'); }
+      T.ok('the Dock launches a Ship on the sea', !!ship && map[Math.round(ship.y)][Math.round(ship.x)].t === TERRAIN.WATER);
+      if (!ship) return T;
+      selected = [ship]; execUnitCommand({ tileX: 49, tileY: 28 });
+      T.ok('launched empty, it can\'t fish', ship.task !== 'fish' && ship.path.length === 0);
+      T.ok('a boat takes no population', unitPop('fishingship') === 0);
+      const pop0 = teamPopUsed(0);
+      selected = [v]; execUnitCommand({ tileX: Math.round(ship.x), tileY: Math.round(ship.y), targetId: ship.id });
+      for (let i = 0; i < T30(600) && !v.garrisonedIn; i++) update();
+      T.ok('a villager ordered onto it walks out on the deck and boards it', v.garrisonedIn === ship.id && (ship.garrison || []).length === 1 && teamPopUsed(0) === pop0);
+      selected = [ship]; execUnitCommand({ tileX: 49, tileY: 28 });
+      T.ok('ordered onto a school, it fishes', ship.task === 'fish');
+      const food0 = resourceStore(0).food; let dry = false;
+      for (let i = 0; i < T30(3000) && resourceStore(0).food <= food0; i++) { update(); if (!isSeaTile(map[Math.round(ship.y)][Math.round(ship.x)])) dry = true; }
+      T.ok('it banks its catch at the Dock', resourceStore(0).food >= food0 + 15);
+      T.ok('…never touching land', !dry);
+      map[29][49].res = 1; depleteGatherTile({ x: 49, y: 29 }, GATHER_TASKS.fish, ship);
+      T.ok('a school fished out is open sea again', map[29][49].t === TERRAIN.WATER);
+      T.ok('a boat may sail over a school', tilePassable(49, 28, ship.id) && findPath(Math.round(ship.x), Math.round(ship.y), 49, 28, ship.id).length > 0);
+      const sp0 = ship.speed; execResearch(dock, 'sails');
+      for (let i = 0; i < T30(1000) && !hasUpgrade(0, 'sails'); i++) update();
+      T.ok('Sails at the Dock: fishing ships faster', hasUpgrade(0, 'sails') && ship.speed > sp0 + 1e-6);
+      selected = [ship]; execUnitCommand({ tileX: 30, tileY: 30 });
+      for (let i = 0; i < 200; i++) update();
+      T.ok('sent ashore, it stays afloat', isSeaTile(map[Math.round(ship.y)][Math.round(ship.x)]));
+      const w = createUnit('villager', 36, 20, 0); selected = [w]; execUnitCommand({ tileX: 50, tileY: 20 });
+      for (let i = 0; i < 200; i++) update();
+      T.ok('a villager sent to sea stays ashore', !isSeaTile(map[Math.round(w.y)][Math.round(w.x)]));
+      T.ok('a villager never banks at the Dock', nearestDrop(w, 'food') === null || nearestDrop(w, 'food').btype !== 'DOCK');
+      // its berths: open water inside the footprint — a boat's, never a walker's; the rest of it solid; its outline leaves them out
+      const berths = dockBerthTiles(dock), isB = (x, y) => berths.some(q => q[0] === x && q[1] === y);
+      T.ok('a finished Dock has three berths, all sea', berths.length === 3 && berths.every(([x, y]) => isSeaTile(map[y][x])));
+      let solid = true; for (let y = dock.y; y < dock.y + 3; y++) for (let x = dock.x; x < dock.x + 3; x++) if (tilePassable(x, y, ship.id) !== isB(x, y)) solid = false;
+      T.ok('a boat may moor in a berth; the decks stay solid', solid);
+      T.ok('a walker never stands in a berth', berths.every(([x, y]) => !tilePassable(x, y, w.id)));
+      let deck = true; for (let y = dock.y; y < dock.y + 3; y++) for (let x = dock.x; x < dock.x + 3; x++) if (!isB(x, y) && !tilePassable(x, y, w.id)) deck = false;
+      T.ok('a walker may walk the decks', deck);
+      T.ok('the outline leaves the berths out', footParts(dock, 3, 3).length === 6);
+      selected = [ship]; execUnitCommand({ tileX: berths[2][0], tileY: berths[2][1] });
+      for (let i = 0; i < 400 && ship.path.length; i++) update();
+      T.ok('…and sails into it', Math.round(ship.x) === berths[2][0] && Math.round(ship.y) === berths[2][1]);
+      // its crew ashore — at a Dock only; the boat waits there for another
+      execCommand({ kind: 'eject-garrison', bldgId: ship.id, unitId: v.id }, 0);
+      T.ok('at the Dock, its crew steps ashore — onto the deck or the land', !v.garrisonedIn && (ship.garrison || []).length === 0 && tilePassable(Math.round(v.x), Math.round(v.y), v.id));
+      enterGarrison(v, ship);
+      const crewUp = b => { const c = createUnit('villager', 30, 30, 0); enterGarrison(c, b); return c; };
+      // a fleet on one school keeps apart: each its own stand, never one hull inside another
+      const fleet = [ship]; for (let i = 0; i < 4; i++) { const b = createUnit('fishingship', 44 + i, 22, 0); crewUp(b); fleet.push(b); }
+      map[28][49].t = TERRAIN.FISH; map[28][49].res = FISH_FOOD; passabilityChangedAt(49, 28);
+      selected = fleet; execUnitCommand({ tileX: 49, tileY: 28 });
+      let close = 0;
+      for (let t = 0; t < 900; t++) { update(); if (t < 300) continue;
+        for (let i = 0; i < fleet.length; i++) for (let j = i + 1; j < fleet.length; j++) { const p = fleet[i], q = fleet[j];
+          // (closer than two hulls' widths side by side, ~0.58: one boat inside another)
+          if (!p.path.length && !q.path.length && p.task === 'fish' && q.task === 'fish' && Math.sqrt((p.x - q.x) ** 2 + (p.y - q.y) ** 2) < 0.6) close++; } }
+      T.ok('five boats on one school keep apart (' + close + ' overlapping pairs)', close === 0);
+      T.ok('…none of them on the school', fleet.every(f => !(Math.round(f.x) === 49 && Math.round(f.y) === 28)));
+      const far = fleet[1], hand = entitiesById.get(far.garrison[0]);
+      execCommand({ kind: 'eject-garrison', bldgId: far.id, all: true }, 0);
+      T.ok('out at sea, nobody is put ashore', far.garrison.length === 1);
+      const beach = createUnit('fishingship', 41, 45, 0), hand2 = crewUp(beach);
+      execCommand({ kind: 'eject-garrison', bldgId: beach.id, all: true }, 0);
+      T.ok('off any beach, its crew steps ashore there', !hand2.garrisonedIn && !isSeaTile(map[Math.round(hand2.y)][Math.round(hand2.x)]) && Math.abs(hand2.x - 41) <= 2);
+      far.hp = 0; handleDeath(far, 1);
+      T.ok('a boat sunk takes its crew down with it', hand.hp <= 0);
+      // one on foot rows it: a soldier boards and is carried, but only a villager fishes; nothing mounted boards
+      const ferry = createUnit('fishingship', 41, 45, 0), mil = createUnit('militia', 41, 43, 0), kn = createUnit('knight', 40, 43, 0);
+      T.ok('a knight can\'t board a boat', !canGarrisonIn(ferry, 0, kn));
+      selected = [mil]; execUnitCommand({ tileX: 41, tileY: 45, targetId: ferry.id });
+      for (let i = 0; i < 300 && !mil.garrisonedIn; i++) update();
+      T.ok('a militia ordered onto a boat boards it', mil.garrisonedIn === ferry.id);
+      T.ok('…the boat sails with him aboard', !isCrewlessBoat(ferry) && !boatFishes(ferry));
+      T.ok('…but never fishes', gatherTaskFor(ferry, TERRAIN.FISH) === null);
+      execCommand({ kind: 'eject-garrison', bldgId: ferry.id, all: true }, 0);
+      T.ok('…and steps ashore off the beach', !mil.garrisonedIn && !isSeaTile(map[Math.round(mil.y)][Math.round(mil.x)]));
+      // two soldiers fit; a villager fills the boat alone (the catch needs the room)
+      const duo = createUnit('fishingship', 41, 45, 0), s1 = createUnit('spearman', 41, 43, 0), s2 = createUnit('archer', 41, 43, 0), vv = createUnit('villager', 41, 43, 0);
+      T.ok('two soldiers board one boat', enterGarrison(s1, duo) !== false && enterGarrison(s2, duo) !== false && duo.garrison.length === 2);
+      ejectGarrison(duo, u => u === s2);
+      T.ok('…a villager can\'t squeeze in beside a soldier', enterGarrison(vv, duo) === false && !vv.garrisonedIn);
+      ejectGarrison(duo, u => u === s1);
+      T.ok('…but crews it alone, the boat then full', enterGarrison(vv, duo) !== false && !garrisonHasRoom(duo, s1));
+      // an archer aboard a stopped boat shoots from it; the one he hits answers at the boat
+      const gun = createUnit('fishingship', 41, 47, 0), arc = createUnit('archer', 41, 47, 0); enterGarrison(arc, gun);
+      let shore = null; for (let r = 2; r <= 4 && !shore; r++) for (let dx = -r; dx <= r && !shore; dx++) for (const dy of [-r, r]) { const x = 41 + dx, y = 47 + dy; if (map[y] && map[y][x] && !isSeaTile(map[y][x]) && tilePassable(x, y)) { shore = [x, y]; break; } }
+      const foe = createUnit('spearman', shore[0], shore[1], 1); foe.stance = 'passive';
+      const hp0 = foe.hp, shots0 = projectiles.length; let shot = false;
+      for (let i = 0; i < 200; i++) { update(); if (projectiles.length > shots0) shot = true; }
+      T.ok('an archer aboard a stopped boat shoots the foe on the shore', shot && foe.hp < hp0);
+      const foe2 = createUnit('militia', shore[0], shore[1], 1); damageEntity(arc, foe2);
+      T.ok('…the one he hits turns on the boat, not on the archer inside', foe2.target === gun.id);
+      gun.path = [{ x: 44, y: 49 }]; arc.atkCooldown = 0; const n0 = projectiles.length; updateUnit(gun);
+      T.ok('…and under way he holds his fire', projectiles.length === n0 && arc.target == null);
+      return T;
+    }));
+      // the real 2D click (doCommand): a selected worker right-clicked onto a resource takes it — trees, ore, a school
+      const b = await withPage(browser, port, '/index.html', p => p.evaluate(() => {
+        const T = window.__T;
+        loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1],
+          terrain: [{ t: 'WATER', x: 40, y: 0, w: 32, h: 72 }, { t: 'FISH', x: 46, y: 31 }, { t: 'FOREST', x: 30, y: 30 }, { t: 'GOLD', x: 30, y: 35 }],
+          entities: [{ b: 'TC', x: 20, y: 20, team: 0 }, { b: 'TC', x: 20, y: 60, team: 1 }] });
+        myTeam = 0; gameStarted = true; window.fogDisabled = true;
+        const at = (x, y) => { const tp = mapToScreen(x + 0.5, y + 0.5), ts = logicalToScreen(Math.round(tp.sx), Math.round(tp.sy) + HALF_TH); return [ts.sx, ts.sy - 10 * ZOOM]; };
+        for (const [what, utype, x, y, tx, ty, task] of [['a tree', 'villager', 28, 30, 30, 30, 'chop'], ['gold', 'villager', 28, 35, 30, 35, 'mine_gold'], ['a school', 'fishingship', 44, 31, 46, 31, 'fish']]) {
+          const u = createUnit(utype, x, y, 0); if (utype === 'fishingship') enterGarrison(createUnit('villager', 30, 31, 0), u); jumpCameraToTile(tx, ty); selected = [u];
+          doCommand(...at(tx, ty)); for (let i = 0; i < 10; i++) update();
+          T.ok('right-click on ' + what + ': ' + task, u.task === task && u.gatherX === tx && u.gatherY === ty);
+        }
+        // a tap with nothing selected picks a resource (viewer-only): its card; any new selection drops it
+        for (const [what, tx, ty, name] of [['a tree', 30, 30, 'Tree'], ['a school', 46, 31, 'Fish']]) {
+          selected = []; jumpCameraToTile(tx, ty); handleTap(...at(tx, ty)); updateUI();
+          const r = selectedResource();
+          T.ok('a tap on ' + what + ' selects it', r && r.x === tx && r.y === ty && byId('sel-name').textContent === name);
+        }
+        selected = [entities.find(e => e.btype === 'TC')];
+        T.ok('…and selecting anything else drops it', selectedResource() === null);
+        return T;
+      }));
+      return { pass: [...a.pass, ...b.pass], fail: [...a.fail, ...b.fail] };
+    },
 
     // ------------------------------------------------ trade cart: gold by Market distance
     // Pressing in on its target, a unit never slips diagonally through the gap between two trees (findPath's own rule):
