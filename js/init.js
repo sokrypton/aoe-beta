@@ -117,12 +117,28 @@ function placeDragonLair(){
   if(window.dragonDisabled)return;
   let starts=STARTS.map(s=>({x:s.x+2,y:s.y+2}));
   let cx=Math.floor(MAP/2), cy=Math.floor(MAP/2);
+  // Islands: its cousin of the sea, coiled in the open water of the middle (carveIslands leaves it clear) — the
+  // nearest spot with sea all round it.
+  if(window.mapIslands){
+    const sea=(x,y)=>{ for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){ let t=map[y+dy]&&map[y+dy][x+dx]; if(!t||!isSeaTile(t))return false; } return true; };
+    for(let r=0;r<MAP/2;r++)for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+      if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
+      let x=cx+dx, y=cy+dy;
+      if(x<6||y<6||x>=MAP-6||y>=MAP-6||!sea(x,y))continue;
+      let d=createUnit('seadragon',x,y,GAIA_TEAM); d.homeX=x; d.homeY=y; d.awake=false; d.calmSince=0; d.faceAng=0;
+      return;
+    }
+    return;
+  }
+  // (Islands: never on a town's own island — no room on the middle one, it had its lair a walk from somebody's Town Center)
+  const homeLands=window.mapIslands?new Set(starts.map(s=>landmassAt(s.x,s.y))):null;
   const clear=(x,y)=>{ for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){ let t=map[y+dy]&&map[y+dy][x+dx]; if(!t||t.t!==TERRAIN.GRASS||t.occupied!=null)return false; } return true; };
   for(let r=0;r<MAP/2;r++)for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
     if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
     let x=cx+dx, y=cy+dy;
     if(x<4||y<4||x>=MAP-4||y>=MAP-4||!clear(x,y))continue;
     if(starts.some(s=>Math.hypot(s.x-x,s.y-y)<16))continue;
+    if(homeLands&&homeLands.has(landmassAt(x,y)))continue;
     let d=createUnit('dragon',x,y,GAIA_TEAM); d.homeX=x; d.homeY=y; d.awake=false; d.calmSince=0;
     return;
   }
@@ -398,6 +414,7 @@ function onStartClicked(){
   let playersSelected = document.querySelector('input[name="players"]:checked');
   NUM_TEAMS = playersSelected && +playersSelected.value === 4 ? 4 : 2;   // 1v1 or 2v2 (larger matches are the multiplayer lobby's)
   let waterSel = document.querySelector('input[name="watermode"]:checked');
+  window.mapIslands = !!(waterSel && waterSel.value === 'islands');   // (genMap: a home island each)
   window.waterDisabled = !!(waterSel && waterSel.value === 'off');   // (setMapSize reads it: the sea belt)
   let sizeSelected = document.querySelector('input[name="mapsize"]:checked');
   setMapSize(sizeSelected ? sizeSelected.value : 'medium');

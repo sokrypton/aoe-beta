@@ -11,7 +11,7 @@ function applyUnitTechStats(e){
   if (FORGE_UNITS.has(e.utype)) e.atk = base.atk + upgradeAtkBonus(e.team);
   else if (e.utype === 'archer') e.atk = base.atk + archerAtkBonus(e.team);
   if (e.utype === 'archer') e.range = base.range + archerAtkBonus(e.team);   // (the same two cards: +1 range each)
-  if (e.utype === 'fishingship') e.speed = base.speed * (hasUpgrade(e.team, 'sails') ? SAILS_SPEED : 1);   // (rowed till Sails)
+  if (isNavalUnit(e)) e.speed = base.speed * (hasUpgrade(e.team, 'sails') ? SAILS_SPEED : 1);   // (rowed till Sails)
   if (e.utype === 'villager') {
     e.speed = base.speed * (hasUpgrade(e.team, 'wheelbarrow') ? 1.1 : 1);
     e.carryMax = 10 + (hasUpgrade(e.team, 'wheelbarrow') ? 3 : 0);
@@ -60,18 +60,22 @@ function stampBuildingFootprint(e){
 const bldgPassKey=e=>e.btype+(e.complete?1:0)+(e.buildProgress?2:0)+(e.locked?4:0)+(e.isOpen?8:0)+'|'+e.team+'|'+e.x+','+e.y+','+e.w+','+e.h;
 function packMap(){
   const n=MAP*MAP, t=new Uint8Array(n), res=new Float64Array(n);
-  for(let y=0,i=0;y<MAP;y++){ const row=map[y]; for(let x=0;x<MAP;x++,i++){ t[i]=row[x].t; res[i]=row[x].res||0; } }
-  return {size:MAP, t, res};
+  const trap=[];   // (Fish Traps' owners, sparse: [tile, owner + 1, …])
+  for(let y=0,i=0;y<MAP;y++){ const row=map[y]; for(let x=0;x<MAP;x++,i++){ t[i]=row[x].t; res[i]=row[x].res||0; if(row[x].trap)trap.push(i,row[x].trap); } }
+  return {size:MAP, t, res, trap};
 }
+function unpackTraps(m){ const tr=m.trap||[]; for(let k=0;k<tr.length;k+=2) map[Math.floor(tr[k]/m.size)][tr[k]%m.size].trap=tr[k+1]; }
 function unpackMap(m, prevBld){
   if(!prevBld||!map||map.length!==m.size){
     map=[];
     for(let y=0,i=0;y<m.size;y++){ const row=map[y]=new Array(m.size); for(let x=0;x<m.size;x++,i++) row[x]={t:m.t[i],res:m.res[i],occupied:null}; }
     for(const e of entities) if(e.type==='building') occupyFootprint(e);
+    unpackTraps(m);
     return;
   }
   const n=m.size, oldT=new Uint8Array(n*n), oldO=new Float64Array(n*n);
-  for(let y=0,i=0;y<n;y++){ const row=map[y]; for(let x=0;x<n;x++,i++){ const c=row[x]; oldT[i]=c.t; oldO[i]=c.occupied==null?-1:c.occupied; c.t=m.t[i]; c.res=m.res[i]; c.occupied=null; } }
+  for(let y=0,i=0;y<n;y++){ const row=map[y]; for(let x=0;x<n;x++,i++){ const c=row[x]; oldT[i]=c.t; oldO[i]=c.occupied==null?-1:c.occupied; c.t=m.t[i]; c.res=m.res[i]; c.occupied=null; if(c.trap)c.trap=0; } }
+  unpackTraps(m);
   const dirty=new Set();
   for(const e of entities) if(e.type==='building'){ occupyFootprint(e);
     if(prevBld.get(e.id)!==bldgPassKey(e)) for(let dy=0;dy<(e.h||1);dy++)for(let dx=0;dx<(e.w||1);dx++) if(e.y+dy<n&&e.x+dx<n) dirty.add(e.x+dx+(e.y+dy)*n); }

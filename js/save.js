@@ -28,7 +28,7 @@ function rleDecode(pairs, len){
 
 function serializeGame(){
   return {
-    version: 13, // v13: a barracks' yard guard (e.guard, on the entity); v12: AI scripts (teamControllers[t].script, AI_STATES scriptSet/scriptDone — js/aiscript.js); v11: scenario trigger script + state (js/triggers.js); v10: the field-squad AI (AI_STATES.squad; camp fields gone) + the exact visible-tile grids and nextProjectileId (a mid-tick-phase save reloads checksum-exact); v9: manual research — per-team teamTechs bitmask replaces auto-applied age-up upgrades (techs researched at their owning buildings); v8: AI information parity — intel memory shape (freshAIIntel: dense strengthByTeam, contact memory) + vision-grid AI spotting changed sim semantics; v7: the exclusive order slot (e.order) replaced moveGoal/guard*/followId/autoScout fields
+    version: 14, // v14: Fish Traps (map.trap: sparse [tile, owner + 1] — a FISH tile its team laid); v13: a barracks' yard guard (e.guard, on the entity); v12: AI scripts (teamControllers[t].script, AI_STATES scriptSet/scriptDone — js/aiscript.js); v11: scenario trigger script + state (js/triggers.js); v10: the field-squad AI (AI_STATES.squad; camp fields gone) + the exact visible-tile grids and nextProjectileId (a mid-tick-phase save reloads checksum-exact); v9: manual research — per-team teamTechs bitmask replaces auto-applied age-up upgrades (techs researched at their owning buildings); v8: AI information parity — intel memory shape (freshAIIntel: dense strengthByTeam, contact memory) + vision-grid AI spotting changed sim semantics; v7: the exclusive order slot (e.order) replaced moveGoal/guard*/followId/autoScout fields
     // The timebase this save's tick-stamps were written on (js/core.js TPS).
     // Tick counts are meaningless on another clock — the loader rejects a
     // mismatch instead of silently running every timer 1.5x fast/slow.
@@ -64,13 +64,14 @@ function serializeGame(){
     // stamps it at creation) and is rebuilt from the saved entities on load,
     // never serialized.
     map: (() => {
-      let n = MAP * MAP, t = new Array(n), res = [];
+      let n = MAP * MAP, t = new Array(n), res = [], trap = [];
       for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) {
         let c = map[y][x], k = y * MAP + x;
         t[k] = c.t;
-        if (c.res > 0) res.push(k, c.res);
+        if (c.res > 0 || c.trap) res.push(k, c.res);   // (a trap still being laid: below zero)
+        if (c.trap) trap.push(k, c.trap);
       }
-      return { t: rleEncode(t), res };
+      return { t: rleEncode(t), res, trap };
     })(),
     entities, nextId,
     // The sim PRNG cursor (js/core.js) IS sim state: it's checksummed and
@@ -232,8 +233,8 @@ function applySavedGame(data, opts){
   // fails loudly here instead of misloading silently. v8 (AI intel-memory
   // shape + parity sim semantics) deliberately drops older versions — no
   // back-compat shims, per convention.
-  if (data.version !== 13) {
-    if (window.showMsg) showMsg('Load failed: unsupported save version (' + data.version + ') — this build reads v13 saves only');
+  if (data.version !== 14) {
+    if (window.showMsg) showMsg('Load failed: unsupported save version (' + data.version + ') — this build reads v14 saves only');
     return;
   }
   // Same-timebase gate: every stored tick-stamp (cooldowns, retry timers,
@@ -280,6 +281,8 @@ function applySavedGame(data, opts){
         let k = rr[i];
         map[Math.floor(k / MAP)][k % MAP].res = rr[i + 1];
       }
+      let tr = data.map.trap || [];
+      for (let i = 0; i < tr.length; i += 2) map[Math.floor(tr[i] / MAP)][tr[i] % MAP].trap = tr[i + 1];
     }
     // Sized per-team structures follow the save's team count.
     NUM_TEAMS = data.numTeams || 2;

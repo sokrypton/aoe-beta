@@ -179,6 +179,7 @@ function hostStartLockstepMatch(){
   // (the flag is hashed, js/determinism.js).
   window.fogDisabled = !!(ls && ls.fog);
   window.dragonDisabled = !!ls && ls.dragon === false;   // (shipped below: every peer must build the same world)
+  window.mapIslands = !!(ls && ls.islands);
   window.waterDisabled = !(ls && ls.water);     // (setMapSize: the sea belt — the map's size; off unless chosen)
   // Each player's ALLIANCE drives the spawn adjacency (js/core.js
   // setMapSize) — every peer must build STARTS from the SAME array, so
@@ -206,7 +207,7 @@ function hostStartLockstepMatch(){
   // guests so every screen renders the agreed labels/colors consistently.
   // Per-guest send: yourSeat is how each guest learns which seat it plays —
   // the ONE per-recipient field in an otherwise identical payload.
-  let startPayload = { type: 'lockstep-start', seed: matchSeed, mapSize: sizeKey, speed: GAME_SPEED, fog: !!window.fogDisabled, dragon: !window.dragonDisabled, water: !window.waterDisabled, numTeams: NUM_TEAMS, co: coSeats, controllers: teamControllers, alliances: teamAlliance, names: teamNames, colors: teamColorMap };
+  let startPayload = { type: 'lockstep-start', seed: matchSeed, mapSize: sizeKey, speed: GAME_SPEED, fog: !!window.fogDisabled, dragon: !window.dragonDisabled, water: !window.waterDisabled, islands: !!window.mapIslands, numTeams: NUM_TEAMS, co: coSeats, controllers: teamControllers, alliances: teamAlliance, names: teamNames, colors: teamColorMap };
   for (const s of netConnectedGuestSeats()) {
     sendToGuest(s, Object.assign({}, startPayload, { yourSeat: s }));
   }
@@ -220,7 +221,7 @@ onNetMessage((msg, src) => {
     // (initFog seeds from it) and match the host exactly — it's hashed.
     window.fogDisabled = !!msg.fog;
     window.dragonDisabled = msg.dragon === false;
-    window.waterDisabled = !msg.water;
+    window.waterDisabled = !msg.water; window.mapIslands = !!msg.islands;
     // Which seat this guest plays — assigned by the host (replaces the old
     // hardcoded guest=1). Must land before restartGame/fog/camera below,
     // all of which read myTeam.
@@ -539,7 +540,7 @@ function lockstepBuildResyncState(){
   // null under All-Visible (see lockstepCaptureState) — also keeps the
   // resync/rejoin wire payload free of NUM_TEAMS x MAP^2 dead bytes.
   if (st.exploredSim) st.exploredSim = st.exploredSim.map(g => Array.from(g));
-  st.map = { size: st.map.size, t: Array.from(st.map.t), res: Array.from(st.map.res) }; // typed arrays don't survive the JSON wire
+  st.map = { size: st.map.size, t: Array.from(st.map.t), res: Array.from(st.map.res), trap: st.map.trap }; // typed arrays don't survive the JSON wire
   // Plain JSON round-trip = exactly what the wire does, so the host applies
   // bit-identical state to what the guest receives. (No Set normalization
   // needed anymore: entity retry/avoid state is plain arrays/objects —
@@ -566,7 +567,7 @@ function lockstepApplyResync(state){
   corpses = state.corpses || [];   // (aged by deathTick against the shipped tick: corpseAge)
   resources = state.resources;
   if (state.marketPrices) marketPrices = state.marketPrices; // global commodity exchange (js/core.js)
-  unpackMap({ size: state.map.size, t: Uint8Array.from(state.map.t), res: Float64Array.from(state.map.res) }); // (wire arrays → typed)
+  unpackMap({ size: state.map.size, t: Uint8Array.from(state.map.t), res: Float64Array.from(state.map.res), trap: state.map.trap }); // (wire arrays → typed)
   popUsed = state.popUsed; popCap = state.popCap;
   tick = state.tick;
   gameOver = state.gameOver; won = state.won;

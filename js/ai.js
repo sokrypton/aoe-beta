@@ -97,7 +97,7 @@ function aiShelterPass(ai){
   for(const v of entities){
     if(v.team!==team||v.type!=='unit'||v.utype!=='villager'||v.hp<=0)continue;
     const inside=v.garrisonedIn?entitiesById.get(v.garrisonedIn):null;
-    if(!inside&&v.task!=='garrison')continue;
+    if(!inside&&!shelterBound(v))continue;   // (one on his way to crew a boat is at work: sent back each pass, the fleet picked another, and another)
     if(inside&&inside.type!=='building')continue;   // (a ram's riders aren't villagers' shelter business)
     const at=inside?footprintCenter(inside):v, spot=spotOf(v)||at;
     if(threatAt(team,spot.x,spot.y,AI_RELEASE_R,'army')||threatAt(team,at.x,at.y,AI_SHELTER_R,'army')||!aiVillagerSafeAt(team,spot.x,spot.y)){ still++; continue; }
@@ -127,7 +127,7 @@ function aiMilitiaThreat(ai){
   let armyPower=0;
   for(let e of entities){
     if(e.team!==ai.team||e.type!=='unit'||e.utype==='scout'||!isArmyUnit(e.utype)||e.garrisonedIn)continue;
-    if(dist(e,threat)<=12*aiScale())armyPower+=unitPower(e.utype);
+    if(dist(e,threat)<=12*aiScale())armyPower+=unitPower(e);
   }
   if(armyPower>=raidPower*0.5)return null;
   return threat;
@@ -155,6 +155,7 @@ function tryAIMilitiaResponse(ai){
   return true;
 }
 
+const AI_ZONE_CLEAR_R=8;   // a raid zone (radius 4) and the ground round it
 function updateAI(ai){
   ai.tick++;
   let profile=aiProfileFor(ai.team);
@@ -164,7 +165,11 @@ function updateAI(ai){
   runAIScript(ai); profile=aiProfileFor(ai.team);   // the seat's script sets its levers first (js/aiscript.js)
 
   // The dragon's lair is off limits: a standing danger zone (it can't be killed, so the zone never lapses for good).
-  for(const d of entities) if(d.utype==='dragon'&&d.homeX!==undefined&&ai.dangerZones) stampDangerZone(ai,Math.round(d.homeX),Math.round(d.homeY),d.id);
+  for(const d of entities) if(isLairBeast(d)&&d.homeX!==undefined&&ai.dangerZones) stampDangerZone(ai,Math.round(d.homeX),Math.round(d.homeY),d.id,undefined,DANGER_BEAR_R);
+  // A raid's zone is lifted once the raider that stamped it is dead and no enemy soldier is seen on the ground: the
+  // only gold stood shut for minutes after the home guard had killed the raid.
+  if(ai.dangerZones) for(const z of ai.dangerZones) if(z.bearId==null&&z.by!=null&&tick<z.until){
+    const r=entitiesById.get(z.by); if((!r||r.hp<=0)&&threatAt(ai.team,z.x,z.y,AI_ZONE_CLEAR_R,'army')===0)z.until=tick; }
   let aiBuildings=entities.filter(e=>e.type==='building'&&e.team===ai.team);
   let aiUnits=entities.filter(e=>e.type==='unit'&&e.team===ai.team&&!e.possessed); // (a player-steered unit is never dispatched — TC or not)
   let aiTC=aiBuildings.find(b=>b.btype==='TC');
@@ -176,6 +181,8 @@ function updateAI(ai){
     let mils=aiUnits.filter(u=>isArmyUnit(u.utype)&&!u.garrisonedIn);
     let anchor=aiBuildings[0]||(aiUnits[0]?{x:Math.round(aiUnits[0].x),y:Math.round(aiUnits[0].y),w:1,h:1}:null);
     if(anchor&&vils.length&&canAfford(ai.team,BLDGS.TC.cost)){ let pos=findAIBuildSpot(ai,anchor,'TC'); if(pos)placeAIBuilding(ai,'TC',pos.x,pos.y); }
+    else if(vils.length)planAIMarketExchange(ai);   // (short of its price — the fund's first claim: the Market makes up what the villagers can't bring, aiEcoPlan sends them for the rest)
+    aiFishersAshore(aiUnits);   // (every hand to the rebuilding: afloat they only sat out the war)
     assignAIVillagers(ai,vils,profile);
     if(anchor)controlAIMilitary(ai,mils,anchor,profile);
     controlAIScouts(ai,mils,null);
@@ -218,6 +225,7 @@ function updateAI(ai){
   planAIFarming(ai,aiTC,vils,profile);
   planAIWalls(ai,aiTC,vils,profile); // AI defensive wall ring + gate
   planAITowers(ai,aiTC,vils,profile); // AI Watch Tower planning
+  planAIShoreTower(ai,aiTC,vils,profile);
   planAIMilitaryBuildings(ai,aiTC,vils,barracks,profile);
   queueAITradeCarts(ai,profile);               // team games only: train carts up to the cap
   queueAIFishingShips(ai,aiTC,profile);        // fishing ships up to the cap while there's fish to work
@@ -235,31 +243,27 @@ function updateAI(ai){
 }
 
 // ---- BEAR HUNT ----
-// A villager fleeing a bear (the fleeBear stamp, js/logic.js damageEntity)
-// calls in the army: wildlife camped on a resource otherwise farms the
-// replacement gatherers forever. Up to 3 idle non-scout military engage;
-// bears are gaia so auto-attack never acquires them — this explicit order is
-// the only military-vs-wildlife path.
+// A bear that has mauled a villager (its danger zone, stampDangerZone) is hunted: wildlife camped on a resource
+// otherwise farms the replacement gatherers forever. Enough idle fighters to kill it before it kills one of them
+// (three militia, a knight — three spearmen all died to it), or none; never the scout.
+// Bears are gaia, so auto-attack never acquires them: this order is the only path.
+const AI_BEAR_HUNTERS=6;   // the most sent after one bear
 function huntAIBears(ai,mils){
-  let vil=entities.find(e=>e.team===ai.team&&e.utype==='villager'&&e.fledBearId!=null);
-  if(!vil)return;
-  let bear=entitiesById.get(vil.fledBearId);
-  if(!bear||bear.hp<=0||bear.utype!=='bear'){vil.fledBearId=undefined;return;}
-  let sent=entities.filter(m=>m.team===ai.team&&m.type==='unit'&&m.target===bear.id).length;
-  // Prefer non-scout military (the scout is fragile recon), but in the Dark
-  // Age the scout is often the ONLY military and eco outranks vision — two
-  // passes: fighters first, scouts only if nothing else answered.
-  // Retreating units sit the hunt out: re-sending a mauled hunter is the
-  // fight-to-the-death ping-pong the retreat exists to break.
-  let candidates=mils.filter(m=>!m.target&&!isRetreatingUnit(m)&&m.task!=='garrison'&&!isSiegeUnit(m.utype)); // (siege never hunts a bear)
-  let ordered=[...candidates.filter(m=>m.utype!=='scout'),...candidates.filter(m=>m.utype==='scout')];
-  for(let m of ordered){
-    if(sent>=3)break;
-    if(m.utype==='scout'&&sent>0)break; // a fighter already went — spare the scout
-    assignAttack(m,bear);
-    sent++;
+  for(const z of ai.dangerZones){
+    const bear=z.bearId!=null&&entitiesById.get(z.bearId);
+    if(!bear||bear.hp<=0||bear.utype!=='bear')continue;
+    // Enough of them to bring it down before it brings one of them down (strikeTicks both ways: their blows on it
+    // together, its blows on the one it would kill soonest) — the ablest first, AI_BEAR_HUNTERS at most; else nobody.
+    const rate=m=>1/strikeTicks(m,bear), on=mils.filter(m=>m.target===bear.id);
+    // (retreating units sit it out: re-sending a mauled hunter is the ping-pong the retreat exists to break)
+    const free=mils.filter(m=>!m.target&&m.utype!=='scout'&&!isRetreatingUnit(m)&&m.task!=='garrison'&&!m.garrisonedIn&&!isSiegeUnit(m.utype))
+      .sort((a,b)=>rate(b)-rate(a)||a.id-b.id).slice(0,Math.max(0,AI_BEAR_HUNTERS-on.length));
+    const party=on.slice(); let sum=on.reduce((s2,m)=>s2+rate(m),0), n=0;
+    const wins=()=>party.length>0&&sum>=Math.max(...party.map(m=>1/strikeTicks(bear,m)));
+    while(!wins()&&n<free.length){ party.push(free[n]); sum+=rate(free[n]); n++; }
+    if(!wins())continue;
+    for(let k=0;k<n;k++)assignAttack(free[k],bear);
   }
-  if(sent>0)vil.fledBearId=undefined; // hunt dispatched — don't re-trigger every decision
 }
 
 // ---- TRAPPED-VILLAGER RESCUE ----
@@ -300,7 +304,7 @@ function aiVisibleEnemies(ai,pred){
   // WORK as the raid counter (sheltered villagers vanish from the spotted
   // set; the field squad falls through to the TC), and it's parity-correct:
   // you can't count what's inside a building.
-  return entities.filter(e=>isEnemyOf(ai.team,e)&&e.hp>0&&!e.garrisonedIn&&pred(e)&&entityVisibleToTeam(e,ai.team));
+  return entities.filter(e=>isEnemyOf(ai.team,e)&&e.hp>0&&!e.garrisonedIn&&!isIndestructible(e)&&pred(e)&&entityVisibleToTeam(e,ai.team));   // (a farm: never a target)
 }
 function getSpottedEnemies(ai){
   return aiVisibleEnemies(ai,e=>e.utype!=='sheep');
@@ -330,7 +334,7 @@ function updateAIIntel(ai,aiTC){
   spotted.forEach(e=>{
     if(e.type==='unit'){
       unitCounts[e.utype]=(unitCounts[e.utype]||0)+1;
-      if(isArmyUnit(e.utype)&&!isSiegeUnit(e.utype))observed[e.team]+=unitPower(e.utype); // (fighting power: villagers and carts made a scouted economy look like an army)
+      if(isArmyUnit(e.utype)&&!isSiegeUnit(e.utype))observed[e.team]+=unitPower(e); // (fighting power: villagers and carts made a scouted economy look like an army)
     } else if(e.type==='building'&&e.btype==='TC'){
       // Sticky TC memory (last-seen-wins; single remembered TC is a v1 limitation).
       intel.tcSeen=true;
@@ -409,6 +413,7 @@ function planAIAgeUp(ai,aiTC,vils,profile){
 function aiEcoFund(ai,profile,skipBastion){
   let fund={};
   const add=c=>{for(let[k,v]of Object.entries(c||{}))fund[k]=(fund[k]||0)+v;};
+  if(!teamTC(ai.team))return {...BLDGS.TC.cost};   // (its Town Center lost: that first — every other goal waits on it)
   // Feudal+: the mill's techs are Feudal cards; claiming dark-age wood
   // for it choked the opening eco (age-1-at-40k regression, sim-proven)
   if(teamAge[ai.team]>=1&&hasAIBuilding(ai,'BARRACKS')&&!hasAIBuilding(ai,'MILL'))add(BLDGS.MILL.cost);
@@ -420,6 +425,8 @@ function aiEcoFund(ai,profile,skipBastion){
   if(!skipBastion&&(profile.maxTowers||0)>0&&ai.lastBaseHitTick!=null
      &&entities.filter(e=>e.type==='building'&&e.team===ai.team&&isTowerBtype(e.btype)).length<(profile.maxTowers||0))
     add(isUnlocked(ai.team,'TOWER')?BLDGS.TOWER.cost:BLDGS.PTOWER.cost);
+  if(ai.ferryOwed)add(aiDock(ai.team)?UNITS[ai.ferryOwed===2?'barge':'ferry'].cost:BLDGS.DOCK.cost);   // (soldiers waiting on a shore: aiCrossing)
+  if(!skipBastion&&aiShoreTowerOwed(ai,profile)) add(isUnlocked(ai.team,'TOWER')?BLDGS.TOWER.cost:BLDGS.PTOWER.cost);   // (as the bastion's)
   // SIEGE-TRAIN claim while the field squad is at the enemy town: rams are the resolution weapon, but the wall/tower
   // builders drained the wood the ram bank saved. One ram's cost is reserved until the train reaches its deepened share.
   if(aiSieging(ai)&&isUnlocked(ai.team,'ram')){
@@ -443,6 +450,9 @@ function aiEcoFund(ai,profile,skipBastion){
 // a claim is unmet, discretionary building pauses and the bank pools until the
 // claim is bought. Checking only the spend's keys let walls and camps drain the
 // bank (fewer techs, starving AIs).
+// The stone it banks before its miners stand down: what the eco fund holds for (a Castle's 650), never under 400 —
+// a fixed 400 stopped them short of the Castle for good, and its claim then held every other building back.
+function aiStoneWanted(ai,profile){ return Math.max(400,(aiEcoFund(ai,profile).s||0)+50); }
 function aiEcoFundClear(ai,profile,cost,skipBastion){
   let st=resourceStore(ai.team);
   let need={};
@@ -457,7 +467,7 @@ function aiCanAffordBoth(team,a,b){
   for(let c of [a,b])for(let[k,v]of Object.entries(c||{}))need[k]=(need[k]||0)+v;
   return Object.entries(need).every(([k,v])=>st[resourceName(k)]>=v);
 }
-const AI_TECH_ORDER=['forging','scale_armor','fletching','wheelbarrow','double_bit_axe','horse_collar','gold_mining','iron_casting','bodkin_arrow','ballistics','chain_mail','bow_saw','heavy_plow','masonry','fortified_wall','guilds','gillnets','sails'];   // (the Dock's last: researched only where one stands)
+const AI_TECH_ORDER=['forging','scale_armor','fletching','wheelbarrow','double_bit_axe','horse_collar','gold_mining','iron_casting','bodkin_arrow','ballistics','chain_mail','bow_saw','heavy_plow','masonry','fortified_wall','guilds','sails','net_mending'];   // (the Dock's last: researched only where one stands)
 function planAIResearch(ai,profile){
   // While hoarding for the age-up, techs may still fire if the bank covers
   // the AGE COST *and* the tech — a hard stop here starved everything past
@@ -517,7 +527,9 @@ function ensureAIHousing(ai,aiTC,profile){
   let ahead=teamAge[ai.team]>=1&&resourceStore(ai.team).wood>=BLDGS.HOUSE.cost.w*6;
   let buffer=ahead?Math.max(profile.houseBuffer,AI_HOUSE_AHEAD):profile.houseBuffer;
   if(requested<plannedCap-buffer||pendingHouses>(ahead?2:1)||!canAfford(ai.team,BLDGS.HOUSE.cost))return;
-  if(!aiEcoFundClear(ai,profile,BLDGS.HOUSE.cost))return;
+  // (its wood beside the fund's wood only: a claim in another resource — a Castle's stone, never filling — held every
+  // house back, and with them its population and its army)
+  if(resourceStore(ai.team).wood<BLDGS.HOUSE.cost.w+(aiEcoFund(ai,profile).w||0))return;
   let pos=findAIBuildSpot(ai,aiTC,'HOUSE');
   if(pos)placeAIBuilding(ai,'HOUSE',pos.x,pos.y);
 }
@@ -556,7 +568,7 @@ function planAIDropSites(ai,aiTC,vils,profile){
     // the team FARMS, the Mill founds by the farm belt instead — without
     // this the mill (and its farm techs, horse_collar/heavy_plow) never
     // existed in whole matches (user caught it: 0 mills at 40k ticks).
-    if(!pos&&entities.some(e=>e.type==='building'&&e.team===ai.team&&e.btype==='FARM'))
+    if(!pos&&aiFarms(ai).length)
       pos=findAIBuildSpot(ai,aiTC,'MILL');
     if(pos)placeAIBuilding(ai,'MILL',pos.x,pos.y);
   }
@@ -608,6 +620,33 @@ function planAITowers(ai,aiTC,vils,profile){
   if(!pos&&(type==='PTOWER'||ai.lastBaseHitTick!=null||!profile.walls))
     pos=findAIBuildSpot(ai,aiTC,type);
   if(pos)placeAIBuilding(ai,type,pos.x,pos.y);
+}
+
+// THE SHORE'S TOWER: an enemy boat has shot at its shore (aiSeaRaiders) — one tower by its Dock, its own slot past
+// maxTowers (the town's bastion guards the land side). A tower outranges the archers aboard and outlasts any boat sent
+// at them. On the land nearest the Dock, a tile clear of its landing; raster order, strict <: deterministic.
+const AI_SHORE_TOWER_R=5;
+function aiShoreTowerOwed(ai,profile){
+  if(!ai.seaRaided||!(profile.navy>0)||!((profile.maxTowers||0)>0))return null;
+  const dock=aiDock(ai.team); if(!dock||!dock.complete)return null;
+  const c=footprintCenter(dock);
+  for(const e of entities) if(e.type==='building'&&e.team===ai.team&&isTowerBtype(e.btype)&&dist(e,c)<=AI_SHORE_TOWER_R+1)return null;
+  return dock;
+}
+function planAIShoreTower(ai,aiTC,vils,profile){
+  if(!ai.seaRaided&&profile.navy>0&&aiSeaRaiders(ai,aiTC).length)ai.seaRaided=true;
+  const dock=aiShoreTowerOwed(ai,profile); if(!dock||vils.length<8)return;
+  let type=null;
+  if(isUnlocked(ai.team,'TOWER')&&canAfford(ai.team,BLDGS.TOWER.cost)&&aiEcoFundClear(ai,profile,BLDGS.TOWER.cost,true))type='TOWER';
+  else if(canAfford(ai.team,BLDGS.PTOWER.cost)&&aiEcoFundClear(ai,profile,BLDGS.PTOWER.cost,true))type='PTOWER';
+  if(!type)return;
+  const c=footprintCenter(dock), cx=Math.round(c.x), cy=Math.round(c.y), R=AI_SHORE_TOWER_R; let best=null,bd=Infinity;
+  for(let y=cy-R;y<=cy+R;y++)for(let x=cx-R;x<=cx+R;x++){
+    const d=(x-cx)*(x-cx)+(y-cy)*(y-cy); if(d>=bd||!inMapBounds(x,y))continue;
+    if(x>=dock.x-1&&x<dock.x+dock.w+1&&y>=dock.y-1&&y<dock.y+dock.h+1)continue;
+    if(canPlace(type,x,y,ai.team)){bd=d;best={x,y};}
+  }
+  if(best)placeAIBuilding(ai,type,best.x,best.y);
 }
 
 // ---- AI DEFENSIVE WALLS ----
@@ -876,6 +915,19 @@ function ffBegin(){
 }
 const ffCached=(gen,pass)=>(x,y)=>{if(x<0||y<0||x>=MAP||y>=MAP)return pass(x,y);const i=x+y*MAP; // (off the map: asked straight, never aliased)
   if(_ffPassGen[i]!==gen){_ffPassGen[i]=gen;_ffPass[i]=pass(x,y)?1:0;}return _ffPass[i]===1;};
+// WITH BOATS IN THE GAME (a sea round the land: COAST_BELT) the shore is no wall — it is where an enemy lands. The
+// BEACH: the sea and the ground a boat puts its people ashore on (within BOAT_LAND_R of the water). It is OUTSIDE:
+// the ring turns along it, a tile inside it (computeAIWallRing); the seal check starts outsiders on it; the army is out
+// of its town once it stands on it. A grid made once a map (the sea's tiles never change): derived, peer-local.
+let _beachMap=null, _beach=null;
+function aiBeach(x,y){
+  if(!COAST_BELT)return false;
+  if(x<0||y<0||x>=MAP||y>=MAP)return true;
+  if(_beachMap!==map||_beach.length!==MAP*MAP){ _beachMap=map; _beach=new Uint8Array(MAP*MAP);
+    for(let ty=0;ty<MAP;ty++)for(let tx=0;tx<MAP;tx++){ if(!isSeaTile(map[ty][tx]))continue;
+      for(let dy=-BOAT_LAND_R;dy<=BOAT_LAND_R;dy++)for(let dx=-BOAT_LAND_R;dx<=BOAT_LAND_R;dx++){ const nx=tx+dx, ny=ty+dy; if(nx>=0&&ny>=0&&nx<MAP&&ny<MAP)_beach[nx+ny*MAP]=1; } } }
+  return _beach[x+y*MAP]===1;
+}
 function aiBaseSealed(aiTC,radius,extraBlock){
   let {x:cx, y:cy} = centerTile(aiTC);
   let R=Math.round(radius)+6, slack=2;
@@ -897,6 +949,7 @@ function aiBaseSealed(aiTC,radius,extraBlock){
   const W0=cx-R>=0, E0=cx+R<=MAP-1, N0=cy-R>=0, S0=cy+R<=MAP-1;
   for(let x=loX;x<=hiX;x++){ if(N0)seed(x,loY); if(S0)seed(x,hiY); }
   for(let y=loY;y<=hiY;y++){ if(W0)seed(loX,y); if(E0)seed(hiX,y); }
+  if(COAST_BELT)for(let y=loY;y<=hiY;y++)for(let x=loX;x<=hiX;x++)if(aiBeach(x,y))seed(x,y);   // (…and from the beach: landed)
   while(head<q.length){ let e=q[head++], x=e[0], y=e[1];
     if(Math.abs(x-cx)<=slack&&Math.abs(y-cy)<=slack)return false; // outside reached the TC → leak
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ if(!dx&&!dy)continue;
@@ -921,7 +974,7 @@ function armyCanReachEnemy(ai,aiTC){
   if(!seed)return true; // no courtyard to escape from → don't force a self-breach
   seen[sx+sy*MAP]=gen; let q=[[sx,sy]], head=0;
   while(head<q.length){ let e=q[head++], x=e[0], y=e[1];
-    if((x<=loX&&cx-R>=0)||(y<=loY&&cy-R>=0)||(x>=hiX&&cx+R<=MAP-1)||(y>=hiY&&cy+R<=MAP-1))return true; // reached a box edge → army can leave (not the map border: inside a corner ring)
+    if((x<=loX&&cx-R>=0)||(y<=loY&&cy-R>=0)||(x>=hiX&&cx+R<=MAP-1)||(y>=hiY&&cy+R<=MAP-1)||aiBeach(x,y))return true; // reached a box edge → army can leave (not the map border: inside a corner ring)
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ if(!dx&&!dy)continue;
       let nx=x+dx,ny=y+dy; if(nx<loX||ny<loY||nx>hiX||ny>hiY)continue; let k=nx+ny*MAP;
       if(seen[k]===gen||!pass(nx,ny))continue;
@@ -1011,7 +1064,9 @@ function computeAIWallRing(ai,tc,radius){
   // than the side, and no dead lane outside the wall that wastes stone and jams whoever walks it.
   const EDGE_LANE=6;
   const lane=(x,y,dx,dy)=>{ let n=0; for(x+=dx,y+=dy;x>=0&&y>=0&&x<MAP&&y<MAP&&!isSeaTile(map[y][x])&&n<=EDGE_LANE;x+=dx,y+=dy)n++; return n; };
-  let hasN=lane(cx,cy-rr.N,0,-1)>EDGE_LANE, hasS=lane(cx,cy+rr.S,0,1)>EDGE_LANE, hasW=lane(cx-rr.W,cy,-1,0)>EDGE_LANE, hasE=lane(cx+rr.E,cy,1,0)>EDGE_LANE;
+  // (boats in the game: no side is the shore's to seal — the ring closes all round, turning along the beach: below)
+  const coast=COAST_BELT>0&&!aiBeach(cx,cy);
+  let hasN=coast||lane(cx,cy-rr.N,0,-1)>EDGE_LANE, hasS=coast||lane(cx,cy+rr.S,0,1)>EDGE_LANE, hasW=coast||lane(cx-rr.W,cy,-1,0)>EDGE_LANE, hasE=coast||lane(cx+rr.E,cy,1,0)>EDGE_LANE;
   // The seal flood is bounded by a single radius — use the widest side so the box still contains the whole ring
   // (aiBaseSealed floods 6 past it: an omitted side's strip, ≤ EDGE_LANE, lies inside it against the border).
   ai.wallRadiusUsed=Math.max(rr.N,rr.S,rr.W,rr.E); ai.wallCx=cx; ai.wallCy=cy;
@@ -1035,10 +1090,21 @@ function computeAIWallRing(ai,tc,radius){
   // (a side omitted by the shore rule above: the perpendicular sides run on to the water to close the corridor)
   let xLo=hasW?cx-rr.W:0, xHi=hasE?cx+rr.E:MAP-1;
   let yLo=hasN?cy-rr.N:0, yHi=hasS?cy+rr.S:MAP-1;
+  if(coast){
+    // The ring on a shore: the box's sides where they run over ground behind the beach, and — where the beach comes
+    // inside the box — the tiles next to it (side 'C': no gate is reserved on a crooked run). One closed line: a tile
+    // behind it touches no beach, by a side or a corner.
+    for(let y=yLo;y<=yHi;y++)for(let x=xLo;x<=xHi;x++){ if(aiBeach(x,y))continue;
+      const side=y===yLo?'N':y===yHi?'S':x===xLo?'W':x===xHi?'E':null;
+      if(side){ addTile(x,y,side); continue; }
+      let by=false; for(let dy=-1;dy<=1&&!by;dy++)for(let dx=-1;dx<=1;dx++)if(aiBeach(x+dx,y+dy)){by=true;break;}
+      if(by)addTile(x,y,'C'); }
+  } else {
   if(hasN)for(let x=xLo;x<=xHi;x++)addTile(x,cy-rr.N,'N');
   if(hasS)for(let x=xLo;x<=xHi;x++)addTile(x,cy+rr.S,'S');
   if(hasW)for(let y=hasN?yLo+1:yLo;y<=(hasS?yHi-1:yHi);y++)addTile(cx-rr.W,y,'W');
   if(hasE)for(let y=hasN?yLo+1:yLo;y<=(hasS?yHi-1:yHi);y++)addTile(cx+rr.E,y,'E');
+  }
   // ---- Reserve TWO gates: one toward the ECONOMY, one toward the ENEMY ----
   // A single gate either seals villagers from their camps (Dark-Age collapse)
   // or forces the army to detour around the ring (pathfinding storm) — so
@@ -1264,7 +1330,10 @@ function planAIMilitaryBuildings(ai,aiTC,vils,barracks,profile){
   // in two game-minutes against an 18 000-food bank).
   let r=resourceStore(ai.team), deep=['food','wood','gold'].filter(k=>r[k]>AI_BANK_DEEP).length;
   if(vils.length<profile.barracksVil||barracks.length>=profile.maxBarracks+deep||!canAfford(ai.team,BLDGS.BARRACKS.cost))return;
-  if(barracks.length>0&&!aiEcoFundClear(ai,profile,BLDGS.BARRACKS.cost))return; // fund first
+  // fund first — but not while food piles up unspent for want of somewhere to train: with the wood to spare over the
+  // fund's own, the next barracks goes up (one barracks, a Castle's stone still being mined: 2 000 food banked, 4 soldiers)
+  if(barracks.length>0&&!aiEcoFundClear(ai,profile,BLDGS.BARRACKS.cost)
+    &&!(r.food>AI_BANK_FLOAT*2&&r.wood>=(BLDGS.BARRACKS.cost.w||0)+(aiEcoFund(ai,profile).w||0)))return;
   let pos=findAIBuildSpot(ai,aiTC,'BARRACKS');
   if(pos)placeAIBuilding(ai,'BARRACKS',pos.x,pos.y);
 }
@@ -1367,9 +1436,12 @@ function findAIDockSpot(ai,tc,fish){
     if(map[y][x].t!==TERRAIN.WATER)continue;
     const mx=x+1.5, my=y+1.5, sc=Math.sqrt((mx-cx)*(mx-cx)+(my-cy)*(my-cy))+Math.sqrt((mx-fish.x-0.5)*(mx-fish.x-0.5)+(my-fish.y-0.5)*(my-fish.y-0.5));   // (Math.sqrt: exact on every engine)
     if(sc>=bs||!canPlace('DOCK',x,y,ai.team))continue;
-    let reach=false;
-    for(let i=-1;i<=3&&!reach;i++)for(let j=-1;j<=3&&!reach;j++){ if(i>=0&&i<3&&j>=0&&j<3)continue; const lx=x+i, ly=y+j;
-      if(lx>=0&&ly>=0&&lx<MAP&&ly<MAP&&!isSeaTile(map[ly][lx])&&pathReaches(cx,cy,lx,ly,tc.id))reach=true; }
+    // Its deck must touch ground a walker stands on and can come to from the town (tol 0: the tile itself): behind a
+    // belt of trees the deck was cut off — its ferry never boarded, and whoever it put ashore there marooned.
+    let reach=false; const berths=dockBerthTiles({x,y});
+    for(let i=0;i<3&&!reach;i++)for(let j=0;j<3&&!reach;j++){ if(berths.some(q=>q[0]===x+i&&q[1]===y+j))continue;
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const lx=x+i+dx, ly=y+j+dy; if(lx>=x&&lx<x+3&&ly>=y&&ly<y+3)continue;
+        if(inMapBounds(lx,ly)&&!isSeaTile(map[ly][lx])&&walkable(lx,ly,tc.id,true)&&pathReaches(cx,cy,lx,ly,tc.id,0)){reach=true;break;} } }
     if(reach){bs=sc;best={x,y};}
   }
   return best;
@@ -1380,34 +1452,100 @@ const aiDock=team=>entities.find(b=>b.type==='building'&&b.team===team&&b.btype=
 function planAIDock(ai,aiTC,vils,profile){
   // (counted in its own decisions — they come on its team's phase: a global-tick cadence never met team 1's)
   { const every=aiPace(profile.decisionInterval); if(Math.floor(ai.tick/every)%Math.max(1,Math.round(T30(150)/every))!==0)return; }
-  if(!(profile.maxFishingShips>0)||vils.length<profile.dockVil||aiDock(ai.team))return;
-  if(!canAfford(ai.team,BLDGS.DOCK.cost)||!aiBarracksFundClear(ai,BLDGS.DOCK.cost.w))return;
-  const fish=aiNearestFish(ai,aiTC); if(!fish)return;
-  const pos=findAIDockSpot(ai,aiTC,fish); if(pos)placeAIBuilding(ai,'DOCK',pos.x,pos.y);
+  // (soldiers waiting to cross — ai.ferryOwed — want one whatever the fishing: by the fish if it knows of any, else nearest the town)
+  const owed=!!ai.ferryOwed;
+  if(aiDock(ai.team)||(!owed&&(!(profile.maxFishingShips>0)||vils.length<profile.dockVil)))return;
+  aiClaimSpend(()=>{
+    if(!canAfford(ai.team,BLDGS.DOCK.cost)||(!owed&&!aiBarracksFundClear(ai,BLDGS.DOCK.cost.w)))return;
+    const fish=aiNearestFish(ai,aiTC)||(owed?centerTile(aiTC):null); if(!fish)return;
+    const pos=findAIDockSpot(ai,aiTC,fish); if(pos)placeAIBuilding(ai,'DOCK',pos.x,pos.y); });
 }
 function queueAIFishingShips(ai,aiTC,profile){
   const dock=aiDock(ai.team); if(!dock||!dock.complete||dock.queue.length||dock.research)return;
   if(ai.savingForAge&&!aiUnderRealPressure(ai))return;   // (the age-up first, as the carts)
   let n=0; for(let i=0;i<entities.length;i++){ const e=entities[i]; if(e.team===ai.team&&e.utype==='fishingship'&&e.hp>0)n++; }
-  if(n>=profile.maxFishingShips||!aiNearestFish(ai,aiTC)||!canAfford(ai.team,UNITS.fishingship.cost))return;
+  // (work for it: a school in reach — or, from Feudal, a Fish Trap it can lay)
+  if(n>=profile.maxFishingShips||!(aiNearestFish(ai,aiTC)||isUnlocked(ai.team,'fishtrap'))||!canAfford(ai.team,UNITS.fishingship.cost))return;
   queueUnit(dock,'fishingship');
 }
 // An empty boat gets a villager (the nearest free one: not building, not belled, not already boarding — by the
 // player's own garrison command); an idle crewed one (its school fished out and none near, or just launched) goes to
-// the nearest school it can reach.
+// the nearest school it can reach — none: it lays a Fish Trap by its Dock (aiTrapSpot), as a villager without berries
+// plants a farm. One laying a trap is at work (its order): left to it.
+// Where an AI's boat lays its Fish Trap: a half-laid one about (anyone's to finish) first; else open sea by its Dock —
+// AI_TRAP_NEAR tiles of it, clear of its landing (2 off its footprint), no school or trap beside it (their stands stay
+// free), reachable by this boat, not already another boat's. Nearest the Dock; raster order, strict <: deterministic.
+const AI_TRAP_NEAR=7, AI_BOAT_CREW_R=12, AI_FISH_FAR=20;
+function aiTrapSpot(s,aiUnits){
+  const dock=aiDock(s.team); if(!dock||!dock.complete)return null;
+  const taken=new Set(); for(const u of aiUnits) if(u!==s&&layingTrap(u)) taken.add(u.order.x+u.order.y*MAP);
+  const c=footprintCenter(dock), cx=Math.round(c.x), cy=Math.round(c.y), R=AI_TRAP_NEAR; let best=null,bd=Infinity,half=null,hd=Infinity;
+  for(let y=Math.max(0,cy-R);y<=Math.min(MAP-1,cy+R);y++)for(let x=Math.max(0,cx-R);x<=Math.min(MAP-1,cx+R);x++){
+    const t=map[y][x], d=(x-cx)*(x-cx)+(y-cy)*(y-cy); if(taken.has(x+y*MAP))continue;
+    if(t.trap&&t.res<=0){ if(d<hd&&regionReaches(Math.round(s.x),Math.round(s.y),x,y,s.id)){hd=d;half={x,y};} continue; }
+    if(d>=bd||!canLayTrapAt(x,y))continue;
+    if(x>=dock.x-2&&x<dock.x+dock.w+2&&y>=dock.y-2&&y<dock.y+dock.h+2)continue;
+    let crowd=false; for(const [dx,dy] of DIRS8){ const n=inMapBounds(x+dx,y+dy)?map[y+dy][x+dx]:null; if(!n||n.t===TERRAIN.FISH||taken.has(x+dx+(y+dy)*MAP)){crowd=true;break;} }
+    if(crowd||!regionReaches(Math.round(s.x),Math.round(s.y),x,y,s.id))continue;
+    bd=d; best={x,y};
+  }
+  return half||best;
+}
+// Its fishermen come ashore — its Town Center lost, or no Dock left to bank a catch at: where the boat lies if land is
+// by, else it makes for the nearest (ring by ring, raster order: deterministic). The boat is left; crewed again
+// (controlAIFishingShips) once a Dock stands.
+function aiFishersAshore(aiUnits){
+  for(const s of aiUnits){ if(s.utype!=='fishingship'||s.hp<=0||!boatFishes(s))continue;
+    if(boatNearShore(s)){ ejectGarrison(s); continue; }   // (onto ground that leads home: shoreOk)
+    if(s.path.length)continue;
+    const ok=shoreOk(s);
+    const bx=Math.round(s.x), by=Math.round(s.y); let at=null;
+    for(let r=1;r<=16&&!at;r++)for(let dy=-r;dy<=r&&!at;dy++)for(let dx=-r;dx<=r&&!at;dx++){ if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
+      const x=bx+dx,y=by+dy; if(inMapBounds(x,y)&&!isSeaTile(map[y][x])&&(!ok||ok(x,y)))at={x,y}; }
+    if(at){ s.task=null; issueMoveOrder(s,at.x,at.y); }
+  }
+}
+// An empty boat's place is its Dock: one lying elsewhere — its fishermen gone ashore, a ferry that put a landing down —
+// sails home (nobody need be aboard), to be crewed or loaded there. Not the navy's own (aiNavy's alone).
+function aiBoatsHome(aiUnits){
+  for(const s of aiUnits){ if(!isNavalUnit(s)||s.hp<=0||!isCrewlessBoat(s)||s.path.length||s.order)continue;
+    const nv=AI_STATES[s.team]&&AI_STATES[s.team].navy; if(nv&&nv.ferry===s.id)continue;
+    const dk=aiDock(s.team); if(!dk||!dk.complete||dist(s,footprintCenter(dk))<=AI_BOAT_CREW_R)continue;
+    const c=centerTile(dk); issueMoveOrder(s,c.x,c.y); }
+}
 function controlAIFishingShips(aiUnits){
+  aiBoatsHome(aiUnits);
+  { const s0=aiUnits.find(u=>u.utype==='fishingship'), dk0=s0&&aiDock(s0.team); if(s0&&!(dk0&&dk0.complete)){ aiFishersAshore(aiUnits); return; } }
+  // (its fishing fleet: boats a villager crews, or is on the way to)
+  const manning=s=>aiUnits.some(u=>u.utype==='villager'&&u.task==='garrison'&&u.garrisonTarget===s.id);
+  let fishers=0; for(const s of aiUnits) if(s.utype==='fishingship'&&s.hp>0&&(boatFishes(s)||manning(s)))fishers++;
   for(const s of aiUnits){
     if(s.utype!=='fishingship'||s.hp<=0)continue;
+    const nv=AI_STATES[s.team]&&AI_STATES[s.team].navy; if(nv&&nv.ferry===s.id)continue;   // (aiNavy's boat: its alone)
     if(isCrewlessBoat(s)){
+      // (only a boat at its own Dock is crewed: one left empty off some far shore sent a villager across the map for it —
+      // …an empty one elsewhere sails home to it first: aiBoatsHome)
+      const dk=aiDock(s.team); if(!dk||!dk.complete||dist(s,footprintCenter(dk))>AI_BOAT_CREW_R)continue;
       if(aiUnits.some(u=>u.task==='garrison'&&u.garrisonTarget===s.id))continue;   // (one on its way)
+      if(fishers>=aiProfileFor(s.team).maxFishingShips)continue;   // (the fleet full: the spare is aiNavy's)
       let best=null,bd=Infinity;
       for(const u of aiUnits){ if(u.utype!=='villager'||u.hp<=0||u.garrisonedIn||u.task==='garrison'||u.task==='build'||u.target)continue;
         const d=(u.x-s.x)*(u.x-s.x)+(u.y-s.y)*(u.y-s.y); if(d<bd||(d===bd&&u.id<best.id)){bd=d;best=u;} }
-      if(best) execGarrison({bldgId:s.id, unitIds:[best.id]}, s.team);
+      if(best){ execGarrison({bldgId:s.id, unitIds:[best.id]}, s.team); fishers++; }
       continue;
     }
-    if(s.task||s.path.length)continue;
-    const g=findNearTile(s,TERRAIN.FISH); if(!g)continue;
+    if(!boatFishes(s)||s.task||s.path.length||layingTrap(s))continue;   // (soldiers aboard: carried, not at the net)
+    const g=findNearTile(s,TERRAIN.FISH);
+    // No school — or the nearest a long haul from its Dock (AI_FISH_FAR: slow food, and off an enemy's shore): a trap
+    // by the Dock, when it has the wood; without it the far school will do.
+    const dk=aiDock(s.team), far=g&&dk&&dk.complete&&dist(g,footprintCenter(dk))>AI_FISH_FAR;
+    if(!g||far){
+      // (the wood for every trap its boats are on their way to lay — paid on arrival — stays set aside)
+      const owed=aiUnits.filter(u=>layingTrap(u)&&map[u.order.y][u.order.x].t===TERRAIN.WATER).length;
+      const at=isUnlocked(s.team,'fishtrap')&&resourceStore(s.team).wood>=TRAP_COST.w*(owed+1)?aiTrapSpot(s,aiUnits):null;
+      if(at){ execTrap(s.team,[s.id],at.x,at.y); continue; }
+      if(!g)continue;
+    }
     s.task='fish'; s.gatherX=g.x; s.gatherY=g.y; pathToGatherNode(s,g.x,g.y);
   }
 }
@@ -1476,21 +1614,30 @@ function planAIMarketExchange(ai){
   if(!mkt||!mkt.complete)return;
   let r=resourceStore(ai.team);
   let prices=marketPricesFor(ai.team);
+  // What the fund's goals are short of (stone, wood): bought when gold is plentiful — and with no Town Center, where
+  // gold and food buy nothing else, with all of it: no gold, its idle food is sold for some. (Stone is bought only
+  // under the fund's claim and sold only above it: no trade undoes another.)
+  const fund=aiEcoFund(ai,aiProfileFor(ai.team)), short=['stone','wood'].find(k=>(fund[k[0]]||0)>r[k])||null, noTC=!teamTC(ai.team);
+  if(noTC){ if(short&&r.gold>=prices[short])execMarketTrade({dir:'buy',resType:short},ai.team);
+    else if(short&&r.food>=MARKET_LOT*2)execMarketTrade({dir:'sell',resType:'food'},ai.team);
+    return; }
   let need=['food','wood','gold'].find(k=>r[k]<MARKET_FLOOR[k])||null;
   if(need&&need!=='gold'&&r.gold-prices[need]>=AI_EMERGENCY_GOLD_CUSHION){
     execMarketTrade({dir:'buy',resType:need},ai.team);   // fix the breach directly
   } else if(need){
     // Gold-poor (or gold IS the breach): liquidate the first surplus.
-    let sell=['stone','wood','food'].find(k=>k!==need&&r[k]>MARKET_SURPLUS[k]);
+    // (stone the eco fund holds — a Castle's — is no surplus)
+    const held=aiEcoFund(ai,aiProfileFor(ai.team)).s||0;
+    let sell=['stone','wood','food'].find(k=>k!==need&&r[k]>(k==='stone'?Math.max(MARKET_SURPLUS.stone,held):MARKET_SURPLUS[k]));
     if(sell)execMarketTrade({dir:'sell',resType:sell},ai.team);
   } else if(r.wood<AI_BANK_FLOAT*1.5&&(r.gold>AI_BANK_DEEP||r.food>AI_BANK_DEEP)){
     // A deep bank turns into wood (houses, rams, archers): gold buys it; deep food sells for the gold first.
     execMarketTrade(r.gold>AI_BANK_DEEP?{dir:'buy',resType:'wood'}:{dir:'sell',resType:'food'},ai.team);
   } else if(r.gold>300){
-    // Comfort top-up: keep the build economy liquid when genuinely rich.
-    // (Food needs no comfort branch — its floor buy above always fires
-    // first at these gold levels.)
-    if(r.wood<120&&r.gold-prices.wood>=300)execMarketTrade({dir:'buy',resType:'wood'},ai.team);
+    // Genuinely rich (300 gold kept): what the fund is short of, else the comfort top-up that keeps the build economy
+    // liquid. (Food needs no comfort branch — its floor buy above always fires first at these gold levels.)
+    if(short&&r.gold-prices[short]>=300)execMarketTrade({dir:'buy',resType:short},ai.team);
+    else if(r.wood<120&&r.gold-prices.wood>=300)execMarketTrade({dir:'buy',resType:'wood'},ai.team);
   }
 }
 
@@ -1696,7 +1843,7 @@ function assignAIVillagers(ai,vils,profile){
       // badly skewed from what the economy needs now (capped per decision), OR
       // it's a lone stone miner sitting on a stone hoard (the >800→chop cutoff
       // only applies at assignment, so a single miner otherwise mines forever).
-      let hoardStone = v.task==='mine_stone' && resourceStore(ai.team).stone>800;
+      let hoardStone = v.task==='mine_stone' && resourceStore(ai.team).stone>Math.max(800,aiStoneWanted(ai,aiProfileFor(ai.team)));
       if(rebalanced<AI_REBALANCE_MAX && (overSubscribed(v.task)||hoardStone)){
         rebalanced++;
         counts[v.task]=(counts[v.task]||0)-1;              // source loses a hand
@@ -1777,6 +1924,7 @@ function nearestAISheep(ai,v){
     // Own-flock sheep light their own sight disk, so this only gates unseen
     // gaia strays at the leash edge.
     if(!entityVisibleToTeam(e,ai.team))continue;
+    if(v.unreachId===e.id&&v.unreachUntil>tick)continue;   // (a carcass it stood by and couldn't carve: updateUnitCombat)
     let d=Math.abs(e.x-v.x)+Math.abs(e.y-v.y);
     if(d<=AI_SHEEP_HUNT_RANGE)cands.push({e,d});
   }
@@ -1796,7 +1944,9 @@ function assignAIGatherTask(ai,v,vils,profile,plan){
   // real gate. null = unfulfillable; stone with a full stockpile is
   // unfulfillable so a lone miner doesn't mine a useless hoard.
   let targetFor=(task)=>{
-    if(task==='mine_stone'&&resourceStore(ai.team).stone>800)return null;
+    if(task==='mine_stone'&&resourceStore(ai.team).stone>Math.max(800,aiStoneWanted(ai,aiProfileFor(ai.team))))return null;
+    // (nowhere to bank it — its Town Center and Mill lost: farmers stood by with full loads while the wood to rebuild ran short)
+    if(GATHER_TASKS[task]&&!nearestDrop(v,GATHER_TASKS[task].resource))return null;
     if(task==='forage'){
       // Wild food, AoE2 order: eat the free, finite SHEEP first, before berry
       // bushes — ignoring starting herdables Dark-Age-locked food-poor starts.
@@ -1877,18 +2027,31 @@ function assignAIGatherTask(ai,v,vils,profile,plan){
 // a team away per 25 game-minutes. The job (or a sheep target) resumes after the drop (prevTask / kept target).
 function depositFirst(v,resource){
   if(!(v.carrying>0)||v.carryType===resource)return;
+  if(!nearestDrop(v,v.carryType)){ v.carrying=0; return; }   // (nowhere to bank it: dropped — sent to bank it, it stood idle for good)
   clearUnitPath(v);
   v.prevTask=v.task; v.task='return';
 }
 
+const AI_SHORT_FOR={w:'chop',s:'mine_stone',g:'mine_gold'};
+const AI_SHORT_PER=75, AI_SHORT_MAX=4;   // gatherers drawn to what the eco fund is short of (aiEcoPlan)
 function aiEcoPlan(ai,vilCount,profile){
+  const fund=aiEcoFund(ai,profile);
+  // No Town Center (the fund: its price alone): food and gold buy nothing but through the Market — every hand to what
+  // the price is short of, in the measure it is short, one on gold for the Market. Before every other plan: a town
+  // that lost its Barracks too fell to the opening's, and its farmers' reseeds burned the wood it was saving.
+  if(!teamTC(ai.team)){ const st=resourceStore(ai.team), p={mine_gold:0};
+    for(const k in AI_SHORT_FOR){ const short=(fund[k]||0)-st[resourceName(k)]; if(short>0)p[AI_SHORT_FOR[k]]=(p[AI_SHORT_FOR[k]]||0)+Math.ceil(short/AI_SHORT_PER); }
+    // (as head counts, the whole town's: the rebalancer frees a farmer only for work the plan is short of hands on)
+    let sum=0; for(const k in p)sum+=p[k]; if(!sum)return {mine_gold:1};
+    for(const k in p)p[k]=Math.max(1,Math.round(p[k]*vilCount/sum));   // (gold: one hand, for the Market)
+    return p; }
   let militaryStarted=entities.some(e=>e.team===ai.team&&e.type==='building'&&e.btype==='BARRACKS');
   // AoE2 Dark Age economy: food + wood first (villager production and
   // buildings), gold only once military production begins, stone only for
   // walls/towers (the wall-plan boost below handles that).
   // (the early plans keep the farms staffed: without a farm key the rebalancer
   // pulled farmers off to chop — a raided town of 5 starved)
-  let farmsNow=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='FARM'&&e.complete&&!e.exhausted).length;
+  let farmsNow=aiFarms(ai).filter(e=>e.complete&&!e.exhausted).length;
   const early=p=>farmsNow>0?{...p,farm:farmsNow}:p;
   if(vilCount<=5)return early({forage:4,chop:2});
   if(!militaryStarted)return early(teamAge[ai.team]>=1?{forage:4,chop:4,mine_gold:1}:{forage:4,chop:4});
@@ -1900,7 +2063,7 @@ function aiEcoPlan(ai,vilCount,profile){
   // below the profile floor. Keyed on the FARMS existing, NOT on owning a
   // Mill: farms drop at the TC too — mill-gated staffing built plots and
   // assigned zero farmers (Dark-Age lock, sim finding).
-  let activeFarms=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='FARM'&&e.complete&&!e.exhausted).length;
+  let activeFarms=aiFarms(ai).filter(e=>e.complete&&!e.exhausted).length;
   if(activeFarms>0){
     base.farm=Math.max(profile.farmShare,activeFarms);
   }
@@ -1916,7 +2079,7 @@ function aiEcoPlan(ai,vilCount,profile){
   let store=resourceStore(ai.team);
   if(store.wood>600&&base.chop)base.chop=Math.max(1,Math.floor(base.chop/2));
   if(store.gold>500&&base.mine_gold)base.mine_gold=Math.max(1,Math.floor(base.mine_gold/2));
-  if(store.stone>400&&base.mine_stone)delete base.mine_stone;
+  if(store.stone>aiStoneWanted(ai,profile)&&base.mine_stone)delete base.mine_stone;
   // FOOD hoard sheds too: farm share is sticky (one farmer per active farm),
   // so a food-unit army composition banked thousands of food while wood
   // pinned near zero. Halve farm/forage above 600 banked and push the freed
@@ -1953,6 +2116,10 @@ function aiEcoPlan(ai,vilCount,profile){
     if(base.chop&&store.wood>=150)base.chop=Math.max(1,Math.floor(base.chop/2));
     if(base.mine_stone)delete base.mine_stone;
   }
+  // What the fund's goals are still short of draws hands — one for every AI_SHORT_PER short, AI_SHORT_MAX at most a
+  // resource: a Castle's stone, a tech's gold, a Town Center to raise again. One rule for them all (the assigner
+  // skips what it has nowhere to bank).
+  for(const k in AI_SHORT_FOR){ const short=(fund[k]||0)-store[resourceName(k)]; if(short>0)base[AI_SHORT_FOR[k]]=(base[AI_SHORT_FOR[k]]||0)+Math.min(AI_SHORT_MAX,Math.ceil(short/AI_SHORT_PER)); }
   // Dark Age: food and wood only (AoE2) — gold and stone buy nothing until Feudal; the starting gold covers the
   // token militia. Gatherers banked 300+ gold there while the Feudal food took 19 minutes.
   if(teamAge[ai.team]===0){ delete base.mine_gold; delete base.mine_stone; }
@@ -2003,7 +2170,7 @@ function planAIFarming(ai,aiTC,vils,profile){
   // ACTIVE farms only (exhausted ones auto-reseed and shouldn't block new
   // plots), against a target that grows with the workforce — a fixed 2-4
   // farm cap starved the AI's food economy once the berries ran out.
-  let activeFarms=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='FARM'&&!e.exhausted).length;
+  let activeFarms=aiFarms(ai).filter(e=>!e.exhausted).length;
   let targetFarms=aiFarmTarget(vils,profile);
   // Deadlock breaker: farm target scales with villagers, villagers are gated
   // by food, food by farms — a town that lost its forage locked at N farms
@@ -2139,14 +2306,14 @@ function aiRetreatUnit(m,aiTC){
   // The retreat is a shared MOVE order: resumeMultiLegMove re-paths a blocked
   // leg home, and any later AI assignment clears it for free (clearUnitPath
   // kind-cancels move orders).
-  issueOrder(m,{kind:'move', x:pt?pt.x:Math.round(aiTC.x), y:pt?pt.y:Math.round(aiTC.y)});
-  pathUnitTo(m,pt?pt.x:aiTC.x,pt?pt.y:aiTC.y);
+  issueMoveOrder(m,pt?pt.x:Math.round(aiTC.x),pt?pt.y:Math.round(aiTC.y));
 }
 
 // A chase this unit can't win: a target much faster than it (a scout fleeing infantry) out of reach. Close in (it stopped
 // to strike) it's fair game. Infantry trailed scouts round the town for whole games.
 function aiHopelessChase(m,t){
-  return !!t&&t.type==='unit'&&unitMoveSpeed(t)>unitMoveSpeed(m)*1.2&&dist(m,t)>3;
+  // (a bear is no runner: it comes at its hunters — its hunt was cancelled the tick it was ordered)
+  return !!t&&t.type==='unit'&&!isWildPredator(t)&&unitMoveSpeed(t)>unitMoveSpeed(m)*1.2&&dist(m,t)>3;
 }
 // ---- AI MILITARY: SQUADS ----
 // The army as two squads, each unit owned by one. HOME (everyone not in the field) holds the rally picket and
@@ -2159,17 +2326,286 @@ function aiSieging(ai){ return !!ai.squad&&ai.squad.state===SQ_ATTACK&&!ai.squad
 const AI_SQ_ENGAGE=12;          // a marching member takes on what's within this of it (×aiScale)
 const AI_SQ_ARRIVE=14;          // the squad's centre this close to the objective: arrived (×aiScale)
 const AI_SQ_STALL=T30(3600);    // at the objective with nothing to hit for this long: come home
+// ---- THE NAVY: one boat detachment (profile.navy: 0 none, 1 the shore's defence and a raid by sea, 2 a landing too) ----
+// Enemy boats it sees with archers aboard, by its town or its Dock: the ones shooting at its shore.
+function aiSeaRaiders(ai,aiTC){
+  const c=footprintCenter(aiTC), dock=aiDock(ai.team), dc=dock?footprintCenter(dock):null, R=AI_BASE_ALARM_RADIUS*aiScale();
+  return aiVisibleEnemies(ai,e=>isNavalUnit(e)&&boatReach(e)>0&&(dist(e,c)<=R||(dc&&dist(e,dc)<=R)));
+}
+// A ferry by its Dock (a Boat, for no more than a Boat holds and no ferry there) takes up to AI_NAVY_CREW soldiers from those at home (they board by the player's own garrison
+// command) and sails:
+//  · at an enemy boat it sees — one shooting at its shore first, else the nearest (a fishing fleet: a raid) — archers
+//    aboard: it lies to in their range and they shoot (the player's own boat-attack order);
+//  · or, its field squad on the march at a town and nothing to fight at sea (navy 2): men of the line aboard, put ashore
+//    at the squad's objective (the ferry's unload order) and handed to the squad — an attack from the sea side; the
+//    empty ferry sails home (aiBoatsHome);
+//  · or, nothing in sight but the enemy's town known, every AI_NAVY_PATROL_EVERY: archers aboard, a patrol to the sea off
+//    that town (land 2) — the boats it comes on there (a fishing fleet) are its marks, and whoever walks its shore.
+// Half its people lost, or with nothing left to do, it comes home and puts them ashore at the Dock; they're the planner's again.
+const AI_NAVY_CREW=5, AI_NAVY_MIN=2, AI_NAVY_LAND_MIN=3, NV_BOARD=1, NV_SAIL=2, NV_HOME=3, AI_NAVY_BOARD_T=T30(1500), AI_NAVY_IDLE_T=T30(1200), AI_NAVY_NEAR=10, AI_NAVY_FERRIES=2, AI_NAVY_INLAND=14, AI_NAVY_PATROL_EVERY=T30(4500), AI_NAVY_STATION_T=T30(2400);
+function aiNavy(ai,home,aiTC,profile,base){
+  if(!(profile.navy>0)||!isUnlocked(ai.team,'ferry'))return;
+  const dock=aiDock(ai.team); if(!dock||!dock.complete)return;
+  const dc=footprintCenter(dock), cmd=(f,c)=>withCommandContext(ai.team,[f.id],()=>execUnitCommand(c));
+  let nv=ai.navy, ferry=nv?entitiesById.get(nv.ferry):null;
+  if(nv&&!(ferry&&ferry.hp>0&&ferry.team===ai.team)){ ai.navy=nv=null; ferry=null; }   // (sunk: its people with it — or taken, lying empty)
+  const seaFoes=aiVisibleEnemies(ai,e=>isNavalUnit(e)&&!isCrewlessBoat(e)), raiders=aiSeaRaiders(ai,aiTC);
+  const foeFor=f=>{ let best=null,bd=Infinity;   // (a boat shooting at its shore first; then the nearest it can sail to)
+    for(const t of (raiders.length?raiders:seaFoes)){ const d=dist(f,t); if((d<bd||(d===bd&&t.id<best.id))&&regionReaches(Math.round(f.x),Math.round(f.y),Math.round(t.x),Math.round(t.y),f.id,2)){bd=d;best=t;} }
+    return best; };
+  if(!nv){
+    // (its soldiers aboard a boat with no detachment — a prize boarded at sea, a save's — come home first: left, they
+    // sat in it for good)
+    const lifting=new Set(ai.lifts.map(l=>l.ferry));   // (a crossing's boats: aiCrossing's alone — brought home as adrift, its army was put ashore again as it boarded)
+    const adrift=entities.filter(e=>e.team===ai.team&&isCarrierBoat(e)&&e.hp>0&&!e.possessed&&!lifting.has(e.id)&&e.garrison&&e.garrison.some(id=>{ const u=entitiesById.get(id); return u&&u.utype!=='villager'; })).sort((a,b)=>a.id-b.id)[0];
+    if(adrift){ ai.navy={ferry:adrift.id,ids:adrift.garrison.slice(),state:NV_HOME,land:0,x:0,y:0,since:tick,sent:0}; return; }
+    if(raiders.length)return;   // (boats shooting at its shore: its tower's and its archers' on land — none put out under their fire)
+    // (a landing shot up before it reached the shore — a Castle's or a tower's arrows — is not tried again for a while)
+    const landing=profile.navy>=2&&!seaFoes.length&&ai.squad&&!ai.squad.raid&&ai.squad.state===SQ_MARCH&&!base.threatened&&!dangerAt(ai.team,ai.squad.x,ai.squad.y);
+    const coast=!seaFoes.length&&!landing&&!base.threatened&&profile.attacksVillagers!==false&&ai.tick>=profile.attackTick&&ai.intel&&ai.intel.tcSeen
+      &&(ai.lastNavyTick<0||tick-ai.lastNavyTick>=AI_NAVY_PATROL_EVERY)&&!(ai.savingForAge&&!aiUnderRealPressure(ai)) ? aiMarchPoint(ai,aiTC) : null;
+    if(!seaFoes.length&&!landing&&!coast)return;
+    // its people: archers for a fight at sea, men of the line for a landing — at home, with nothing in hand; nearest the Dock
+    // (…and whole enough: a hurt one is home again the moment it sails — the loss rule below)
+    const fit=m=>isFootUnit(m.utype)&&!m.target&&!isRetreatingUnit(m)&&m.task!=='garrison'&&m.hp>=m.maxHp*0.75&&(landing?!(m.range>0):m.range>0);
+    let crew=home.filter(fit).sort((a,b)=>dist(a,dc)-dist(b,dc)||a.id-b.id).slice(0,AI_NAVY_CREW);
+    if(crew.length<(landing?AI_NAVY_LAND_MIN:AI_NAVY_MIN))return;
+    const ferries=entities.filter(e=>e.team===ai.team&&e.utype==='ferry'&&e.hp>0&&!e.possessed&&!lifting.has(e.id));
+    ferry=ferries.filter(f=>dist(f,dc)<=AI_NAVY_NEAR).sort((a,b)=>a.id-b.id)[0]||null;
+    const dockFree=!dock.queue.length&&!dock.research&&!(ai.savingForAge&&!aiUnderRealPressure(ai));
+    if(!ferry&&crew.length<=UNITS.fishingship.garrisonCap){
+      // no more than a Boat holds: an empty Boat by the Dock takes them (a fifth of a Ferry's wood) — one spare past the
+      // fishing fleet's cap is built for it (controlAIFishingShips leaves that one unmanned)
+      const boats=entities.filter(e=>e.team===ai.team&&e.utype==='fishingship'&&e.hp>0&&!e.possessed);
+      ferry=boats.filter(b=>isCrewlessBoat(b)&&dist(b,dc)<=AI_NAVY_NEAR&&!entities.some(u=>u.task==='garrison'&&u.garrisonTarget===b.id)).sort((a,b)=>a.id-b.id)[0]||null;
+      if(!ferry){
+        if(boats.length<=profile.maxFishingShips&&dockFree&&canAfford(ai.team,UNITS.fishingship.cost)&&canQueueUnit(dock,'fishingship')) queueUnit(dock,'fishingship');
+        return;
+      }
+    }
+    if(!ferry){
+      if(ferries.length<AI_NAVY_FERRIES&&dockFree&&canAfford(ai.team,UNITS.ferry.cost)&&canQueueUnit(dock,'ferry')) queueUnit(dock,'ferry');
+      return;
+    }
+    if(landing&&!regionReaches(Math.round(ferry.x),Math.round(ferry.y),ai.squad.x,ai.squad.y,ferry.id,AI_NAVY_INLAND))return;   // (its objective too far from any sea it can sail)
+    if(coast&&!regionReaches(Math.round(ferry.x),Math.round(ferry.y),coast.x,coast.y,ferry.id,AI_NAVY_INLAND))return;
+    const at=landing?ai.squad:coast||{x:0,y:0};
+    crew=crew.slice(0,UNITS[ferry.utype].garrisonCap);
+    nv=ai.navy={ferry:ferry.id,ids:crew.map(m=>m.id),state:NV_BOARD,land:landing?1:coast?2:0,x:at.x,y:at.y,since:tick,sent:0};
+    if(coast)ai.lastNavyTick=tick;
+    execGarrison({bldgId:ferry.id,unitIds:nv.ids},ai.team); aiProbe(landing?'navyLanding':coast?'navyPatrol':'navyRaid');
+    return;
+  }
+  const alive=nv.ids.map(id=>entitiesById.get(id)).filter(u=>u&&u.hp>0), aboard=alive.filter(u=>u.garrisonedIn===ferry.id);
+  const release=()=>{ ai.navy=null; };
+  if(nv.state===NV_BOARD){
+    nv.ids=alive.map(u=>u.id);
+    // (a landing whose squad is gone — home, beaten — is off: no boarding only to step ashore again)
+    if(nv.land===1&&(!ai.squad||ai.squad.raid)){
+      for(const u of alive) if(!u.garrisonedIn&&u.task==='garrison'&&u.garrisonTarget===ferry.id){ u.task=null; u.garrisonTarget=null; clearUnitPath(u); }
+      if(aboard.length){ nv.ids=aboard.map(u=>u.id); nv.state=NV_HOME; nv.since=tick; } else { release(); return; }
+    } else {
+    // It waits for whoever is walking to it (carrierAwaits: his own retries end that). One who lost his way — a blocked
+    // step at the Dock — is told twice more (nv.sent counts); then it sails with those aboard, two at least, or is off.
+    if(carrierAwaits(ferry))return;
+    const idle=alive.filter(u=>!u.garrisonedIn);
+    if(idle.length&&nv.sent<2&&garrisonHasRoom(ferry,idle[0])){ nv.sent++; execGarrison({bldgId:ferry.id,unitIds:idle.map(u=>u.id)},ai.team); return; }
+    if(aboard.length>=2){ nv.ids=aboard.map(u=>u.id); nv.state=NV_SAIL; nv.since=tick; nv.sent=0; }
+    else { if(aboard.length){ nv.state=NV_HOME; nv.since=tick; } else release(); return; }
+    }
+  }
+  if(nv.state===NV_SAIL){
+    if(!ferry.garrison||!ferry.garrison.length){   // (its people ashore — the landing made — or lost: nothing more for it)
+      if(nv.land&&ai.squad){ for(const u of alive) if(!u.garrisonedIn&&!ai.squad.ids.includes(u.id)) ai.squad.ids.push(u.id); }
+      release(); return; }
+    // (a landing presses on hurt — but a man killed aboard before it is made means a shore under a castle's or towers'
+    // arrows: off, home with the rest)
+    if((alive.length<nv.ids.length||alive.some(u=>u.hp<u.maxHp*0.5))&&nv.land!==1){ nv.state=NV_HOME; nv.since=tick; }
+    else if(nv.land===1&&alive.length<nv.ids.length&&aboard.length===alive.length){ issueOrder(ferry,null); clearUnitPath(ferry); nv.state=NV_HOME; nv.since=tick; stampDangerZone(ai,nv.x,nv.y,null,undefined,AI_LANDING_SHUN_R,AI_LANDING_SHUN); }   // (a man lost or half dead — a tower's arrows outreach theirs: under fire it can't answer — home; a landing presses on. The hull's hit points say nothing: a blow is someone's aboard)
+    else if(nv.land===1){
+      if(!ai.squad||ai.squad.raid){ nv.state=NV_HOME; nv.since=tick; }
+      else if(!nv.sent){ nv.sent=1; nv.since=tick; cmd(ferry,{tileX:nv.x,tileY:nv.y}); }
+      else if(!(ferry.order&&ferry.order.kind==='unload')){
+        // (put ashore, and the squad's — the empty ferry sails home by the fleet's rule, aiBoatsHome; or it couldn't land them: home with them)
+        if(ai.squad) for(const u of alive) if(!u.garrisonedIn&&!ai.squad.ids.includes(u.id)) ai.squad.ids.push(u.id);
+        nv.ids=aboard.map(u=>u.id); nv.state=NV_HOME; nv.since=tick; }
+    } else {
+      const t=foeFor(ferry);
+      if(t){ if(nv.land!==2)nv.since=tick; if(dist(ferry,t)>boatReach(ferry)) cmd(ferry,{tileX:Math.round(t.x),tileY:Math.round(t.y),targetId:t.id}); }
+      else if(nv.land===2&&!nv.sent){ nv.sent=1; nv.since=tick; issueMoveOrder(ferry,nv.x,nv.y); }   // (out to the sea off their town: as near it as it can sail)
+      else if(tick-nv.since>(nv.land===2?AI_NAVY_STATION_T:AI_NAVY_IDLE_T)){ nv.state=NV_HOME; nv.since=tick; }
+      if(t&&nv.land===2&&tick-nv.since>AI_NAVY_STATION_T*2){ nv.state=NV_HOME; nv.since=tick; }   // (a patrol has its time: then home, whatever's in sight)
+    }
+  }
+  if(nv.state===NV_HOME){
+    if(!ferry.garrison||!ferry.garrison.length){ release(); return; }
+    if(ferry.path.length)return;
+    if(boatNearShore(ferry)&&dist(ferry,dc)<=AI_NAVY_NEAR){ boatDisembark(ferry); if(!ferry.garrison.length||tick-nv.since>AI_NAVY_BOARD_T*2){ release(); } return; }
+    issueMoveOrder(ferry,Math.round(dc.x),Math.round(dc.y));
+    if(!ferry.path.length&&tick-nv.since>AI_NAVY_BOARD_T*2){ if(boatNearShore(ferry))boatDisembark(ferry); release(); }   // (no way home: ashore where it lies, if it can)
+  }
+}
+// The wood an AI keeps back while its soldiers wait to cross (ai.ferryOwed): the Dock's, then the boat's. Held at the
+// one test every spend makes (canAfford) — techs, farms, houses and fishing boats each took it first, and a squad stood
+// on its shore ten minutes for a Dock. Its own purchase goes through aiClaimSpend.
+function aiWoodHeld(team){
+  const ai=isAITeam(team)?AI_STATES[team]:null; if(!ai||!ai.ferryOwed)return 0;
+  return aiDock(team)?UNITS[ai.ferryOwed===2?'barge':'ferry'].cost.w:BLDGS.DOCK.cost.w;
+}
+function aiClaimSpend(fn){ aiClaimSpending=true; try{ return fn(); } finally{ aiClaimSpending=false; } }
+// ---- THE CROSSING: its army over the sea ----
+// A soldier belongs on the land of his squad's objective — or, in no squad, on his town's. One standing on another
+// island (landmassAt) can't walk there: a free ferry takes him, with as many of his fellows as it seats (the player's
+// own garrison order — a ferry out of reach puts in for them), sails once every ferry bound the same way is loaded (one
+// landing, not a trickle) and puts them ashore at the place (the ferry's unload order). Both ways: the attack out, the
+// beaten home. Ferries — Barges, from Castle — are built at the Dock for those left waiting, AI_LIFT_FERRIES at most.
+// On one land, nothing.
+const UNITS_FERRY={utype:'ferry'};   // (a stand-in: what a Ferry takes — boardsBoat)
+const AI_LIFT_GATHER=14;   // tiles (×aiScale) round its first: who boards the same boat
+const AI_LIFT_FERRIES=4, LIFT_BOARD=1, LIFT_SAIL=2, AI_LIFT_BOARD_T=T30(2400), AI_LIFT_SAIL_T=T30(9000);
+function aiCrossing(ai,mils,aiTC){
+  const tc=centerTile(aiTC), homeLand=landmassAt(tc.x,tc.y), sq=ai.squad, inField=new Set(sq?sq.ids:[]), objLand=sq?landmassAt(sq.x,sq.y):0;
+  const cmd=(f,c)=>withCommandContext(ai.team,[f.id],()=>execUnitCommand(c));
+  const lifted=new Set();
+  ai.lifts=ai.lifts.filter(l=>{
+    const f=entitiesById.get(l.ferry);
+    const alive=l.ids.map(id=>entitiesById.get(id)).filter(u=>u&&u.hp>0);
+    const off=()=>{ for(const u of alive) if(!u.garrisonedIn&&u.task==='garrison'&&u.garrisonTarget===l.ferry){ u.task=null; u.garrisonTarget=null; clearUnitPath(u); } return false; };
+    if(!(f&&f.hp>0&&f.team===ai.team&&!f.possessed))return off();
+    const aboard=alive.filter(u=>u.garrisonedIn===f.id);
+    if(l.state===LIFT_BOARD){
+      l.ids=alive.map(u=>u.id);
+      if(f.path.length)l.since=tick;   // (still putting in for them — round its island, a minute's sail: their time to board runs from when it lies there)
+      const late=tick-l.since>AI_LIFT_BOARD_T;
+      if(carrierAwaits(f)&&!late){ for(const id of l.ids)lifted.add(id); return true; }
+      if(!aboard.length)return off();
+      // (loaded: it waits for the others bound the same way — unless they are taking too long)
+      if(!late&&ai.lifts.some(o=>o!==l&&o.state===LIFT_BOARD&&o.x===l.x&&o.y===l.y&&carrierAwaits(entitiesById.get(o.ferry)||o))){ for(const id of l.ids)lifted.add(id); return true; }
+      off(); l.ids=aboard.map(u=>u.id);
+      const beach=aiLandingBeach(ai,f,aboard[0],l.x,l.y);
+      if(!beach){ boatDisembark(f); return false; }   // (no shore there it can land them on: ashore again where it lies)
+      l.x=beach.x; l.y=beach.y; l.state=LIFT_SAIL; l.since=tick; cmd(f,{tileX:l.x,tileY:l.y});
+    } else {
+      if(!f.garrison||!f.garrison.length)return false;   // (ashore: the lift is made)
+      if(tick-l.since>AI_LIFT_SAIL_T){ if(boatNearShore(f))boatDisembark(f); return false; }
+      if(!f.path.length&&!f.order)cmd(f,{tileX:l.x,tileY:l.y});   // (its landing lost — a shore gone solid: again)
+    }
+    for(const id of l.ids)lifted.add(id);
+    return true; });
+  const nv=ai.navy, afloat=new Set(nv?nv.ids:[]);
+  // who stands on the wrong island, by where he is and where he belongs
+  const groups=new Map();
+  for(const m of mils){ if(m.garrisonedIn||m.task==='garrison'||m.possessed||lifted.has(m.id)||afloat.has(m.id)||isNavalUnit(m))continue;
+    const here=landmassNear(m.x,m.y); if(!here)continue;
+    if(m.utype==='scout'){ const p=aiScoutShore(ai,m,here); if(p)groups.set(200000+here,{out:2,x:p.x,y:p.y,units:[m]}); continue; }
+    const out=inField.has(m.id)&&objLand>0, to=out?objLand:homeLand; if(here===to)continue;
+    // (left on the squad's shore — hurt and fallen out, landed late: the squad's again, not a ferry's to take home alone)
+    if(!out&&sq&&here===objLand){ if(!isRetreatingUnit(m)){ sq.ids.push(m.id); sq.ids.sort((a,b)=>a-b); sq.power+=unitPower(m); inField.add(m.id); } continue; }
+    const key=(out?0:1)*100000+here; let g=groups.get(key); if(!g)groups.set(key,g={out:out?1:0,x:out?sq.x:tc.x,y:out?sq.y:tc.y,units:[]}); g.units.push(m); }
+  const ferries=entities.filter(e=>e.team===ai.team&&isTransportBoat(e)&&e.hp>0&&!e.possessed&&!(nv&&nv.ferry===e.id));
+  // (once it has had men waiting and owns no boat for them, the first one stays owed though the squad has broken up
+  // meanwhile: a weak town's squads never stood long enough for the Dock's wood to gather)
+  { const dk=aiDock(ai.team), first=ai.ferryOwed&&!ferries.length&&!(dk&&dk.queue.some(q=>isTransportBoat({utype:q.utype||q})));
+    const owed=first?(dk&&isUnlocked(ai.team,'barge')?2:1):0;
+    if(!groups.size){ ai.ferryOwed=owed; if(owed&&dk&&dk.complete)aiClaimSpend(()=>{ const k=owed===2?'barge':'ferry'; if(!dk.research&&canAfford(ai.team,UNITS[k].cost)&&canQueueUnit(dk,k))queueUnit(dk,k); }); return; }
+    ai.ferryOwed=0; }
+  const busy=new Set(ai.lifts.map(l=>l.ferry));
+  const free=ferries.filter(f=>!busy.has(f.id)&&isCrewlessBoat(f)&&!carrierAwaits(f));
+  // (what only a Barge takes — horse, ram, trebuchet — waits for one: boardsBoat)
+  const left=[];
+  for(const key of [...groups.keys()].sort((a,b)=>a-b)){ const g=groups.get(key); g.units.sort((a,b)=>a.id-b.id);
+    for(;;){
+      if(!g.units.length)break;
+      // (the first of them: whoever stands nearest the middle of those waiting — and only those by him go with him; one
+      // left on another shore had the boat sail round the island for him, the rest aboard)
+      let mx=0,my=0; for(const u of g.units){mx+=u.x;my+=u.y;} mx/=g.units.length; my/=g.units.length;
+      let lead=g.units[0]; for(const u of g.units){ const d=(u.x-mx)*(u.x-mx)+(u.y-my)*(u.y-my)-((lead.x-mx)*(lead.x-mx)+(lead.y-my)*(lead.y-my)); if(d<0)lead=u; }
+      const by=g.units.filter(u=>dist(u,lead)<=AI_LIFT_GATHER*aiScale()); let fi=-1;
+      for(let i=0;i<free.length;i++){ if(!by.some(u=>boardsBoat(free[i],u)))continue;
+        const d=fi<0?-1:dist(free[i],lead)-dist(free[fi],lead); if(d<0||(d===0&&free[i].id<free[fi].id))fi=i; }
+      if(fi<0)break;
+      const f=free.splice(fi,1)[0];
+      // (siege first — the town can't be taken without it — then those nearest the first of them; by its places)
+      const pick=[]; let room=garrisonCap(f);
+      for(const u of by.filter(u=>boardsBoat(f,u)).sort((a,b)=>(isSiegeUnit(b.utype)-isSiegeUnit(a.utype))||dist(a,lead)-dist(b,lead)||a.id-b.id)){ const n=garrisonSeats(f,u); if(n<=room){ pick.push(u); room-=n; } }
+      g.units=g.units.filter(u=>!pick.includes(u));
+      ai.lifts.push({ferry:f.id,ids:pick.map(u=>u.id).sort((a,b)=>a-b),state:LIFT_BOARD,x:g.x,y:g.y,since:tick});
+      // (where they board: its own choice — the player's rule, the shore nearest the first to call, was as often its island's far end)
+      if(!boatDockFor(f,ai.team)){ const s=aiEmbarkShore(f,lead,g.x,g.y); if(s){ f.task=null; issueOrder(f,{kind:'pickup',x:s.x,y:s.y}); pathUnitToGoal(f,s.x,s.y); } }
+      execGarrison({bldgId:f.id,unitIds:pick.map(u=>u.id)},ai.team); aiProbe(g.out===2?'liftScout':g.out?'liftOut':'liftHome');
+    }
+    left.push(...g.units); }
+  if(!left.length)return;
+  // the boat to build for them: a Barge once it has the age (twice a Ferry's places, and the only one for the heavy);
+  // till then a Ferry for those on foot — a scout's horse waits for Castle
+  const heavy=left.filter(u=>!boardsBoat(UNITS_FERRY,u)), kind=isUnlocked(ai.team,'barge')?'barge':left.length>heavy.length?'ferry':null;
+  if(!kind)return;
+  const dock=aiDock(ai.team); if(!dock){ ai.ferryOwed=1; return; }   // (a Dock first: planAIDock)
+  if(!dock.complete)return;
+  const have=heavy.length?ferries.filter(f=>f.utype==='barge').length:ferries.length, seats=left.reduce((n,u)=>n+garrisonSeats({utype:kind},u),0);
+  if(have>=Math.min(AI_LIFT_FERRIES,Math.ceil(seats/UNITS[kind].garrisonCap)+ai.lifts.length)||dock.queue.some(q=>isTransportBoat({utype:q.utype||q})))return;
+  ai.ferryOwed=kind==='barge'?2:1;   // (aiEcoFund: its wood is kept back — the open wood race never left a ferry's)
+  aiClaimSpend(()=>{ if(!dock.research&&canAfford(ai.team,UNITS[kind].cost)&&canQueueUnit(dock,kind)) queueUnit(dock,kind); });
+}
+// Where its soldiers board for a crossing to (x,y): the shore of their island on the side they are bound for — the ground
+// nearest the place that the first of them can walk to and the boat can sail up to (BOAT_LAND_R), their walk there
+// counted at half. Raster order, first best: deterministic. null: no such shore (the boat's own pickup rule then).
+function aiEmbarkShore(f,u,x,y){
+  const RW=regionsFor(u), RB=regionsFor(f), lw=regionAt(RW,u.x,u.y), lb=regionAt(RB,f.x,f.y); if(!lw||!lb)return null;
+  let best=null, bd=Infinity;
+  for(let ty=1;ty<MAP-1;ty++)for(let tx=1;tx<MAP-1;tx++){ if(RW.lab[tx+ty*MAP]!==lw)continue;
+    const d=Math.sqrt((tx-x)*(tx-x)+(ty-y)*(ty-y))+0.5*Math.sqrt((tx-u.x)*(tx-u.x)+(ty-u.y)*(ty-u.y)); if(d>=bd)continue;
+    let sea=false; for(let dy=-BOAT_LAND_R;dy<=BOAT_LAND_R&&!sea;dy++)for(let dx=-BOAT_LAND_R;dx<=BOAT_LAND_R;dx++){ const sx=tx+dx, sy=ty+dy; if(sx>=0&&sy>=0&&sx<MAP&&sy<MAP&&RB.lab[sx+sy*MAP]===lb){ sea=true; break; } }
+    if(sea){ bd=d; best={x:tx,y:ty}; } }
+  return best;
+}
+// Where a ferry lands those aboard for (x,y): the open ground nearest it on its island that the ferry can sail up to
+// (BOAT_LAND_R) and they can walk on from — to the place itself if any such shore leads there (a walled town: none
+// does, any shore of its island then) — and that isn't ground a landing was shot up on (dangerAt). Sailing "at" an
+// inland point puts in at the sea tile nearest it: as often a wooded shore nobody can step onto. Ring by ring out from
+// the place, raster within a ring: deterministic.
+const AI_BEACH_R=45;
+// (a glade sealed in the shore's forest is no beach: within reach of the place by the count of tiles, and no way out of it)
+const AI_BEACH_MIN=40;
+function aiLandingBeach(ai,f,u,x,y){
+  const land=landmassAt(x,y), fx=Math.round(f.x), fy=Math.round(f.y); if(!land)return null;
+  const R=regionsFor(u);
+  let any=null;
+  for(let r=0;r<=Math.round(AI_BEACH_R*aiScale());r++){
+    for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){ if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
+      const tx=x+dx, ty=y+dy; if(tx<1||ty<1||tx>=MAP-1||ty>=MAP-1||landmassAt(tx,ty)!==land||!tilePassable(tx,ty,u.id,u))continue;
+      if(R.size[R.lab[tx+ty*MAP]]<AI_BEACH_MIN||dangerAt(ai.team,tx,ty)||!regionReaches(fx,fy,tx,ty,f.id,BOAT_LAND_R))continue;
+      if(regionReaches(tx,ty,x,y,u.id,3))return {x:tx,y:ty};
+      if(!any)any={x:tx,y:ty}; } }
+  return any;
+}
+// Its scout with its own island seen: where it explores next — the nearest unseen land over the sea (a ferry's to take
+// it: aiCrossing). null: ground still to see where it stands, or nothing unseen anywhere (All-Visible: no grid kept).
+const AI_SCOUT_SEEN_LEFT=3;   // unseen points left on its island that no longer count (the heart of a wood)
+function aiScoutShore(ai,m,here){
+  const eg=teamExploredGrid&&teamExploredGrid[ai.team]; if(!eg||window.fogDisabled||!(m.order&&m.order.kind==='scout'))return null;
+  let left=0, best=null, bd=Infinity;
+  for(let y=4;y<MAP-4;y+=3)for(let x=4;x<MAP-4;x+=3){ if(eg[y*MAP+x]!==0)continue;
+    const L=landmassAt(x,y); if(!L)continue;
+    if(L===here){ if(++left>AI_SCOUT_SEEN_LEFT)return null; continue; }
+    const d=(x-m.x)*(x-m.x)+(y-m.y)*(y-m.y); if(d<bd){bd=d;best={x,y};} }
+  return best;
+}
 function controlAIMilitary(ai,mils,aiTC,profile){
   for(const m of mils){ const t=m.target&&entitiesById.get(m.target); if(aiHopelessChase(m,t)) dropTarget(m); }
   aiHpRetreat(mils,aiTC);
-  aiRamRiderControl(ai,mils);
-  let inField=new Set(ai.squad?ai.squad.ids:[]);
-  let home=mils.filter(m=>m.utype!=='scout'&&!inField.has(m.id));
+  let inField=new Set(ai.squad?ai.squad.ids:[]), afloat=new Set(ai.navy?ai.navy.ids:[]);   // (the boat detachment's: aiNavy's alone, till it lets them go)
+  let home=mils.filter(m=>m.utype!=='scout'&&!inField.has(m.id)&&!afloat.has(m.id));
   let base=aiDefendBase(ai,home,aiTC,profile);
+  aiNavy(ai,home,aiTC,profile,base);
+  if(ai.navy&&ai.navy.ids.length){ afloat=new Set(ai.navy.ids); home=home.filter(m=>!afloat.has(m.id)); }
+  aiCrossing(ai,mils,aiTC);
+  if(ai.lifts.length){ const up=new Set(); for(const l of ai.lifts)for(const id of l.ids)up.add(id); home=home.filter(m=>!up.has(m.id)); }   // (in a ferry's hands till ashore)
   if(ai.squad) aiFieldSquad(ai,aiTC,profile,base.outmatched);
   if(ai.squad) aiReinforceSquad(ai,home,profile,base.threatened);
   else if(!base.threatened) aiLaunchSquad(ai,home,mils,aiTC,profile);
   rallyIdleMilitary(ai,home.filter(m=>!(ai.squad&&ai.squad.ids.includes(m.id))),aiTC);
+  aiRamRiderControl(ai,mils);
 }
 
 // HOME: every free home soldier takes the nearest seen enemy in the town (rams: none — they hold the picket), else a
@@ -2179,7 +2615,8 @@ function aiDefendBase(ai,home,aiTC,profile){
   // (an ally's town too, 2v2: a raid on it is answered, as AoE2 allies do; its walls are its own — reach is from ours)
   const towns=[tcC];
   for(const b of entities) if(b.type==='building'&&b.btype==='TC'&&b.complete&&b.hp>0&&b.team!==ai.team&&sameSide(b.team,ai.team)) towns.push(footprintCenter(b));
-  let foes=aiVisibleEnemies(ai,e=>e.type==='unit'&&e.utype!=='sheep'&&e.utype!=='sheep_carcass'&&!(e.utype==='villager'&&profile.attacksVillagers===false)&&towns.some(c=>dist(e,c)<=alarmR)
+  // (a boat off its shore is no fight for those on foot — it froze every launch; the shore's defence below answers it)
+  let foes=aiVisibleEnemies(ai,e=>e.type==='unit'&&!isNavalUnit(e)&&e.utype!=='sheep'&&e.utype!=='sheep_carcass'&&!(e.utype==='villager'&&profile.attacksVillagers===false)&&towns.some(c=>dist(e,c)<=alarmR)
     &&pathReaches(tcx,tcy,Math.round(e.x),Math.round(e.y),aiTC.id));   // (sealed outside intact walls: no threat)
   let free=home.filter(m=>!isSiegeUnit(m.utype)&&!isRetreatingUnit(m)&&m.task!=='garrison');
   if(foes.length){
@@ -2194,11 +2631,18 @@ function aiDefendBase(ai,home,aiTC,profile){
     let fb=findEnemyForwardBuilding(ai,aiTC,profile);
     if(fb) for(const m of free){ if(m.target)continue; const t=resolveReachableAttackTarget(m,fb); if(t)assignAttack(m,t); }
   }
+  // Boats shooting at its shore (enemy archers afloat, seen, by its town or its Dock): its archers at home answer from
+  // the land where one can come in range of it. Nobody on foot can reach it — the rest stay out of it.
+  { const raiders=aiSeaRaiders(ai,aiTC);
+    if(raiders.length) for(const m of free){ if(m.target||!(m.range>0))continue;
+      let best=null,bd=Infinity;
+      for(const b of raiders){ const d=dist(m,b); if((d<bd||(d===bd&&b.id<best.id))&&regionReachesWithin(m,b.x,b.y,m.range-1)){bd=d;best=b;} }
+      if(best)assignAttack(m,best); } }
   let sg=lastTeamHit&&lastTeamHit[ai.team], baseR=(ai.wallRadiusUsed||Math.round(profile.wallRadius*aiScale()))+3;
   let sieged=!!sg&&tick-sg.tick<AI_GARRISON_HOLD_TICKS&&Math.max(Math.abs(sg.x-tcx),Math.abs(sg.y-tcy))<=baseR
     &&(!sg.core||threatAt(ai.team,sg.x,sg.y,10*aiScale())>=2*unitPower('militia'));
-  let enemyPower=foes.reduce((s,e)=>dist(e,tcC)<=alarmR?s+unitPower(e.utype):s,0);   // (outmatched AT HOME calls the field squad back; an ally's raid doesn't)
-  let homePower=free.filter(m=>dist(m,tcC)<=alarmR).reduce((s,m)=>s+unitPower(m.utype),0)+threatAt(ai.team,tcC.x,tcC.y,alarmR,'ally');
+  let enemyPower=foes.reduce((s,e)=>dist(e,tcC)<=alarmR?s+unitPower(e):s,0);   // (outmatched AT HOME calls the field squad back; an ally's raid doesn't)
+  let homePower=free.filter(m=>dist(m,tcC)<=alarmR).reduce((s,m)=>s+unitPower(m),0)+threatAt(ai.team,tcC.x,tcC.y,alarmR,'ally');
   // (holding the attack back is for a fight at OUR town that a defender can actually take on: a scout nobody can
   // catch, or a raid on the ally's town, froze every launch)
   let homeFight=foes.some(f=>dist(f,tcC)<=alarmR&&free.some(m=>!aiHopelessChase(m,f)));
@@ -2229,6 +2673,16 @@ function aiLaunchSquad(ai,home,mils,aiTC,profile){
     const n=Math.min(profile.waveCap||60, Math.max(minGroup, Math.round(mils.length*commit/100)));
     send=free.filter(m=>isSiegeUnit(m.utype)).concat(free.filter(m=>!isSiegeUnit(m.utype))).slice(0,n);
   }
+  // Over the sea, and no boat of its own to carry them: nobody marches to stand on the shore — the boat is owed first
+  // (ai.ferryOwed: the Dock, then the boat — aiCrossing), and the attack waits for it.
+  { const land=landmassAt(obj.x,obj.y), tc=centerTile(aiTC);
+    if(land>0&&land!==landmassAt(tc.x,tc.y)&&!window.__aiMarchBoatless&&!entities.some(e=>e.team===ai.team&&isTransportBoat(e)&&e.hp>0)){
+      if(!ai.ferryOwed)ai.ferryOwed=1; aiProbe('holdNoBoat:t'+ai.team); return; }
+    // …nor does the army sail to look for him: the enemy's town not yet found, the march point is only the edge of
+    // what it has explored — over the sea, an empty island it was ferried to and stood on. Its scout goes (aiCrossing's
+    // scout lift); with no scout left, the army explores as on the land.
+    if(!raid&&land>0&&land!==landmassAt(tc.x,tc.y)&&!(ai.intel&&ai.intel.tcSeen)&&!window.__aiSailBlind&&entities.some(e=>e.team===ai.team&&e.utype==='scout'&&e.hp>0)){
+      aiProbe('holdUnscouted:t'+ai.team); return; } }
   ai.waveCount=(ai.waveCount||0)+1; ai.lastWaveTick=ai.tick; ai.lastWaveGlobalTick=tick; ai.lastWaveSize=send.length;
   if(raid)ai.lastRaidTick=tick;
   ai.squad={state:SQ_MARCH, x:obj.x, y:obj.y, raid:raid?1:0, power:0, since:ai.tick, best:null, ids:[]};
@@ -2239,7 +2693,7 @@ function aiLaunchSquad(ai,home,mils,aiTC,profile){
 // boards the rams marching with it.
 function aiSquadJoin(ai,units,pt){
   let sq=ai.squad;
-  units.forEach(m=>{ issueOrder(m,{kind:'move',x:pt.x,y:pt.y}); pathUnitTo(m,pt.x,pt.y); sq.power+=unitPower(m.utype); });
+  units.forEach(m=>{ issueMoveOrder(m,pt.x,pt.y); sq.power+=unitPower(m); });
   let riders=aiBoardRams(units);
   let marchers=units.filter(m=>m.task!=='garrison');
   let eff=m=>m.utype==='ram'?(m.speed||1)*(1+0.08*(riders.get(m.id)||0)):(m.speed||1);
@@ -2255,7 +2709,7 @@ function aiFieldSquad(ai,aiTC,profile,outmatched){
   let members=entities.filter(e=>e.type==='unit'&&e.team===ai.team&&e.hp>0&&ids.has(e.id)&&!e.possessed&&!isRetreatingUnit(e));
   sq.ids=members.map(m=>m.id);
   if(!members.length){ai.squad=null;return;}
-  let power=members.reduce((s,m)=>s+unitPower(m.utype),0);
+  let power=members.reduce((s,m)=>s+unitPower(m),0);
   if(power<sq.power*AI_WAVE_RETREAT_FRACTION||outmatched||ai.tick-sq.since>=(sq.raid?AI_SQ_STALL/4:AI_SQ_STALL)){   // (a raid with nobody to catch goes home sooner)
     aiProbe((outmatched?'squadRecall:t':'squadHome:t')+ai.team);
     members.forEach(m=>{ if(!m.garrisonedIn)aiRetreatUnit(m,aiTC); });
@@ -2265,7 +2719,10 @@ function aiFieldSquad(ai,aiTC,profile,outmatched){
   if(!sq.raid&&ai.intel&&ai.intel.tcSeen){ let o=aiMarchPoint(ai,aiTC); if(o.x!==sq.x||o.y!==sq.y){ sq.x=o.x; sq.y=o.y; sq.best=null; sq.state=SQ_MARCH; sq.since=ai.tick; } }   // (a new objective is marched on afresh)
   let obj={x:sq.x,y:sq.y};
   let free=members.filter(m=>!m.garrisonedIn&&m.task!=='garrison');
-  if(!free.length)return;   // (all aboard the rams)
+  // (over the sea from it: the ferries' — aiCrossing; the squad is those ashore there, and its clock waits for a lift under way)
+  { const land=landmassAt(obj.x,obj.y); if(land>0){ free=free.filter(m=>landmassAt(m.x,m.y)===land); const dk=aiDock(ai.team);
+      if(ai.lifts.some(l=>l.ids.some(id=>ids.has(id)))||(dk&&(ai.ferryOwed||dk.queue.some(q=>isTransportBoat({utype:q.utype||q})))))sq.since=ai.tick; } }   // (…or a ferry on the slip)
+  if(!free.length)return;   // (all aboard the rams, or not yet over)
   let cx=0,cy=0; for(const m of free){cx+=m.x;cy+=m.y;} cx/=free.length; cy/=free.length;
   let gap=simHypot(cx-obj.x,cy-obj.y);
   if(sq.state===SQ_MARCH&&gap<=AI_SQ_ARRIVE*aiScale()){ sq.state=SQ_ATTACK; sq.since=ai.tick; aiProbe('squadArrive:t'+ai.team); }
@@ -2273,8 +2730,12 @@ function aiFieldSquad(ai,aiTC,profile,outmatched){
   if(sq.state===SQ_MARCH&&(sq.best==null||Math.floor(gap)<sq.best)){ sq.best=Math.floor(gap); sq.since=ai.tick; }
   let spotted=aiVisibleEnemies(ai,e=>e.utype!=='sheep'&&e.utype!=='sheep_carcass');
   let rams=free.filter(m=>isSiegeUnit(m.utype)), busy=false;
+  // a bear on one of them is the squad's fight: marching on, it took them one by one
+  { const bear=entities.find(b=>b.utype==='bear'&&b.hp>0&&ids.has(b.target));
+    if(bear) for(const m of free) if(!m.target&&!isSiegeUnit(m.utype)&&dist(m,bear)<=AI_SQ_ENGAGE*aiScale()) assignAttack(m,bear); }
   for(const m of free){
     if(m.target){ busy=true; continue; }
+    if(m.utype==='ram'&&carrierAwaits(m)){ busy=true; continue; }   // (its riders on their way: it stands for them)
     // (marching: only what's in reach is a candidate — each building candidate costs a path search)
     let near=sq.state===SQ_MARCH?spotted.filter(e=>distToTarget(m,e)<=AI_SQ_ENGAGE*aiScale()):spotted;
     let t=near.length?chooseAIAttackTarget(ai,m,near):null;
@@ -2288,10 +2749,22 @@ function aiFieldSquad(ai,aiTC,profile,outmatched){
       issueOrder(m,{kind:'escort',id:ram.id,x:ox,y:oy}); pathUnitTo(m,Math.round(ram.x+ox),Math.round(ram.y+oy)); continue;
     }
     if(m.order&&m.order.kind==='move'&&Math.abs(m.order.x-obj.x)<=2&&Math.abs(m.order.y-obj.y)<=2)continue;   // already on its way
-    if(dist(m,obj)>4){ issueOrder(m,{kind:'move',x:obj.x,y:obj.y}); pathUnitTo(m,obj.x,obj.y); }
+    if(dist(m,obj)>4)issueMoveOrder(m,obj.x,obj.y);
   }
   if(busy)sq.since=ai.tick;
+  // No siege along and nothing left to hit but a keep (the bell rang): a few swords under its arrows only die — eight
+  // dealt a Town Center 38 damage and lost six. Home, to come back with rams — unless those here can bring it down
+  // inside AI_KEEP_STORM_MAX (a big army storms it, as it finishes a beaten town).
+  if(sq.state===SQ_ATTACK&&!rams.length){
+    let keep=null, other=false, rate=0;
+    for(const m of free){ const t=m.target&&entitiesById.get(m.target); if(!t)continue; if(t.type==='building'&&aiKeepBtype(t.btype))keep=t; else other=true; }
+    if(keep&&!other){ for(const m of free)rate+=1/wallBreachTicks(m,keep);
+      if(rate*AI_KEEP_STORM_MAX<1){ aiProbe('squadNoSiege:t'+ai.team); free.forEach(m=>aiRetreatUnit(m,aiTC)); ai.squad=null; } }
+  }
 }
+const AI_LANDING_SHUN=T30(18000), AI_LANDING_SHUN_R=8;   // a shore its landing was shot up off: deadly ground (stampDangerZone) for ten game-minutes — no landing there
+const AI_KEEP_STORM_MAX=T30(3600);   // two game-minutes of hacking at a keep, at most
+function aiKeepBtype(bt){ return bt==='TC'||bt==='CASTLE'; }
 
 // While the field squad is out, home soldiers beyond the reserve march to join it (not a raid's: it stays small).
 function aiReinforceSquad(ai,home,profile,threatened){
@@ -2352,7 +2825,9 @@ function aiRamRiderControl(ai,mils){
     let arrived=t&&distToTarget(m,t)<=2;   // (at the target: 6 tiles out was inside the TC's arrows — the ride is the cover)
     let underMelee=m.lastMeleeHitTick!=null&&tick-m.lastMeleeHitTick<T30(60);
     let marching=!t&&m.path.length>0;   // (a squad's ram walks its march target-less: the ride IS the cover)
-    if((!t&&!marching)||arrived||underMelee)ejectGarrison(m);
+    // (run AFTER the squads have given their orders: a ram standing with nothing asked of it — not one taking its
+    // riders aboard, carrierAwaits, nor one its squad has just sent on)
+    if((!t&&!marching&&!carrierAwaits(m))||arrived||underMelee)ejectGarrison(m);
   });
 }
 
@@ -2378,7 +2853,7 @@ function aiIntelHolds(ai,mils,aiTC,requiredFactor){
     // `available` read a 2:1 advantage as too-weak-to-launch forever
     // (holdIntel 749/1000 deadlock, hard-med seed 23001) — the same
     // undercount the group trigger above already corrects for.
-    let availablePower=mils.reduce((s,m)=>m.utype==='scout'?s:s+unitPower(m.utype),0);
+    let availablePower=mils.reduce((s,m)=>m.utype==='scout'?s:s+unitPower(m),0);
     let sbt=intel.strengthByTeam; // dense per-team DECAYED memory (0 = no memory of that team)
     let targetTeam=(intel.tcSeen&&intel.tcTeam!=null)?intel.tcTeam:null;
     if(targetTeam==null){
@@ -2440,12 +2915,8 @@ function aiBoardRams(attackers){
       riders.sort((a,b)=>dist(a,ram)-dist(b,ram)||a.id-b.id);
       let take=riders.splice(0,room);
       plannedRiders.set(ram.id,take.length);
-      take.forEach(r=>{
-        r.target=null;r.explicitAttack=false;r.groupSpeed=undefined;
-        r.task='garrison';r.garrisonTarget=ram.id;
-        clearUnitPath(r);
-        pathUnitTo(r,Math.round(ram.x),Math.round(ram.y));
-      });
+      take.forEach(r=>{ r.groupSpeed=undefined; });
+      execGarrison({bldgId:ram.id,unitIds:take.map(r=>r.id)},ram.team);   // (the player's own order: the ram stands for them — holdCarrier)
     });
   }
   return plannedRiders;
@@ -2525,6 +2996,7 @@ function controlAIScouts(ai,mils,aiTC){
     // {kind:'scout'} order a player's Auto Scout uses — frontier exploration
     // (pickExploreWaypoint) with per-tick combat avoidance, driven by
     // updateAutoScoutTick in js/logic.js. Recon, not a hunter.
+    if(s.garrisonedIn||s.task==='garrison')return;   // (aboard a ferry, or walking to one: aiCrossing's)
     if(ai.baseSurveyed){
       if(!(s.order&&s.order.kind==='scout')){
         issueOrder(s,{kind:'scout'});
@@ -2590,7 +3062,8 @@ function baseSurveyWaypoint(ai,aiTC){
 // the most UNexplored tiles around it plus a small far-from-home bonus.
 // Deterministic: sim RNG + sim state only. Team-parameterized so the HUMAN
 // player's Auto Scout (js/logic.js) reuses the exact same frontier logic.
-function pickExploreWaypoint(team, homePt){
+// `land` (landmassAt): only ground on that island — a rider's own; the sea between is no road (Islands).
+function pickExploreWaypoint(team, homePt, land){
   let margin=3;
   // All-Visible match: the explored grid is unmaintained (all zeros), so the
   // frontier scoring degrades to distance-biased random wandering — fine:
@@ -2600,7 +3073,7 @@ function pickExploreWaypoint(team, homePt){
   for(let attempt=0;attempt<8;attempt++){
     let x=simRandInt(margin,MAP-1-margin);
     let y=simRandInt(margin,MAP-1-margin);
-    if(!map[y]||!map[y][x]||isSeaTile(map[y][x]))continue;
+    if(!map[y]||!map[y][x]||isSeaTile(map[y][x])||(land&&landmassAt(x,y)!==land))continue;
     let score=0;
     if(eg){
       for(let dy=-3;dy<=3;dy+=3)for(let dx=-3;dx<=3;dx+=3){
@@ -2627,7 +3100,7 @@ function findEnemyForwardBuilding(ai,aiTC,profile){
   let best=null,bestPri=99,bestD=Infinity;
   for(let i=0;i<entities.length;i++){
     let b=entities[i];
-    if(b.type!=='building'||b.hp<=0||!isEnemyOf(ai.team,b))continue;
+    if(b.type!=='building'||b.hp<=0||!isEnemyOf(ai.team,b)||isIndestructible(b))continue;
     let bx=b.x+(b.w||1)/2, by=b.y+(b.h||1)/2;
     if(Math.max(Math.abs(bx-cx),Math.abs(by-cy))>R)continue;
     if(!buildingVisibleToTeam(b,ai.team))continue;   // (seen, as a human would — ground explored once didn't show a tower raised there later)
@@ -2647,7 +3120,7 @@ function findEnemyThreatNear(ai,range){
   // team grid). An unseen sieger landing hits still rings the bell via
   // lastTeamHit — hide from a ghost, don't hunt it.
   let aiBuildings = entities.filter(e=>sameSide(e.team,ai.team)&&e.type==='building'&&e.complete);
-  let playerUnits = entities.filter(e=>isEnemyOf(ai.team,e)&&e.type==='unit'&&e.utype!=='sheep'&&!e.garrisonedIn   // (a ram's riders aren't attackable: the ram is)
+  let playerUnits = entities.filter(e=>isEnemyOf(ai.team,e)&&e.type==='unit'&&e.utype!=='sheep'&&!e.garrisonedIn&&!isNavalUnit(e)   // (a ram's riders aren't attackable: the ram is; a boat offshore is nothing a mob on foot can reach)
     &&entityVisibleToTeam(e,ai.team));
   
   let closestThreat = null;
@@ -2705,6 +3178,19 @@ function detourBreachThreshold(directTicks, tileTicks){
   return directTicks * 2 + tileTicks * 10;
 }
 
+// A target's worth to its owner over the time it takes unit m: the walk there, and the work (strikeTicks — its own
+// blows on that armour). One that shoots back counts for the part of that work m would live to do under its arrows
+// (a ram, armoured against them: all of it; a swordsman at a Town Center: a hundredth).
+// (a tower: what it shoots while it stands — worth a ram's while before the houses round it)
+const AI_WORTH={ villager:6, tradecart:6, TC:12, CASTLE:20, TOWER:10, PTOWER:5, BARRACKS:4 }, AI_WORTH_BLD=2, AI_WORTH_UNIT=3;
+const AI_SQ_LOCAL=30;   // a unit's own fight: targets within this of it come before any farther (×aiScale)
+function aiTargetScore(m,e){
+  const bld=e.type==='building', worth=AI_WORTH[bld?e.btype:e.utype]||(bld?AI_WORTH_BLD:AI_WORTH_UNIT);
+  const walk=Math.max(0,distToTarget(m,e)-(m.range||0))*TILE_PX/(unitMoveSpeed(m)*UNIT_PX_PER_TICK), work=strikeTicks(m,e);
+  let s=worth/(walk+work+T30(60));
+  if(bld&&e.atk>0) s*=Math.min(1,Math.ceil(m.hp/blowDamage(e,m))*T30(60)/work);
+  return s;
+}
 function chooseAIAttackTarget(ai,militia,spotted){
   // No global vision: only enemies inside the team's real sight grid are
   // targetable (aiVisibleEnemies — information parity). `spotted` may be
@@ -2713,26 +3199,14 @@ function chooseAIAttackTarget(ai,militia,spotted){
   let spottedEnemies=spotted||aiVisibleEnemies(ai,
     e=>e.utype!=='sheep'&&e.utype!=='sheep_carcass');
 
-  // Fight the army in your face first (marching past a defender invites
-  // getting surrounded), then RAID: spotted enemy villagers/trade carts at
-  // ANY distance outrank the TC — killing the economy is what makes attacks
-  // hurt (AoE2 up-set-offense-priority). The bell is the counter: garrisoned
-  // villagers vanish from the spotted set and the squad falls through to the
-  // TC siege. Then TC, military infrastructure, the rest. Chasing a fleeing
-  // villager into TC fire is authentic raiding — the <30% HP retreat and the
-  // squad's loss limit are the counterweights.
+  // Fight the army in your face first (marching past a defender invites getting surrounded). Then ONE measure for
+  // everything else (aiTargetScore): what it is worth to its owner against the time it takes this unit — the walk
+  // there and the work of bringing it down. From it, unasked: a villager across the town before the house beside it
+  // (AoE2 up-set-offense-priority: killing the economy is what makes attacks hurt — and the bell is the counter:
+  // garrisoned villagers vanish from the spotted set); the Castle here before a Barracks in the next town; a ram for
+  // the keep, a swordsman for anything but.
   let engage=12*aiScale();
-  let priority=e=>{
-    // Rams ignore units entirely (1-2 dmg) — they exist to crack
-    // structures; the escorting soldiers handle the defenders.
-    if(e.type==='unit'){
-      if(dist(militia,e)<=engage)return 0; // rams never see units here (cands is buildings-only for rams)
-      return (e.utype==='villager'||e.utype==='tradecart')?1:5; // hunt eco
-    }
-    if(e.btype==='TC')return 2;
-    if(e.btype==='TOWER'||e.btype==='BARRACKS')return 3;
-    return 4;
-  };
+  const inFace=e=>e.type==='unit'&&dist(militia,e)<=engage;   // (rams never see units here: cands is buildings-only for them)
   // Rams attack STRUCTURES only — 2 damage vs a unit is a wasted swing; with
   // no building in sight a ram falls through to marching on the enemy TC.
   // The escorting soldiers handle the defenders (AoE2 siege doctrine).
@@ -2741,12 +3215,18 @@ function chooseAIAttackTarget(ai,militia,spotted){
   // army "busy" outside it, never touching the wall)
   let reach=e=>(militia.range||0)>0 ? regionReachesWithin(militia,e.x,e.y,militia.range+0.5) : regionReaches(militia.x,militia.y,e.x,e.y,militia.id,1);
   let cands = (isSiegeUnit(militia.utype) ? spottedEnemies.filter(e=>e.type==='building'&&!(militia.utype==='trebuchet'&&distToTarget(militia,e)<UNITS.trebuchet.minRange)) : spottedEnemies)
+    .filter(e=>!outOfReach(militia,e))   // (an empty boat, a dragon aloft: assignAttack refuses it — chosen, it left the unit standing with nothing)
     .filter(e=>!(e.type==='building'&&isWallLikeBtype(e.btype)&&!canBreach(militia,e)))
     .filter(e=>e.type==='building'||(reach(e)&&!aiSparesVillager(militia,e)));
   if (cands.length > 0) {
     // the best few in priority order, the first reachable (or breachable) one — one walled-off favourite left the unit
     // with no target among reachable enemies. (A copy: the caller's spotted list is shared across attackers.)
-    let ranked = cands.slice().sort((a,b)=>priority(a)-priority(b)||dist(militia,a)-dist(militia,b)||a.id-b.id);
+    // The fight it is in: what stands within AI_SQ_LOCAL of it — the rest of the map only when nothing does. (The
+    // score alone sent an army's men off singly after every scout and fishing boat it could see, each a quick kill a
+    // long walk away, while the rest stood under a tower with nothing chosen.)
+    { const R=AI_SQ_LOCAL*aiScale(), local=cands.filter(e=>distToTarget(militia,e)<=R); if(local.length)cands=local; }
+    const sc=new Map(cands.map(e=>[e,aiTargetScore(militia,e)]));
+    let ranked = cands.slice().sort((a,b)=>inFace(b)-inFace(a)||sc.get(b)-sc.get(a)||a.id-b.id);
     for (let i = 0; i < Math.min(4, ranked.length); i++) { const t = resolveReachableAttackTarget(militia, ranked[i]); if (t) return t; }
     return null;
   }
@@ -2813,6 +3293,20 @@ function aiFarmBeltDrops(team){
       drops.push({cx:e.x+e.w/2, cy:e.y+e.h/2, r:Math.ceil(e.w/2)+2*BLDGS.FARM.w});
   }
   return drops;
+}
+// The farms an AI counts as its own to work (a planted farm is nobody's — js/core.js): its foundations, and every
+// planted farm by its food drop-offs — within their farm belts and AI_FARM_NEAR past them — whoever planted it.
+const AI_FARM_NEAR=3;
+function aiFarmNear(f,drops){ const cx=f.x+f.w/2, cy=f.y+f.h/2; for(const d of drops){ if(simHypot(cx-d.cx,cy-d.cy)<d.r+AI_FARM_NEAR)return true; } return false; }
+function aiFarms(ai){
+  const drops=aiFarmBeltDrops(ai.team);
+  return entities.filter(f=>f.type==='building'&&f.btype==='FARM'&&(farmIsFoundation(f)?f.team===ai.team:aiFarmNear(f,drops)));
+}
+// The AI that keeps a planted farm up — replants it from its bank when it runs out (logic.js updateBuildingFarmReseed):
+// the first AI team, in team order, with it by its drop-offs. -1: none (a player's to replant).
+function aiFarmKeeper(f){
+  for(let t=0;t<NUM_TEAMS;t++){ if(isAITeam(t)&&aiFarmNear(f,aiFarmBeltDrops(t)))return t; }
+  return -1;
 }
 function aiInFarmBelt(bx,by,bw,bh,team,drops){
   drops=drops||aiFarmBeltDrops(team);
@@ -2958,6 +3452,7 @@ function findAIDropSite(ai,terrain,type,tc,avoidFarmBelt=false,existingDrops=nul
     for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
       let bx=x+dx,by=y+dy;
       if(!canPlace(type,bx,by,ai.team))continue;
+      if(!aiVillagerSafeAt(ai.team,bx,by,terrain))continue;   // (the camp's own spot too: two tiles off safe ore it went up inside the zone, under the rams that had razed it)
       if(coveredBy(bx,by))continue; // an existing drop already serves this patch
       if(crowded(bx,by))continue;
       let nearby=countResourceTilesNear(terrain,bx,by,4);

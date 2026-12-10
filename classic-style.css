@@ -2,38 +2,6 @@
 
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{background:#0d0501;overflow:hidden;font-family:'Inter',sans-serif;user-select:none;touch-action:none;position:fixed;width:100%;height:100%;overscroll-behavior:none}
-/* Custom SVGs for game cursors — AoE2 style */
-
-/* Default: classic cream arrow, no selection */
-#game.cursor-default {
-  cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M3,2 L3,22 L8,17 L11,26 L14,25 L11,16 L17,16 Z" fill="%23f4e070" stroke="%232a1000" stroke-width="1.5" stroke-linejoin="round"/></svg>') 3 2, default !important;
-}
-
-/* Move: green arrow — units selected, click to move */
-#game.cursor-pointer {
-  cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M3,2 L3,22 L8,17 L11,26 L14,25 L11,16 L17,16 Z" fill="%2364d840" stroke="%23183800" stroke-width="1.5" stroke-linejoin="round"/></svg>') 3 2, pointer !important;
-}
-
-/* Attack: classic sword — tapered blade, T-bar crossguard, wrapped grip, round pommel */
-#game.cursor-crosshair {
-  cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M29,2 L20,11 L17,14 Z" fill="%23d0d8e0" stroke="%23444" stroke-width="1" stroke-linejoin="round"/><line x1="28" y1="3" x2="20" y2="11" stroke="%23f0f4ff" stroke-width="1"/><line x1="13" y1="17" x2="23" y2="7" stroke="%23c09820" stroke-width="3.5" stroke-linecap="round"/><line x1="18" y1="14" x2="10" y2="22" stroke="%236a4a20" stroke-width="2.5" stroke-linecap="round"/><circle cx="9" cy="23" r="2.5" fill="%23804020" stroke="%23333" stroke-width="1"/></svg>') 29 2, crosshair !important;
-}
-
-/* Gather: pickaxe — villager over resource */
-#game.cursor-cell {
-  cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><line x1="15" y1="16" x2="7" y2="28" stroke="%23704020" stroke-width="3" stroke-linecap="round"/><path d="M15,16 L6,5 L9,3 L17,14 Z" fill="%23909090" stroke="%23222" stroke-width="1.5" stroke-linejoin="round"/><path d="M15,16 L25,5 L28,8 L18,19 Z" fill="%23c0c0c0" stroke="%23222" stroke-width="1.5" stroke-linejoin="round"/></svg>') 26 6, cell !important;
-}
-
-/* Build: hammer — placing a building */
-#game.cursor-copy {
-  cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><line x1="13" y1="18" x2="28" y2="28" stroke="%23704020" stroke-width="3.5" stroke-linecap="round"/><polygon points="4,12 12,4 19,11 11,19" fill="%23888888" stroke="%23222" stroke-width="1.5" stroke-linejoin="round"/><polygon points="4,12 12,4 15,7 7,15" fill="%23aaaaaa" stroke="none"/></svg>') 4 4, copy !important;
-}
-
-/* Garrison: shield — units selected over allied building */
-#game.cursor-garrison {
-  cursor: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M16,2 L28,7 L28,17 C28,23 22,28 16,30 C10,28 4,23 4,17 L4,7 Z" fill="%234488cc" stroke="%23111" stroke-width="1.5" stroke-linejoin="round"/><path d="M16,6 L24,10 L24,17 C24,21 20,25 16,27 C12,25 8,21 8,17 L8,10 Z" fill="%235599dd" stroke="none"/><line x1="16" y1="9" x2="16" y2="24" stroke="%23fff" stroke-width="2" stroke-linecap="round"/><line x1="9" y1="16" x2="23" y2="16" stroke="%23fff" stroke-width="2" stroke-linecap="round"/></svg>') 16 2, default !important;
-}
-
 canvas {
   display: block;
   image-rendering: -moz-crisp-edges;
@@ -2767,3 +2735,17 @@ canvas {
 #dragon-timer-fill { height: 100%; background: #ff9a2e; }
 #dragon-timer.ending { color: #ff8a70; border-color: #ff6a4a; }
 #dragon-timer.ending #dragon-timer-fill { background: #ff5a3c; }
+
+/* the Map picker: three picture cards (page-shell mapCardsHTML) */
+.setup-row.setup-row-map { display: block; }   /* a row of its own, centred: never a cell of the options grid */
+.setup-col.setup-col-map { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 5px; }
+.setup-col.setup-col-map h3 { flex: 0 0 auto; justify-content: center; text-align: center; }
+.map-cards { display: flex; gap: 8px; justify-content: center; }
+.map-card { flex: 0 0 84px; min-width: 0; position: relative; cursor: pointer; }
+.map-card input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; pointer-events: none; }
+.map-card-in { display: block; border-radius: 10px; padding: 4px 4px 5px; text-align: center; }
+.map-card-in img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.map-card-in b { display: block; font-family: 'Cinzel', Georgia, serif; font-size: 11px; letter-spacing: .03em; margin-top: 4px; line-height: 1.1; }
+.map-card input:focus-visible + .map-card-in { outline: 2px solid #c9a743; outline-offset: 1px; }
+.map-card-in { background: rgba(0, 0, 0, .35); box-shadow: inset 0 0 0 1px rgba(143, 133, 96, .4); color: #cfc39a; }
+.map-card input:checked + .map-card-in { background: linear-gradient(180deg, #8a7434, #4f421d); box-shadow: inset 0 0 0 1px #c9a743; color: #ffe9a8; }

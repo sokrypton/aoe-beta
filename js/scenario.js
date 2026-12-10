@@ -115,7 +115,7 @@ function loadScenario(spec){
     // o.w/o.h carry a non-default footprint (e.g. a multi-tile gate sized by
     // gateFootprint in the editor); absent → createBuilding uses the BLDGS default.
     let b = createBuilding(o.b, o.x, o.y, o.team||0, o.w != null ? o.w : null, o.h != null ? o.h : null);
-    if(b) b.complete = true;
+    if(b) { b.complete = true; plantFarm(b, o.team||0); }
     if(b && o.hp) b.hp = b.maxHp = o.hp;
     if(b && o.tag) tagged.push([o.tag, b.id]);
   });

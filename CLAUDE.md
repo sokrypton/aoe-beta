@@ -25,7 +25,7 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `lockstep.js` | lockstep netcode: command scheduling, snapshot ring, rollback, resync/rejoin |
 | `net.js` / `net-sync.js` / `lobby.js` | PeerJS host-relay star, seat/token identity, lobby config |
 | `determinism.js` | `simChecksum` / `detEntityHash` — the desync tripwire |
-| `save.js` | save format **v13** (RLE map, derived `occupied`, RLE explored grids, scenario script + state, AI scripts, barracks guard) |
+| `save.js` | save format **v14** (RLE map, derived `occupied`, RLE explored grids, scenario script + state, AI scripts, barracks guard, Fish Traps) |
 | `loop.js` | the per-tick `update()` orchestrator |
 | `init.js` | boot, menus, match start paths |
 | `render*.js`, `ui.js`, `audio.js` | viewer-only (never read by the sim) |

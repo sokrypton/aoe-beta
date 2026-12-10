@@ -79,9 +79,13 @@ window.SPRITE_CELLS = {
   // the map's dragon (gaia): its 2D art rendered into the cell (drawDragonBody)
   dragon:[2,10],
   CASTLE:[3,10], trebuchet:[4,10],
-  fishingship:[5,10], DOCK:[6,10], 'up-gillnets':[7,10],
-  // ---- row 11 (sheet grown 8x11 -> 8x12): the Dock's Sails (cols 1-7 spare)
-  'up-sails':[0,11],
+  fishingship:[5,10], DOCK:[6,10], 'up-net_mending':[7,10],
+ 
+  // ---- row 11: the Dock's Sails (the sail alone); the ferry rowed and under sail; the Barge; the Fish Trap; a school of
+  // fish; the Sailboat (the Fishing Ship after Sails: the boat under sail, no net — it carries soldiers too); a Forage Bush
+  'up-sails':[0,11], ferry:[1,11], 'ferry-sails':[2,11], barge:[3,11], fishtrap:[4,11], fish:[5,11], 'fishingship-sails':[6,11], berries:[7,11],
+  // ---- row 12: the map's resources as themselves (a tile's selection card); a boat's Board / Ashore (cols 5-7 spare)
+  tree:[0,12], goldmine:[1,12], stonemine:[2,12], 'boat-in':[3,12], 'boat-out':[4,12], seadragon:[5,12],
   // research SCROLL roll caps (baked from scroll-ui.png): a vertical-cylinder roll
   // for the horizontal bottom-bar band (L/R caps, right one mirrored), and the
   // same roll rotated 90° for the vertical rail band (top/bottom caps). The paper
@@ -89,7 +93,7 @@ window.SPRITE_CELLS = {
   // so no paper cell is needed. Replaces the standalone scroll PNGs.
   'scroll-roll':[6,9], 'scroll-roll-h':[7,9],
 };
-// Sheet grid: 8 columns x 12 rows of 256px cells. background-size scales the
+// Sheet grid: 8 columns x 13 rows of 256px cells. background-size scales the
 // sheet so one cell fills the element, so position is a fraction col/(COLS-1),
 // row/(ROWS-1) — i.e. EVERY cell's position shifts when a row is added.
 // Growing the sheet must therefore change nothing but these two numbers, so the
@@ -97,7 +101,7 @@ window.SPRITE_CELLS = {
 // --cell-<key> per cell. CSS that can't carry an .icon-<key> class (::before /
 // ::after, e.g. the research scroll's roll caps) uses var(--cell-<key>) and
 // never a literal percentage.
-const SHEET_COLS = 8, SHEET_ROWS = 12;
+const SHEET_COLS = 8, SHEET_ROWS = 13;
 (function(){
   let vars = `--sprite-bg-size:${SHEET_COLS * 100}% ${SHEET_ROWS * 100}%;`, rules = '';
   for (const k in SPRITE_CELLS) {
@@ -145,6 +149,14 @@ window.menuIcon = menuIcon;   // (lobby.js draws its buttons with it too: this f
 // A game sprite inline in the help text (the sheet's own icons: js/page-shell.js SPRITE_CELLS)
 function hi(key){ return '<span class="help-ico sprite-icon icon-' + key + '" aria-hidden="true"></span>'; }
 
+// The Map picker's three cards (the match's Water option: off / on / islands), each a small picture of such a map —
+// the single-player options and the lobby share them (radio `name`).
+const MAP_CARD_ART = { off: 'map-land.png', on: 'map-coast.png', islands: 'map-islands.png' };   // (real generated maps, drawn small)
+const MAP_CARD_TITLE = { off: 'The land runs to the map\'s edge: no sea', on: 'One island, the sea all round it: Docks, Boats and fishing', islands: 'A home island each, the dragon\'s in the middle: cross by ferry' };
+function mapCardsHTML(name){
+  return '<div class="map-cards">' + [['off', 'Land'], ['on', 'Coast'], ['islands', 'Islands']].map(([v, label]) =>
+    `<label class="map-card" title="${MAP_CARD_TITLE[v]}"><input type="radio" name="${name}" value="${v}"${v === 'off' ? ' checked' : ''}><span class="map-card-in"><img src="${MAP_CARD_ART[v]}" alt="" width="120" height="120"><b>${label}</b></span></label>`).join('') + '</div>';
+}
 const DISCLAIMER_HTML = `A free, open-source fan game — not affiliated with Microsoft, Xbox Game
   Studios, Ensemble Studios, or the Age of Empires franchise. Feedback welcome via
   <a href="https://github.com/sokrypton/aoe" target="_blank" rel="noopener">GitHub</a>.`;
@@ -409,6 +421,12 @@ document.body.insertAdjacentHTML('afterbegin', `
           <div class="opt-pills"><label class="opt-pill"><input type="radio" name="mapsize" value="small"><span title="Small">S</span></label><label class="opt-pill"><input type="radio" name="mapsize" value="medium" checked><span title="Medium">M</span></label><label class="opt-pill"><input type="radio" name="mapsize" value="large"><span title="Large">L</span></label><label class="opt-pill"><input type="radio" name="mapsize" value="huge"><span title="Huge">XL</span></label></div>
         </div>
       </div>
+      <div class="setup-row setup-row-map">
+        <div class="setup-col setup-col-map">
+          <h3>Map</h3>
+          ${mapCardsHTML('watermode')}
+        </div>
+      </div>
       <div class="setup-row" id="opt-aiplan">
         <div class="setup-col setup-col-wide" title="How the computer players play: a preset, or your own script (rules that set the AI's strategy)">
           <h3>AI Plan</h3>
@@ -423,10 +441,6 @@ document.body.insertAdjacentHTML('afterbegin', `
         <div class="setup-col" title="The dragon asleep at the centre of the map">
           <h3>Dragon</h3>
           <div class="opt-pills"><label class="opt-pill"><input type="radio" name="dragonmode" value="on" checked><span>On</span></label><label class="opt-pill"><input type="radio" name="dragonmode" value="off"><span>Off</span></label></div>
-        </div>
-        <div class="setup-col" title="The sea round the island: Docks, Boats and fishing. Off: the land runs to the map's edge">
-          <h3>Water</h3>
-          <div class="opt-pills"><label class="opt-pill"><input type="radio" name="watermode" value="on"><span>On</span></label><label class="opt-pill"><input type="radio" name="watermode" value="off" checked><span>Off</span></label></div>
         </div>
         <div class="setup-col" id="opt-speed-row">
           <h3>Speed</h3>
@@ -578,7 +592,7 @@ document.body.insertAdjacentHTML('afterbegin', `
             </div>
           </div>
           <div class="setup-col">
-            <h3>Map</h3>
+            <h3>Fog</h3>
             <div class="segmented" id="lobby-fog-seg">
               <label class="segment"><input type="radio" name="lobbyfog" value="fog" checked><span title="Fog of War">Fog</span></label>
               <label class="segment"><input type="radio" name="lobbyfog" value="open"><span title="All Visible — whole map revealed for every player and AI">Open</span></label>
@@ -591,12 +605,11 @@ document.body.insertAdjacentHTML('afterbegin', `
               <label class="segment"><input type="radio" name="lobbydragon" value="off"><span>Off</span></label>
             </div>
           </div>
-          <div class="setup-col">
-            <h3>Water</h3>
-            <div class="segmented">
-              <label class="segment"><input type="radio" name="lobbywater" value="on"><span>On</span></label>
-              <label class="segment"><input type="radio" name="lobbywater" value="off" checked><span>Off</span></label>
-            </div>
+        </div>
+        <div class="setup-row setup-row-map">
+          <div class="setup-col setup-col-map">
+            <h3>Map</h3>
+            ${mapCardsHTML('lobbywater')}
           </div>
         </div>
         <div class="setup-row">

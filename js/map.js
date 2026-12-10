@@ -184,19 +184,47 @@ function genMap(){
       if(d+0.5<w*dNS+(1-w)*dWE)map[y][x]={t:TERRAIN.WATER,res:0,occupied:null};
     }
   }
-  function placeNeutralPair(dx,dy,placeFn){
-    let cx=MAP/2,cy=MAP/2;
-    placeFn(cx+dx,cy+dy);
-    placeFn(cx-dx,cy-dy);
+
+  // Islands (the match's Water option: window.mapIslands, read here only — the map is the state): round islands in an
+  // open sea, not land cut by channels. A home island about each town (its middle drawn a little toward the map's, off
+  // the corner), a neutral one in each corner nobody starts in (four players or fewer), and one in the middle, the
+  // dragon's — each as big as leaves ISLE_SEA of water to its neighbours. A tile is land inside its island's rim, the
+  // rim wandering by a smooth noise (point-mirrored, as the coast) and never nearer another island than ISLE_SEA.
+  function carveIslands(){
+    const c=(MAP-1)/2, land=MAP-2*COAST_BELT, far=(a,b)=>Math.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y));
+    const inward=(x,y,k)=>{ const d=Math.sqrt((c-x)*(c-x)+(c-y)*(c-y))||1; return {x:x+(c-x)/d*k,y:y+(c-y)/d*k}; };
+    const homes=starts.map(s=>({...inward(s.cx,s.cy,ISLE_INWARD*scale),r:0}));
+    let near=Infinity; for(let i=0;i<homes.length;i++)for(let j=i+1;j<homes.length;j++)near=Math.min(near,far(homes[i],homes[j]));
+    let rHome=Math.min(ISLE_HOME*land+2,(near-ISLE_SEA)/2);
+    // (room kept for the middle island, where a home island can spare it — a small map can't)
+    { const spare=far(homes[0],{x:c,y:c})-ISLE_SEA-ISLE_MID; if(spare>=ISLE_HOME_LEAST*land+2)rHome=Math.min(rHome,spare); }
+    homes.forEach(h=>{h.r=rHome;});
+    const sites=homes.slice();
+    // (as large as its neighbours leave it; too small to be worth the name, none)
+    const add=(x,y,cap)=>{ let r=cap; for(const s of sites)r=Math.min(r,far(s,{x,y})-s.r-ISLE_SEA); if(r>=ISLE_MIN)sites.push({x,y,r}); };
+    if(!ringLayout){ const q=COAST_BELT+13;   // (a start's own inset: core.js setMapSize)
+      for(const [x,y] of [[q,q],[MAP-1-q,q],[q,MAP-1-q],[MAP-1-q,MAP-1-q]]){ const p=inward(x,y,ISLE_INWARD*scale);
+        if(homes.every(h=>far(h,p)>h.r))add(p.x,p.y,rHome*0.85); } }
+    // (the middle: an island — or, with the map's great beast, open sea for the sea dragon's lair. The Dragon option is a
+    // match-start setting every peer shares: placeDragonLair, js/init.js)
+    if(window.dragonDisabled)add(c,c,ISLE_HOME*land);
+    const step=11, n=Math.ceil(MAP/step)+2, k=[]; for(let i=0;i<n*n;i++)k.push(simRandom()*2-1);
+    const ease=t=>t*t*(3-2*t);
+    const noise=(x,y)=>{ const fx=x/step, fy=y/step, ix=Math.floor(fx), iy=Math.floor(fy), tx=ease(fx-ix), ty=ease(fy-iy);
+      const a=k[ix+iy*n], b=k[ix+1+iy*n], d=k[ix+(iy+1)*n], e=k[ix+1+(iy+1)*n]; return (a+(b-a)*tx)*(1-ty)+(d+(e-d)*tx)*ty; };
+    for(let y=0;y<MAP;y++)for(let x=0;x<MAP;x++){
+      const w=1+(noise(x,y)+noise(MAP-1-x,MAP-1-y))*ISLE_WANDER;
+      let in1=-Infinity,in2=-Infinity;   // (how deep inside the nearest rim, and the next nearest)
+      for(const s of sites){ const v=s.r*w-Math.sqrt((x-s.x)*(x-s.x)+(y-s.y)*(y-s.y)); if(v>in1){in2=in1;in1=v;} else if(v>in2)in2=v; }
+      if(in1<0||in2>-ISLE_SEA)map[y][x]={t:TERRAIN.WATER,res:0,occupied:null}; }
   }
 
   carveCoast();
+  if(window.mapIslands&&COAST_BELT)carveIslands();
   starts.forEach(s=>clearArea(s.cx,s.cy,6));
 
-  // Per-base resource kits. TWO starts keep the original mirrored layout
-  // and its exact sim-RNG draw sequence (1v1 maps must stay bit-identical);
-  // more starts get the same kit composition placed per base, oriented
-  // toward the map center (where the enemy/contested ground is).
+  // Per-base resource kits. TWO starts: one laid and mirrored through the centre (a fair 1v1); more starts get the same
+  // kit composition placed per base, oriented toward the map center (where the enemy/contested ground is).
   let placeStraggler=(x,y)=>{
     x=Math.round(x);y=Math.round(y);
     if(inBounds(x,y,1)&&!resourceBuffer(x,y,2)&&map[y][x].t===TERRAIN.GRASS)map[y][x]={t:TERRAIN.FOREST,res:100,occupied:null};
@@ -267,35 +295,34 @@ function genMap(){
     });
   }
 
-  placeNeutralPair(7*scale,-6*scale,(x,y)=>placePatch(TERRAIN.GOLD,x,y,5,800,3,12*scale));
-  placeNeutralPair(-8*scale,5*scale,(x,y)=>placePatch(TERRAIN.STONE,x,y,4,350,3,12*scale));
-  placeNeutralPair(0,12*scale,(x,y)=>placePatch(TERRAIN.GOLD,x,y,4,800,3,12*scale));
-
-  // Extra neutral deposit pairs beyond the 3 above: scale count with map area
-  // (scale^2) so bigger maps have proportionally more to contest, not just
-  // more empty buffer between the same fixed set of deposits.
-  let extraDepositPairs=Math.round(3*scale*scale)-3;
-  for(let i=0;i<extraDepositPairs;i++){
-    let angle=randFloat(0,Math.PI*2);
-    let dist=randFloat(10,16)*scale;
-    let offset=polar(angle,dist);
-    let isGold=i%2===0;
-    placeNeutralPair(offset.x,offset.y,(x,y)=>placePatch(isGold?TERRAIN.GOLD:TERRAIN.STONE,x,y,isGold?5:4,isGold?800:350,3,12*scale));
-  }
-
-  // Scattered neutral forest patches: scale count with map area (scale^2) so
-  // bigger maps don't end up with proportionally more empty grass.
-  let extraForestPatches=Math.round(7*scale*scale);
-  for(let i=0;i<extraForestPatches;i++){
-    let angle=randFloat(0,Math.PI*2);
-    let dist=simRandInt(Math.round(9*scale),Math.round(23*scale));
-    let x=MAP/2+Math.round(simCos(angle)*dist);
-    let y=MAP/2+Math.round(simSin(angle)*dist);
-    // (ring layout: scatter over the whole map — the centre-out band leaves the corners bare)
-    if(ringLayout){ x=simRandInt(4+COAST_BELT,MAP-5-COAST_BELT); y=simRandInt(4+COAST_BELT,MAP-5-COAST_BELT); if(distXY(x,y,MAP/2,MAP/2)<9*scale)continue; }
-    if(starts.some(s=>distXY(x,y,s.cx,s.cy)<13*kitScale))continue;
-    placeForestLine(x,y,randFloat(0,Math.PI),simRandInt(4,7),simRandInt(2,3));
-  }
+  // The neutral land — deposits, wild berries, woods — over the WHOLE of it, evenly spaced (a centre band left a 1v1's
+  // two spare corners bare grass). Two starts: laid for one half and mirrored through the centre, as the kits are.
+  const two=starts.length===2, lo=3+COAST_BELT, hi=MAP-4-COAST_BELT, half=two?0.5:1;
+  const farFromStarts=(x,y,d)=>starts.every(s=>distXY(x,y,s.cx,s.cy)>=d);
+  const both=(x,y,fn)=>{ fn(x,y); if(two)fn(MAP-1-x,MAP-1-y); };
+  // n points at least minD apart (and from `pts`, which they join), startD from every town — darts thrown, a bounded
+  // number: a crowded map takes fewer. (ring layout: none on the dragon's lair)
+  const scatter=(n,minD,startD,pts)=>{ const out=[];
+    for(let g=0;out.length<n&&g<n*40;g++){ const x=simRandInt(lo,hi), y=simRandInt(lo,hi);
+      if(two&&x+y>MAP-1)continue;
+      if(!farFromStarts(x,y,startD)||(ringLayout&&distXY(x,y,MAP/2,MAP/2)<9*scale))continue;
+      if(two&&distXY(x,y,MAP-1-x,MAP-1-y)<minD)continue;
+      if(pts.some(p=>distXY(x,y,p.x,p.y)<minD||(two&&distXY(MAP-1-x,MAP-1-y,p.x,p.y)<minD)))continue;
+      pts.push({x,y}); out.push({x,y}); }
+    return out; };
+  // Deposits (three gold to two stone, as before; a count that grows with the land), then a few wild berry clumps.
+  const lots=[];
+  scatter(Math.round(Math.max(3,3*scale*scale)*2*half),10*Math.sqrt(scale),13*kitScale,lots).forEach((p,k)=>{ const gold=k%5!==1&&k%5!==3;
+    both(p.x,p.y,(x,y)=>placePatch(gold?TERRAIN.GOLD:TERRAIN.STONE,x,y,gold?(k%2?5:4):4,gold?800:350,3,12*scale)); });
+  scatter(Math.round(3*scale*scale*half),14,16*kitScale,lots).forEach(p=>both(p.x,p.y,placeBerries));
+  // Woods, grown a tree at a time from a seed (each new one beside a random one already there): no two alike — copses,
+  // groves, the odd big wood. Never on a town's ground, nor hard against a deposit.
+  const growWood=(cx,cy,n)=>{ const cells=[[cx,cy]], seen=new Set([cx+cy*MAP]);
+    for(let g=0;cells.length<n&&g<n*30;g++){ const b=cells[simRandInt(0,cells.length-1)], d=[[1,0],[-1,0],[0,1],[0,-1]][simRandInt(0,3)], x=b[0]+d[0], y=b[1]+d[1];
+      if(!inBounds(x,y,0)||seen.has(x+y*MAP)||map[y][x].t!==TERRAIN.GRASS||!farFromStarts(x,y,10*kitScale))continue;
+      seen.add(x+y*MAP); cells.push([x,y]); }
+    for(const [x,y] of cells) both(x,y,(px,py)=>{ if(inBounds(px,py,0)&&map[py][px].t===TERRAIN.GRASS&&!protectedBase(px,py)&&!resourceBuffer(px,py,2))map[py][px]={t:TERRAIN.FOREST,res:100,occupied:null}; }); };   // AoE2: 100 wood per tree
+  scatter(Math.round(11*scale*scale*half),10,13*kitScale,[]).forEach((p,k)=>growWood(p.x,p.y,k%5===0?simRandInt(70,110):k%2?simRandInt(12,24):simRandInt(28,48)));
 
   // Guaranteed walkable route between bases: 2 starts keep the original
   // single diagonal; more starts get a star — every base to the center.
@@ -318,7 +345,12 @@ function genMap(){
   }
 
   starts.forEach(s=>clearArea(s.cx,s.cy,3));
-  if(ringLayout)clearArea(Math.floor(MAP/2),Math.floor(MAP/2),6);   // the dragon's lair (placeDragonLair, js/init.js)
+  // the dragon's lair (placeDragonLair, js/init.js) — but not on Islands with the beast: there the middle is the sea dragon's sea
+  if(ringLayout&&!(window.mapIslands&&COAST_BELT&&!window.dragonDisabled))clearArea(Math.floor(MAP/2),Math.floor(MAP/2),6);
+  // (Islands: its lair on the middle island — what land lies there cleared of forest and ore, the sea left as it is)
+  // (about the map's true middle, a half tile off on an even map: the two halves stay mirrored)
+  if(window.mapIslands&&COAST_BELT){ const c=(MAP-1)/2, q=Math.floor(MAP/2);
+    for(let y=q-5;y<=q+5;y++)for(let x=q-5;x<=q+5;x++){ if((x-c)*(x-c)+(y-c)*(y-c)<=14&&map[y][x].t!==TERRAIN.WATER)map[y][x]={t:TERRAIN.GRASS,res:0,occupied:null}; } }
   placeFish();
 
   // Fish in the sea: two schools off each town's shore (10–18 tiles from its TC), then neutral schools along the coast.

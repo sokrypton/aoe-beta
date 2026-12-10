@@ -107,214 +107,29 @@ function drawFallenWheel(R, squash, seed, weathered, lw, solid){
   X.restore();
 }
 
-// Battering ram death — a staged physical fall in the ram's own projection
-// basis (facing-aware, all 8 views from the live art's 5 bases + mirror):
-//   the six wheels tip off one by one (0–~650ms, staggered) →
-//   the unsupported shed drops its ground clearance with a dust thud →
-//   the roof caves (ridge falls), the skirt walls crush flat beneath it,
-//   the gable ends fold outward, the roof slopes settle as two flat slabs,
-//   and the all-wood log drops out of its slings to rest inside the
-//   wreck. The team fascia stays on the near roof edge through the fold.
-// At CORPSE_SKEL the wood weathers gray in place (the settled fold IS the
-// decay layout — no pop). Render-only;
-// one-time bursts gated through corpseImpactFxDone (resync-safe).
+// Battering ram death — pov3d's ramModel wreck, projected (ramWreck2D): the wheels tip off one by one, the shed drops
+// its clearance with a dust thud, the walls and gables topple outward, the log falls from its slings, the roof's slopes
+// come down on it. At CORPSE_SKEL the wood weathers grey where it lies. Render-only; one-time bursts gated through
+// corpseImpactFxDone (resync-safe).
 function drawRamCorpse(c, sx, sy, age, alpha){
-  const { L, WE, WB, CB, CE, CR, RLOG, RHEAD, WR, WA, WTH, SCALE } = RAM_DIM;
-  const WDUR=320, BSTART=260, BDUR=280, CSTART=540, CDUR=380, SSTART=700, SDUR=450, LSTART=620, LDUR=430;
-  let ax = corpseVehicleAxes(c), u = ax.u, v = ax.v;
-  // Size constancy for the E/W side pose is baked into the PROJECTION
-  // (profK scales P's output), not a canvas scale — scaling the context
-  // also scaled every stroke width, so the side wreck's outlines rendered
-  // ~13% heavier than the other facings'.
-  let profK = (ax === SIDE_AXES) ? RAM_PROFILE_K : 1;
-  let P = (a,b,h) => ({ x:(a*u.x + b*v.x)*profK, y:(a*u.y + b*v.y - h)*profK });
-  let vlen = Math.hypot(v.x, v.y), ulen = Math.hypot(u.x, u.y);
-  let clamp01 = x => Math.min(1, Math.max(0, x));
-  let eo = t => 1-(1-t)*(1-t);
-  let jit = n => { let s=Math.sin(c.id*7.3+n*13.7)*43758.5453; return s-Math.floor(s)-0.5; };
-  let weathered = age >= CORPSE_SKEL;
-  let tc = teamColor(c.team);
-
   if (!corpseImpactFxDone.has(c.id)) {
     corpseImpactFxDone.add(c.id);
     spawnParticles(c.x, c.y, '#c9a15e', 12, 0.05, 2.2);
     spawnParticles(c.x, c.y, 'rgba(140,120,90,0.7)', 8, 0.02, 2.4);
   }
-  if (age >= BSTART+BDUR && !corpseImpactFxDone.has(c.id+':thud')) {
+  if (age >= 540 && !corpseImpactFxDone.has(c.id+':thud')) {
     corpseImpactFxDone.add(c.id+':thud');
     spawnParticles(c.x, c.y, 'rgba(140,120,90,0.7)', 6, 0.03, 2.2); // shed hits the ground
   }
-  if (age >= SSTART && !corpseImpactFxDone.has(c.id+':cave')) {
+  if (age >= 1050 && !corpseImpactFxDone.has(c.id+':cave')) {
     corpseImpactFxDone.add(c.id+':cave');
     spawnParticles(c.x, c.y, 'rgba(140,120,90,0.7)', 7, 0.03, 2.4); // roof comes down
   }
-
-  let tWheel = k => weathered ? 1 : clamp01((age - (SSTART + k*60))/WDUR); // wheels slide off WITH the collapse
-  let tBed   = weathered ? 1 : clamp01((age - BSTART)/BDUR);   // shed drop
-  let tCave  = weathered ? 1 : clamp01((age - CSTART)/CDUR);   // ridge falls
-  let tSplay = weathered ? 1 : clamp01((age - SSTART)/SDUR);   // fold flat
-  let tLog   = weathered ? 1 : clamp01((age - LSTART)/LDUR);   // log slides out
-
-  X.save();
-  X.globalAlpha = alpha;
-  X.translate(sx, sy);
-  X.scale(c.facing*UNIT_SCALE, UNIT_SCALE);
-  X.lineJoin='round';
-
-  // profile wrecks match the live ram's side-pose size constancy scale
-  X.save(); X.scale(SCALE, SCALE);
-  let lw = 1.2/UNIT_SCALE;
-  let poly = (pts, fill) => {
-    X.fillStyle=fill; X.beginPath(); pts.forEach((p,i)=>i?X.lineTo(p.x,p.y):X.moveTo(p.x,p.y)); X.closePath(); X.fill();
-    X.strokeStyle='#000'; X.lineWidth=lw; X.lineJoin='round'; X.stroke();
-  };
-  let wood = (fresh, gray) => weathered ? gray : fresh;
-  let roofC  = wood(WOOD.plankL, '#9a917f');
-  let gabC   = wood(WOOD.plankR, '#877e6c');
-  let nearB = Math.sign(v.y) || 1;
-  let farA  = (u.y > 0) ? -1 : 1;    // which shed end is farther up-screen
-
-  // wheels — 3 axles per side, tipping off staggered; far side behind the shed
-  let wheelAt = (a, b, k) => {
-    let t = eo(tWheel(k));
-    // rest offset normalized by the axis length: constant SCREEN distance
-    // outside the shed — damped in the side view, whose compressed wreck
-    // otherwise leaves the wheels looking flung far away from it
-    let bRest = b + Math.sign(b)*(0.85*WB)*(vlen < 0.5 ? 0.55 : 1)/vlen;
-    let p0 = P(a, b, WR), p1 = P(a*(1+0.18*Math.abs(jit(k))), bRest, 0);
-    X.save();
-    X.translate(p0.x+(p1.x-p0.x)*t, p0.y+(p1.y-p0.y)*t);
-    X.rotate(jit(k+40)*0.45*t); // settles at a lazy lean, not flat
-    let raw = tWheel(k);
-    if (u.x === 0 && raw < 0.5) {
-      // head-on facings keep the live ram's SQUARE slab wheels until
-      // midway through the collapse tip-off
-      let w2 = WTH*1.15, h2 = WR*0.7;
-      X.fillStyle='#33261a'; X.fillRect(-w2, -h2, w2*2, h2*2);
-      X.strokeStyle='#1d150c'; X.lineWidth=0.9/UNIT_SCALE; X.strokeRect(-w2,-h2,w2*2,h2*2);
-      X.fillStyle='#5a4630'; X.fillRect(-0.6,-h2+0.6,1.2,h2*2-1.2);
-    } else {
-      // widening from the edge-on slab into the side-view disc
-      if (u.x === 0) X.scale(0.45+0.55*Math.min(1,(raw-0.5)*2), 1);
-      drawFallenWheel(WR*1.05*profK, 0.9-0.18*t, 0.4+k+jit(k+20), weathered, lw, true); // solid: matches the live ram wheels
-    }
-    X.restore();
-  };
-  [-WA,0,WA].forEach((a,i)=>wheelAt(a, -nearB*WB, i));
-  // head-on: ALL wheels behind the body, like the live ram's assembly
-  if (u.x === 0) [-WA,0,WA].forEach((a,i)=>wheelAt(a, nearB*WB, i+3));
-
-  // the shed: its base rides at CB clearance while the wheels hold, then
-  // drops to true ground with a small landing recoil (heights below are
-  // measured from the ground, offset by hB — no translate, so the settled
-  // fold sits exactly ON the ground instead of sinking below it)
-  let hB = CB*(1-tBed*tBed);
-  if (!weathered && age>BSTART+BDUR && age<BSTART+BDUR+250)
-    hB += 0.7*Math.sin((age-BSTART-BDUR)/250*Math.PI);
-
-  // fold reach normalized by axis length so boards cover their true length
-  // on screen in every facing (the head-on basis widens v / squashes u)
-  // Shed heights are measured from the shed BASE (which rides at hB): the
-  // live art measures CE/CR from the ground, so subtract the CB clearance
-  // here or the standing wreck starts taller than the living ram.
-  let fS = eo(tSplay);
-  // The E/W side basis projects b nearly vertically, so the v-normalized
-  // splay that reads right in the other facings makes the settled flaps
-  // hang far below the ground line (the wreck read as still standing).
-  // Side view gets tighter rest targets that hug the ground.
-  let sideV = vlen < 0.5;
-  let hSkirt = (CE-CB)*(1-eo(tCave)*0.92);                // walls crush under the roof
-  let hEave  = (CE-CB)*(1-fS) + (sideV ? 0.3 : 0.8)*fS;   // eaves ride down to the ground
-  let eaveB  = (WE+1.5) + (sideV ? 2.5 : 3.2/vlen)*fS;    // slabs slide outward as they land
-  // The slabs rest on a LIGHT incline over the log's cylinder (ridge at
-  // ~RLOG-ish height, eaves on the ground) — enough lean to read as
-  // draped over a 3D log, but well short of the heavy bulge that sheared
-  // the slab faces into distortion.
-  let hRidge = ((CR-CB) - ((CR-CB)-CE*0.55)*eo(tCave)) * (1-fS) + (sideV ? 1.2 : RLOG*0.9)*fS;
-  let ridgeB = 1.4*fS;                                    // ridge line splits apart
-
-  // gable ends fold outward beyond the shed, PRESERVING the pentagon's
-  // proportions when flat: eave corners land at their true panel distance
-  // (CE-CB) and the apex at nearly the full panel height (CR-CB) — with a
-  // short apex reach the folded panel read as a box instead of a pentagon
-  let gable = (aE) => {
-    let sA = Math.sign(aE), g = eo(tSplay);
-    poly([
-      P(aE, -WB, hB), P(aE, WB, hB),
-      P(aE + sA*((CE-CB)*0.95/ulen)*g, WE*(1-g*0.15), hB+hEave*0.9),
-      P(aE + sA*((CR-CB)*0.85/ulen)*g, 0, hB+hRidge*0.9),
-      P(aE + sA*((CE-CB)*0.95/ulen)*g, -WE*(1-g*0.15), hB+hEave*0.9),
-    ], gabC);
-  };
-  let skirt = (sgn) => poly([
-    P(-L,sgn*WB,hB),P(L,sgn*WB,hB),P(L,sgn*WB,hB+hSkirt),P(-L,sgn*WB,hB+hSkirt)
-  ], gabC);
-  // the ram log drops straight down out of its slings — under the roof
-  // (which caves onto it), but ON TOP of the front panel in the
-  // toward-viewer facings (SE/S/SW), where its tip projects at the camera.
-  // No forward slide; gravity ease-in with a small landing bounce.
-  let drawLog = () => {
-    let t = tLog*tLog; // accelerating fall
-    let h = (hB + CE*0.5)*(1-t) + RLOG*0.75*t;
-    if (!weathered && age>LSTART+LDUR && age<LSTART+LDUR+220)
-      h += 0.8*Math.sin((age-LSTART-LDUR)/220*Math.PI); // bounce
-    let p0 = P(-L*0.35, 0, h), p1 = P(L*1.05, 0, h);
-    // ALL-WOOD shaft, like the living ram. The END EDGES run along the
-    // projected cross axis v — the same slant as the slabs' and end
-    // boards' short edges, so the cuts align with the wreck's facing —
-    // scaled so the silhouette thickness stays exactly RLOG*2.
-    let ldx=p1.x-p0.x, ldy=p1.y-p0.y, llen=Math.hypot(ldx,ldy)||1;
-    let lnX=-ldy/llen, lnY=ldx/llen;
-    let cvv = v.x*lnX + v.y*lnY;
-    let lk = RLOG*profK / (Math.abs(cvv) > 0.15 ? cvv : (cvv < 0 ? -0.15 : 0.15));
-    let Dx = v.x*lk, Dy = v.y*lk;
-    poly([
-      {x:p0.x+Dx,y:p0.y+Dy},{x:p1.x+Dx,y:p1.y+Dy},
-      {x:p1.x-Dx,y:p1.y-Dy},{x:p0.x-Dx,y:p0.y-Dy}
-    ], wood('#6e473b','#877e6c'));
-  };
-
-  gable(farA*L);
-  skirt(-nearB);
-  drawLog(); // inside the shed: the near skirt and front panel paint over it
-  skirt(nearB);
-  gable(-farA*L);
-  // near wheels BEFORE the roof: they tip off beside the shed while the
-  // roof is still high overhead (no overlap), and once the slabs splay
-  // outward they land ON the wheels — so the roof must paint over them
-  // (head-on already drew them behind the body above)
-  if (u.x !== 0) [-WA,0,WA].forEach((a,i)=>wheelAt(a, nearB*WB, i+3));
-  // roof slopes last — they land ON everything: log, crushed skirts, wheels.
-  // Plank seams run lengthwise like the live roof's (rgba .18 hairlines).
-  let slope = (sgn) => {
-    poly([
-      P(-L, sgn*eaveB, hB+hEave), P(L, sgn*eaveB, hB+hEave),
-      P(L, sgn*ridgeB, hB+hRidge), P(-L, sgn*ridgeB, hB+hRidge)
-    ], roofC);
-    // plank seams run ridge→eave (down the slope), like the live roof's
-    X.strokeStyle='rgba(0,0,0,0.18)'; X.lineWidth=0.8/UNIT_SCALE;
-    for (let a2 of [-L*0.5, 0, L*0.5]) {
-      let s1 = P(a2, sgn*ridgeB, hB+hRidge), s2 = P(a2, sgn*eaveB, hB+hEave);
-      X.beginPath(); X.moveTo(s1.x,s1.y); X.lineTo(s2.x,s2.y); X.stroke();
-    }
-  };
-  slope(-nearB);
-  slope(nearB);
-  // team fascia — thick enough to read at gameplay zoom. The NEAR eave
-  // carries it always (like the live ram); the FAR eave's stripe is hidden
-  // behind the standing roof, so it only appears once the collapse splays
-  // the slopes open — EXCEPT head-on (u.x===0), where both eaves are the
-  // roof's left/right edges and the live ram shows both stripes already.
-  if (!weathered) {
-    X.strokeStyle=tc; X.lineWidth=3.2/UNIT_SCALE; X.lineCap='round';
-    for (let sgn of (u.x === 0 || tSplay > 0.35 ? [-1, 1] : [nearB])) {
-      let e1 = P(-L*0.92, sgn*eaveB, hB+hEave), e2 = P(L*0.92, sgn*eaveB, hB+hEave);
-      X.beginPath(); X.moveTo(e1.x,e1.y); X.lineTo(e2.x,e2.y); X.stroke();
-    }
-    X.lineCap='butt';
-  }
-  X.restore();
-  X.restore();
+  const h = (c.dir !== undefined ? c.dir : 7) * Math.PI / 4, grey = age >= CORPSE_SKEL, key = h.toFixed(3) + '|' + teamColor(c.team);
+  // (settled or weathered it never changes: kept by heading; falling, built each frame)
+  let parts = age > 1400 ? ramWreckCache.get(key + (grey ? 'g' : 's')) : null;
+  if (!parts) { parts = ramWreck2D(h, age, grey, teamColor(c.team)); if (age > 1400) { if (ramWreckCache.size > 64) ramWreckCache.clear(); ramWreckCache.set(key + (grey ? 'g' : 's'), parts); } }
+  X.save(); X.globalAlpha = alpha; X.translate(sx, sy); X.scale(UNIT_SCALE, UNIT_SCALE); paintParts(parts); X.restore();
 }
 
 function drawCorpse(c){
@@ -337,11 +152,11 @@ function drawCorpse(c){
   // Wooden vehicles get their own break-apart wreck sequences — they don't
   // topple like bodies (the cart's ox falls separately; the ram caves in).
   if (c.utype === 'tradecart') { drawTradeCartCorpse(c, sx, sy, age, alpha); return; }
-  if (c.utype === 'fishingship') { // it lists and goes down by the stern, fading under; rings spread where it was
+  if (isNavalUnit(c)) { // it lists and goes down by the stern, fading under; rings spread where it was
     const u = Math.min(1, age / 2600), sink = u * u;
     if (!corpseImpactFxDone.has(c.id)) { corpseImpactFxDone.add(c.id); spawnParticles(c.x, c.y, '#c9a15e', 8, 0.04, 1.8); }
     if (sink < 1) { X.save(); X.globalAlpha = alpha * (1 - sink); X.translate(sx, sy); X.scale(UNIT_SCALE, UNIT_SCALE);
-      { const r = boatRig2D((c.dir !== undefined ? c.dir : 7) * Math.PI / 4, { bob: -6 * sink, roll: 0.45 * u, pitch: 0.3 * sink, sail: 0, net: 0 }, teamColor(c.team)); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; r.base(); paintParts(r.rig); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; r.skin(); } X.restore(); }
+      { const r = boatRig2D((c.dir !== undefined ? c.dir : 7) * Math.PI / 4, { bob: -6 * sink, roll: 0.45 * u, pitch: 0.3 * sink, sail: 0, net: 0 }, teamColor(c.team), boatSpec(c)); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; r.base(); paintParts(r.rig); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; r.skin(); } X.restore(); }
     const r = (age % 1400) / 1400; X.save(); X.globalAlpha = alpha * (1 - r) * 0.6 * (age < 5000 ? 1 : 0); X.strokeStyle = '#ecf6f8'; X.lineWidth = 1.5;
     X.beginPath(); X.ellipse(sx, sy, 6 + 22 * r, 3 + 11 * r, 0, 0, Math.PI * 2); X.stroke(); X.restore(); return; }
   if (c.utype === 'ram') { drawRamCorpse(c, sx, sy, age, alpha); return; }
@@ -471,8 +286,8 @@ function wheelSpin(e, rPx){
 }
 const RAM_DIM = {
   L: 12,      // body half-length (gable planes at a=±L)
-  WE: 7,      // eave half-width
-  WB: 6,      // skirt-base half-width
+  WE: 9.6,    // eave half-width (the roof's reach past the walls: 1.2)
+  WB: 8.4,    // skirt-base half-width — a shed two abreast
   CB: 3,      // ground clearance (bottom of walls)
   CE: 9,      // eave height — also the log's axis height
   CR: 17,     // ridge height
@@ -556,8 +371,9 @@ function drawRamBody(e){
     // the per-cycle impact boom needs the slower cadence to not spam.
     let phRaw = animTick*0.022 + e.id*0.4;
     let ph = ((phRaw % 1) + 1) % 1;
-    if (ph < 0.7) dLog = -4 * (ph/0.7);
-    else { let t = (ph-0.7)/0.3; dLog = -4 + 8 * (1 - Math.pow(1-t,3)); }
+    // (pov3d's stroke: hauled back, slammed, recovering — the blow at MIL_IMPACT.ram of it, here as the cycle turns over)
+    const t = (ph + MIL_IMPACT.ram) % 1;
+    dLog = t < 0.55 ? -6 * easeC(t / 0.55) : t < 0.63 ? -6 + 10 * easeC((t - 0.55) / 0.08) : 4 * (1 - easeC((t - 0.63) / 0.37));
     recoil = Math.max(0, dLog) * 0.2;
     // One impact per thrust cycle, exactly when the strike lands (the
     // cycle counter rolls over at the end of the fast 30% strike phase).
@@ -589,348 +405,123 @@ function drawRamBody(e){
     }
   }
 
+  // Drawn as the 3D ram is built (ramRig2D: pov3d's ramModel, projected at its true heading): kept by heading, thrust and
+  // wheel turn — a stroke or a roll picks a kept frame.
+  const dir = e.dir !== undefined ? e.dir : 7, logQ = Math.round(dLog * 2) / 2, half = Math.PI;
+  const roll = rolling ? Math.round((((wheelSpin(e, RAM_DIM.WR * RAM_DIM.SCALE) % half) + half) % half) / half * 10) / 10 * half : 0.6;
+  const key = [dir, logQ, roll.toFixed(3), tc].join('|');
+  let parts = ramCache.get(key);
+  if (!parts) { if (ramCache.size > 1500) ramCache.clear(); ramCache.set(key, parts = ramRig2D(dir * Math.PI / 4, { log: logQ, roll }, tc)); }
   X.save();
-  // Rolling: gentle sway, no head-bob (suppressed in drawUnit's translate)
-  if (rolling) X.translate(0, Math.sin(paceClock(e)*0.2 + e.id) * 0.5);
-  X.translate(recoil * u.x, recoil * u.y);
-  X.scale(SCALE, SCALE); // the ram out-bulks even the horse units
-
-  let lw = 1.2 / UNIT_SCALE;
-  let poly = (pts, fill) => {
-    X.fillStyle = fill; X.beginPath();
-    pts.forEach((p,i) => i ? X.lineTo(p.x,p.y) : X.moveTo(p.x,p.y));
-    X.closePath(); X.fill();
-    X.strokeStyle = '#000'; X.lineWidth = lw; X.lineJoin = 'round'; X.stroke();
-  };
-  // Wheel: a short CYLINDER, not a flat disc — a dark tread capsule runs
-  // from the inner face to the outer face along the axle (the width axis
-  // v), then the lit wooden face with rotating cross-spokes and a hub sits
-  // on the outer end. Head-on facings see a wheel edge-on: only the tread
-  // shows, a dark rounded slab.
-  let wheelRot = wheelSpin(e, RAM_DIM.WR * RAM_DIM.SCALE);
-  let wheel = (a, b, r) => {
-    let thin = (useDir === 1 || useDir === 5);
-    if (thin) {
-      // Edge-on wheel: a plain SQUARE slab — these are solid wooden
-      // wheels, not tires; head-on there's no curve to show. Soft dark
-      // outline, faint lit strip for the rolling surface.
-      let p = P(a, b, r);
-      let w2 = WTH * 1.15, h2 = WR * 0.7; // tread width / wheel radius, edge-on
-      X.fillStyle = '#33261a';
-      X.fillRect(p.x - w2, p.y - h2, w2*2, h2*2);
-      X.strokeStyle = '#1d150c'; X.lineWidth = 0.9 / UNIT_SCALE;
-      X.strokeRect(p.x - w2, p.y - h2, w2*2, h2*2);
-      X.fillStyle = '#5a4630';
-      X.fillRect(p.x - 0.6, p.y - h2 + 0.6, 1.2, h2*2 - 1.2);
-      return;
-    }
-    // thickness extends toward the vehicle's centerline
-    let bIn = b - Math.sign(b) * WTH;
-    let pIn = P(a, bIn, r), pF = P(a, b, r);
-    // The disc lies in the plane spanned by the movement axis u and the
-    // vertical: a rim point is r·cosθ·u + r·sinθ·(0,-1), i.e. EXACTLY a
-    // unit circle under the canvas transform (u.x, u.y, 0, -1). Drawing
-    // the face inside that transform gets the per-facing foreshortening
-    // and tilt from the math (dir7 near-circle, diagonals squeezed along
-    // the run) instead of eyeballing screen-facing circles — and a spoke
-    // drawn in disc-local coords genuinely rotates about the axle.
-    let discPath = (cx, cy) => {
-      X.save(); X.transform(u.x, u.y, 0, -1, cx, cy);
-      X.beginPath(); X.arc(0, 0, r, 0, Math.PI*2);
-      X.restore(); // pop BEFORE stroking so line width isn't distorted
-    };
-    // Tread: the cylinder silhouette is the disc ellipse SWEPT along the
-    // axle — a screen-space capsule has circular caps that disagree with
-    // the tilted end ellipses (visible bulge). Sweep = outline the inner
-    // cap, then fill the disc shape at a few steps toward the outer face;
-    // the union is the exact cylinder.
-    X.strokeStyle = '#1d150c'; X.lineWidth = 1.8 / UNIT_SCALE;
-    discPath(pIn.x, pIn.y); X.stroke();
-    X.fillStyle = '#33261a';
-    for (let t3 = 0; t3 <= 1.001; t3 += 0.2) {
-      discPath(pIn.x + (pF.x - pIn.x) * t3, pIn.y + (pF.y - pIn.y) * t3);
-      X.fill();
-    }
-    // outer face disc: lit wood, one true-rotating spoke, hub
-    X.fillStyle = '#5a4630';
-    X.strokeStyle = '#1d150c'; X.lineWidth = 0.9 / UNIT_SCALE;
-    discPath(pF.x, pF.y); X.fill(); X.stroke();
-    let ang = (rolling ? wheelRot : 0.6);
-    // Spoke rotates in the disc plane (û, up). The vertical term is +sin,
-    // not -sin: with -sin the diagonal wheels spun BACKWARD relative to
-    // travel (opposite the E/W profile wheels, which roll forward) — the
-    // sign flip makes the contact point track rearward as the ram advances.
-    let sp = t => ({ x: pF.x + (Math.cos(ang)*u.x)*r*t, y: pF.y + (Math.cos(ang)*u.y + Math.sin(ang))*r*t });
-    let s1 = sp(-0.7), s2 = sp(0.7);
-    X.strokeStyle = '#3a2c1c'; X.lineWidth = 1 / UNIT_SCALE;
-    X.beginPath(); X.moveTo(s1.x, s1.y); X.lineTo(s2.x, s2.y); X.stroke();
-    X.fillStyle = '#8a6a4a';
-    X.beginPath(); X.arc(pF.x, pF.y, 0.7, 0, Math.PI*2); X.fill();
-  };
-  // Gable end (pentagon) at a=const: skirt base, eaves, ridge point.
-  let gable = (a, fill) => poly([P(a,-WB,CB),P(a,WB,CB),P(a,WE,CE),P(a,0,CR),P(a,-WE,CE)], fill);
-  // Roof slope quad on side sgn (=±1), with overhang past the gables AND
-  // past the wheels: the eave reaches wider and lower than the wall line
-  // (WE+1.5 at c=CE-1.2) so the roof visibly shelters the running gear.
-  let slope = (sgn, fill) => poly([P(-L-OV,sgn*(WE+1.5),CE-1.2),P(L+OV,sgn*(WE+1.5),CE-1.2),P(L+OV,0,CR),P(-L-OV,0,CR)], fill);
-  // Skirt side wall on side sgn.
-  let skirt = (sgn, fill) => poly([P(-L,sgn*WB,CB),P(L,sgn*WB,CB),P(L,sgn*WE,CE),P(-L,sgn*WE,CE)], fill);
-  // Team-color fascia board along a slope's eave edge (ownership read).
-  let fascia = (sgn) => {
-    X.strokeStyle = tc; X.lineWidth = 3.2 / UNIT_SCALE; // thick enough to read at gameplay zoom
-    let p1 = P(-L-OV, sgn*(WE+1.5), CE-1.4), p2 = P(L+OV, sgn*(WE+1.5), CE-1.4);
-    X.beginPath(); X.moveTo(p1.x,p1.y); X.lineTo(p2.x,p2.y); X.stroke();
-  };
-  // Plank seams down a slope (matches drawTCAnnexRoof's seam treatment).
-  let seams = (sgn) => {
-    X.strokeStyle = 'rgba(0,0,0,0.18)'; X.lineWidth = 1 / UNIT_SCALE;
-    for (let t of [-0.5, 0, 0.5]) {
-      let a = (L+OV) * t * 1.4;
-      let p1 = P(a, sgn*(WE+1.5), CE-1.2), p2 = P(a, 0, CR);
-      X.beginPath(); X.moveTo(p1.x,p1.y); X.lineTo(p2.x,p2.y); X.stroke();
-    }
-  };
-  // The ram itself: an ALL-WOOD timber shaft (the forged iron head was
-  // removed — a head redesign may come later). The tip shows plain end
-  // grain where it faces the viewer. One spec, four projections; every
-  // width comes from RLOG so it can't drift. Kept deliberately clean: no
-  // rivets/ropes/grain at this sprite size (clean-over-busy).
-  // All beam widths are GEOMETRY units (no /UNIT_SCALE): the beam must
-  // scale with the body polygons.
-  const GRAIN = '#8a6a4a'; // lighter end-grain wood at the cut tip
-  let logBeam = () => {
-    if (useDir === 5) return; // fully hidden from directly behind
-    if (useDir === 6) {
-      // NE back-diagonal: only the tip pokes past the FAR gable, emerging
-      // from behind the roofline (called FIRST in the branch so the body
-      // occludes its base). Hard damping (×0.35) and a short rest
-      // protrusion: at height CE the beam projects ABOVE the far roofline,
-      // so any long extension reads as a bar floating in mid-air behind
-      // the shed.
-      let d6 = dLog * 0.35;
-      let tip = L + 5.2 + d6;
-      let q1 = P(L + 0.6, 0, CE), q2 = P(tip, 0, CE);
-      // outlined flat-ended quad; the shaft is WIDENED to the end disc's
-      // exact screen extent perpendicular to the shaft, so shaft and tip
-      // read as one radius
-      let qdx=q2.x-q1.x, qdy=q2.y-q1.y, ql=Math.hypot(qdx,qdy)||1;
-      let qux=-qdy/ql, quy=qdx/ql;
-      let qw = RLOG * Math.hypot(v.x*qux + v.y*quy, quy);
-      let qnx=qux*qw, qny=quy*qw;
-      // the cut face points AWAY from the viewer here — no end disc at
-      // all, just the shaft's clean outlined silhouette with a flat tip
-      X.fillStyle = '#6e473b'; X.strokeStyle = '#000'; X.lineWidth = 1 / UNIT_SCALE; X.lineJoin='round';
-      X.beginPath();
-      X.moveTo(q1.x+qnx,q1.y+qny); X.lineTo(q2.x+qnx,q2.y+qny);
-      X.lineTo(q2.x-qnx,q2.y-qny); X.lineTo(q1.x-qnx,q1.y-qny);
-      X.closePath(); X.fill(); X.stroke();
-      return;
-    }
-    if (useDir === 1) {
-      // Head-on: the log's end grain surges at the viewer. Swells slightly
-      // on the thrust, shrinks back into the opening on windup.
-      let p = P(L + 1.5 + dLog*0.55, 0, CE);
-      let rr = Math.max(1.8, RLOG + dLog*0.13);
-      X.fillStyle = '#6e473b'; X.strokeStyle = '#000'; X.lineWidth = lw;
-      X.beginPath(); X.arc(p.x, p.y, rr, 0, Math.PI*2); X.fill(); X.stroke();
-      X.fillStyle = GRAIN;
-      X.beginPath(); X.arc(p.x, p.y, rr*0.62, 0, Math.PI*2); X.fill();
-      return;
-    }
-    // SE front-diagonal. The shaft STARTS at the opening plane (a=L) — so
-    // retracting genuinely slides it into the dark hole and the thrust
-    // makes it burst out. The cut face points toward the viewer here, so
-    // the tip shows the lit END GRAIN disc.
-    let tip = L + 6 + dLog;
-    let p1 = P(L - 0.8, 0, CE), p2 = P(tip, 0, CE);
-    // outlined flat-ended quad, widened to the end disc's perpendicular
-    // screen extent (see NE note) — then the lit end-grain disc
-    let pdx=p2.x-p1.x, pdy=p2.y-p1.y, pl=Math.hypot(pdx,pdy)||1;
-    let pux=-pdy/pl, puy=pdx/pl;
-    let pw = RLOG * Math.hypot(v.x*pux + v.y*puy, puy);
-    let pnx=pux*pw, pny=puy*pw;
-    // fill the shaft but stroke ONLY the two long edges: the unstroked
-    // back end vanishes into the opening's dark ellipse, so the log reads
-    // as emerging from the hole instead of butting flat against the box
-    // (the tip's end disc covers the front edge)
-    X.fillStyle = '#6e473b';
-    X.beginPath();
-    X.moveTo(p1.x+pnx,p1.y+pny); X.lineTo(p2.x+pnx,p2.y+pny);
-    X.lineTo(p2.x-pnx,p2.y-pny); X.lineTo(p1.x-pnx,p1.y-pny);
-    X.closePath(); X.fill();
-    X.strokeStyle = '#000'; X.lineWidth = 1 / UNIT_SCALE; X.lineCap='butt';
-    X.beginPath(); X.moveTo(p1.x+pnx,p1.y+pny); X.lineTo(p2.x+pnx,p2.y+pny); X.stroke();
-    X.beginPath(); X.moveTo(p1.x-pnx,p1.y-pny); X.lineTo(p2.x-pnx,p2.y-pny); X.stroke();
-    // true perpendicular end disc showing the lit END GRAIN (cut face
-    // points toward the viewer here)
-    X.save(); X.transform(v.x, v.y, 0, -1, p2.x, p2.y);
-    X.beginPath(); X.arc(0, 0, RLOG, 0, Math.PI*2);
-    X.restore();
-    X.fillStyle = GRAIN; X.fill();
-    X.strokeStyle = '#000'; X.lineWidth = 0.9 / UNIT_SCALE; X.stroke();
-    // exit seam: a short black line across the shaft at the panel plane
-    // (a=L), a touch wider than the shaft — pins the log to the front
-    // panel so it reads as coming out THROUGH it
-    // seam center shifted along the shaft's perpendicular (lower-left in
-    // SE, mirrored to lower-right in SW) to align with the shaft's axis
-    let ex = P(L, 0, CE + 0.4);
-    ex = { x: ex.x + pux*0.45, y: ex.y + puy*0.45 };
-    X.strokeStyle = '#000'; X.lineWidth = 1.3 / UNIT_SCALE; X.lineCap='round';
-    X.beginPath();
-    X.moveTo(ex.x+pux*(pw+1.1), ex.y+puy*(pw+1.1));
-    X.lineTo(ex.x-pux*(pw+1.1), ex.y-puy*(pw+1.1));
-    X.stroke(); X.lineCap='butt';
-  };
-  // Dark opening in a gable face that the log emerges from. MUST be
-  // clearly larger than the log's screen cross-section (half-width
-  // ~RLOG*1.1) so a dark ring shows AROUND the shaft — a hole smaller than
-  // the log can never read as the log passing through it. Drawn BEHIND the
-  // log; the shaft's cut base hides inside the dark area.
-  let opening = (a) => {
-    let p = P(a, 0, CE);
-    X.fillStyle = '#2a1f14';
-    X.beginPath(); X.ellipse(p.x, p.y, 4.6, 5.1, 0, 0, Math.PI*2); X.fill();
-    X.strokeStyle = '#000'; X.lineWidth = 0.9 / UNIT_SCALE; X.stroke();
-  };
-  // Cross-brace X on the rear gable (plain planks otherwise).
-  let brace = (a) => {
-    X.strokeStyle = WOOD.beam; X.lineWidth = 1.4 / UNIT_SCALE;
-    let c1=P(a,-WB+1,CB+1), c2=P(a,WB-1,CE-1), c3=P(a,WB-1,CB+1), c4=P(a,-WB+1,CE-1);
-    X.beginPath(); X.moveTo(c1.x,c1.y); X.lineTo(c2.x,c2.y);
-    X.moveTo(c3.x,c3.y); X.lineTo(c4.x,c4.y); X.stroke();
-  };
-
-  // Wheel layout: three axles at a = -WA/0/+WA, mounted OUTSIDE the shed
-  // (AoE2) — fully visible, overlapping the skirt from in front on the
-  // near side, peeking past the body on the far side. Head-on, the square
-  // slabs stick out at the sides beyond the eave line. wheelPair draws
-  // ONE side's wheels sorted by projected screen depth, so the nearer
-  // wheel always paints over the farther one in every facing.
-  let wa = WA, wb = WB + 1.1, wbThin = WE + 1.2;
-  let wheelPair = (bSide) => {
-    // Head-on the true axle spacing climbs the stack too far up the body;
-    // compress it toward the NEAR end so the squares hug the ground line
-    // (the depth stagger stays, just tighter).
-    let thin = (useDir === 1 || useDir === 5);
-    let nearA = useDir === 5 ? -wa : wa;
-    let m = a => thin ? nearA - (nearA - a) * 0.5 : a;
-    [{a:-wa},{a:0},{a:wa}].map(w=>({a:m(w.a), y:P(m(w.a),bSide,WR).y}))
-      .sort((w1,w2)=>w1.y-w2.y)
-      .forEach(w=>wheel(w.a,bSide,WR));
-  };
-
-  if (useDir === 7) {
-    // TRUE PROFILE (E/W): a dedicated side ELEVATION, like the horse's
-    // profile pose — no iso box math. Viewer looks straight along the
-    // width axis: side wall below, the near roof slope as a band up to
-    // the horizontal ridge (slightly inset at the top ends so it doesn't
-    // read as a flat box), gable ends edge-on, log dead horizontal at the
-    // front. Ground at y=0, front = +x; the facing mirror makes W.
-    // Same physical model, elevation projection: lengths/heights map 1:1,
-    // then the whole pose is scaled by the size-constancy factor (see
-    // RAM_PROFILE_K) about the ground anchor.
-    X.scale(RAM_PROFILE_K, RAM_PROFILE_K);
-    const PL = L, PWAL = CB, PEAVE = CE, PRIDGE = CR, PWR = WR, PWA = WA;
-    let el = (pts, fill) => poly(pts.map(([x2,y2]) => ({x:x2, y:y2})), fill);
-    // far wheel row: the viewer sits above the ground plane, so the far
-    // side's wheels peek slightly HIGHER; dark silhouettes only.
-    X.fillStyle = '#241a10';
-    [-PWA, 0, PWA].forEach(x2 => {
-      X.beginPath(); X.arc(x2 + 1, -PWR - 2, PWR, 0, Math.PI*2); X.fill();
-    });
-    // Log BEHIND the body: in a true side view a cylinder IS a rectangle —
-    // no end-face ellipse, no perspective. Drawn before the wall/roof so
-    // the shed occludes its base and it reads as sliding out of the front.
-    // ALL WOOD (the iron head was removed; redesign may come later).
-    {
-      let xTip = PL + 6 + dLog, h2 = RLOG, y0 = -PEAVE;
-      X.fillStyle = '#6e473b';
-      X.strokeStyle = '#000'; X.lineWidth = 1 / UNIT_SCALE;
-      X.beginPath(); X.rect(PL - 4, y0 - h2, xTip - (PL - 4), h2*2); X.fill(); X.stroke();
-    }
-    // side wall
-    el([[-PL,-PWAL],[PL,-PWAL],[PL,-PEAVE],[-PL,-PEAVE]], WOOD.plankR);
-    // roof band: eave to ridge, ridge inset for depth
-    el([[-PL-1.2,-PEAVE],[PL+1.2,-PEAVE],[PL-0.6,-PRIDGE],[-PL+0.6,-PRIDGE]], WOOD.plankL);
-    // plank seams following the end slant
-    X.strokeStyle = 'rgba(0,0,0,0.18)'; X.lineWidth = 1 / UNIT_SCALE;
-    for (let t of [-0.5, 0, 0.5]) {
-      X.beginPath();
-      X.moveTo((PL+1.2) * t * 1.4, -PEAVE);
-      X.lineTo((PL-0.6) * t * 1.4, -PRIDGE);
-      X.stroke();
-    }
-    // team fascia along the eave
-    X.strokeStyle = tc; X.lineWidth = 3.2 / UNIT_SCALE; // thick enough to read at gameplay zoom
-    X.beginPath(); X.moveTo(-PL-1.2, -PEAVE+0.6); X.lineTo(PL+1.2, -PEAVE+0.6); X.stroke();
-    // near wheel row, full circles with the rolling spoke
-    [-PWA, 0, PWA].forEach(x2 => {
-      X.fillStyle = '#5a4630';
-      X.strokeStyle = '#1d150c'; X.lineWidth = 0.9 / UNIT_SCALE;
-      X.beginPath(); X.arc(x2, -PWR, PWR, 0, Math.PI*2); X.fill(); X.stroke();
-      let ang = rolling ? wheelRot : 0.6;
-      X.strokeStyle = '#3a2c1c'; X.lineWidth = 1 / UNIT_SCALE;
-      X.beginPath();
-      X.moveTo(x2 - Math.cos(ang)*PWR*0.7, -PWR - Math.sin(ang)*PWR*0.7);
-      X.lineTo(x2 + Math.cos(ang)*PWR*0.7, -PWR + Math.sin(ang)*PWR*0.7);
-      X.stroke();
-      X.fillStyle = '#8a6a4a';
-      X.beginPath(); X.arc(x2, -PWR, 0.8, 0, Math.PI*2); X.fill();
-    });
-  } else if (useDir === 0) {
-    // SE front-diagonal: far wheels → far slope sliver → near skirt +
-    // front gable → dark opening → LOG through it → near slope. The hole
-    // is bigger than the shaft, so its dark ring shows around the log and
-    // the log's cut base hides inside the darkness — clearly exiting the
-    // port.
-    wheelPair(-wb);
-    slope(-1, WOOD.plankL);
-    skirt(1, WOOD.plankR);
-    // plank front panel, NO hole — the log simply rides over the face
-    // (the near slope drawn after laps its exit from above)
-    gable(L, WOOD.plankR);
-    logBeam();
-    wheelPair(wb); // exterior wheels over the skirt, under the roof overhang
-    slope(1, WOOD.plankL); seams(1); fascia(1);
-  } else if (useDir === 6) {
-    // NE back-diagonal: log (far side, mostly hidden) → far wheels →
-    // near slope is the DOWN-facing one; rear gable toward the viewer.
-    logBeam(); // far tip first: everything after occludes its base
-    wheelPair(-wb);
-    slope(-1, WOOD.plankL);
-    skirt(1, WOOD.plankR);
-    gable(-L, WOOD.plankR);
-    brace(-L);
-    wheelPair(wb); // exterior wheels over the skirt, under the roof overhang
-    slope(1, WOOD.plankL); seams(1); fascia(1);
-  } else if (useDir === 1) {
-    // S head-on: rear slopes as flanks behind, front gable dominant,
-    // foreshortened log cap pointing at the viewer.
-    // Wheel stacks FIRST: all three axles show as a receding ladder of
-    // squares at each side, but the body paints over them — wheels live
-    // beside/under the ram, never on top of it. wheelPair keeps the
-    // far-to-near order within each stack.
-    wheelPair(-wbThin); wheelPair(wbThin);
-    slope(-1, WOOD.plankL); slope(1, WOOD.plankR);
-    seams(1); seams(-1);
-    // plank front panel, NO hole — the log's end disc rides over the face
-    gable(L, WOOD.plankR);
-    fascia(1); fascia(-1);
-    logBeam();
-  } else {
-    // N back view: rear gable toward the viewer, both slopes rising away.
-    // The far/front gable (a=+L) is fully hidden by the roof — don't draw
-    // it, or it paints over the slopes (painter's order).
-    // wheel stacks first — same occluded-by-body rule as S
-    wheelPair(-wbThin); wheelPair(wbThin);
-    slope(-1, WOOD.plankL); slope(1, WOOD.plankR);
-    seams(1); seams(-1);
-    gable(-L, WOOD.plankL);
-    brace(-L);
-    fascia(1); fascia(-1);
-  }
-
+  if (rolling) X.translate(0, Math.sin(paceClock(e)*0.2 + e.id) * 0.5);   // (rolling: a gentle sway)
+  if (e.facing === -1) X.scale(-1, 1);   // (it draws its own heading: undo drawUnit's mirror)
+  paintParts(parts);
   X.restore();
+}
+// The battering ram's parts in 2D — pov3d's ramModel, the same measures (RAM_DIM, ×SCALE): a plank shed on six solid
+// wheels, gabled, its roof's slopes thick slabs with the team's fascia along each eave, the log slung through the front
+// gable. pose: log (its thrust, px along the ram: back on the windup, out on the blow — the shed kicks with it), roll (the
+// wheels' turn). Painted far to near by what the heading shows: far wheels, the wall and gable it sees, the log, near
+// wheels, the roof over all.
+const ramCache = new Map(), ramWreckCache = new Map();
+// The ram's wreck (ramModel's, part for part on its hinges): age ms since it died; weathered: settled and grey. Its
+// pieces lie apart, so they sort by depth (the living ram's order is fixed: its roof covers it).
+function ramWreck2D(h, age, grey, tc){
+  const k = projKit(h), D = RAM_DIM, K = D.SCALE, { L, WB, CB, RLOG, WR, WTH } = D, WE = D.WE, T = 0.9, Tr = 1, Lr = L + D.OV, wallH = D.CE - CB, rise = D.CR - CB;
+  const cl = v => Math.max(0, Math.min(1, v)), fall = (a, d) => grey ? 1 : cl((age - a) / d) ** 2, bump = (a, d, amp) => !grey && age > a && age < a + d ? amp * Math.sin((age - a) / d * Math.PI) : 0;
+  const G = (c, g) => grey ? g : c, WALL = G('#987848', '#877e6c'), ROOF = G('#b89868', '#9a917f'), BARK = G(TREE_BARK, '#877e6c'), END = G('#8a6a4a', '#9a917f'), DARK = G('#33261a', '#6f6858'), FACE = G('#5a4630', '#8a826f');
+  const W = p => [p[0] * K, p[1] * K, p[2] * K];
+  // Painted in a fixed order, as the living ram is (centre depths mis-sort slabs lying across one another): the far
+  // wheels, the far wall and end, the log, the near wall and end, the near wheels, the roof's slopes over all.
+  let seq = 0; const layer = fn => { const n = k.parts.length; fn(); for (let i = n; i < k.parts.length; i++) k.parts[i].d = seq + (i - n) * 1e-4; seq++; };
+  const flat = (col, pts, outline = true) => layer(() => { const sp = pts.map(p => k.P(...W(p))); k.add(col, 0, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'cart', outline); });
+  const near = k.faces([0, 0, 1]) >= 0 ? 1 : -1, nearEnd = k.faces([1, 0, 0]) >= 0 ? 1 : -1;
+  const shedY = CB * (1 - fall(260, 280)) + bump(540, 220, 0.6), shed = p => [p[0], p[1] + shedY, p[2]];
+  // a side wall, toppling outward about its bottom outer edge
+  const tw = (Math.PI / 2) * fall(560, 420) - bump(980, 200, 0.07);
+  const wall = s => layer(() => box2D(k, (x, y, z) => W(shed(addV([0, 0, s * WB], cartRot([x, y, z], 'x', s * tw)))), shadeHex(WALL, 0.9), WALL, -L, 0, s > 0 ? -T : 0, L, wallH, s > 0 ? 0 : T));
+  // a gable end (the front's with the log's port), toppling out over its bottom edge
+  const tg = (Math.PI / 2) * fall(620, 430) - bump(1050, 200, 0.07);
+  const gable = sA => { const at = (y, z) => shed(addV([sA * L, 0, 0], cartRot([0, y, z], 'z', -sA * tg)));
+    flat(shadeHex(WALL, 0.92), [at(0, -WB), at(0, WB), at(wallH, WB), at(rise, 0), at(wallH, -WB)]);
+    if (sA > 0) flat(G('#2a1f14', '#5f5a4e'), [at(3.1, -2.95), at(3.1, 2.95), at(8.9, 2.95), at(8.9, -2.95)]); };
+  // the log, dropped out of its slings (the front gable standing toward the view: only what is out of the port)
+  const log = () => { const lf = fall(620, 430), y = (D.CE - CB) * (1 - lf) + RLOG * lf + bump(1050, 220, 0.8), x0 = nearEnd > 0 && tg < 0.6 ? L : 6, N = 14;
+    const ring = x => Array.from({ length: N }, (_, i) => { const q = i / N * 2 * Math.PI; return W(shed([x, y + RLOG * Math.sin(q), RLOG * Math.cos(q)])); });
+    layer(() => { const hull = loadHull(ring(x0).concat(ring(18)).map(p => k.P(...p))); k.add(BARK, 0, () => { X.moveTo(...hull[0]); for (const v of hull.slice(1)) X.lineTo(...v); X.closePath(); }, 'cart');
+      const sp = ring(nearEnd > 0 ? 18 : 6).map(p => k.P(...p)); if (nearEnd > 0 || tg > 0.6) k.add(END, 0, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'cart'); }); };
+  // a wheel: tips over its outer rim and lies flat, one after another
+  const wheel = (i, s) => { const x = [-8, 0, 8][i], kk = i * 2 + (s > 0 ? 1 : 0), a = (Math.PI / 2) * fall(300 + kk * 55, 380) - bump(680 + kk * 55, 180, 0.08), N = 16;
+    const at = (q, z) => W(addV([x, 0, s * (WB + 0.1 + WTH)], cartRot([WR * Math.cos(q), CB + WR * Math.sin(q), z], 'x', s * a)));
+    const ring = z => Array.from({ length: N }, (_, j) => at(j / N * 2 * Math.PI, z)), r0 = ring(-s * WTH), r1 = ring(0);
+    layer(() => { const hull = loadHull(r0.concat(r1).map(p => k.P(...p))); k.add(DARK, 0, () => { X.moveTo(...hull[0]); for (const v of hull.slice(1)) X.lineTo(...v); X.closePath(); }, 'cart');
+      if (k.faces(cartRot([0, 0, s], 'x', s * a)) > 0.02) { const sp = r1.map(p => k.P(...p)); k.add(FACE, 0, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'cart'); } }); };
+  // a roof slope: a rigid slab whose ridge drops onto the log while its eave swings out onto the fallen wall
+  const w0 = Math.hypot(WE, rise - wallH), phi0 = Math.atan2(rise - wallH, WE), rf = fall(600, 520), low = 2 * RLOG + Tr * 0.3;
+  const ridgeY = rise + (low - rise) * rf + bump(1120, 220, 0.9), phi = phi0 + (Math.asin(Math.min(1, (low - T) / w0)) - phi0) * rf;
+  const slope = s => { const dir = [0, Math.sin(phi), -s * Math.cos(phi)], n = [0, Math.cos(phi), s * Math.sin(phi)], E = [0, ridgeY - dir[1] * w0, s * 0.3 * rf - dir[2] * w0];
+    const ms = (x, y, z) => W(shed([x, E[1] + dir[1] * z + n[1] * y, E[2] + dir[2] * z + n[2] * y]));   // (x along the ram, z up the slope, y through the slab)
+    layer(() => box2D(k, ms, shadeHex(ROOF, 0.8), ROOF, -Lr, 0, 0, Lr, Tr, w0 + 0.8));
+    // (its planks' seams, as the living roof's — seen only from above it)
+    if (k.faces(n) > 0.02) for (const f of [0.38, 0.62, 0.86]) layer(() => { const sp = [[-Lr + 0.3, w0 * f - 0.12], [Lr - 0.3, w0 * f - 0.12], [Lr - 0.3, w0 * f + 0.12], [-Lr + 0.3, w0 * f + 0.12]].map(([x, z]) => k.P(...ms(x, Tr, z)));
+      k.add(shadeHex(ROOF, 0.74), 0, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'cart', false); });
+    if (!grey) layer(() => box2D(k, ms, tc, tc, -Lr - 0.1, Tr, 0, Lr + 0.1, Tr + 0.25, 1.3)); };
+  const axles = nearEnd > 0 ? [0, 1, 2] : [2, 1, 0], logFirst = nearEnd < 0 && tg < 0.6;   // (its tip beyond the far, standing gable: behind it)
+  for (const i of axles) wheel(i, -near);
+  wall(-near); if (logFirst) log(); gable(-nearEnd); if (!logFirst && nearEnd < 0) log();
+  wall(near); gable(nearEnd); if (nearEnd > 0) log();
+  for (const i of axles) wheel(i, near);
+  slope(-near); slope(near);
+  return k.parts;
+}
+function ramRig2D(h, pose, tc){
+  const k = projKit(h), D = RAM_DIM, K = D.SCALE, { L, WB, CB, CE, CR, RLOG, WR, WA, WTH } = D, WE = D.WE, T = 1, Lr = L + D.OV;
+  const kick = Math.max(0, pose.log || 0) * 0.2, m = (x, y, z) => [(x + kick) * K, y * K, z * K], S = q => k.P(...m(...q)), F = n => k.faces(n);
+  const WALL = '#987848', ROOF = '#b89868', SEAM = '#6f5632', DARK = '#33261a', FACE = '#5a4630';
+  let seq = 0; const poly = (col, pts, outline = true) => { const sp = pts.map(S); return k.add(col, seq++, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'ram', outline); };
+  // (a seam, a spoke: a thin strip between two points, w px wide on the screen)
+  const line = (col, a, b, w) => { const p = S(a), q = S(b), l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = -(q[1] - p[1]) / l * w / 2, ny = (q[0] - p[0]) / l * w / 2;
+    k.add(col, seq++, () => { X.moveTo(p[0] + nx, p[1] + ny); X.lineTo(q[0] + nx, q[1] + ny); X.lineTo(q[0] - nx, q[1] - ny); X.lineTo(p[0] - nx, p[1] - ny); X.closePath(); }, 'ram', false); };
+  const near = F([0, 0, 1]) >= 0 ? 1 : -1, front = F([1, 0, 0]) > 0.02, back = F([-1, 0, 0]) > 0.02, side = Math.abs(F([0, 0, 1])) > 0.02;
+  // a wheel: a solid drum on its axle (its tread the hull of its two faces), the outer face with its cross-bar turning
+  const wheel = (x, s) => { const z0 = s * (WB + 0.1), z1 = s * (WB + 0.1 + WTH), N = 18, ring = z => Array.from({ length: N }, (_, i) => { const a = i / N * 2 * Math.PI; return [x + WR * Math.cos(a), CB + WR * Math.sin(a), z]; });
+    const hull = loadHull(ring(z0).concat(ring(z1)).map(S)); k.add(DARK, seq++, () => { X.moveTo(...hull[0]); for (const v of hull.slice(1)) X.lineTo(...v); X.closePath(); }, 'ram');
+    if (F([0, 0, s]) > 0.02) { poly(FACE, ring(z1)); const a = pose.roll || 0, c = Math.cos(a) * (WR - 0.5), sn = Math.sin(a) * (WR - 0.5);
+      line('#3a2c1c', [x - c, CB + sn, z1], [x + c, CB - sn, z1], 1.1); const hub = S([x, CB, z1]); k.add('#8a6a4a', seq++, () => { X.moveTo(hub[0] + 0.9, hub[1]); X.arc(hub[0], hub[1], 0.9, 0, Math.PI * 2); }, 'ram', false); } };
+  // the log (ramModel's: 12 long, half of it out of the port at rest). Seen from the front only what is out of the port is
+  // drawn — the rest is inside, behind the gable: drawn whole it came out of the wall above its hole
+  const log = () => { const dl = (pose.log || 0) - kick, x0 = front ? Math.max(L, 6 + dl) : 6 + dl, x1 = 18 + dl; if (x1 - x0 < 0.3) return;
+    const N = 14, ring = x => Array.from({ length: N }, (_, i) => { const t = i / N * 2 * Math.PI; return [x, CE + RLOG * Math.sin(t), RLOG * Math.cos(t)]; });
+    const hull = loadHull(ring(x0).concat(ring(x1)).map(S)); k.add(TREE_BARK, seq++, () => { X.moveTo(...hull[0]); for (const v of hull.slice(1)) X.lineTo(...v); X.closePath(); }, 'ram');
+    if (front) poly('#8a6a4a', ring(x1)); };
+  const axles = F([1, 0, 0]) >= 0 ? [-WA, 0, WA] : [WA, 0, -WA];   // (the far axle first)
+  for (const x of axles) wheel(x, -near);
+  if (!front) log();   // (its tip beyond the far gable: the shed stands before it)
+  // the wall the view sees, its planks' seams along it
+  if (side) { const z = near * WB; poly(shadeHex(WALL, near * k.P(0, 0, 1)[0] < 0 ? 0.92 : 0.78), [[-L, CB, z], [L, CB, z], [L, CE, z], [-L, CE, z]]);
+    for (const y of [CB + 2, CB + 4]) line(SEAM, [-L + 0.4, y, z], [L - 0.4, y, z], 0.7); }
+  // the gable it sees: the front's with the log's port, the back's plain planks
+  for (const [sx, vis] of [[1, front], [-1, back]]) { if (!vis) continue; const x = sx * L, g = shadeHex(WALL, sx * k.P(1, 0, 0)[0] < 0 ? 0.95 : 0.82);
+    poly(g, [[x, CB, -WB], [x, CB, WB], [x, CE, WB], [x, CR, 0], [x, CE, -WB]]);
+    for (const y of [CB + 2, CB + 4]) line(SEAM, [x, y, -WB + 0.4], [x, y, WB - 0.4], 0.7);
+    if (sx > 0) poly('#2a1f14', [[x, 6.1, -2.95], [x, 6.1, 2.95], [x, 11.9, 2.95], [x, 11.9, -2.95]]); }
+  if (front) log();
+  for (const x of axles) wheel(x, near);
+  // the roof: each slope a slab from its eave up to the ridge — the far one first; of each, the edges the view sees
+  // (its ends, its eave), then its top with the seams of its planks and the team's fascia along the eave
+  const rise = CR - CE, w0 = Math.hypot(WE, rise);
+  for (const s of [-near, near]) { const dz = -s * WE / w0, dy = rise / w0, n = [0, WE / w0 * T, s * rise / w0 * T];   // (up the slope; through the slab)
+    const at = (x, u, up) => [x, CE + dy * u + (up ? n[1] : 0), s * WE + dz * u + (up ? n[2] : 0)], U = w0 + 0.4, top = F([0, n[1], n[2]]) > 0.02;
+    const lit = shadeHex(ROOF, s === near ? 1 : 0.86), edge = shadeHex(ROOF, 0.7);
+    // (the far slope's overhang past the gable: its underside shows from this side — without it the slab's end stood off the wall)
+    if (s !== near) for (const sx of [-1, 1]) if (F([sx, 0, 0]) > 0.02 && F([0, -n[1], -n[2]]) > 0.02) poly(shadeHex(ROOF, 0.55), [at(sx * L, 0), at(sx * L, U), at(sx * Lr, U), at(sx * Lr, 0)], false);
+    for (const sx of [-1, 1]) if (F([sx, 0, 0]) > 0.02) poly(edge, [at(sx * Lr, 0), at(sx * Lr, U), at(sx * Lr, U, 1), at(sx * Lr, 0, 1)]);
+    if (F([0, -dy, -dz]) > 0.02) poly(edge, [at(-Lr, 0), at(Lr, 0), at(Lr, 0, 1), at(-Lr, 0, 1)]);
+    if (!top) continue;
+    poly(lit, [at(-Lr, 0, 1), at(Lr, 0, 1), at(Lr, U, 1), at(-Lr, U, 1)]);
+    for (const f of [0.38, 0.62, 0.86]) line(shadeHex(ROOF, 0.74), at(-Lr + 0.3, w0 * f, 1), at(Lr - 0.3, w0 * f, 1), 0.7);
+    poly(tc, [at(-Lr, 0, 1), at(Lr, 0, 1), at(Lr, 1.5, 1), at(-Lr, 1.5, 1)]); }
+  return k.parts;
 }
 
 // ---- The trade cart: pov3d's cartModel projected at its heading (projKit) ----
@@ -1296,33 +887,80 @@ const cart2DState = new Map(), cartCache = new Map();
 const BOAT_HULL = [[-15, 4.6, 6.2], [-13, 6.2, 5], [-7, 7.4, 4.3], [0, 7.6, 4.1], [6, 6.9, 4.3], [11, 5.1, 5], [15, 2.6, 6.2], [17.5, 0.5, 7.4]];
 const BOAT_FLARE = 0.72, BOAT_MAST = [-1, 30], BOAT_SAIL = { y0: 10, y1: 26, half: 8.5, belly: 2.6 };
 // its fisherman: where he stands (on the floor, aft of the mast) and his size (a villager's, ×); the floor's height
-const BOAT_FLOOR = 1.6, BOAT_FISHER = [-8, 1.6, 2.4], BOAT_FISHER_K = 0.95;   // (to starboard of the tiller: the mast not across his view ahead)
+const BOAT_FLOOR = 1.6, BOAT_FISHER = [-4, 1.6, 2.6], BOAT_FISHER_K = 0.95, BOAT_ROW_DX = 5.5;   // (abaft the mast, to starboard; its oars' station: forward of BOAT_OARLOCK's — the catch lies aft)
+// A hull's spec (both views draw any ship from one): its sections, flare and floor, mast and sail, rowing stations
+// ([dx, the oarlock's half-beam — 0: BOAT_OARLOCK's]) and its fittings (deco: stem/stern posts, rail shields).
+// An open boat's inside (the Boat, the Ferry — both views): a light planked floor, its walls one wood a step darker —
+// not the Barge's dark walls, which swallowed the floor's edge.
+const BOAT_OPEN = { inside: '#8a6843', floor: '#a8845a', seam: '#5c3d22' };
+const BOAT_SPEC = { open: BOAT_OPEN, planks: { deck: [-0.55, 0, 0.55], side: [] }, hull: BOAT_HULL, flare: BOAT_FLARE, floor: BOAT_FLOOR, mast: BOAT_MAST, sail: BOAT_SAIL, rows: [[BOAT_ROW_DX, 0]] };
 // fishing: he stands at the side toward the school, the net's ring out on the water beyond it (boat frame, pre-BOAT_K)
-const BOAT_HAULER = [-7, 1.6, -2.6], BOAT_NET = [-6, -17];   // (well aft of the sail: facing the net, through his eyes, it's out of view)
+const BOAT_HAULER = [0, 1.6, -2.6], BOAT_NET = [1, -17];   // (amidships, beside the mast: the catch behind him, aft)
 // his hands at the gunwale as he hauls (boat frame): where the net's rope comes up to him, and the fish with it
-const BOAT_HANDS = [-7, 7.5, -6.5];
-// A fish coming up in the net as he hauls (both views): every BOAT_CATCH_EVERY s while it fishes, for BOAT_CATCH_DUR s —
-// u 0..1 (up out of the water to his hands, a wriggle there, and in over the side); null between
-const BOAT_CATCH_EVERY = 3.2, BOAT_CATCH_DUR = 1.4;
-function boatCatch(e, t){ const u = ((t + (e.id || 0) * 0.53) % BOAT_CATCH_EVERY) / BOAT_CATCH_DUR; return u < 1 ? u : null; }
-// where that fish is (boat frame) and how it's turned: rising along the rope from the net's near float, then at his hands
-function boatCatchAt(u){ const [hx, hy, hz] = BOAT_HANDS, [nx, nz] = BOAT_NET, s = Math.min(1, u / 0.55), e = s * s * (3 - 2 * s);
-  const p = [nx + (hx - nx) * e, 0.5 + (hy - 0.5) * e + 3 * Math.sin(Math.PI * e) * (1 - e), nz + 8 + (hz - nz - 8) * e];
-  return { p, wig: u > 0.5 ? Math.sin(u * 40) * 0.5 : 0.15 * Math.sin(u * 20), fade: u > 0.85 ? (1 - u) / 0.15 : 1 }; }
-// the catch on its floor, forward of the mast, a fish a sixth of a load (pose.load: how many show): [x, z, heading]
-const BOAT_CATCH = [[4, 1.5, 0.4], [6.5, -1.8, -0.3], [3.5, -2.2, 2.6], [8.5, 0.8, 2.9], [5.5, 0.2, -1.2], [9, -2.4, 0.9]], BOAT_FISH = { col: '#dfe7ea', back: '#8fa6b2', fin: '#6f8796' };
+const BOAT_HANDS = [0, 7.5, -6.5];
+// A fish taken from the net as he hauls (both views): one a beat, every beat, while it fishes — the beat as long as the
+// boat takes to catch one more of its heap's fish (boatBeat: its gather rate), so the heap keeps time with
+// the catch. u 0..1 through BOAT_CATCH_U's beats: he reaches down over the side; takes it by the tail as it breaks the
+// water; lifts it, hanging head down; turns his whole body round to the heap (the stern: BOAT_CATCH) with it swinging; and
+// lays it on the heap — then turns back to the side. haulPose's hands keep the same beats.
+const BOAT_CATCH_U = { reach: 0.25, grab: 0.3, lift: 0.45, swing: 0.7, land: 0.8 };
+const BOAT_CATCH_TURN = 1.5;   // (his turn round to the heap, rad: + to his left — facing the net, the stern)
+// a beat (s): the time to catch a heap's fish — the food it stands for, each at the fish gather cooldown (gatherCooldownFor)
+const boatBeat = e => (UNITS.fishingship.carryMax / BOAT_CATCH.length) * gatherCooldownFor(e.team, 'fish', GATHER_TASKS.fish.cooldown) / TPS / (e.gatherX >= 0 && map[e.gatherY][e.gatherX].trap ? TRAP_RATE : 1);   // (a Fish Trap: slower)
+// The heap as the throws build it (viewer-only, both views): a fish landing adds one while the boat has caught more
+// than the heap shows (boatLoad, from its load) — at its own gather rate it always has; emptied at the Dock, the heap too.
+const boatCatches = new Map();
+function boatCatchState(e, t){
+  const P = boatBeat(e), ph = t + (e.id || 0) * 0.53, n = Math.floor(ph / P), u = ph / P - n, real = boatLoad(e);
+  let s = boatCatches.get(e.id); if (!s) boatCatches.set(e.id, s = { n, shown: real, landed: true });
+  if (s.n !== n) { s.n = n; s.landed = false; }
+  if (real < s.shown) s.shown = real;
+  if (!s.landed && u >= BOAT_CATCH_U.land) { s.landed = true; if (real > s.shown) s.shown++; }
+  s.u = u; return s;
+}
+const boatCatch = (e, t) => boatCatchState(e, t).u;   // (where this beat's fish is: boatCatchAt)
+// the heap as shown: fishing, as the throws have built it; else the load
+const boatHeap = (e, t, fishing) => fishing ? boatCatchState(e, t).shown : boatLoad(e);
+// where that fish is (boat frame) and how it hangs: { p, wig (a wriggle, rad), hang (0 lying along the boat .. 1 head
+// down from his fist), spin (rad), fade } — at the water's surface below his reach; lifted into his hands; from then in
+// his hands (H: boatHauler's hands — haulPose's own, so it goes where they go and is held as they are), hanging below
+// them; laid on the heap, gone as it lands (the heap shows it)
+function boatCatchAt(u, H){ const [hx, , hz] = BOAT_HANDS, U = BOAT_CATCH_U, ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+  const W = [hx, 0.4, hz - 2], wig = 0.3 * Math.sin(u * 18), hung = [H[0], H[1] - 2.2, H[2]];   // (W: where it breaks the water; hung: its middle below the fists)
+  if (u < U.grab) return { p: W, wig, hang: 1, spin: 0, fade: ease((u - U.reach + 0.05) / 0.08) };   // (breaking the water as his hands come down)
+  if (u < U.lift) { const k = ease((u - U.grab) / (U.lift - U.grab)); return { p: W.map((v, i) => v + (hung[i] - v) * k), wig, hang: 1, spin: 0, fade: 1 }; }
+  return { p: hung, wig: u < U.swing ? wig : 0, hang: 1, spin: 0, fade: u < U.land ? 1 : Math.max(0, 1 - (u - U.land) / 0.04) }; }
+// his hands' middle in the boat's frame as he hauls (haulPose at beat t), him standing at L.at turned hp (map rad): the
+// rig's frame (x his forward, y up negative, z his right) through his heading into the boat's (art px → boat units: k)
+function boatHauler(L, t, hp, eye = false){ const P = haulPose(t, eye), k = BOAT_FISHER_K / BOAT_K, d = hp - L.h, c = Math.cos(d), sn = Math.sin(d);
+  const x = (P.hands[0][0] + P.hands[1][0]) / 2, y = (P.hands[0][1] + P.hands[1][1]) / 2, z = (P.hands[0][2] + P.hands[1][2]) / 2;
+  return [L.at[0] + (x * c - z * sn) * k, L.at[1] + (5 - y) * k, L.at[2] + (x * sn + z * c) * k]; }   // (a rig point's height: 5 − y — it stands on y = 5)
+// the catch on its floor, aft — clear of where anyone stands — a fish a sixth of a load (pose.load: how many show): [x, z, heading]
+const BOAT_CATCH = [[-11, 1.5, 0.4], [-8.5, -1.8, -0.3], [-11.5, -2.2, 2.6], [-6.5, 0.8, 2.9], [-9.5, 0.2, -1.2], [-6, -2.4, 0.9]], BOAT_FISH = { col: '#dfe7ea', back: '#8fa6b2', fin: '#6f8796' };
 // A point of its sail (both views): column i (0..8 across), its head or its foot — bellied as full as the wind fills it
 // (pose.sail), a ripple running across it on the wind (pose.flap: the phase, 8 steps — cached poses); slack, it flutters
 // more; the foot more than the head (the TC canvas's wind, TC_CANVAS)
 const BOAT_FLAP = 8;
-function boatSailAt(i, foot, pose){
-  const Sl = BOAT_SAIL, mx = BOAT_MAST[0], fill = pose.sail == null ? 1 : pose.sail, b = Sl.belly * fill, f = 1 - (2 * i / 8 - 1) ** 2, z = -Sl.half + 2 * Sl.half * i / 8;
+function boatSailAt(i, foot, pose, S = BOAT_SPEC){
+  const Sl = S.sail, mx = S.mast[0], u = 1 - (pose.furl || 0), fill = (pose.sail == null ? 1 : pose.sail) * u, b = Sl.belly * fill, f = 1 - (2 * i / 8 - 1) ** 2, z = -Sl.half + 2 * Sl.half * i / 8;
   const r = (fill >= 1 ? 0.22 : 0.5) * (foot ? 1 : 0.3) * Math.sin(2 * Math.PI * ((pose.flap || 0) + i / 8 * 0.75));
-  return foot ? [mx + 1 + b * 1.3 * f + r, Sl.y0, z * 0.92] : [mx + 1 + b * f + r, Sl.y1, z];
+  // (furling: its foot gathered up to the yard, its head into the roll's middle — boatRig2D's roll, under the yard)
+  const head = pose.furl > 0 ? Sl.y1 - 0.1 - 1.2 * pose.furl : Sl.y1;
+  return foot ? [mx + 1 + b * 1.3 * f + r * u, head - (head - Sl.y0) * u, z * (0.92 + 0.08 * (1 - u))] : [mx + 1 + b * f + r, head, z];
+}
+// How far a boat's sail is rolled up (0 set .. 1 furled; viewer-only, both views): eased over BOAT_FURL_TICKS toward
+// furled while it lies still, set again under way — in BOAT_FURL_STEPS steps (cached poses). A boat first seen: as it is.
+const BOAT_FURL_TICKS = 36, BOAT_FURL_STEPS = 12, boatFurls = new Map();
+function boatFurl(e){
+  const want = boatUnderWay(e) ? 0 : 1, s = boatFurls.get(e.id);
+  if (!s) { boatFurls.set(e.id, { k: want, at: animTick }); return want; }
+  const dt = animTick - s.at; s.at = animTick;
+  if (dt > 0) s.k = want > s.k ? Math.min(want, s.k + dt / BOAT_FURL_TICKS) : Math.max(want, s.k - dt / BOAT_FURL_TICKS);
+  return Math.round(s.k * BOAT_FURL_STEPS) / BOAT_FURL_STEPS;
 }
 const boatFlap = t => Math.floor(((t * 0.6) % 1 + 1) % 1 * BOAT_FLAP) / BOAT_FLAP;   // (t: seconds, its own phase)
 const boatLoad = e => e.carrying > 0 ? Math.max(1, Math.min(BOAT_CATCH.length, Math.ceil(e.carrying / (e.carryMax || 15) * BOAT_CATCH.length))) : 0;
-const BOAT_COL = { hull: '#7a5534', strake: '#5c3d22', inside: '#5e4329', deck: '#a8845a', mast: '#6e5138', net: '#8f8a70' };
+const BOAT_COL = { hull: '#7a5534', strake: '#5c3d22', crease: '#3d2815', inside: '#5e4329', deck: '#a8845a', mast: '#6e5138', net: '#8f8a70' };
 // pose: bob (px up), roll (rad, about its length), pitch (rad, bow up), sail (the belly's fill 0..1), net (a net out
 // astern, 0..1). Returns the point mapping a hull-frame point through the pose.
 const TILE_ART_PX = HALF_TW * Math.SQRT2 / UNIT_SCALE;   // (art px a tile: the rigs' frame — pov3d's ax)
@@ -1333,12 +971,12 @@ const boatPose = pose => p => addV(cartRot(cartRot(p.map(v => v * BOAT_K), 'x', 
 // to the gunwale's opening; rig: the mast, yard and sail as parts (sorted with its fisherman by depth — boatLook's
 // caller); skin(): the hull's outer faces turned to the view, last — over the fisherman's legs and the mast's foot (he
 // stands in the boat), outlined only on their own edges }.
-function boatRig2D(h, pose, tc){
-  const k = projKit(h), { tube, blob } = k, m = boatPose(pose), H = BOAT_HULL, F = BOAT_FLOOR, n = H.length, TAU = Math.PI * 2;
-  const G = H.map(([x, w, y]) => [m([x, y, -w]), m([x, y, w])]), Wl = H.map(([x, w]) => [m([x, 0, -w * BOAT_FLARE]), m([x, 0, w * BOAT_FLARE])]);
+function boatRig2D(h, pose, tc, S = BOAT_SPEC){
+  const k = projKit(h), { tube, blob } = k, m = boatPose(pose), H = S.hull, F = S.floor, FLR = S.flare, n = H.length, TAU = Math.PI * 2;
+  const G = H.map(([x, w, y]) => [m([x, y, -w]), m([x, y, w])]), Wl = H.map(([x, w]) => [m([x, 0, -w * FLR]), m([x, 0, w * FLR])]);
   const P = q => k.P(...q), all = G.flat().concat(Wl.flat()).map(P), sil = loadHull(all);
   const ring = (y, f) => H.map(([x, w, gy]) => P(m([x, y == null ? gy : y, -w * f]))).concat(H.slice().reverse().map(([x, w, gy]) => P(m([x, y == null ? gy : y, w * f]))));
-  const open = ring(null, 0.86), floor = ring(F, BOAT_FLARE * 0.86);
+  const open = ring(null, 0.86), rim = ring(null, 1), floor = ring(F, FLR * 0.86);
   const path = pts => { X.moveTo(...pts[0]); for (const q of pts.slice(1)) X.lineTo(...q); X.closePath(); };
   // the outer faces the view sees: each side's quads between neighbouring sections, the transom; a face's edge is
   // outlined where the next face along isn't seen (its contour)
@@ -1354,8 +992,13 @@ function boatRig2D(h, pose, tc){
   const base = () => {
     if (window._maskDraw) { X.fillStyle = '#000'; X.beginPath(); path(sil); X.fill(); return; }
     X.fillStyle = BOAT_COL.hull; X.beginPath(); path(sil); X.fill(); X.stroke();
+    X.fillStyle = BOAT_COL.deck; X.beginPath(); path(rim); X.fill();   // (the gunwale's top: it faces up — the light wood, pov3d's rim)
     X.save(); X.beginPath(); path(open); X.clip();
-    X.fillStyle = BOAT_COL.inside; X.fill(); X.fillStyle = BOAT_COL.deck; X.beginPath(); path(floor); X.fill();
+    X.fillStyle = S.open ? S.open.inside : BOAT_COL.inside; X.fill(); X.fillStyle = S.open ? S.open.floor : BOAT_COL.deck; X.beginPath(); path(floor); X.fill();
+    // (a planked deck — S.planks: its seams fore and aft, each at its share of the deck's width)
+    if (S.planks) { X.save(); X.strokeStyle = S.open ? S.open.seam : BOAT_COL.strake; X.globalAlpha = 0.8; X.lineWidth = 1.2 / UNIT_SCALE; X.beginPath();
+      for (const f of S.planks.deck) H.forEach(([x, w], i) => { const q = P(m([x, F, w * FLR * 0.86 * f])); if (i) X.lineTo(...q); else X.moveTo(...q); });
+      X.stroke(); X.restore(); }
     // the catch heaped on the floor: each fish the fishes' own outline (FISH_SHAPE) lying on its side — its blue-grey
     // back, a pale flank stripe, an eye — each a little higher than the last
     for (let i = 0; i < (pose.load || 0); i++) { const [fx, fz, fa] = BOAT_CATCH[i], Lf = FISH_LEN * TILE_ART_PX / BOAT_K, c = Math.cos(fa) * Lf, sn = Math.sin(fa) * Lf, y = F + 1 + i * 0.45;
@@ -1364,12 +1007,18 @@ function boatRig2D(h, pose, tc){
       X.fillStyle = BOAT_FISH.col; X.beginPath(); path([at(0.42, -0.02), at(0.3, -0.12), at(0.05, -0.15), at(-0.25, -0.08), at(-0.3, -0.02), at(0.05, -0.04)]); X.fill();
       const ey = at(0.36, 0.04); X.fillStyle = '#111'; X.beginPath(); X.arc(ey[0], ey[1], 0.7, 0, Math.PI * 2); X.fill(); }
     X.restore();
-    X.save(); X.lineWidth = 1.2 / UNIT_SCALE; X.beginPath(); path(open); X.stroke(); X.restore(); };
+    // (the rim's inner edge: a crease in the wood, not a silhouette — thin and brown; black, it doubled the hull's own line beside it)
+    X.save(); X.strokeStyle = BOAT_COL.crease; X.lineWidth = 1 / UNIT_SCALE; X.beginPath(); path(open); X.stroke(); X.restore(); };
   const skin = () => {
     if (window._maskDraw) return;
     X.fillStyle = BOAT_COL.hull; X.beginPath();
     for (const q of quads) if (q.vis) path(q.pts); if (tr.vis) path(tr.pts); X.fill();
     X.fillStyle = BOAT_COL.strake; X.beginPath(); for (const q of quads) if (q.vis) path(strake(q.sd, q.i)); X.fill();
+    // (planked sides — S.planks: a seam along each, by its height from the rail down to the water)
+    if (S.planks) { X.save(); X.strokeStyle = BOAT_COL.strake; X.globalAlpha = 0.6; X.lineWidth = 0.9 / UNIT_SCALE; X.beginPath();
+      for (const q of quads) if (q.vis) for (const y of S.planks.side) { const [a, b, c, d] = q.pts, ya = H[q.i][2], yb = H[q.i + 1][2]; if (y > ya - 2.8 || y > yb - 2.8) continue;
+        const fa = 1 - y / ya, fb = 1 - y / yb; X.moveTo(a[0] + (d[0] - a[0]) * fa, a[1] + (d[1] - a[1]) * fa); X.lineTo(b[0] + (c[0] - b[0]) * fb, b[1] + (c[1] - b[1]) * fb); }
+      X.stroke(); X.restore(); }
     // (the water below and a face's open ends: its silhouette, the bold line; the gunwale over the open top: a crease, the thin one)
     X.beginPath();
     for (const q of quads) { if (!q.vis) continue; const [a, b, c, d] = q.pts;
@@ -1382,77 +1031,337 @@ function boatRig2D(h, pose, tc){
     for (const q of quads) if (q.vis) { X.moveTo(...q.pts[0]); X.lineTo(...q.pts[1]); }
     if (tr.vis) { X.moveTo(...tr.pts[0]); X.lineTo(...tr.pts[1]); }
     X.stroke(); };
-  // rowed (till the Dock's Sails): the oars (boatOars), each a shaft and its paddle — no mast
-  if (pose.oars) { const oars = boatOars(pose).map(o => { const d = o.blade.map((v, j) => v - o.lock[j]), L3 = Math.hypot(...d) || 1, ux = d[0] / L3, uy = d[1] / L3, uz = d[2] / L3;
+  // its fittings (S.deco: posts, shields), each with the side it stands on (sd: −1 port .. 1 starboard, 0 an end), apart from the rig
+  // (pose.part — drawBoatBody's split: 'hull' this far and no further, kept a heading; 'moving' the oars or the rig
+  // alone, every frame. None: the whole boat, as the pose says — a wreck's)
+  const deco = S.deco && pose.part !== 'moving' ? S.deco(tc).map(f => { f.make(k, m); return { sd: f.sd, end: f.end, parts: k.parts.splice(0, k.parts.length) }; }) : [];
+  const stand = S.stand && pose.part !== 'moving' ? (S.stand(k, m), k.parts.splice(0, k.parts.length)) : [];
+  if (stand.length && pose.part == null) deco.push({ sd: 0, end: -1, parts: stand });
+  if (S.live && pose.part == null) for (const f of S.live(tc, pose)) { f.make(k, m); deco.push({ sd: f.sd, end: f.end, parts: k.parts.splice(0, k.parts.length) }); }   // (the whole boat, a wreck: its moving fitting with the rest)
+  if (pose.part === 'hull') return { base, skin, deco, stand };
+  // rowed (till the Dock's Sails): the oars (boatOars) at each station, each a shaft and its paddle — no mast
+  // (a station nobody sits at — pose.rowers: how many aboard, one to a station stern first — leaves its oars hanging)
+  if (pose.oars) { const oars = S.rows.flatMap(([dx, wz], j) => boatOars(j < pose.rowers ? pose : { ...pose, hang: true }, dx, wz)).map(o => { const d = o.blade.map((v, j) => v - o.lock[j]), L3 = Math.hypot(...d) || 1, ux = d[0] / L3, uy = d[1] / L3, uz = d[2] / L3;
       const Lh = Math.hypot(ux, uz) || 1, px = -uz / Lh, pz = ux / Lh;   // (along the shaft, its slope too; across it, level)
       const at = (r, w) => P(m([o.blade[0] + ux * r + px * w, o.blade[1] + uy * r, o.blade[2] + uz * r + pz * w]));   // (r along the oar from its tip, w across it)
-      tube(BOAT_OAR.shaft, [m(oarEnd(o)), m(o.lock)], BOAT_OAR.r, 'boat'); const inb = k.parts.splice(0);   // (over the boat, to its oarlock: its end past his fist)
-      tube(BOAT_OAR.shaft, [m(o.lock), m([o.blade[0] - ux * 3.2, o.blade[1] - uy * 3.2, o.blade[2] - uz * 3.2])], BOAT_OAR.r, 'boat');   // (out over the water)
+      const near = k.faces([0, 0, o.s]) > 0, lk = (a) => m([o.lock[0] + ux * a, o.lock[1] + uy * a, o.lock[2] + uz * a]);
+      // (one shaft in two lengths, painted apart: the later one's round end drew its outline across the earlier at the oarlock —
+      // a bare patch of shaft over the joint, on whichever is painted last, makes it one again)
+      const patch = d => { const sp = [lk(-1.3), lk(1.3)].map(P), rr = BOAT_OAR.r * 0.72, l = Math.hypot(sp[1][0] - sp[0][0], sp[1][1] - sp[0][1]) || 1, nx = -(sp[1][1] - sp[0][1]) / l * rr, ny = (sp[1][0] - sp[0][0]) / l * rr;
+        k.add(BOAT_OAR.shaft, d, () => { X.moveTo(sp[0][0] + nx, sp[0][1] + ny); X.lineTo(sp[1][0] + nx, sp[1][1] + ny); X.lineTo(sp[1][0] - nx, sp[1][1] - ny); X.lineTo(sp[0][0] - nx, sp[0][1] - ny); X.closePath(); }, 'boat', false); };
+      const it = tube(BOAT_OAR.shaft, [m(oarEnd(o)), m(o.lock)], BOAT_OAR.r, 'boat'); if (!near) patch(it.d + 0.001); const inb = k.parts.splice(0);   // (over the boat, to its oarlock: its end past his fist)
+      const ot = tube(BOAT_OAR.shaft, [m(o.lock), m([o.blade[0] - ux * 3.2, o.blade[1] - uy * 3.2, o.blade[2] - uz * 3.2])], BOAT_OAR.r, 'boat'); if (near) patch(ot.d + 0.001);   // (out over the water)
       // the paddle: a flat blade along the oar's end, wider than the shaft, its tip rounded
       const pad = [at(-3.6, 0.5), at(-2.6, 1.6), at(-0.4, 1.7), at(0.2, 1), at(0.2, -1), at(-0.4, -1.7), at(-2.6, -1.6), at(-3.6, -0.5)];
       k.add(BOAT_OAR.blade, k.depth(...(([x, , z]) => [x, z])(m(o.blade))), () => path(pad), 'boat');
-      return { near: k.faces([0, 0, o.s]) > 0, inb, outb: k.parts.splice(0) }; });   // (each in two: in over the boat, out over the water — layered apart)
-    return { base, rig: [], skin, oars }; }
+      return { near, inb, outb: k.parts.splice(0) }; });   // (each in two: in over the boat, out over the water — layered apart)
+    return { base, rig: [], skin, oars, deco }; }
   // the mast, and the team's square sail on its yard, bellied by the wind
-  const [mx, mh] = BOAT_MAST, Sl = BOAT_SAIL, b = Sl.belly * (pose.sail == null ? 1 : pose.sail);
-  tube(BOAT_COL.mast, [m([mx, F, 0]), m([mx, mh, 0])], 1.1, 'boat');
-  tube(BOAT_COL.mast, [m([mx + 0.6, Sl.y1 + 0.8, -Sl.half - 1]), m([mx + 0.6, Sl.y1 + 0.8, Sl.half + 1])], 0.8, 'boat', 0.004);
+  const [mx, mh] = S.mast, Sl = S.sail, b = Sl.belly * (pose.sail == null ? 1 : pose.sail);
+  const mast = tube(BOAT_COL.mast, [m([mx, S.mastFoot || F, 0]), m([mx, mh, 0])], 1.1, 'boat');
+  // everything on the mast hangs forward of it: before it when the view sees the boat's front, else behind — by the
+  // heading alone (side-on their depths tie, and the rocking would flip them frame to frame)
+  const rigged = () => { const ds = k.parts.filter(q => q !== mast).map(q => q.d); if (ds.length) mast.d = k.faces([1, 0, 0]) >= 0 ? Math.min(...ds) - 1e-4 : Math.max(...ds) + 1e-4;
+    return { base, rig: k.parts, skin, deco }; };
+  const Y0 = Sl.y1 + 0.8, X0 = mx + 0.6, R0 = 0.8;   // (the yard: its height, its offset forward of the mast, its radius)
+  const yard = tube(BOAT_COL.mast, [m([X0, Y0, -Sl.half - 1]), m([X0, Y0, Sl.half + 1])], R0, 'boat', 0.004);
+  // stopped (fishing, waiting): the sail rolled up under its yard — the wind won't carry her off; furling, the roll
+  // thickening as the cloth gathers into it (boatFurl). Rolled up from its foot, the sail keeps its stripes: team and tan
+  // lengths along the roll, where its columns were (boatSailAt's z)
+  let roll = null; const onRoll = [];
+  if (pose.furl > 0) { const rr = 0.4 + 1.2 * pose.furl, fx = X0 + 0.3, fy = Y0 - R0 - rr + 0.3, sag = 0.5 * pose.furl, h = Sl.half, L = h;
+    // (it sags a little between the yard's ends and tapers to them: rAt/yAt, the tube's own straight runs)
+    // (in two halves, each its outer stripe's colour — the team's to port, tan to starboard, boatSailAt's columns — the
+    // inner stripe of each painted on it; each half's round end at the middle falls on the other's like-coloured stripe)
+    roll = tube(tc, [m([fx, fy, -L]), m([fx, fy - sag, 0])], [rr * 0.75, rr], 'boat', 0.005);
+    const starboard = tube(TC_CANVAS.tan, [m([fx, fy - sag, 0]), m([fx, fy, L])], [rr, rr * 0.75], 'boat', 0.005); starboard.d = roll.d; onRoll.push(starboard);
+    const rAt = z => rr * (1 - 0.25 * Math.min(1, Math.abs(z) / L)), yAt = z => fy - sag * (1 - Math.min(1, Math.abs(z) / L));
+    // a band on it is the near half of a loop about its length (side-on, a stripe across; end-on, an arc round its end)
+    const N = 16, vis = [], ring = [];
+    for (let i = 0; i < N; i++) { const a = i / N * TAU, c = Math.cos(a), sn = Math.sin(a); ring.push([c, sn]); vis.push(k.faces(m([c, sn, 0]).map((v, j) => v - m([0, 0, 0])[j])) > 0); }
+    let i0 = vis.findIndex((v, i) => v && !vis[(i + N - 1) % N]); if (i0 < 0) i0 = 0;
+    const arc = [ring[(i0 + N - 1) % N]]; for (let j = 0; j < N; j++) { const i = (i0 + j) % N; arc.push(ring[i]); if (!vis[i]) break; }   // (an edge point past each end: the half whole)
+    const loop = z => { const r = rAt(z), y = yAt(z); return arc.map(([c, sn]) => P(m([fx + c * r, y + sn * r, z]))); };
+    const band = (z0, z1, col) => { const pts = loop(z0).concat(loop(z1).reverse()); return k.add(col, roll.d, () => path(pts), 'boat'); };   // (outlined: its rim is the roll's — it may stand a hair proud of the tube's own)
+    onRoll.push(band(-h / 2, 0, TC_CANVAS.tan), band(0, h / 2, tc));   // (columns 2–3 and 4–5)
+    if (pose.furl >= 1) return rigged(); }
   // the sail in the Town Center's canvas (TC_CANVAS): team and tan stripes by turns, its back a shade darker
-  const tp = i => P(m(boatSailAt(i, false, pose))), bt = i => P(m(boatSailAt(i, true, pose)));
-  const sail = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(tp).concat([8, 7, 6, 5, 4, 3, 2, 1, 0].map(bt)), sd = k.depth(...(([x, , z]) => [x, z])(m([mx + 2, 0, 0]))) + 0.004;
+  const tp = i => P(m(boatSailAt(i, false, pose, S))), bt = i => P(m(boatSailAt(i, true, pose, S)));
+  const HS = Array.from({ length: 17 }, (_, j) => j / 2);   // (half-column steps: a swag's curve)
+  const sail = HS.map(tp).concat(HS.slice().reverse().map(bt)), sd = k.depth(...(([x, , z]) => [x, z])(m([mx + 2, 0, 0]))) + 0.004;
   const back = k.faces([1, 0, 0]) < 0, cols = back ? [shadeHex(tc, 0.82), TC_CANVAS.tanD] : [tc, TC_CANVAS.tan];
   // (its outline the whole sail's; its cloth a column at a time, each its stripe's colour, sorted by its own depth — seen
   // edge-on, the near columns over the far)
-  k.add(cols[0], sd, () => path(sail), 'boat');
-  const dq = [0, 1, 2, 3, 4, 5, 6, 7].map(i => { const q = m(boatSailAt(i + 0.5, false, pose)); return k.depth(q[0], q[2]); }), d0 = Math.min(...dq);
-  for (let i = 0; i < 8; i++) k.add(cols[(i >> 1) & 1], sd + 0.00001 + (dq[i] - d0) * 1e-5, () => path([tp(i), tp(i + 1), bt(i + 1), bt(i)]), 'boat', false);   // (all over the base fill)
-  return { base, rig: k.parts, skin };
+  const cloth = [k.add(cols[0], sd, () => path(sail), 'boat')];
+  const dq = [0, 1, 2, 3, 4, 5, 6, 7].map(i => { const q = m(boatSailAt(i + 0.5, false, pose, S)); return k.depth(q[0], q[2]); }), d0 = Math.min(...dq);
+  for (let i = 0; i < 8; i++) cloth.push(k.add(cols[(i >> 1) & 1], sd + 0.00001 + (dq[i] - d0) * 1e-5, () => path([tp(i), tp(i + 0.5), tp(i + 1), bt(i + 1), bt(i + 0.5), bt(i)]), 'boat', false));   // (all over the base fill)
+  // furling: the cloth hangs out of its roll — the roll over all of it, from either side
+  if (roll) { roll.d = Math.max(roll.d, ...cloth.map(c => c.d)) + 1e-6; for (const q of onRoll) q.d = roll.d; }
+  return rigged();
 }
 const boat2DState = new Map(), boatCache = new Map();
-// The fishing ship afloat: rocking on the swell (its own phase), pitching as it makes way; a wake fans out behind it
-// while it moves; its net out while it fishes. Viewer-only.
+// The fishing ship afloat: rocking on the swell (its own phase), pitching as it makes way; its net out while it fishes. Viewer-only.
 // How a fishing ship is drawn (both views): fishing, it lies broadside to its school, the net out over that side onto
 // the fish and its fisherman facing it, hauling; otherwise on its heading, the fisherman aft at the tiller.
 // { h: heading (rad, 16 steps), fishing, oars (rowed, no sail: till Sails), fd: the fisherman's facing (8 ways), at: where
 // he stands (boat frame) }
-function boatLook(e){
-  const moving = isUnitMoving(e), fishing = e.task === 'fish' && !moving && e.gatherX >= 0;
-  const dir = e.dir !== undefined ? e.dir : 7;
-  const oars = !(isPlayerTeam(e.team) && hasUpgrade(e.team, 'sails'));   // (rowed till the Dock's Sails are researched)
-  const c = boatCrewOf(e), rider = !!c && c.utype !== 'villager';   // (soldiers aboard: the first rows under way; stopped, the oars hang)
-  const rows = oars && (!rider || moving);
-  if (!fishing) return { h: dir * Math.PI / 4, fishing, oars, rider, rows, fd: rows ? (dir + 4) % 8 : dir, at: rows ? BOAT_ROWER : BOAT_FISHER };
-  const a = Math.atan2(e.gatherY - e.y, e.gatherX - e.x), q = Math.PI / 8;
-  return { h: Math.round((a + Math.PI / 2) / q) * q, fishing, oars, rider: false, rows: false, fd: ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8, at: BOAT_HAULER };
+// Its heading as drawn (viewer-only, both views): eased round to the sim's eight-way one — a hull swings about, it
+// doesn't snap (BOAT_TURN rad an authored tick; in π/32 steps: cached poses). A boat first seen, or after a gap: as it is.
+const BOAT_TURN = 0.09, boatTurns = new Map();
+// Under way as drawn (viewer-only, both views): moving, or moved within BOAT_WAY authored ticks — a steered boat stands
+// still a tick between its steps; read as stopped, it flicked to its net (its fisherman, the eye view with him) and back.
+const BOAT_WAY = 24, boatWays = new Map();
+function boatUnderWay(e){ if (isUnitMoving(e)) { boatWays.set(e.id, animTick); return true; } const w = boatWays.get(e.id); return w !== undefined && animTick >= w && animTick - w <= BOAT_WAY; }
+function boatHeading(e, want){
+  const s = boatTurns.get(e.id), Q = Math.PI / 32;
+  if (!s) { boatTurns.set(e.id, { h: want, at: animTick }); return want; }
+  const dt = animTick - s.at, d = Math.atan2(Math.sin(want - s.h), Math.cos(want - s.h)); s.at = animTick;
+  if (dt < 0 || dt > 30) s.h = want; else if (dt > 0) s.h += Math.max(-BOAT_TURN * dt, Math.min(BOAT_TURN * dt, d));
+  return Math.abs(d) < 1e-3 ? want : Math.round(s.h / Q) * Q;
 }
-// The fishing ship afloat: rocking on the swell (its own phase), pitching as it makes way; a wake fans out behind it
-// while it moves; fishing, its net out on the school (boatLook). Viewer-only.
-// Boarding (viewer-only): a villager seen stepping into a boat hops from where it last stood down to its seat over
-// BOARD_HOP authored ticks, the boat showing its crew once it lands. Keyed off the boat's crew changing (a boat first
-// seen already crewed — a loaded game — hops nobody in). Both views (pov3d's boatCrew reads these too).
-const BOARD_HOP = 16, boardSeen = new Map(), boardHops = new Map(), lastStood = new Map();
+// Its wake (viewer-only, both views; world tiles): foam left where its stern quarters passed, spreading and fading over
+// WAKE_T authored ticks, and a dab where each pulled oar's blade leaves the water (SPLASH_T). Asked every frame with
+// where the view draws it (x, y), its heading h, its spec and its oars' pose ({ row, rowers } — null: not rowed).
+const WAKE_T = 60, WAKE_GAP = 0.12, WAKE_SPREAD = 0.34, SPLASH_T = 26, SPLASH_AT = 0.55, boatWakes = new Map();
+function boatWake(e, x, y, h, now, S, oars){
+  let w = boatWakes.get(e.id); if (!w) boatWakes.set(e.id, w = { pts: [], dabs: [], row: 0 });
+  const K = BOAT_K / TILE_ART_PX, c = Math.cos(h), s = Math.sin(h), at = (fx, fz) => [x + (fx * c - fz * s) * K, y + (fx * s + fz * c) * K];
+  const old = (q, T) => now - q.t > T || now < q.t;
+  while (w.pts.length && old(w.pts[0], WAKE_T)) w.pts.shift();
+  while (w.dabs.length && old(w.dabs[0], SPLASH_T)) w.dabs.shift();
+  const [sx, sy] = at(S.hull[0][0] * 0.72, 0), hw = Math.max(...S.hull.map(q => q[1])) * 0.62 * K, last = w.pts[w.pts.length - 1];
+  if (last && Math.hypot(sx - last.x, sy - last.y) > 1.5) w.pts.length = 0;   // (moved in one jump: no line across the map)
+  w.head = { x: sx, y: sy, nx: -s, ny: c, hw, t: now };
+  // (a new length once the boat itself has made way — not its stern swinging as it turns on the spot)
+  if (isUnitMoving(e) && (w.cx == null || Math.hypot(x - w.cx, y - w.cy) >= WAKE_GAP)) { w.pts.push(w.head); w.cx = x; w.cy = y; }
+  const r = oars ? oars.row : 0;
+  if (oars && w.row < SPLASH_AT && r >= SPLASH_AT) S.rows.forEach(([dx, wz], j) => { if (j < oars.rowers) for (const o of boatOars({ row: SPLASH_AT }, dx, wz)) { const [bx, by] = at(o.blade[0], o.blade[2]); w.dabs.push({ x: bx, y: by, t: now }); } });
+  w.row = r;
+  return w;
+}
+// (2D: under the boat, in its own frame — k its projection at heading h)
+function drawBoatWake(w, e, k, h, now){
+  if (!w.pts.length && !w.dabs.length) return;
+  const c = Math.cos(h), s = Math.sin(h), A = TILE_ART_PX, to = (wx, wy) => { const dx = wx - e.x, dy = wy - e.y; return k.P((dx * c + dy * s) * A, 0, (dy * c - dx * s) * A); };
+  X.save(); X.strokeStyle = X.fillStyle = WAKE_COL; X.lineCap = 'butt';
+  const line = w.pts.length ? w.pts.concat(boatUnderWay(e) ? [w.head] : []) : [];
+  for (const sd of [-1, 1]) { let pq = null, pu = 0;
+    for (const p of line) { const u = (now - p.t) / WAKE_T, o = sd * (p.hw + WAKE_SPREAD * u), q = to(p.x + p.nx * o, p.y + p.ny * o);
+      if (pq) { const um = (u + pu) / 2; X.globalAlpha = WAKE_A * (1 - um) ** 1.1; X.lineWidth = 2.2 * (1 + um); X.beginPath(); X.moveTo(...pq); X.lineTo(...q); X.stroke(); }
+      pq = q; pu = u; } }
+  for (const d of w.dabs) { const u = (now - d.t) / SPLASH_T, q = to(d.x, d.y), r = (SPLASH_R[0] + (SPLASH_R[1] - SPLASH_R[0]) * u) * A;
+    X.globalAlpha = WAKE_A * (1 - u); X.beginPath(); X.ellipse(q[0], q[1], r, r / 2, 0, 0, Math.PI * 2); X.fill(); }
+  X.restore();
+}
+const WAKE_COL = '#f2fafc', WAKE_A = 0.85, SPLASH_R = [0.05, 0.16];
+// A boat stopped at a Dock or by the shore lies alongside it (viewer-only): in a berth, along the walk; beside an edge, along that edge —
+// whichever way round is nearer the way it came in. Its hull is longer than a tile: nose-on, it lay through the planks.
+function boatMoored(e, a){
+  const tx = Math.round(e.x), ty = Math.round(e.y); let along = null;
+  for (let dy = -1; dy <= 1 && along == null; dy++) for (let dx = -1; dx <= 1; dx++) { const x = tx + dx, y = ty + dy; if (x < 0 || y < 0 || x >= MAP || y >= MAP) continue;
+    const b = map[y][x].occupied != null ? entitiesById.get(map[y][x].occupied) : null; if (!b || b.btype !== 'DOCK') continue;
+    const inX = tx >= b.x && tx < b.x + b.w, inY = ty >= b.y && ty < b.y + b.h;
+    if (inX && inY) { const sd = dockSide(b.x, b.y); along = sd === 'z0' || sd === 'z1' ? 'y' : 'x'; }   // (a berth: the walk runs out from the shore)
+    else if (inX !== inY) along = inX ? 'x' : 'y';
+    if (along != null) break; }
+  // (beside the land: along the shore — its hull, longer than its tile, lay stern-up on the beach nose-on or stern-on)
+  if (along == null) { let vx = 0, vy = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const t = map[ty + dy] && map[ty + dy][tx + dx]; if (t && !isSeaTile(t)) { vx += dx; vy += dy; } }
+    if (!vx && !vy) return a;
+    const q = Math.PI / 8, sh = Math.round((Math.atan2(vy, vx) + Math.PI / 2) / q) * q;
+    return Math.cos(a - sh) >= 0 ? sh : sh + Math.PI; }
+  const base = along === 'x' ? 0 : Math.PI / 2;
+  return Math.cos(a - base) >= 0 ? base : base + Math.PI;
+}
+function boatLook(e){
+  // (a full hold — steered, it waits for the player to sail it to a Dock — puts the net away: nothing more comes up)
+  const moving = boatUnderWay(e), fishing = e.task === 'fish' && !moving && e.gatherX >= 0 && (e.carrying || 0) < (e.carryMax || UNITS.fishingship.carryMax);
+  const dir = e.dir !== undefined ? e.dir : 7, turn = a => boatHeading(e, a);
+  const oars = e.utype !== 'barge' && !(isPlayerTeam(e.team) && hasUpgrade(e.team, 'sails'));   // (rowed till the Dock's Sails are researched; a Barge: sailed from the first)
+  const c = boatCrewOf(e), rider = isTransportBoat(e) || (!!c && c.utype !== 'villager');   // (soldiers aboard — or anyone on a ferry: they row under way; stopped, the oars hang)
+  const rows = oars && (!rider || moving);
+  // (laying a Fish Trap — at its 'trap' order, beside the tile, the net going down: broadside to it as to a school, its
+  // villager at the side driving the stakes: the builder's hammer)
+  const lay = !moving && !fishing && layingTrap(e) && !!map[e.order.y][e.order.x].trap, wx = lay ? e.order.x : e.gatherX, wy = lay ? e.order.y : e.gatherY;
+  // (a Barge: bow on to its landing — or, an engine on its deck throwing, to what it throws at: the engine is stowed fore and aft)
+  let lie = e.utype === 'barge' ? bargeLie(e) : null;
+  if (lie == null && e.utype === 'barge' && !moving) for (const id of e.garrison || []) { const a = entitiesById.get(id), t = a && a.utype === 'trebuchet' && a.target != null ? entitiesById.get(a.target) : null;
+    if (t) { const c = centerOf(t), q = Math.PI / 8; lie = Math.round(Math.atan2(c.y - e.y, c.x - e.x) / q) * q; break; } }
+  if (lie != null) return { h: turn(lie), fishing, oars, rider, rows: false, fd: ((Math.round(lie / (Math.PI / 4)) % 8) + 8) % 8, at: BARGE_BOW };
+  if (!fishing && !lay) return { h: turn(moving ? dir * Math.PI / 4 : boatMoored(e, dir * Math.PI / 4)), fishing, oars, rider, rows, fd: rows && e.utype === 'ferry' ? (dir + 4) % 8 : dir, at: e.utype === 'ferry' ? FERRY_BOW : e.utype === 'barge' ? BARGE_BOW : rows ? BOAT_ROW_AT : oars ? BOAT_FISHER : BOAT_BOW };
+  const a = Math.atan2(wy - e.y, wx - e.x), q = Math.PI / 8;
+  return { h: turn(Math.round((a + Math.PI / 2) / q) * q), fishing, laying: lay, work: a, trap: !!map[wy][wx].trap, oars, rider: false, rows: false, fd: ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8, at: BOAT_HAULER };
+}
+// The fishing ship afloat: rocking on the swell (its own phase), pitching as it makes way; fishing, its net out on the
+// school (boatLook). Viewer-only.
+// Boarding (viewer-only): one on foot seen stepping into a boat hops from where it last stood down to its seat over
+// BOARD_HOP authored ticks, the boat showing them once they land; one seen leaving it near the shore hops from the boat
+// to where it was put ashore (ashoreHop: its own drawing, both views). Keyed off the boat's people changing (a boat first
+// seen already crewed — a loaded game — hops nobody). Both views (pov3d's boatCrew reads these too).
+const BOARD_HOP = 16, boardSeen = new Map(), boardHops = new Map(), ashoreHops = new Map(), lastStood = new Map();
 function boatBoarding(e, now){
-  const ids = e.garrison || [], key = ids.join(','), was = boardSeen.get(e.id);
-  if (key !== was) { boardSeen.set(e.id, key); const prev = was === undefined ? null : new Set(was ? was.split(',').map(Number) : []);
-    const id = prev ? ids.find(i => !prev.has(i)) : undefined, p = id != null && lastStood.get(id);   // (the one just come aboard)
-    if (p && Math.hypot(p.x - e.x, p.y - e.y) < 4) boardHops.set(e.id, { id, x0: p.x, y0: p.y, t0: now }); else if (!prev || id != null) boardHops.delete(e.id); }
-  const h = boardHops.get(e.id); if (!h) return null;
-  const k = (now - h.t0) / BOARD_HOP; if (k >= 1 || k < 0 || !ids.includes(h.id)) { boardHops.delete(e.id); return null; }
-  return { id: h.id, x0: h.x0, y0: h.y0, k };
+  const ids = e.garrison || [], key = ids.join(','), was = boardSeen.get(e.id); let hops = boardHops.get(e.id) || [];
+  if (key !== was) { boardSeen.set(e.id, key);
+    // (a Barge's ramp down: they walk it — bargeOnRamp — no hop)
+    if (was !== undefined && !(e.utype === 'barge' && e.setup > 0)) { const prev = was ? was.split(',').map(Number) : [], ps = new Set(prev), cur = new Set(ids);
+      for (const id of ids) if (!ps.has(id)) { const p = lastStood.get(id); if (p && Math.hypot(p.x - e.x, p.y - e.y) < 4) hops.push({ id, x0: p.x, y0: p.y, t0: now }); }
+      for (const id of prev) if (!cur.has(id)) { const u = entitiesById.get(id); if (u && u.hp > 0 && !u.garrisonedIn && Math.hypot(u.x - e.x, u.y - e.y) < 4) ashoreHops.set(id, { x0: e.x, y0: e.y, t0: now }); } } }
+  hops = hops.filter(h => { const k = (now - h.t0) / BOARD_HOP; return k >= 0 && k < 1 && ids.includes(h.id); });
+  if (hops.length) boardHops.set(e.id, hops); else boardHops.delete(e.id);
+  return hops.map(h => ({ ...h, k: (now - h.t0) / BOARD_HOP }));
+}
+// one just put ashore, on its hop from the boat: where it is now and how high (from the water up to a Dock's deck), or null
+function ashoreHop(u, now){
+  const h = ashoreHops.get(u.id); if (!h) return null; const k = (now - h.t0) / BOARD_HOP;
+  if (k < 0 || k >= 1 || u.garrisonedIn) { ashoreHops.delete(u.id); return null; }
+  return { x: h.x0 + (u.x - h.x0) * k, y: h.y0 + (u.y - h.y0) * k, lift: Math.sin(Math.PI * k) * 0.35 + dockDeckH(u.x, u.y) * k, k, x0: h.x0, y0: h.y0 };
 }
 // Who is aboard and where (both views): the first at the oars, the net or aft; a second (two soldiers ride) in the bow.
-const BOAT_BOW = [7, 1.6, 0];
-function boatAboard(e, L){ return (e.garrison || []).map(id => entitiesById.get(id)).filter(Boolean).map((u, i) => ({ u, i, at: i ? BOAT_BOW : L.at })); }
+const FERRY_BOW = [17, 1.6, 2.4];   // (a ferry through its eyes: from its bow, ahead of its people and its sail — to one side of the stem post)
+const BOAT_BOW = [7, 1.6, 0];   // (under sail its fisherman stands here, ahead of the mast: a clear view; a second aboard takes the other end)
+// The Ferry's hull (a longship — pov3d ferryModel): the Boat's 1.2× long, 1.15× wide; curled posts; six shields a side, the oars between
+const FERRY_LX = 1.2, FERRY_LW = 1.15, ferryLongW = x => FERRY_LW * (0.7 + 8.6 * Math.pow(Math.max(0, 1 - (x / FERRY_LX / 23.6) ** 2), 0.62));
+// Its rail shields (both views): six a side hung from the gunwale, plumb down the planking — [x, y, z, r]
+const FERRY_FLARE = 0.68, ferryRailH = x => 4.2 + 3.6 * Math.pow(Math.abs(x) / FERRY_LX / 23, 4);
+function ferryShieldAt(i, sd){ const x = -17.5 + i * 7, r = 2.35; return [x, ferryRailH(x) - 1.85, sd * (ferryLongW(x) + 0.4), r]; }
+const FERRY_SPEC = { open: BOAT_OPEN, planks: { deck: [-0.66, -0.33, 0, 0.33, 0.66], side: [] }, hull: Array.from({ length: 15 }, (_, i) => { const x = (-23 + 46 * i / 14) * FERRY_LX; return [x, ferryLongW(x), ferryRailH(x)]; }),
+  flare: FERRY_FLARE, floor: 1.6, mast: [-1, 31], sail: { y0: 10.5, y1: 27, half: 11, belly: 3.2 },
+  rows: [-10.5, -3.5, 3.5, 10.5, 17.5].map(x => [x, ferryLongW(x - 3.5) - 0.3]),
+  deco: tc => [
+    ...[-1, 1].map(e => ({ sd: 0, end: e, make: (k, m) => k.tube(BOAT_COL.mast, [[22.6, 7.2], [24.8, 10], [26.2, 13.8], [25.8, 17], [23.8, 18], [22.6, 16.8]].map(([x, y]) => m([e * x * FERRY_LX, y, 0])), 1.15, 'boat') })),
+    ...[-1, 1].flatMap(sd => Array.from({ length: 6 }, (_, i) => { const [x, y, z, r] = ferryShieldAt(i, sd);
+      return { sd, make: (k, m) => { const M = (a, b, c) => m([a, b, c]); k.blob(i % 2 ? TC_CANVAS.tan : tc, M, x, y, z, r, r, 0.45, 'boat'); k.blob('#8d8f8c', M, x, y, z + sd * 0.5, r * 0.3, r * 0.3, 0.4, 'boat'); } }; }))] };
+// The Barge (pov3d bargeModel): a landing barge — broad and blunt, a flat deck from end to end, a rail down each side,
+// its bow a ramp held up on ropes under way, the mast and its sail aft. Sailed, never rowed.
+const BARGE_L = 37, BARGE_FLOOR = 3.4, bargeW = x => 15.5 * (1 - 0.3 * Math.pow(Math.abs(x) / BARGE_L, 3)), bargeRailH = x => 6.2 + 2.2 * Math.pow(Math.abs(x) / BARGE_L, 3);
+// (BARGE_STAND: the raised deck aft its mast is stepped on — a box from the deck up, a rail round its three outer sides)
+const BARGE_STAND = { x0: -35.5, x1: -23.5, y: 11.1, half: 10.4, rail: 3.8 };
+const BARGE_RAIL = { x0: -22, x1: 30, n: 7, h: 3.2 }, BARGE_RAMP = { len: 15, half: 10.5, tilt: 1.15, down: -0.2, th: 1.2, post: 30, postH: 8 };
+const bargeRailAt = (i, sd) => { const x = BARGE_RAIL.x0 + (BARGE_RAIL.x1 - BARGE_RAIL.x0) * i / BARGE_RAIL.n; return [x, bargeRailH(x), sd * (bargeW(x) - 0.6)]; };
+// (its ramp on its hinge: o of the way down — 0 held up under way, 1 let down onto the shore, its lip just under the deck's level)
+// (hinged at the deck's end: let down, the deck runs out over it to the shore)
+const bargeRampY = BARGE_FLOOR + 0.5;
+const bargeRampTilt = (o = 0) => BARGE_RAMP.tilt + (BARGE_RAMP.down - BARGE_RAMP.tilt) * o;
+const bargeRampTop = (sd, o = 0) => [BARGE_L + BARGE_RAMP.len * Math.cos(bargeRampTilt(o)), bargeRampY + BARGE_RAMP.len * Math.sin(bargeRampTilt(o)), sd * BARGE_RAMP.half];
+// The ramp's swing, 0 up .. 1 down: the sim's clock (e.setup of BARGE_RAMP_T, js/logic.js) followed smoothly between
+// its ticks, eased. Viewer-only (animTick): each view asks, per boat.
+const bargeRamps = new Map();
+function bargeRampOpen(e){
+  const want = Math.max(0, Math.min(1, (e.setup || 0) / BARGE_RAMP_T));
+  let r = bargeRamps.get(e.id); if (!r) bargeRamps.set(e.id, r = { v: want, at: animTick });
+  const dt = animTick - r.at; r.at = animTick;
+  r.v = dt < 0 || dt > BARGE_RAMP_T * 4 ? want : r.v + Math.sign(want - r.v) * Math.min(Math.abs(want - r.v), 1.5 * dt / BARGE_RAMP_T);
+  return r.v * r.v * (3 - 2 * r.v);
+}
+// A Barge at its landing lies bow on to it (viewer-only): its heading toward the ground its ramp comes down on
+// (bargeLanding), kept while it lies there and till its ramp is up again. null: no landing — as any boat.
+const bargeLies = new Map();
+function bargeLie(e){
+  const L = bargeLanding(e), q = Math.PI / 8; let s = bargeLies.get(e.id);
+  if (L) bargeLies.set(e.id, s = { x: e.x, y: e.y, h: Math.round(Math.atan2(L.y - e.y, L.x - e.x) / q) * q });
+  else if (s && (s.x !== e.x || s.y !== e.y)) { bargeLies.delete(e.id); s = null; }
+  return s && (L || e.setup > 0 || !e.path.length) ? s.h : null;
+}
+// Who is on a Barge's ramp (the sim's e.rampT, followed between its ticks): { id, inb: coming aboard, p: 0 on the
+// ground .. 1 at his place on the deck }. Both views.
+function bargeOnRamp(e){
+  const r = e.rampT || 0, g = e.garrison || []; if (!r || !g.length) return null;
+  const a = typeof accumulator === 'undefined' ? 0 : Math.max(0, Math.min(1, accumulator / timeStep));
+  return { id: g[g.length - 1], inb: r > 0, p: Math.max(0, Math.min(1, r > 0 ? 1 - (r - a) / BARGE_WALK_T : (-r - a) / BARGE_WALK_T)) };
+}
+// His way over it, in the boat's frame: from the ground (G: where he stood, or steps off to; none — just off the
+// ramp's lip) up the ramp's planks to its hinge, then along the deck to his place (at). p along its whole length.
+// → { P, deck: on the deck (past the hinge) }
+function bargeRampAt(p, at, G){
+  const tip = bargeRampTop(0, 1), pts = [G || [tip[0] + 9, 0, 0], [tip[0], tip[1] + BARGE_RAMP.th, 0], [BARGE_L, bargeRampY + BARGE_RAMP.th, 0], [Math.min(BARGE_L - 2, at[0] + 6), BARGE_FLOOR, at[2] * 0.5], at];
+  const len = pts.slice(1).map((q, i) => Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1], q[2] - pts[i][2])), all = len.reduce((a, b) => a + b, 0);
+  let d = p * all, i = 0; while (i < len.length - 1 && d > len[i]) d -= len[i++];
+  const f = len[i] ? Math.min(1, d / len[i]) : 1, A = pts[i], B = pts[i + 1];
+  return { P: A.map((v, j) => v + (B[j] - v) * f), deck: i >= 2 };
+}
+// (its bow open to the deck — the last section's wall cut down to it, square: the ramp is its bow, shut under way)
+const BARGE_SPEC = { hull: Array.from({ length: 17 }, (_, i) => { const x = -BARGE_L + (2 * BARGE_L - 0.8) * i / 16; return [x, bargeW(x), bargeRailH(x)]; }).concat([[BARGE_L, bargeW(BARGE_L), BARGE_FLOOR + 0.5]]),
+  // (the stand, kept with the hull: its faces the view sees, the deck on it over them, its rail)
+  stand: (k, m) => { const T = BARGE_STAND, c = [[T.x0, -T.half], [T.x1, -T.half], [T.x1, T.half], [T.x0, T.half]], y0 = BARGE_FLOOR, y1 = T.y - 0.9;
+    const quad = (col, q, bias) => { const w = q.map(v => m(v)), sp = w.map(v => k.P(...v)); k.add(col, w.reduce((t, v) => t + k.depth(v[0], v[2]), 0) / 4 + bias, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'boat'); };
+    c.forEach((a, i) => { const b = c[(i + 1) % 4], n = [b[1] - a[1], 0, a[0] - b[0]]; if (k.faces(n) > 0) quad(shadeHex(BOAT_COL.hull, k.P(...n)[0] < 0 ? 1.12 : 0.95), [[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], 0); });
+    c.forEach((a, i) => { const b = c[(i + 1) % 4], n = [b[1] - a[1], 0, a[0] - b[0]]; if (k.faces(n) > 0) quad(shadeHex(BOAT_COL.deck, 0.8), [[a[0], y1, a[1]], [b[0], y1, b[1]], [b[0], T.y, b[1]], [a[0], T.y, a[1]]], 0.01); });   // (its deck's edge: a step darker than the deck's top)
+    quad(BOAT_COL.deck, c.map(([x, z]) => [x, T.y, z]), 0.02);
+    for (const f of [-0.5, 0, 0.5]) { const z = T.half * f, sp = [[T.x0, z - 0.18], [T.x1, z - 0.18], [T.x1, z + 0.18], [T.x0, z + 0.18]].map(([x, zz]) => k.P(...m([x, T.y, zz]))), w = m([(T.x0 + T.x1) / 2, T.y, z]);
+      k.add(BOAT_COL.strake, k.depth(w[0], w[2]) + 0.025, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'boat', false); }
+    // (its rail: the near side's posts and rail marked .near — painted after the mast, which stands inside it)
+    for (const [x, z] of c) k.tube(BOAT_COL.mast, [m([x, T.y, z]), m([x, T.y + T.rail, z])], 0.6, 'boat', 0.03).near = k.faces([0, 0, z]) > 0.05;
+    for (const [a, b, n] of [[c[1], c[0], [0, 0, -1]], [c[0], c[3], [-1, 0, 0]], [c[3], c[2], [0, 0, 1]]]) k.tube(BOAT_COL.strake, [m([a[0], T.y + T.rail, a[1]]), m([b[0], T.y + T.rail, b[1]])], 0.5, 'boat', 0.04).near = k.faces(n) > 0.05; },
+  planks: { deck: [-0.72, -0.44, -0.15, 0.15, 0.44, 0.72], side: [2.2, 4.3] },   // (seams: along the deck by its share of the width; along each side at its height off the water — level, stopping where the wall is cut lower)
+  flare: 0.9, floor: BARGE_FLOOR, mast: [-27, 42], mastFoot: BARGE_STAND.y, sail: { y0: 20, y1: 38, half: 13, belly: 3 }, rows: [],
+  deco: tc => [
+    ...[-1, 1].map(sd => ({ sd, make: (k, m) => { const R = BARGE_RAIL;
+      for (let i = 0; i <= R.n; i++) { const [x, y, z] = bargeRailAt(i, sd); k.tube(BOAT_COL.mast, [m([x, y - 0.5, z]), m([x, y + R.h, z])], 0.6, 'boat'); }
+      for (let i = 0; i < R.n; i++) { const a = bargeRailAt(i, sd), b = bargeRailAt(i + 1, sd); k.tube(BOAT_COL.strake, [m([a[0], a[1] + R.h, a[2]]), m([b[0], b[1] + R.h, b[2]])], 0.55, 'boat', 0.002); } } })),
+    ...[-1, 1].map(sd => ({ sd, end: 1, make: (k, m) => { const R = BARGE_RAMP, z = sd * (bargeW(R.post) - 0.6), y = bargeRailH(R.post); k.tube(BOAT_COL.mast, [m([R.post, y, z]), m([R.post, y + R.postH, z])], 0.75, 'boat'); } }))],
+  // (its moving fitting, built each frame apart from the kept hull: the ramp and its ropes, pose.ramp of the way down)
+  live: (tc, pose) => [{ sd: 0, end: 1, make: (k, m) => { const R = BARGE_RAMP, o = pose.ramp || 0, a = bargeRampTilt(o), x0 = BARGE_L, y0 = bargeRampY, top = [bargeRampTop(-1, o), bargeRampTop(1, o)];
+      // (a slab, R.th thick: its deck face or its outer one as the view has it, and the edges it sees)
+      const nx = Math.sin(a) * R.th, ny = -Math.cos(a) * R.th, in4 = [[x0, y0, -R.half], top[0], top[1], [x0, y0, R.half]], out4 = in4.map(([x, y, z]) => [x + nx, y + ny, z]);
+      const out = k.faces([nx, ny, 0]) > 0, q = (out ? out4 : in4).map(v => m(v)), rd = k.depth(q[1][0], q[1][2]) + (out ? 0.01 : -0.01);
+      const face = (col, pts, d) => { const sp = pts.map(v => k.P(...m(v))); k.add(col, d, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'boat'); };
+      for (const [i, j, n] of [[1, 2, [Math.cos(a), Math.sin(a), 0]], [0, 1, [0, 0, -1]], [2, 3, [0, 0, 1]]]) if (k.faces(n) > 0) face(BOAT_COL.strake, [in4[i], in4[j], out4[j], out4[i]], rd - 0.002);
+      face(out ? BOAT_COL.hull : BOAT_COL.deck, out ? out4 : in4, rd);
+      // (its battens across it, the foothold up from the shore — pov3d's three)
+      for (const f of [0.25, 0.5, 0.75]) { const at = (g, z) => k.P(...m([x0 + R.len * g * Math.cos(a), y0 + R.len * g * Math.sin(a), z])), b = [at(f - 0.035, -R.half), at(f + 0.035, -R.half), at(f + 0.035, R.half), at(f - 0.035, R.half)];
+        if (!out) k.add(BOAT_COL.strake, rd + 0.001, () => { X.moveTo(...b[0]); for (const v of b.slice(1)) X.lineTo(...v); X.closePath(); }, 'boat', false); }
+      // (its outer face: the seams of its planks)
+      if (out) for (const f of [0.2, 0.4, 0.6, 0.8]) { const at = (g, z) => k.P(...m([x0 + nx + R.len * g * Math.cos(a), y0 + ny + R.len * g * Math.sin(a), z])), b = [at(f - 0.012, -R.half), at(f + 0.012, -R.half), at(f + 0.012, R.half), at(f - 0.012, R.half)];
+        k.add(BOAT_COL.strake, rd + 0.001, () => { X.moveTo(...b[0]); for (const v of b.slice(1)) X.lineTo(...v); X.closePath(); }, 'boat', false); } } },
+    ...[-1, 1].map(sd => ({ sd, end: 1, make: (k, m) => { const R = BARGE_RAMP, z = sd * (bargeW(R.post) - 0.6), y = bargeRailH(R.post);
+      k.tube(TC_CANVAS.tan, [m([R.post, y + R.postH - 0.4, z]), m(bargeRampTop(sd * 0.96, pose.ramp || 0))], 0.28, 'boat'); } }))] };
+// How a Barge's load is stowed (both views): each its place on the deck, in the order they came aboard, from the mast
+// forward — two files, the widest (a trebuchet) down the middle across both; more than its deck's length holds, closed
+// up to fit. [x, y, z] of each one's middle (the boat's frame, before BOAT_K), by its index in the garrison.
+const BARGE_STOW = { trebuchet: [34, 17], ram: [25, 17], tradecart: [31, 9], knight: [19, 11], scout: [19, 11], sheep: [12, 9] }, BARGE_STOW_FOOT = [7, 7], BARGE_DECK = [-21, 33, 6.6];
+function bargeStow(units){
+  const [x0, x1, lane] = BARGE_DECK, at = []; let a = x0, b = x0;
+  for (const u of units) { const [len, wid] = BARGE_STOW[u.utype] || BARGE_STOW_FOOT;
+    if (wid > 12) { const x = Math.max(a, b); at.push([x + len / 2, 0]); a = b = x + len + 1; }
+    else if (a <= b) { at.push([a + len / 2, -lane]); a += len + 1; } else { at.push([b + len / 2, lane]); b += len + 1; } }
+  const used = Math.max(a, b) - x0, k = used > x1 - x0 ? (x1 - x0) / used : 1;
+  return at.map(([x, z]) => [x0 + (x - x0) * k, BARGE_FLOOR, z]);
+}
+const BARGE_BOW = [30, BARGE_FLOOR, 0];   // (through its eyes: from its bow, as a ferry's)
+const boatSpec = e => e.utype === 'ferry' ? FERRY_SPEC : e.utype === 'barge' ? BARGE_SPEC : BOAT_SPEC;
+// where its five sit: rowing (till Sails, under way — one to a station, stern first: the first n aboard pull its first n
+// pairs of oars), stopped among the thwarts, under sail
+const FERRY_SEATS = { row: [[-11, 1.6, 0], [-4, 1.6, 0], [3, 1.6, 0], [10, 1.6, 0], [17, 1.6, 0]], stop: [[-11, 1.6, 0], [-4, 1.6, 0], [3, 1.6, 0], [10, 1.6, 0], [17, 1.6, 0]],
+  sail: [[-19, 1.6, 0], [-12.5, 1.6, 0], [-6, 1.6, 0], [5, 1.6, 0], [11.5, 1.6, 0]] };   // (one line down the keel; under sail, either side of the mast)
+function boatAboard(e, L){ const us = (e.garrison || []).map(id => entitiesById.get(id)).filter(Boolean), S = e.utype === 'barge' ? bargeStow(us) : e.utype === 'ferry' && FERRY_SEATS[L.oars ? (L.rows ? 'row' : 'stop') : 'sail'];
+  return us.map((u, i) => ({ u, i, at: S ? S[i] : !i ? L.at : L.at === BOAT_BOW ? BOAT_FISHER : BOAT_BOW })); }
+// A boat's cargo — what goes by land but sits at no bench: a Ferry's sheep, a Barge's horses, carts and engines — stood
+// on the deck at its place, heading as the boat: its own body (a stand-in entity a place, as the crew's; never the unit
+// itself: it is not on the map).
+const cargo2D = new Map(), BOAT_CARGO_K = 1;
+function drawBoatCargo(e, s, k, fd, act){   // (act: one walking its ramp)
+  const u = s.u, fk = e.id * 16 + s.i;
+  let f = cargo2D.get(fk); if (!f) cargo2D.set(fk, f = { id: -6e7 - fk, type: 'unit', path: [], hp: 1, maxHp: 1, garrison: [], carrying: 0, __ride: true });
+  Object.assign(f, { utype: u.utype, team: u.team, female: !!u.female, x: e.x, y: e.y, lastX: e.x, lastY: e.y, dir: fd, target: null, __act: act || undefined });
+  setFacingFromDir(f, fd);
+  if (u.utype === 'trebuchet') { f.setup = u.setup; f.atkCooldown = u.atkCooldown; f.target = u.target; f.x = u.x; f.y = u.y; }   // (set up and throwing from the deck: boatTreb)
+  const sp = k.P(...s.P), K = BOAT_FISHER_K * BOAT_CARGO_K; X.save(); X.translate(sp[0], sp[1] - BOAT_CREW_UP); X.scale(f.facing * K, K);
+  if (u.utype === 'ram') drawRamBody(f); else if (u.utype === 'tradecart') drawTradeCartBody(f); else if (u.utype === 'trebuchet') drawTrebuchetBody(f);
+  else if (u.utype === 'sheep') drawSheep2D(f); else drawPerson2D(f);
+  X.restore();
+}
 // the hopper in 2D: a step and a hop from its spot to the boat, arcing up and over the gunwale (absolute screen coords)
 const hopper2D = new Map();
 function drawBoardHop(e){
-  const h = boardHops.get(e.id); if (!h) return; const k = (animTick - h.t0) / BOARD_HOP; if (k < 0 || k >= 1) return;
-  const crew = entitiesById.get(h.id), x = h.x0 + (e.x - h.x0) * k, y = h.y0 + (e.y - h.y0) * k;
-  const lift = Math.sin(Math.PI * k) * 0.35 + dockDeckH(h.x0, h.y0) * (1 - k), p = mapToScreen(x, y);
-  let f = hopper2D.get(e.id); if (!f) hopper2D.set(e.id, f = { id: -6e7 - e.id, type: 'unit', utype: 'villager', path: [], facing: 1, hp: 1, carrying: 0, gatherX: -1, gatherY: -1, __ride: true });
-  const dir = spriteDir(e.x - h.x0, e.y - h.y0);
-  Object.assign(f, { utype: crew ? crew.utype : 'villager', team: e.team, female: !!(crew && crew.female), x, y, dir, __act: { kind: 'walk', t: (k * 2) % 1, opt: {} } }); setFacingFromDir(f, dir);
-  X.save(); X.translate(Math.round(p.sx), Math.round(p.sy + HALF_TH - lift * TREE_HPX)); X.scale(f.facing * UNIT_SCALE, UNIT_SCALE); drawPerson2D(f); X.restore();
+  for (const h of boardHops.get(e.id) || []) { const k = (animTick - h.t0) / BOARD_HOP; if (k < 0 || k >= 1) continue;
+    const crew = entitiesById.get(h.id), x = h.x0 + (e.x - h.x0) * k, y = h.y0 + (e.y - h.y0) * k;
+    const lift = Math.sin(Math.PI * k) * 0.35 + dockDeckH(h.x0, h.y0) * (1 - k), p = mapToScreen(x, y);
+    let f = hopper2D.get(h.id); if (!f) hopper2D.set(h.id, f = { id: -6e7 - h.id, type: 'unit', utype: 'villager', path: [], facing: 1, hp: 1, carrying: 0, gatherX: -1, gatherY: -1, __ride: true });
+    const dir = spriteDir(e.x - h.x0, e.y - h.y0);
+    Object.assign(f, { utype: crew ? crew.utype : 'villager', team: e.team, female: !!(crew && crew.female), x, y, dir, __act: { kind: 'walk', t: (k * 2) % 1, opt: {} } }); setFacingFromDir(f, dir);
+    X.save(); X.translate(Math.round(p.sx), Math.round(p.sy + HALF_TH - lift * TREE_HPX)); X.scale(f.facing * UNIT_SCALE, UNIT_SCALE);
+    // (a sheep goes aboard as a sheep: drawn as a person it had no pose, and the whole frame stopped there)
+    if (f.utype === 'sheep') drawSheep2D(f); else drawPerson2D(f); X.restore(); }
 }
 // A soldier riding a boat: idle, or — an archer shooting from it (boatArcherFire) — his draw and loose on its reload,
 // timed as soldierAction's. Both views. { kind, t }
@@ -1461,51 +1370,105 @@ function boatRiderAct(crew, clkT){
   if (crew.target != null && MIL_IMPACT[crew.utype] != null) return { kind: 'attack', t: ((1 - cd / rof + MIL_IMPACT[crew.utype]) % 1 + 1) % 1 };
   return { kind: 'idle', t: clkT };
 }
-function drawFishingShipBody(e){
-  const moving = isUnitMoving(e), t = animTick / 30 + (e.id || 0) * 0.71, L = boatLook(e), fishing = L.fishing, h = L.h;
+// A fitting over the hull's near side, or behind the hull: by the side it stands on, by its end, or — a bow post, its rope:
+// on a side AT an end — by which of the two the view has more of.
+function boatFitNear(k, f){ return k.faces([f.end || 0, 0, 0]) * (f.end ? 1 : 0) + k.faces([0, 0, f.sd || 0]) * (f.sd ? 1 : 0) > 1e-6; }
+function drawBoatBody(e){
+  const moving = boatUnderWay(e), t = animTick / 30 + (e.id || 0) * 0.71, ferry = isTransportBoat(e), S = boatSpec(e);
+  const L = boatLook(e);
+  const fishing = L.fishing, h = L.h;
   const Q = (v, n) => Math.round(v * n) / n;
-  const pose = { bob: Q(0.8 * Math.sin(t * 1.7), 4), roll: Q(0.07 * Math.sin(t * 1.3), 40), pitch: Q(moving ? 0.03 + 0.025 * Math.sin(t * 2.6) : 0.02 * Math.sin(t * 1.1), 40), sail: moving ? 1 : 0.35, flap: boatFlap(t), net: fishing ? 1 : 0, load: boatLoad(e), oars: L.oars, shipped: L.oars && L.fishing, hang: L.oars && L.rider && !L.rows, row: L.rows ? boatRowT(e, t, moving) : 0 };
-  if (moving && !window._maskDraw) {   // the wake: two foam lines spreading back from the stern
-    const k = projKit(h), K = BOAT_K, a = k.P(-14 * K, 0, 0), b1 = k.P(-34 * K, 0, -9 * K), b2 = k.P(-34 * K, 0, 9 * K), ph = (t * 2) % 1;
-    X.save(); if (e.facing === -1) X.scale(-1, 1); X.strokeStyle = 'rgba(236,246,248,' + (0.55 - ph * 0.25).toFixed(2) + ')'; X.lineWidth = 1.6 / UNIT_SCALE; X.lineCap = 'round';
-    X.beginPath(); X.moveTo(...a); X.lineTo(...b1); X.moveTo(...a); X.lineTo(...b2); X.stroke(); X.restore(); }
+  // (its rocking — bob, roll, pitch — is a turn and a lift of the finished drawing (rock, below), not part of the pose its
+  // parts are built for: built in, every step of the three was a set of parts of its own, built over and over)
+  const rock = { bob: Q(0.8 * Math.sin(t * 1.7), 4), roll: 0.07 * Math.sin(t * 1.3), pitch: moving ? 0.03 + 0.025 * Math.sin(t * 2.6) : 0.02 * Math.sin(t * 1.1) };
+  const pose = { sail: moving ? 1 : 0.35, furl: L.oars ? 0 : boatFurl(e), flap: boatFlap(t), net: fishing ? 1 : 0, load: boatHeap(e, t, fishing), oars: L.oars, shipped: L.oars && (L.fishing || L.laying), hang: L.oars && L.rider && !L.rows, row: L.rows ? boatRowT(e, t, moving) : 0, rowers: ferry ? (e.garrison || []).length : 9 };
   // its fisherman: a villager of the boat's team (drawPerson2D on a stand-in), drawn between the boat's parts behind and
   // before him (its near side over his legs: he stands in it)
+  // (rowed, or its sail furling or furled: no flutter, no fill — one set of parts, not eight alike)
+  if (pose.oars || pose.furl > 0) { pose.flap = 0; if (pose.oars || pose.furl >= 1) pose.sail = 0; }
   const m = boatPose(pose), k = projKit(h), FP = m(L.at);
-  const key = [h.toFixed(3), pose.bob, pose.roll, pose.pitch, pose.sail, pose.flap, pose.net, pose.load, pose.oars ? (pose.shipped ? 's' : pose.hang ? 'h' : pose.row) : '', teamColor(e.team)].join('|');
-  let parts = boatCache.get(key);
-  // (the rig — mast, yard, sail — stands forward of him wherever he is: it's before him when the view sees its front,
-  // behind him from astern. By the sail's side, not by depth: a sail's centre against his mis-sorts off to one side)
+  // Its hull — the planking, what shows in its open top (the catch too), its fittings — is built once a heading and
+  // kept (boatCache); its oars, or its mast and sail, are built anew every frame over it (boatRig2D's parts: 'hull',
+  // 'moving'): a stroke, a flutter, a furl costs a few lines, never the hull again.
+  const key = [e.utype, h.toFixed(3), pose.load, teamColor(e.team)].join('|');
+  let hull = boatCache.get(key); if (hull) { boatCache.delete(key); boatCache.set(key, hull); }   // (most recently used last)
+  if (!hull) { const r = boatRig2D(h, { load: pose.load, part: 'hull' }, teamColor(e.team), S);
+    // fittings: the far side's and the far end's behind the hull, the near ones over its side
+    const near = f => boatFitNear(k, f);
+    hull = { base: r.base, skin: r.skin, stand: r.stand, under: r.deco.filter(f => !near(f)).flatMap(f => f.parts), over: r.deco.filter(near).flatMap(f => f.parts) };
+    // (the least recently used out, one at a time: cleared whole when full, every boat on screen was built again at once)
+    if (boatCache.size >= 600) boatCache.delete(boatCache.keys().next().value); boatCache.set(key, hull); }
+  // (the rig — mast, yard, sail — sorts by the sail's side, not by depth: a sail's centre against a seat mis-sorts off to
+  // one side. Who sits on the side the view sees is drawn after it; who sits beyond it, before)
   // (rowed, as the boat is built: the oars' inboard lengths, over the boat, before or behind him by depth — under the
   // hull's near side; outboard, out over the water: the far one behind it all, the near one with its paddle after that side)
-  if (!parts) { const r = boatRig2D(h, pose, teamColor(e.team)), ahead = k.faces([1, 0, 0]) > 0;
-    parts = pose.oars ? (() => { const fd = k.depth(FP[0], FP[2]), inb = r.oars.flatMap(o => o.inb);
-        return { base: r.base, skin: r.skin, back: r.oars.filter(o => !o.near).flatMap(o => o.outb).concat(inb.filter(p => p.d < fd)),
-          front: inb.filter(p => p.d >= fd), after: r.oars.filter(o => o.near).flatMap(o => o.outb) }; })()
-      : { base: r.base, skin: r.skin, back: ahead ? [] : r.rig, front: ahead ? r.rig : [], after: [] };
-    if (boatCache.size > 2000) boatCache.clear(); boatCache.set(key, parts); }
+  const mv = boatRig2D(h, { ...pose, part: 'moving' }, teamColor(e.team), S);
+  // (its moving fitting — a Barge's ramp: with the far end's fittings or the near's, as the hull's own are)
+  if (S.live) { const un = hull.under.slice(), ov = hull.over.slice();
+    for (const f of S.live(teamColor(e.team), { ramp: bargeRampOpen(e) })) { f.make(k, m); (boatFitNear(k, f) ? ov : un).push(...k.parts.splice(0, k.parts.length)); }
+    hull = { ...hull, under: un, over: ov }; }
+  const parts = pose.oars ? { ...hull, back: mv.oars.filter(o => !o.near).flatMap(o => o.outb), inb: mv.oars.flatMap(o => o.inb), front: [], after: mv.oars.filter(o => o.near).flatMap(o => o.outb) }
+    : { ...hull, back: [], front: [], after: [], rig: mv.rig, ahead: k.faces([1, 0, 0]) > 0 };
   X.save(); if (e.facing === -1) X.scale(-1, 1);   // (it draws its own heading: undo drawUnit's mirror)
-  if (fishing && !window._maskDraw) drawBoatNet(k, m, t);
-  X.save(); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineJoin = 'round'; parts.base(); X.restore(); paintParts(parts.back);
+  if (!window._maskDraw) drawBoatWake(boatWake(e, e.x, e.y, h, animTick, S, L.rows ? pose : null), e, k, h, animTick);
+  if (fishing && !L.trap && !window._maskDraw) drawBoatNet(k, m, t);   // (at a Fish Trap: the trap is the net)
+  // the rocking (the wake and the net lie on the water: before it): lifted by its bob, turned about its waterline — a
+  // roll shows as a turn seen end-on, a pitch seen side-on (the bow up: against the way it points on the screen)
+  { const f = k.P(1, 0, 0), fl = Math.hypot(f[0], f[1]) || 1, side = f[0] / fl;
+    X.translate(0, -rock.bob); X.rotate(rock.roll * (1 - Math.abs(side)) - rock.pitch * side); }
+  paintParts(parts.under); X.save(); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineJoin = 'round'; parts.base(); X.restore(); paintParts(parts.back);
+  const rampWalk = () => { if (ramper && !ramper.deck) drawBoatCargo(e, ramper.s, k, ramper.fd, ramper.walk); };
   // its crew: the villager aboard (garrison) as he looks — none, an empty boat waiting at its Dock
   // its crew: who is aboard (garrison) as they look — none, an empty boat waiting at its Dock; far ones first
   const idleT = ((animTick * VIL_RATE.idle + e.id * 0.37) % 1 + 1) % 1, dir = e.dir !== undefined ? e.dir : 7;
   // (hopping aboard: drawBoardHop draws them till they land; asked every frame, so it sees the boat empty first)
   const hopping = boatBoarding(e, animTick);
-  const seats = boatAboard(e, L).map(s => ({ ...s, P: s.i ? m(s.at) : FP })).sort((a, b) => k.depth(a.P[0], a.P[2]) - k.depth(b.P[0], b.P[2]) || a.i - b.i);
-  for (const s of seats) { if (hopping && hopping.id === s.u.id) continue;
-    const u = s.u, rider = u.utype !== 'villager', fk = e.id * 2 + s.i;
+  // (one on a Barge's ramp: at his place along it — on the deck among the rest by depth; on the ramp or the ground, with the
+  // ramp: behind the boat when its bow is the far end, over it all when the near)
+  const onR = e.utype === 'barge' ? bargeOnRamp(e) : null; let ramper = null;
+  const seats = boatAboard(e, L).map(s => ({ ...s, P: s.i || ferry ? m(s.at) : FP })).filter(s => { if (!onR || s.u.id !== onR.id) return true;
+    const w = onR.inb ? lastStood.get(onR.id) : bargeLanding(e); let G = null;
+    if (w && Math.hypot(w.x - e.x, w.y - e.y) < 5) { const o = k.P(...m([0, 0, 0])), a = k.P(...m([1, 0, 0])), b = k.P(...m([0, 0, 1])), p0 = mapToScreen(e.x, e.y), p1 = mapToScreen(w.x, w.y);
+      const ax = a[0] - o[0], ay = a[1] - o[1], bx = b[0] - o[0], by = b[1] - o[1], dx = (p1.sx - p0.sx) / UNIT_SCALE, dy = (p1.sy - p0.sy) / UNIT_SCALE, det = ax * by - ay * bx;
+      if (Math.abs(det) > 1e-6) G = [(dx * by - dy * bx) / det, 0, (ax * dy - ay * dx) / det]; }
+    const q = bargeRampAt(onR.p, s.at, G), walk = isFootUnit(s.u.utype) ? { kind: 'walk', t: (onR.p * 6) % 1, opt: {} } : null;
+    ramper = { s: { ...s, P: m(q.P) }, fd: onR.inb ? (L.fd + 4) % 8 : L.fd, walk, deck: q.deck, near: boatFitNear(k, { sd: 0, end: 1 }) };
+    if (q.deck) { s.P = ramper.s.P; s.ramper = ramper; } return q.deck; }).sort((a, b) => k.depth(a.P[0], a.P[2]) - k.depth(b.P[0], b.P[2]) || a.i - b.i);
+  // a fish coming up in the net to his hands (boatCatch): silver, wriggling, over the side — before him or behind him
+  // by where it is (his back to the view, the net beyond him: it comes up behind him)
+  const cu = fishing && !window._maskDraw ? boatCatch(e, t) : null, catchFish = cu == null ? null : (() => { const C = boatCatchAt(cu, boatHauler(L, cu, L.fd * Math.PI / 4)), q = m(C.p);
+    return { behind: k.depth(q[0], q[2]) < k.depth(FP[0], FP[2]), draw(){ const c = k.P(...q), L = FISH_LEN * TILE_ART_PX;
+      // (held across his hands, side-on along the gunwale — the boat's own length on the screen — wriggling)
+      // (hanging from his fist: turned head down on the screen; thrown: end over end)
+      const c1 = k.P(...m([C.p[0] + 1, C.p[1], C.p[2]])), ang = Math.atan2(c1[1] - c[1], c1[0] - c[0]), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+      const a = ang + C.hang * wrap(Math.PI / 2 - ang) + C.spin + C.wig * 0.35;
+      X.save(); X.globalAlpha = C.fade; X.translate(c[0], c[1]); X.rotate(a); if (Math.abs(ang) > Math.PI / 2) X.scale(1, -1); drawFishSide(L); X.restore(); } }; })();
+  if (catchFish && catchFish.behind) catchFish.draw();
+  // (rowed: each oar's inboard length painted in among them by depth — before a rower nearer than it, after one beyond)
+  if (ramper && !ramper.near) rampWalk();
+  const inb = (parts.inb || []).slice().sort((a, b) => a.d - b.d); let ii = 0;
+  const inbTo = d => { const run = []; while (ii < inb.length && inb[ii].d < d) run.push(inb[ii++]); if (run.length) paintParts(run); };
+  const standFar = hull.stand.__far || (hull.stand.__far = hull.stand.filter(p => !p.near)), standNear = hull.stand.__near || (hull.stand.__near = hull.stand.filter(p => p.near));
+  const seen = s => (s.at[0] > S.mast[0]) === parts.ahead, rig = parts.rig && parts.rig.length;
+  for (const s of rig ? [...seats.filter(s => !seen(s)), null, ...seats.filter(seen)] : seats) { if (!s) { paintParts(standFar); paintParts(parts.rig); paintParts(standNear); continue; }   // (a Barge's stand, aft: under the mast that stands on it, with it among those aboard)
+   
+    inbTo(k.depth(s.P[0], s.P[2])); if (hopping.some(h => h.id === s.u.id)) continue;
+    if (s.ramper) { drawBoatCargo(e, s, k, s.ramper.fd, s.ramper.walk); continue; }
+    if (!isFootUnit(s.u.utype)) { drawBoatCargo(e, s, k, L.fd); continue; }   // (a horse, a ram, a cart, a sheep: stood on the deck)
+    const u = s.u, rider = u.utype !== 'villager', fk = e.id * 16 + s.i;
     let f = fisher2D.get(fk); if (!f) fisher2D.set(fk, f = { id: -5e7 - fk, type: 'unit', utype: 'villager', path: [], facing: 1, hp: 1, carrying: 0, gatherX: -1, gatherY: -1, __ride: true });
-    Object.assign(f, { utype: u.utype, team: e.team, female: !!u.female, x: e.x, y: e.y, dir: s.i ? dir : L.fd, target: rider ? u.target : null,
-      __act: L.rows && !s.i ? { kind: 'row', t: boatRowT(e, t, moving), opt: {} } : rider ? { ...boatRiderAct(u, idleT), opt: {} } : fishing ? { kind: 'haul', t: boatHaulT(e, t), opt: {} } : L.rows ? { kind: 'row', t: boatRowT(e, t, moving), opt: {} } : { kind: 'idle', t: idleT, opt: {} } });
-    const sp = k.P(...s.P); X.save(); X.translate(sp[0], sp[1]); X.scale(BOAT_FISHER_K, BOAT_FISHER_K); drawPerson2D(f); X.restore(); }
-  paintParts(parts.front); X.save(); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineJoin = 'round'; parts.skin(); X.restore(); paintParts(parts.after);
-  // a fish coming up in the net to his hands (boatCatch): silver, wriggling, over the side
-  const cu = fishing && !window._maskDraw ? boatCatch(e, t) : null;
-  if (cu != null) { const C = boatCatchAt(cu), c = k.P(...m(C.p)), L = FISH_LEN * TILE_ART_PX;
-    // (held across his hands, side-on along the gunwale — the boat's own length on the screen — wriggling)
-    const c1 = k.P(...m([C.p[0] + 1, C.p[1], C.p[2]])), ang = Math.atan2(c1[1] - c[1], c1[0] - c[0]);
-    X.save(); X.globalAlpha = C.fade; X.translate(c[0], c[1]); X.rotate(ang + C.wig * 0.35); if (Math.abs(ang) > Math.PI / 2) X.scale(1, -1); drawFishSide(L); X.restore(); }
+    const mark = rider && !L.rows && u.target != null && MIL_IMPACT[u.utype] != null ? entitiesById.get(u.target) : null;   // (an archer turns to his mark)
+    Object.assign(f, { utype: u.utype, team: e.team, female: !!u.female, x: e.x, y: e.y, dir: mark ? spriteDir(mark.x - e.x, mark.y - e.y) : s.i && !ferry ? dir : L.fd, target: rider ? u.target : null,
+      __act: L.rows && (!s.i || ferry) ? { kind: 'row', t: boatRowT(e, t, moving), opt: { aft: ferry } } : rider ? { ...boatRiderAct(u, idleT), opt: {} } : L.laying ? { kind: 'build', t: boatLayT(e), opt: {} } : fishing ? { kind: 'haul', t: boatHaulT(e, t), opt: {} } : L.rows ? { kind: 'row', t: boatRowT(e, t, moving), opt: { aft: ferry } } : { kind: 'idle', t: idleT, opt: {} } });
+    const sp = k.P(...s.P); X.save(); X.translate(sp[0], sp[1] - BOAT_CREW_UP); X.scale(BOAT_FISHER_K, BOAT_FISHER_K); drawPerson2D(f); X.restore(); }
+  inbTo(Infinity); paintParts(parts.front); X.save(); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineJoin = 'round'; parts.skin(); X.restore(); paintParts(parts.over); if (ramper && ramper.near) rampWalk(); paintParts(parts.after);   // (the near oars last: out through their oarlocks over the rail's shields)
+  // reaching down over the near side for the fish (boatCatchAt's water point nearer than he stands): his arms go out over
+  // the gunwale, in front of the planking just drawn — painted again, arms alone, over it
+  if (fishing && !window._maskDraw) { const u = boatHaulT(e, t), U = BOAT_CATCH_U, W = m(boatCatchAt(Math.min(u, U.grab - 1e-3), L.at).p);
+    const f = fisher2D.get(e.id * 2);
+    if (f && u > U.reach - 0.12 && u < U.lift && k.depth(W[0], W[2]) > k.depth(FP[0], FP[2])) { const sp = k.P(...FP);
+      X.save(); X.translate(sp[0], sp[1] - BOAT_CREW_UP); X.scale(BOAT_FISHER_K, BOAT_FISHER_K); f.__armsOnly = true; drawPerson2D(f); f.__armsOnly = false; X.restore(); } }
+  if (catchFish && !catchFish.behind) catchFish.draw();
   X.restore();
 }
 // The net out over the side (−z: its school's) while it fishes: a ring of cork floats bobbing on the water, the mesh
@@ -1525,7 +1488,8 @@ function drawBoatNet(k, m, t){
   for (const p of fl) { X.beginPath(); X.ellipse(p[0], p[1], 1.6, 1, 0, 0, Math.PI * 2); X.fill(); X.stroke(); }
   X.restore();
 }
-const fisher2D = new Map();
+// (drawPerson2D paints a figure 5 px below its anchor (its ground on land); aboard, up again: on the floor, as the 3D's)
+const fisher2D = new Map(), BOAT_CREW_UP = 5 * BOAT_FISHER_K;
 function drawTradeCartBody(e){
   let a = cart2DState.get(e.id); if (!a) cart2DState.set(e.id, a = { px: e.x, py: e.y, stride: 0 });
   const rolling = isUnitMoving(e);
@@ -1612,7 +1576,7 @@ function bodyShadow(e){
 // upper-left light, matching the building shadows (buildingShadowPath).
 function drawUnitShadow(e, sx, sy){
   let f = UNIT_SHADOW[e.utype] || {len:0.18, wid:0.18};
-  let ta = e.faceAng !== undefined ? e.faceAng : (e.dir || 0) * Math.PI / 4; // facing angle in TILE space (the dragon: its own smooth heading)
+  let ta = e.faceAng !== undefined ? e.faceAng : isNavalUnit(e) ? boatLook(e).h : (e.dir || 0) * Math.PI / 4; // facing angle in TILE space (the dragon: its own smooth heading; a boat: its drawn hull — broadside to its school, fishing)
   X.save();
   X.fillStyle = SHADOW_FILL;
   // No horizontal nudge: units are small enough that the buildings' cast-
@@ -2132,50 +2096,63 @@ function foragePose(t){
   hands[1 - i] = [6.6, -6.2, -s * 1];                                                       // cupped, catching
   return { hands, berry: u > 0.5 && u < 0.95 ? hands[i] : null, torso: { yaw: -0.14 * s * e, lean: 0.16 + 0.14 * e, dip: 0.3 }, headYaw: 0.1 * s * e, feet: [[1, 0], [-0.6, 0]] };
 }
-// haul: a fishing ship's fisherman at his net (both views), its clock the catch's (boatHaulT: one cycle a catch). Hand
-// over hand — each reaches out and down to the rope, grips, pulls it back to his chest, the other going out as it comes
-// in; as a fish comes up (boatCatch) both hands come together to take it, then turn to drop it in behind him.
-function haulPose(t){
-  const c = t * BOAT_CATCH_EVERY / BOAT_CATCH_DUR, q = (t * 4) % 1;
-  const pull = ph => { const v = ((ph % 1) + 1) % 1; return v < 0.5 ? easeC(v / 0.5) : 1 - easeC((v - 0.5) / 0.5); };
-  const rope = (ph, z) => { const k = pull(ph); return [10.5 - 5 * k, -4.5 - 3.5 * k, z]; };   // (in to his belly: kept low, out of his own eyes)
-  let hands = [rope(q, -2.2), rope(q + 0.5, 2.2)], lean = 0.3 - 0.1 * (pull(q) + pull(q + 0.5)) / 2, yaw = 0.08 * Math.sin(2 * Math.PI * q);
-  // the fish: taken in both hands before him, held up, then swung round to drop in the boat
-  const hold = [[8, -8.5, -1.6], [8, -8.5, 1.6]], drop = [[4, -9.5, -3.2], [4, -9, 0.2]];
-  const w = c < 0.45 || c >= 1 ? 0 : c < 0.58 ? easeC((c - 0.45) / 0.13) : 1;
-  if (w > 0) { const d = c < 0.82 ? 0 : easeC((c - 0.82) / 0.18), tgt = [0, 1].map(i => lerpV(hold[i], drop[i], d));
-    hands = hands.map((h, i) => lerpV(h, tgt[i], w)); lean = lean * (1 - w) + 0.12 * w; yaw = yaw * (1 - w) - 0.35 * d * w; }
-  return { hands, torso: { yaw, lean, dip: 0.25 }, headYaw: yaw * 0.5, feet: [[1.4, 0], [-1, 0]] };
+// haul: a fishing ship's fisherman at his net (both views), on the catch's beat (boatHaulT: one fish a beat, boatBeat).
+// One slow, continuous round: he leans out and reaches down over the side; takes the fish by the tail; straightens with it;
+// turns his whole body round to the heap — torso, head and a step of his feet — and bends to lay it there; then turns
+// back to the side for the next. Keyframes on boatCatchAt's beats, eased between.
+// (hold: lifted to his chest; through his eyes (eye), held out low at arm's length, fists closed on its tail — in view below his line of sight, never across it)
+const HAUL_KEYS = [false, true].map(eye => { const U = BOAT_CATCH_U, T = BOAT_CATCH_TURN;   // (round toward the stern, the heap)
+  const rest = [[7, -7.5, -2], [7, -7.5, 2]], reach = [[12, -1.5, -1.6], [12, -1.5, 1.6]], hold = eye ? [[13.5, -6.5, -1.3], [13.5, -6.5, 1.3]] : [[8.5, -8.5, -0.8], [8.5, -8.5, 0.8]], lay = [[15, -3.5, -0.8], [15, -3.5, 0.8]];   // (lay: bent right over, reaching to the heap)
+  // (through his eyes, his elbows set too: out wide holding it, the forearms in from the sides — his fists round the fish)
+  const el = (x, y, z) => eye ? [[x, y, -z], [x, y, z]] : null, eR = el(2.5, -5.5, 5.5), eD = el(7, -4, 5), eH = el(8, -5.5, 7), eL = el(9, -6, 5);
+  return [{ t: 0, h: rest, e: eR, lean: 0.25, yaw: 0 }, { t: U.reach, h: reach, e: eD, lean: 0.85, yaw: 0 }, { t: U.grab, h: reach, e: eD, lean: 0.85, yaw: 0 },
+    { t: U.lift, h: hold, e: eH, lean: 0.15, yaw: 0 }, { t: U.swing, h: hold, e: eH, lean: 0.2, yaw: T }, { t: U.land, h: lay, e: eL, lean: 0.6, yaw: T }, { t: 1, h: rest, e: eR, lean: 0.25, yaw: 0 }]; });
+function haulPose(t, eye = false){
+  const KS = HAUL_KEYS[eye ? 1 : 0]; let i = 0; while (i < KS.length - 2 && t >= KS[i + 1].t) i++;
+  const A = KS[i], B = KS[i + 1], k = easeC(Math.max(0, Math.min(1, (t - A.t) / (B.t - A.t || 1))));
+  const lean = A.lean + (B.lean - A.lean) * k, yaw = A.yaw + (B.yaw - A.yaw) * k, c = Math.cos(yaw), sn = Math.sin(yaw);
+  // (the keys' hands are before his chest: turned with it — the rig's torso yaw, about his middle)
+  const turn = ([x, y, z]) => [x * c + z * sn, y, -x * sn + z * c], hands = [0, 1].map(j => turn(lerpV(A.h[j], B.h[j], k)));
+  const elbows = A.e && [0, 1].map(j => turn(lerpV(A.e[j], B.e[j], k)));
+  // (his whole body round with the swing: the torso most of it, his feet a step — one forward, one back — the rest)
+  const step = 1.6 * yaw / BOAT_CATCH_TURN;
+  return { hands, elbows, torso: { yaw, lean, dip: 0.25 + 0.4 * Math.max(0, lean - 0.3) }, headYaw: yaw * 0.6, feet: [[1.4 + step, 0], [-1 - step, 0]] };
 }
 // A rowed boat's oars (boat frame, its art px before BOAT_K: till Sails) and its oarsman's stroke: each oar swings about its oarlock —
 // the drive (blade in the water) sweeping it from forward to aft, the recovery (blade lifted clear) carrying it back. The
 // stroke drives the oars; his hands follow the handles (rowPose). Fishing, they're shipped: in along the gunwales.
-const BOAT_ROWER = [-0.5, 1.6, 0], BOAT_OARLOCK = [-3.5, 5.2, 7.4], BOAT_OAR_IN = 4.5, BOAT_OAR_OUT = 10;
+const BOAT_ROWER = [-6.7, 1.6, 0], BOAT_ROW_AT = [BOAT_ROWER[0] + BOAT_ROW_DX, 1.6, 0], FERRY_ROWER_X = -0.5, BOAT_OARLOCK = [-3.5, 5.2, 7.4], BOAT_OAR_IN = 4.5, BOAT_OAR_OUT = 10;
 function boatStroke(t){   // the sweep (rad, + the blade forward) and the blade's height
   const drive = t < 0.55, u = drive ? easeC(t / 0.55) : easeC((t - 0.55) / 0.45);
   return drive ? { a: 0.65 - 1.25 * u, by: 0.3 } : { a: -0.6 + 1.25 * u, by: 0.3 + 3 * Math.sin(Math.PI * u) };
 }
-function boatOars(pose){
-  if (pose.shipped) return [-1, 1].map(s => ({ s, handle: [3, 5.2, s * 5.2], lock: [-3.5, 5.4, s * 6.6], blade: [-13, 5.6, s * 5.8] }));
+// (a station: dx along the hull; wz, a wider hull's oarlock — the oar pivots on the same handle, his hands, out through it)
+function boatOars(pose, dx = 0, wz = 0){
+  if (pose.shipped) return [-1, 1].map(s => ({ s, handle: [3 + dx, 5.2, s * 5.2], lock: [-3.5 + dx, 5.4, s * 6.6], blade: [-13 + dx, 5.6, s * 5.8] }));
   // (hung: left in their oarlocks, nobody at them — swept aft, the blades trailing in the water: a soldier aboard)
   const { a, by } = pose.hang ? { a: -0.55, by: 0.3 } : boatStroke(pose.row || 0), [lx, ly, lz] = BOAT_OARLOCK;
-  return [-1, 1].map(s => { const ux = Math.sin(a), uz = s * Math.cos(a), lock = [lx, ly, s * lz];
-    return { s, lock, blade: [lx + ux * BOAT_OAR_OUT, by, s * lz + uz * BOAT_OAR_OUT],
-      handle: [lx - ux * BOAT_OAR_IN, ly + (ly - by) * BOAT_OAR_IN / BOAT_OAR_OUT, s * lz - uz * BOAT_OAR_IN] }; });   // (a lever: the blade down, the handle up)
+  return [-1, 1].map(s => { const ux = Math.sin(a), uz = s * Math.cos(a), lock = [lx + dx, ly, s * lz];
+    const handle = [lx + dx - ux * BOAT_OAR_IN, ly + (ly - by) * BOAT_OAR_IN / BOAT_OAR_OUT, s * lz - uz * BOAT_OAR_IN];   // (a lever: the blade down, the handle up)
+    if (!wz) return { s, lock, handle, blade: [lx + dx + ux * BOAT_OAR_OUT, by, s * lz + uz * BOAT_OAR_OUT] };
+    const lk = [lock[0], ly, s * wz], qx = lk[0] - handle[0], qz = lk[2] - handle[2], n = Math.hypot(qx, qz) || 1;
+    return { s, lock: lk, handle, blade: [lk[0] + qx / n * BOAT_OAR_OUT, by, lk[2] + qz / n * BOAT_OAR_OUT] }; });
 }
-// row: the oarsman on his thwart facing the stern, his hands on the handles (boatOars) turned into his own frame (his
-// forward the boat's −x); leaning to the stern at the catch, back at the finish
+// row: the oarsman's hands on the handles (boatOars) turned into his own frame. A fishing boat's stands aft of his
+// oarlocks facing the bow and pushes — he sees where he goes; a ferry's (aft) sit facing the stern and pull, leaning to it
+// at the catch, back at the finish
 // (three: the 3D rig's frame — its ground at y 5, its z the other way about once he's turned to the stern; the 2D's
 // person is drawn with its ground where he's put)
-function rowPose(t, three = false){
-  const k = BOAT_FISHER_K / BOAT_K, [sx, sy, sz] = BOAT_ROWER, O = boatOars({ row: t }), { a } = boatStroke(t), zs = three ? -1 : 1, y0 = three ? 5 : 0;
-  let hands = O.map(o => [(sx - o.handle[0]) / k, y0 - (o.handle[1] - sy) / k, zs * (o.handle[2] - sz) / k]);
+function rowPose(t, three = false, aft = false){
+  // (f: his forward along the boat — +x standing to push, −x seated to pull; the hands and holds turn with him)
+  const k = BOAT_FISHER_K / BOAT_K, sx = aft ? FERRY_ROWER_X : BOAT_ROWER[0], [, sy, sz] = BOAT_ROWER, f = aft ? -1 : 1, O = boatOars({ row: t }), { a } = boatStroke(t), zs = three ? -1 : 1, y0 = 5;   // (y0: the rig stands on its y = 5)
+  let hands = O.map(o => [f * (o.handle[0] - sx) / k, y0 - (o.handle[1] - sy) / k, -f * zs * (o.handle[2] - sz) / k]);
   // (3D: the fists round the shafts — the rig's holds, each along its oar to the oarlock (model dir: x his forward, y up);
   // the hands in the rig's own order, its −z hand first)
-  let grips = O.map((o, i) => ({ at: hands[i], dir: [-(o.lock[0] - o.handle[0]), o.lock[1] - o.handle[1], zs * (o.lock[2] - o.handle[2])] }));
+  let grips = O.map((o, i) => ({ at: hands[i], dir: [f * (o.lock[0] - o.handle[0]), o.lock[1] - o.handle[1], -f * zs * (o.lock[2] - o.handle[2])] }));
   if (hands[0][2] > hands[1][2]) { hands = [hands[1], hands[0]]; grips = [grips[1], grips[0]]; }
   grips.forEach((g, i) => { g.hand = i; });
-  return { hands, grips, torso: { yaw: 0, lean: 0.1 + 0.3 * a, dip: 0.55 }, headYaw: 0, feet: [[4, 0], [3.4, 0]] };
+  return aft ? { hands, grips, torso: { yaw: 0, lean: 0.1 + 0.3 * a, dip: 0.55 }, headYaw: 0, feet: [[4, 0], [3.4, 0]] }
+    : { hands, grips, torso: { yaw: 0, lean: 0.14 - 0.26 * a, dip: 0.2 }, headYaw: 0, feet: [[1.6, 0], [-1.2, 0]] };   // (on his feet: a stride, leaning into the push)
 }
 // an oar's inboard end: a little past the handle (his fist), on along the shaft
 const oarEnd = o => { const d = o.handle.map((v, j) => v - o.lock[j]), L = Math.hypot(...d) || 1; return o.handle.map((v, j) => v + d[j] / L * 1.1); };
@@ -2183,8 +2160,9 @@ const BOAT_OAR = { shaft: '#8a6a48', blade: '#a8845a' , r: 0.42};
 // where a boat's fisherman is in his haul (0..1): the catch's clock, so the fish comes up into his hands (boatCatch)
 // where an oarsman is in his stroke (0..1, 12 steps — the boat's cached poses): pulling while it makes way, the oars at
 // rest (the stroke's reach) when it lies still
+const boatLayT = e => ((animTick * VIL_RATE.build + e.id * 0.37) % 1 + 1) % 1;   // (laying a Fish Trap: the builder's hammer, its own phase)
 const boatRowT = (e, t, moving) => moving ? Math.floor(((t * 0.75) % 1 + 1) % 1 * 12) / 12 : 0;
-const boatHaulT = (e, t) => (((t + (e.id || 0) * 0.53) % BOAT_CATCH_EVERY) + BOAT_CATCH_EVERY) % BOAT_CATCH_EVERY / BOAT_CATCH_EVERY;
+const boatHaulT = (e, t) => boatCatchState(e, t).u;   // (the beat: boatCatchState)
 // butcher: bent right over the carcass, one hand pinning it, the knife
 // hand stabbing down in quick jabs and drawing back slowly (the 2D jab clock).
 function butcherPose(t){
@@ -2632,7 +2610,7 @@ function barracksCrew(e){
 function yardFoeNear(c, x, z, r){
   let foe = null, fd = r;
   for (const u of entities) {
-    if (u.type !== 'unit' || u.hp <= 0 || u.garrisonedIn || u.team === GAIA_TEAM || sameSide(u.team, c.team) || (u.utype === 'dragon' && dragonAloft(u))) continue;
+    if (u.type !== 'unit' || u.hp <= 0 || u.garrisonedIn || u.team === GAIA_TEAM || sameSide(u.team, c.team) || dragonAloft(u)) continue;
     const ux = u.x + 0.5, uz = u.y + 0.5, d = Math.hypot(ux - x, uz - z); if (d < fd) { fd = d; foe = [ux, uz]; } }
   return foe;
 }
@@ -2843,7 +2821,7 @@ function drawPerson2D(e){
     else if (dying && e.__deathAge >= DEATH_STILL) _stillCorpse.set(e, { parts, fallen }); }
   if (!dying) S.parts = parts;
   function buildPerson(){
-  const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : VIL2D_POSE[act.kind];
+  const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : act.kind === 'row' ? t => rowPose(t, false, !!act.opt.aft) : VIL2D_POSE[act.kind];
   const o = pose(act.t), tool = !soldier && (VIL2D_TOOL[act.kind] || (act.kind === 'walk' && act.opt.tool)), up = act.opt.up || {};
   if (act.kind === 'walk' && tool) o.hands = [o.hands[0], VIL_SHOULDER];              // a work tool on the shoulder, the other arm swinging
   const kit = soldier && !eq.civ, C = HUMAN_COL, dress = !kit && !!e.female, tc = teamColor(e.team), bob = o.bob || 0, TAU = Math.PI * 2;
@@ -3050,14 +3028,14 @@ function drawPerson2D(e){
     tube(C.skin, arm.slice(0, 5).map(q => mU(...q)), 1.05, 'arm').d = upperL;           // shoulder → elbow
     tube(tc, arm.slice(0, 3).map(q => mU(...q)), 1.45, 'arm').d = upperL + 0.001;      // the puffed sleeve: the arm's first stretch (as the 3D's 0.22)
     const shArm = shieldL != null && s === shieldArm, foreD = shArm ? shieldL + (shieldFace ? -0.01 : 0.01) : farGrip ? FAR_SIDE + 0.001 : foreL;   // (the shield arm: inside the shield)
-    tube(C.skin, arm.slice(4).map(q => mU(...q)), 1.05, 'arm').d = foreD;               // elbow → wrist
+    { const fa = tube(C.skin, arm.slice(4).map(q => mU(...q)), 1.05, 'arm'); fa.d = foreD; fa.fore = true; }   // elbow → wrist (fore: the reach of the arm an __armsOnly repaint draws again)
     { const eW = mU(...E); foreArms[s > 0 ? 1 : 0] = { depth: (viewDepth(eW) + viewDepth(hq)) / 2, d: foreD }; }
     // a fist over the handle it grips — but under the tool's head where that head covers it on screen, nearer us (a
     // blow coming down at us hides the fists behind it)
     const hp = P(...hq), th = toolHead && P(...toolHead.q), hidden = gripFront && th && Math.hypot(hp[0] - th[0], hp[1] - th[1]) < toolHead.r && depth(toolHead.q[0], toolHead.q[2]) > depth(hq[0], hq[2]) + 0.5;
     const wFront = wL != null && wK && wK.grips.includes(s > 0 ? 1 : 0) ? wL : FRONT_TOOL;   // (a fist rides its weapon's layer)
     if (gripFront && wFront !== FRONT_TOOL) { tube(C.skin, arm.slice(4).map(q => mU(...q)), 1.05, 'arm').d = wFront + 0.001; }
-    blob(C.skin, mU, ...hand, 1.3, 1.3, 1.3, 'arm').pt.d = shArm || farGrip ? foreD + 0.002 : gripFront ? wFront + (hidden ? -0.002 : 0.002) : foreL + 0.002; }
+    { const fist = blob(C.skin, mU, ...hand, 1.3, 1.3, 1.3, 'arm').pt; fist.d = shArm || farGrip ? foreD + 0.002 : gripFront ? wFront + (hidden ? -0.002 : 0.002) : foreL + 0.002; fist.fore = true; } }
   // the tool (pov3d's tool()/knife(), in the character's frame): its handle along dir from the hands, the head on top, the
   // blade side toward edge; in front of the body or behind it by where its head is
   if (toolK) TOOLS2D[tool].draw({ ...toolK, d: toolFront ? FRONT_TOOL : BACK_TOOL });
@@ -3076,6 +3054,10 @@ function drawPerson2D(e){
     const LOAD = 205, ld3 = q => LOAD + 0.01 * depth(q[0], q[2]);
     VIL_LOADS[ld]({ L, k, tube, blob, add, P, faces, ld3 }); }
   if (act.kind === 'forage' && o.berry && !e.__ride) blob('#cc3344', mG, o.berry[0] + 0.8, o.berry[1] - 0.6, o.berry[2], 1.1, 1.1, 1.1, 'tool').pt.d = RAISED_ARM + 0.003;
+  // Fallen with the head lying beyond the feet (on his back, facing the view): the standing order — legs, body, head —
+  // is back to front. The head goes under the body, the legs over it.
+  if (dying) { const hq = mH(0, -11, 0), fq = mG(0, 4, 0);
+    if (depth(fq[0], fq[2]) - depth(hq[0], hq[2]) > 2) for (const p of parts) { if (p.d >= HEAD && p.d < RAISED_ARM) p.d -= 160; else if (p.d >= LEGS && p.d < BODY) p.d += 60; } }
   parts.sort((p, q) => p.d - q.d);
   return parts;
   }
@@ -3092,7 +3074,9 @@ function drawPerson2D(e){
     else { horse.head(); paintSet(sub.rest); } }
   else if (fallen) { const h = (e.dir || 0) * Math.PI / 4, nearer0 = (Math.cos(h) + Math.sin(h)) * (-0.8 + 0.25 * HORSE_TILE * thrown) + (Math.cos(h) - Math.sin(h)) * (-0.72 * HORSE_TILE * thrown) > 0;   // (thrown clear: in front of the horse or behind it, by where he lands)
     if (nearer0) { fallen(); paintSet(parts); } else { paintSet(parts); fallen(); } }
-  else paintSet(parts);
+  // (__armsOnly: his forearms and fists again — reaching out over a boat's near side — and all above them: his head stays
+  // over them. Not the upper arms and sleeves: painted again on their own they'd be outlined across his body)
+  else paintSet(e.__armsOnly ? parts.filter(p => p.fore || p.d >= HEAD) : parts);
   return true;
 }
 // The loads in 2D (pov3d's load(), in its frame L: x forward, y up, z across, before the ×k cartoon size).
@@ -3128,7 +3112,7 @@ const SOLDIER_HELM = { great: [0, -14.6, 0, 4.5, 4.4, 4.5, '#c6cdd8'], hood: [-0
 const FOOT_SOLDIERS = new Set(['militia', 'spearman', 'archer']);
 // a soldier's pose this frame; attacking on the move, the legs keep walking underneath
 function soldierPose2D(ut, act, eq){
-  if (act.kind === 'row') return { ...rowPose(act.t), stowed: true };   // (at a boat's oars: the villager's stroke, his arms stowed)
+  if (act.kind === 'row') return { ...rowPose(act.t, false, !!(act.opt && act.opt.aft)), stowed: true };   // (at a boat's oars: the villager's stroke, his arms stowed)
   const p = SOLDIER_POSE[ut](act.kind, act.t, eq);
   if (act.legs) { const w = villagerWalkPose(act.legs.t); p.feet = w.feet; p.bob = w.bob; }
   return p;
@@ -4125,7 +4109,9 @@ function drawUnit(e){
   const F = RIG[e.dir], R = RIG[(e.dir + 2) & 7];
   let scr=mapToScreen(e.x,e.y);
   let sx=Math.round(scr.sx), sy=Math.round(scr.sy+HALF_TH-dockDeckH(e.x,e.y)*TREE_HPX);   // (on a Dock's deck: up on its planks, as unitAnchorLogical)
-  if(isOffscreen(sx,sy,50))return;
+  const ah = isFootUnit(e.utype) ? ashoreHop(e, animTick) : null;   // (just put ashore: on its hop from the boat)
+  if (ah) { const q = mapToScreen(ah.x, ah.y); sx = Math.round(q.sx); sy = Math.round(q.sy + HALF_TH - ah.lift * TREE_HPX); }
+  if(isOffscreen(sx,sy,e.utype==='seadragon'?14*TW:50))return;   // (the sea dragon's body trails far behind its head)
   // Group spread: offset based on unit ID so stacked units are visible
   let { ox, oy } = getUnitGroupOffset(e.id);
   sx += ox; sy += oy;
@@ -4139,7 +4125,8 @@ function drawUnit(e){
     // casts a long flat shadow, head-on a shorter rounder one, and the
     // diagonal facings (SE/SW/NW/NE) a properly TILTED one. (The villager rig's corpse lies down: no standing shadow
     // once it goes over.)
-    if (!(e.__deathAge > DIE.buckle)) { const f = unitFootScreen(e); drawUnitShadow(e, f.x, f.y); }
+    // (the sea dragon lays its own, under what stands out of the sea: drawSeaDragonBody)
+    if (!(e.__deathAge > DIE.buckle) && !ah && e.utype !== 'seadragon') { const f = unitFootScreen(e); drawUnitShadow(e, f.x, f.y); }
   }
 
   // Smart Face Direction: defaults to right, automatically flips based on movement or target location
@@ -4224,14 +4211,17 @@ function drawUnit(e){
     drawRamBody(e);
   } else if(e.utype==='tradecart'){
     drawTradeCartBody(e);
-  } else if(e.utype==='fishingship'){
-    drawFishingShipBody(e);
+  } else if(isNavalUnit(e)){
+    // (under the sea dragon's jet it rocks: boatRock, js/render-seadragon.js)
+    const hl = boatRock(e); if (hl) { X.save(); X.rotate(hl); drawBoatBody(e); X.restore(); } else drawBoatBody(e);
   } else if(e.utype==='trebuchet'){
     drawTrebuchetBody(e);
   } else if(e.utype==='bear'){
     drawBearBody(e);
   } else if(e.utype==='dragon'){
     drawDragonBody(e);
+  } else if(e.utype==='seadragon'){
+    drawSeaDragonBody(e);
   } else if(e.utype!=='sheep'){
     drawPerson2D(e);
   } else {
@@ -4239,8 +4229,8 @@ function drawUnit(e){
   }
 
   X.restore(); // restore to absolute coordinates so text and UI aren't mirrored
-  if (e.utype === 'fishingship' && !window._maskDraw) drawBoardHop(e);   // (a villager hopping aboard: over the gunwale)
-  else if (e.utype === 'villager' && !window._maskDraw) lastStood.set(e.id, { x: e.x, y: e.y });   // (where a boarder hops from)
+  if (isNavalUnit(e) && !window._maskDraw) drawBoardHop(e);   // (one hopping aboard: over the gunwale)
+  else if (!isNavalUnit(e) && !window._maskDraw) lastStood.set(e.id, { x: e.x, y: e.y });   // (where a boarder hops from)
 
   // Idle indicator — part of the unit's SHAPE, so it draws in the mask pass
   // too: the selection ring wraps it and the behind-building silhouette shows
@@ -4248,10 +4238,10 @@ function drawUnit(e){
   // walking, as long as no task/target is actually assigned (a bare move order
   // isn't "working"); a crewed fishing ship's too (its villager idle aboard; an empty boat: none). Absolute coords — not under UNIT_SCALE. A HUD cue, so
   // the 3D eye view (window._povDraw, js/pov3d.js) leaves it out.
-  if(e.team===myTeam&&isWorkerUnit(e)&&!(isNavalUnit(e)&&!boatFishes(e))&&!e.task&&!e.target&&e.__deathAge==null&&!window._povDraw&&!window.__cleanFrame){
+  if(e.team===myTeam&&isWorkerUnit(e)&&!(isNavalUnit(e)&&!boatFishes(e))&&!e.task&&!e.target&&!layingTrap(e)&&e.__deathAge==null&&!window._povDraw&&!window.__cleanFrame){
     X.fillStyle='#ffd700';X.strokeStyle='#000';X.lineWidth=2;
     X.font='bold 16px sans-serif';X.textAlign='center';
-    const qy=sy-(isNavalUnit(e)?30:20)*UNIT_SCALE;   // (a boat's fisherman stands on its floor: higher)
+    const qy=sy-(isNavalUnit(e)?(boatLook(e).oars?30:BOAT_MAST[1]*BOAT_K+9):20)*UNIT_SCALE;   // (a boat: over its fisherman, or clear of its masthead — riding the swell — once it has one)
     X.strokeText('?',sx,qy);
     X.fillText('?',sx,qy);
   }
@@ -4265,7 +4255,7 @@ function drawUnit(e){
   // rider stand taller) so it never covers the unit's face.
   if(e.hp<e.maxHp){
     let bx = e.utype==='dragon' ? sx + 40*UNIT_SCALE*(e.facing||1) : sx;   // (the dragon's over its head, which leads)
-    let hpTop = e.utype==='dragon' ? sy-80*UNIT_SCALE : (isMountedUnit(e.utype)||e.utype==='tradecart') ? sy-40*UNIT_SCALE : sy-30*UNIT_SCALE; // (the dragon's: over its raised head)
+    let hpTop = e.utype==='dragon' ? sy-80*UNIT_SCALE : e.utype==='seadragon' ? sy-52*UNIT_SCALE : (isMountedUnit(e.utype)||e.utype==='tradecart') ? sy-40*UNIT_SCALE : sy-30*UNIT_SCALE; // (the dragon's: over its raised head)
     X.fillStyle='#000000';X.fillRect(bx-9,hpTop,18,5);
     X.fillStyle='#300';X.fillRect(bx-8,hpTop+1,16,3);
     X.fillStyle=e.hp/e.maxHp>0.5?'#0c0':'#c00';X.fillRect(bx-8,hpTop+1,16*e.hp/e.maxHp,3);

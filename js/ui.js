@@ -239,14 +239,38 @@ function appendGarrisonLoadBtn(act, container){
   // the return arrow (deselectAll clears settingGarrison), not this button.
   btn.className='act-btn'+(armed?' stance-on':'');
   btn.dataset.tipType='action';
-  const boat=container.utype==='fishingship';   // (a boat's seat is its crew's)
-  btn.dataset.tipLabel=boat?'Crew':'Garrison';
-  btn.dataset.tipDesc=boat?'Tap this, then tap a villager to board the boat: it fishes once someone is aboard.':'Tap this, then tap units to send them inside for shelter (archers add arrows). Use Ungarrison to send them back out.';
-  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-garrison-in"></div><div class="btn-label">${boat?'Crew':'Garrison'}</div>`;
+  const boat=isCarrierBoat(container), ferry=isTransportBoat(container), barge=container.utype==='barge';   // (a boat's seat is its crew's; a ferry's, its passengers')
+  btn.dataset.tipLabel=ferry?'Board':boat?'Crew':'Garrison';
+  btn.dataset.tipDesc=barge?'Tap this, then tap units to board the barge: ten places — a trebuchet or a ram takes four, a cart two.':ferry?'Tap this, then tap units on foot (or sheep) to board the ferry: five fit.':boat?'Tap this, then tap a villager to board the boat: it fishes once someone is aboard.':'Tap this, then tap villagers to send them inside for shelter: each one adds an arrow. Tap one of them in the garrison row to let them out; the town bell sends everyone.';
+  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-${boat?'boat-in':'garrison-in'}"></div><div class="btn-label">${ferry?'Board':boat?'Crew':'Garrison'}</div>`;
   btn.onclick=()=>{
     if(gameOver)return;
     window.settingGarrison = container.id; // arm (idempotent); stop via the return arrow
-    if(typeof showMsg==='function') showMsg(boat?'Tap a villager to board the boat':'Tap units to garrison — press the return arrow when done');
+    if(typeof showMsg==='function') showMsg(barge?'Tap units to board the barge':ferry?'Tap units on foot to board the ferry':boat?'Tap a villager to board the boat':'Tap villagers to send them inside — press the return arrow when done');
+    updateUI();
+  };
+  act.appendChild(btn);
+}
+
+// Idle, as the idle button counts and cycles them: one of the player's villagers with nothing to do — or a fishing boat
+// with its villager aboard lying idle (not one laying a Fish Trap: at work, by its order).
+function isIdleWorker(e){
+  return e.team === myTeam && e.type === 'unit' && (e.utype === 'villager' || (e.utype === 'fishingship' && boatFishes(e))) && !e.task && !e.target && !e.garrisonedIn && e.path.length === 0 && !layingTrap(e);
+}
+// A crewed fishing boat's Fish Trap button (js/core.js TRAP_*): arms window.settingTrap (the boat) — the next tap on
+// open sea lays it there (js/input.js trapTap). Feudal on; greyed short of the wood.
+function appendTrapBtn(act, boat){
+  const armed = window.settingTrap === boat.id, can = canAfford(myTeam, TRAP_COST);
+  const btn = document.createElement('div');
+  btn.className = 'act-btn' + (armed ? ' stance-on' : '') + (can ? '' : ' disabled');
+  btn.dataset.tipType = 'action'; btn.dataset.tipLabel = 'Fish Trap';
+  btn.dataset.tipDesc = 'Tap this, then tap open sea: the boat lays a net there holding ' + TRAP_FOOD + ' food, and fishes it. Only your boats can use it. Slower than a school of fish.';
+  btn.innerHTML = `<div class="btn-emoji sprite-icon icon-fishtrap"></div><div class="btn-label">Fish Trap</div>${costChips(TRAP_COST)}`;
+  btn.onclick = () => {
+    if (gameOver) return;
+    if (!canAfford(myTeam, TRAP_COST)) { showMsg('A Fish Trap costs 100 wood'); return; }
+    window.settingTrap = armed ? null : boat.id;
+    if (!armed) showMsg('Tap open sea to lay the Fish Trap');
     updateUI();
   };
   act.appendChild(btn);
@@ -258,10 +282,10 @@ function appendGarrisonEjectBtn(act, container){
   let btn=document.createElement('div');
   btn.className='act-btn';
   btn.dataset.tipType='action';
-  const boat=container.utype==='fishingship';
+  const boat=isCarrierBoat(container), ferry=isTransportBoat(container);
   btn.dataset.tipLabel=boat?'Ashore':'Ungarrison';
-  btn.dataset.tipDesc=boat?'Put the crew ashore, onto the land or a Dock\'s deck close by. The boat waits there for another.':'Send everyone inside back out.';
-  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-garrison-out"></div><div class="btn-label">${boat?'Ashore':'Ungarrison'}</div>`;
+  btn.dataset.tipDesc=ferry?'Put everyone aboard ashore, onto the land or a Dock\'s deck close by. Or tap the shore to sail there and land them.':boat?'Put the crew ashore, onto the land or a Dock\'s deck close by. The boat waits there for another.':'Send everyone inside back out.';
+  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-${boat?'boat-out':'garrison-out'}"></div><div class="btn-label">${boat?'Ashore':'Ungarrison'}</div>`;
   btn.onclick=()=>{
     if(gameOver)return;
     submitCommand({kind:'eject-garrison', bldgId:container.id, all:true});
@@ -270,11 +294,11 @@ function appendGarrisonEjectBtn(act, container){
 }
 
 // A resource's selection card (by terrain): its name, portrait and bar colour
-const RES_CARD = { [TERRAIN.FOREST]: { key: 'FOREST', name: 'Tree', res: 'wood', icon: 'wood', emoji: '🌲', bar: '#a0703c' },
-  [TERRAIN.GOLD]: { key: 'GOLD', name: 'Gold Mine', res: 'gold', icon: 'gold', emoji: '🪙', bar: '#e2b13c' },
-  [TERRAIN.STONE]: { key: 'STONE', name: 'Stone Mine', res: 'stone', icon: 'stone', emoji: '🪨', bar: '#9a9a9a' },
-  [TERRAIN.BERRIES]: { key: 'BERRIES', name: 'Forage Bush', res: 'food', icon: 'food', emoji: '🫐', bar: '#e2b13c' },
-  [TERRAIN.FISH]: { key: 'FISH', name: 'Fish', res: 'food', icon: 'food', emoji: '🐟', bar: '#e2b13c' } };
+const RES_CARD = { [TERRAIN.FOREST]: { key: 'FOREST', name: 'Tree', res: 'wood', icon: 'tree', emoji: '🌲', bar: '#a0703c' },
+  [TERRAIN.GOLD]: { key: 'GOLD', name: 'Gold Mine', res: 'gold', icon: 'goldmine', emoji: '🪙', bar: '#e2b13c' },
+  [TERRAIN.STONE]: { key: 'STONE', name: 'Stone Mine', res: 'stone', icon: 'stonemine', emoji: '🪨', bar: '#9a9a9a' },
+  [TERRAIN.BERRIES]: { key: 'BERRIES', name: 'Forage Bush', res: 'food', icon: 'berries', emoji: '🫐', bar: '#e2b13c' },
+  [TERRAIN.FISH]: { key: 'FISH', name: 'Fish', res: 'food', icon: 'fish', emoji: '🐟', bar: '#e2b13c' } };
 // Villager task -> resource carried, used by the selection card, the tile
 // tooltip and the topbar villager counts alike.
 const TASK_RES = { chop: 'wood', mine_gold: 'gold', mine_stone: 'stone', forage: 'food', farm: 'food', fish: 'food' };
@@ -344,7 +368,8 @@ function costChips(cost, extraCls){
 }
 
 function iconKey(type, team = myTeam){
-  if (type === 'fishingship' && hasUpgrade(team, 'sails')) return 'up-sails';   // (a Sailboat: the Sails icon is one)
+  if (type === 'fishingship' && hasUpgrade(team, 'sails')) return 'fishingship-sails';
+  if (type === 'ferry' && hasUpgrade(team, 'sails')) return 'ferry-sails';
   let v = AGE_ICON_VARIANTS[type];
   let k = v && teamAge ? v[teamAge[team]] : null;
   return k || type;
@@ -373,14 +398,14 @@ function eyeBtnClick(){
 }
 // The 2D/3D switch (#view-btn): one tap, the same switch as Settings → View. Not offered in character mode, which is 3D by nature.
 function viewBtnClick(){ if (window.setViewMode) setViewMode(povWorld() ? '2d' : '3d'); refreshViewBtn(); }
-// The ride countdown: up for as long as the viewer's team has the dragon; a tap selects it and goes to it.
-function myDragon(){ return entities.find(e => e.utype === 'dragon' && e.rideLeft !== undefined && e.team === myTeam); }
+// The ride countdown: up for as long as the viewer's team has the dragon (or the sea dragon); a tap selects it and goes to it.
+function myDragon(){ return entities.find(e => isLairBeast(e) && e.rideLeft !== undefined && e.team === myTeam); }
 function refreshDragonTimer(){
   const el = byId('dragon-timer'); if (!el) return;
   const d = gameStarted ? myDragon() : null, key = d ? dragonRideSeconds(d) : -1;
   if (el._key === key) return; el._key = key;
   el.style.display = d ? '' : 'none'; if (!d) return;
-  byId('dragon-timer-text').textContent = 'Dragon  ' + Math.floor(key / 60) + ':' + String(key % 60).padStart(2, '0');
+  byId('dragon-timer-text').textContent = UNITS[d.utype].name + '  ' + Math.floor(key / 60) + ':' + String(key % 60).padStart(2, '0');
   byId('dragon-timer-fill').style.width = Math.min(100, d.rideLeft / DRAGON_RIDE * 100) + '%';
   el.classList.toggle('ending', key <= 10);
 }
@@ -536,7 +561,7 @@ function updateUI(){
   }
 
   // Calculate idle villagers count
-  let idleVils = entities.filter(e => e.team === myTeam && e.type === 'unit' && e.utype === 'villager' && !e.task && !e.target && !e.garrisonedIn && e.path.length === 0);
+  let idleVils = entities.filter(isIdleWorker);
   let currentIdleCount = idleVils.length;
 
   // Count of my villagers currently ASSIGNED to each resource, for the topbar
@@ -588,7 +613,7 @@ function updateUI(){
     if (e.type === 'building' && isGateBtype(e.btype)) currentSelectionDetails += ':gl' + selected.filter(s => s.locked).length;
     // Auto Scout state, so the toggle button label flips the instant it lands.
     if (e.utype === 'villager') currentSelectionDetails += ':tc' + (teamHasTC(myTeam) ? 1 : 0);   // (the build menu offers a Town Center with none standing)
-    if (e.utype === 'dragon' && e.rideLeft !== undefined) currentSelectionDetails += ':ride' + dragonRideSeconds(e);
+    if (isLairBeast(e) && e.rideLeft !== undefined) currentSelectionDetails += ':ride' + dragonRideSeconds(e);
     if (e.type === 'unit' && e.utype === 'scout') currentSelectionDetails += ':as' + selected.filter(s => s.order && s.order.kind === 'scout').length;
     // Stance, so the highlighted stance button moves the instant a set-stance
     // command lands. This is the COARSE gate (updateUI early-returns unless
@@ -683,6 +708,7 @@ function updateUI(){
     !!window.settingRally !== !!lu.settingRally ||
     !!window.settingGuard !== !!lu.settingGuard ||
     window.settingGarrison !== lu.settingGarrison ||
+    window.settingTrap !== lu.settingTrap ||
     myBellActive() !== !!lu.bellActive ||
     ageKey !== lu.ageKey ||
     // Undo availability is computed BELOW the gate (it feeds selKey), so it
@@ -743,6 +769,7 @@ function updateUI(){
   lu.settingRally = !!window.settingRally;
   lu.settingGuard = !!window.settingGuard;
   lu.settingGarrison = window.settingGarrison;
+  lu.settingTrap = window.settingTrap;
   lu.bellActive = myBellActive();
   lu.ageKey = ageKey;
 
@@ -812,7 +839,7 @@ function updateUI(){
       idleBtn.innerHTML = `<span class="btn-emoji sprite-icon icon-idle"></span><div class="idle-badge">${currentIdleCount}</div>`;
       idleBtn.classList.add('idle-active');
       idleBtn.dataset.tipLabel = 'Idle Villager';
-      idleBtn.dataset.tipDesc = `${currentIdleCount} villager${currentIdleCount>1?'s are':' is'} idle. Click to select and cycle through them; double-click for all of them.`;
+      idleBtn.dataset.tipDesc = `${currentIdleCount} villager${currentIdleCount>1?'s or boats are':' or boat is'} idle. Click to select and cycle through them; double-click for all of them.`;
     } else {
       idleBtn.style.display = 'none';
       idleBtn.classList.remove('idle-active');
@@ -823,7 +850,7 @@ function updateUI(){
   let selKey=currentSelListKey+':'+placing+':'+(window.currentVillagerMenu||'main')+':'+currentIdleCount+':'+!!window.settingRally+':'+!!window.settingGuard
     +':u'+(undoNow?1:0)
     +':'+myBellActive()+':'+(selected[0]&&selected[0].garrison?selected[0].garrison.length:0)
-    +':garr'+(window.settingGarrison||0)
+    +':garr'+(window.settingGarrison||0)+':trap'+(window.settingTrap||0)+(canAfford(myTeam,TRAP_COST)?'t':'')
     // age + research flip which buttons EXIST (locked ones are hidden, wall/
     // gate slots upgrade to stone at Feudal, the tech list changes) —
     // the panel must rebuild then. Fold the selected building's research TARGET
@@ -858,6 +885,9 @@ function updateUI(){
     // still selected.
     +':bld'+selected.filter(s=>s.type==='building').map(s=>(s.complete?'c':'')+(s.exhausted?'e':'')).join('.');
   let rebuildActions=selKey!==lastSelKey;
+  // (the selection changed under a still mouse — an order given that deselects, a unit lost: the action cursor is what
+  // a click would do NOW, not what it did when the mouse last moved)
+  if(rebuildActions && typeof refreshActionCursorNow==='function') refreshActionCursorNow();
   lastSelKey=selKey;
   let bottomEl = byId('bottom');
   if (bottomEl) {
@@ -888,7 +918,7 @@ function updateUI(){
   // per press (cancel placement → cancel rally → leave submenu → deselect),
   // so for a villager the same arrow pressed repeatedly walks back out of
   // the build submenus and finally exits.
-  let undoReady = !placing && !window.settingRally && !window.settingGuard && !window.settingGarrison
+  let undoReady = !placing && !window.settingRally && !window.settingGuard && !window.settingGarrison && !window.settingTrap
     && !(window.currentVillagerMenu==='eco'||window.currentVillagerMenu==='mil')
     && undoNow;
   if(rebuildActions && (selected.length>0 || undoReady) && gameStarted && !gameOver){
@@ -1035,9 +1065,9 @@ function updateUI(){
   }
 
   if(selected.length===0 && selRes){   // a resource picked (input.js selectedResource): its kind, what's left of it
-    const R = RES_CARD[selRes.t], max = Math.max(selRes.res, SCENARIO_RES_DEFAULT[R.key] || 0), pct = Math.round(selRes.res / max * 100);
-    if (port) { setPortraitIcon(port, R.icon, R.emoji); port.classList.remove('cam-locked'); }
-    byId('sel-name').textContent = R.name;
+    const trap = !!map[selRes.y][selRes.x].trap, R = RES_CARD[selRes.t], max = Math.max(selRes.res, trap ? TRAP_FOOD : SCENARIO_RES_DEFAULT[R.key] || 0), pct = Math.round(selRes.res / max * 100);
+    if (port) { setPortraitIcon(port, trap ? 'fishtrap' : R.icon, R.emoji); port.classList.remove('cam-locked'); }
+    byId('sel-name').textContent = trap ? 'Fish Trap' : R.name;
     const bar = `<div class="hp-bar-bg"><div class="hp-bar-fill" style="width: ${pct}%; background-color: ${R.bar};"></div></div>`;
     setSelHp(isClassicUI ? bar + `<div class="hp-num">${selRes.res}/${max}</div>` : '');
     byId('sel-details').innerHTML = isClassicUI ? '' : `<span class="res-mini-icon icon-${R.res}"></span> ${selRes.res}/${max}` + bar;
@@ -1132,14 +1162,19 @@ function updateUI(){
       }
     }
     byId('sel-details').innerHTML=det;
+    // (a planted farm is nobody's: anyone may replant one run out, at their own cost)
+    if(rebuildActions && b && b.isFarm && e.exhausted && farmOpenTo(e,myTeam)) {
+      let btn=document.createElement('div');btn.className='act-btn'; // reseed icon has no baked frame → keep the button border
+      btn.dataset.tipType='action';
+      btn.dataset.tipLabel='Reactivate Farm';
+      btn.dataset.tipDesc=`Spends ${FARM_RESEED_COST.w} Wood to restore this exhausted farm to full capacity (${BLDGS.FARM.food} Food).`;
+      btn.dataset.tipCost=JSON.stringify(FARM_RESEED_COST);
+      btn.dataset.cost=JSON.stringify(FARM_RESEED_COST);
+      btn.innerHTML=`<div class="btn-emoji sprite-icon icon-reseed"></div><div class="btn-label">Reactivate</div>${costChips(FARM_RESEED_COST)}`;
+      btn.onclick=()=>reactivateFarm(e);
+      act.appendChild(btn);
+    }
     if(rebuildActions&&e.team===myTeam){
-      // Garrison (load mode) for BUILDINGS (TC/tower) — HIDDEN for now, kept
-      // fully wired so it's a one-line flip to bring back. The ram keeps its own
-      // Garrison button (block near the posture row). Would show for a complete
-      // container with free seats; reverse is the garrison grid's per-unit eject.
-      const GARRISON_LOADMODE_BUILDINGS = false;
-      if(GARRISON_LOADMODE_BUILDINGS && e.complete && garrisonCap(e)>0 && ramSeatsFree(e)>0 && selected.length===1)
-        appendGarrisonLoadBtn(act, e);
       // Cancel Construction — a full-size action button so touch players
       // can abort a mis-placed foundation (desktop always had the
       // Delete/Backspace path to deleteOwnedEntity; there is no key on a
@@ -1218,7 +1253,7 @@ function updateUI(){
 
 
         // Rally Point button — lets mobile players set rally without right-click
-        if (e.complete) {
+        if (e.complete && takesRally(e)) {
           if (window.settingRally) {
             // Show cancel button while in rally-setting mode
             let cancelBtn=document.createElement('div');
@@ -1283,6 +1318,10 @@ function updateUI(){
         }
       }
 
+      // Garrison (load mode) for a shelter (Town Center, towers): tap villagers in one by one — the phones' way in (desktop
+      // also has Alt + click); the town bell is the everyone-at-once. After what it makes, before its upgrades. The garrison grid lets them out.
+      if(e.complete && garrisonCap(e)>0 && ramSeatsFree(e)>0 && selected.length===1)
+        appendGarrisonLoadBtn(act, e);
       // ---- Research: everything you can research at this building sits together
       // INSIDE one PARCHMENT box, styled as an unrolled SCROLL (rolled ends,
       // spanning the panel) — visually distinct from the wooden unit-train
@@ -1396,17 +1435,6 @@ function updateUI(){
           (lane||act).appendChild(strip);
         }
       }
-      if(b.isFarm && e.exhausted) {
-        let btn=document.createElement('div');btn.className='act-btn'; // reseed icon has no baked frame → keep the button border
-        btn.dataset.tipType='action';
-        btn.dataset.tipLabel='Reactivate Farm';
-        btn.dataset.tipDesc=`Spends ${FARM_RESEED_COST.w} Wood to restore this exhausted farm to full capacity (${BLDGS.FARM.food} Food).`;
-        btn.dataset.tipCost=JSON.stringify(FARM_RESEED_COST);
-        btn.dataset.cost=JSON.stringify(FARM_RESEED_COST);
-        btn.innerHTML=`<div class="btn-emoji sprite-icon icon-reseed"></div><div class="btn-label">Reactivate</div>${costChips(FARM_RESEED_COST)}`;
-        btn.onclick=()=>reactivateFarm(e);
-        act.appendChild(btn);
-      }
       // Market commodity exchange (buildMktExchange below): CLASSIC shows
       // it inline in the command grid as before; the MOBILE skin shows a
       // dismissible POPUP over the battlefield instead — the inline widget
@@ -1441,7 +1469,7 @@ function updateUI(){
     // Use the unit's real name (Scout Cavalry, Militia, …) instead of a
     // generic "Soldier". Uniform multi-selections pluralize; mixed ones get
     // a group label.
-    const UNIT_PLURALS = {villager:'Villagers', militia:'Militia', spearman:'Spearmen',
+    const UNIT_PLURALS = {villager:'Villagers', ferry:'Ferries', barge:'Barges', militia:'Militia', spearman:'Spearmen',
       archer:'Archers', scout:'Scout Cavalry', sheep:'Sheep', sheep_carcass:'Sheep Carcasses', bear:'Bears'};
     let uName = unitName(e.utype, e.team);
     if (selected.length > 1) {
@@ -1466,7 +1494,7 @@ function updateUI(){
         +`<div class="hp-bar-bg"><div class="hp-bar-fill" style="width: ${hpPct}%; background-color: ${isCarcass ? '#e2b13c' : hpColor};"></div></div>`;
     setSelHp(isClassicUI ? hpBlock : '');
     let det = isClassicUI ? '' : hpBlock;
-    if (e.utype === 'dragon' && e.rideLeft !== undefined) det += `<div>Yours for ${dragonRideSeconds(e)}s</div>`;
+    if (isLairBeast(e) && e.rideLeft !== undefined) det += `<div>Yours for ${dragonRideSeconds(e)}s</div>`;
 
     // Display combat stats for military units
     let uData = UNITS[e.utype];
@@ -1493,10 +1521,14 @@ function updateUI(){
       // its own recessed tile; mobile keeps the compact icon-only look —
       // the word labels are classic-only).
       if(resType){
-        stats.push(`<span class="stat-chip" title="${resType}: carrying ${e.carrying}"><span class="res-mini-icon icon-${resType}"></span>${isClassicUI?'Carrying ':''}${e.carrying}</span>`);
+        const cap = isNavalUnit(e) ? '/' + (e.carryMax || uData.carryMax) : '';   // (a boat's hold: how full)
+        stats.push(`<span class="stat-chip" title="${resType}: carrying ${e.carrying}${cap}"><span class="res-mini-icon icon-${resType}"></span>${isClassicUI?'Carrying ':''}${e.carrying}${cap}</span>`);
       } else if(e.task==='build') stats.push(`<span class="stat-chip" title="Building">🔨${isClassicUI?' Building':''}</span>`);
       else if(e.task==='garrison') stats.push(`<span class="stat-chip" title="Running to shelter">🏰${isClassicUI?' Sheltering':''}</span>`);
       else if(e.utype==='villager' && !e.task && !e.target && e.path.length===0) stats.push(`<span class="stat-chip" title="Idle">💤${isClassicUI?' Idle':''}</span>`);
+      // A boat's card is its crew's too: who is aboard and their health (they go down with it)
+      if(isNavalUnit(e)) for(const id of (e.garrison||[])){ const u=entitiesById.get(id); if(!u)continue;
+        stats.push(`<span class="stat-chip" title="Aboard: ${unitName(u.utype,u.team)}, ${Math.ceil(u.hp)}/${u.maxHp} HP"><span class="res-mini-icon icon-${iconKey(u.utype,u.team)}"></span>${isClassicUI?unitName(u.utype,u.team)+' ':''}${Math.ceil(u.hp)}/${u.maxHp}</span>`); }
       det += `<div class="det-stats">${stats.join('')}</div>`;
     }
 
@@ -1529,8 +1561,9 @@ function updateUI(){
     // Ungarrison (release everyone, while it holds riders). Both can show for a
     // partially-loaded ram.
     if(rebuildActions && selected.length===1 && selected[0].type==='unit'
-       && (selected[0].utype==='ram' || selected[0].utype==='fishingship') && selected[0].team===myTeam){   // (a boat: its crew)
+       && (selected[0].utype==='ram' || isCarrierBoat(selected[0])) && selected[0].team===myTeam){   // (a boat: its crew)
       let ram=selected[0];
+      if(ram.utype==='fishingship' && boatFishes(ram) && isUnlocked(myTeam,'fishtrap')) appendTrapBtn(act, ram);   // (its work first, then who's aboard)
       if(ramSeatsFree(ram)>0) appendGarrisonLoadBtn(act, ram);
       if(ram.garrison && ram.garrison.length>0) appendGarrisonEjectBtn(act, ram);
     }
@@ -1752,8 +1785,9 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
   // A selected own building — or a ram carrying riders (AoE2 garrison-rams) —
   // with units inside reuses the multi-select grid to show its garrison
   // (AoE2-style); clicking an icon releases one of them.
+  // (A boat is the exception: its own card — HP, its catch — with its crew on it: the unit card below.)
   let garrisonSel = !isMulti && selected.length===1
-    && (selected[0].type==='building' || selected[0].utype==='ram' || selected[0].utype==='fishingship')
+    && (selected[0].type==='building' || selected[0].utype==='ram')
     && selected[0].team===myTeam && selected[0].garrison && selected[0].garrison.length>0
     ? selected[0] : null;
   // Mobile skin: SINGLE selections render through the same grid as groups —
@@ -2028,6 +2062,8 @@ window.deselectAll = function() {
     window.settingGuard = false;
   } else if (window.settingGarrison) {
     window.settingGarrison = null;
+  } else if (window.settingTrap) {
+    window.settingTrap = null;
   } else if (window.currentVillagerMenu === 'eco' || window.currentVillagerMenu === 'mil') {
     window.currentVillagerMenu = 'main';
   } else {
@@ -2039,7 +2075,7 @@ window.deselectAll = function() {
 
 window.selectIdleVillager = function() {
   if (gameOver || !gameStarted) return;
-  let idleVils = entities.filter(e => e.team === myTeam && e.type === 'unit' && e.utype === 'villager' && !e.task && !e.target && !e.garrisonedIn && e.path.length === 0);
+  let idleVils = entities.filter(isIdleWorker);
   if (idleVils.length === 0) {
     showMsg('No idle villagers!');
     return;

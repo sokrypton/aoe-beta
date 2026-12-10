@@ -14,19 +14,22 @@ function noteDrawPositions(){
   for (const e of entities) if (e.type === 'unit') _drawPrev.set(e.id, [e.x, e.y, tick]);
 }
 function withDrawPositions(fn){
-  if (!_drawPrev.size || typeof accumulator === 'undefined') return fn();   // (pages without the game loop: labs, icons)
-  const a = Math.max(0, Math.min(1, accumulator / timeStep));
-  if (a >= 1) return fn();
   const moved = [];
-  for (const e of entities) {
+  const a = !_drawPrev.size || typeof accumulator === 'undefined' ? 1 : Math.max(0, Math.min(1, accumulator / timeStep));   // (pages without the game loop: labs, icons)
+  if (a < 1) for (const e of entities) {
     if (e.type !== 'unit' || e.garrisonedIn) continue;
     const p = _drawPrev.get(e.id); if (!p) continue;
     const dx = e.x - p[0], dy = e.y - p[1];
     if ((!dx && !dy) || dx * dx + dy * dy > 4) continue;   // (still, or a real jump — spawn, unload, rollback: no tween)
+    const h = _thrown.get(e.id); if (h && Math.abs(dx + h.dx) < 0.6 && Math.abs(dy + h.dy) < 0.6) continue;   // (this step was its throw: drawn below)
     moved.push(e, e.x, e.y); e.x = p[0] + dx * a; e.y = p[1] + dy * a;
   }
+  // (a unit thrown: drawn on its way there — thrownOffset, js/core.js)
+  if (_thrown.size) for (const e of entities) { const o = e.type === 'unit' && !e.garrisonedIn && thrownOffset(e); if (o) { moved.push(e, e.x, e.y); e.x += o[0]; e.y += o[1]; } }
+  if (!moved.length) return fn();
+  // (put back last to first: a unit moved twice gets its own place again)
   try { return fn(); }
-  finally { for (let i = 0; i < moved.length; i += 3) { moved[i].x = moved[i + 1]; moved[i].y = moved[i + 2]; } }
+  finally { for (let i = moved.length - 3; i >= 0; i -= 3) { moved[i].x = moved[i + 1]; moved[i].y = moved[i + 2]; } }
 }
 
 // Frame-scratch structures, reused every frame instead of reallocated:
@@ -279,6 +282,7 @@ function renderFrame(){
 
   // Draw ground tiles (only visible ones)
   drawGround(minX,maxX,minY,maxY);
+  drawRangeTiles(minX,maxX,minY,maxY);
   drawProjectileShadows();   // (render-fx: on the ground, under all that stands on it)
 
   
@@ -302,6 +306,13 @@ function renderFrame(){
       if(!rec){ rec = {type:'res', x:x, y:y, sortVal:y+x+0.2}; _resPool.set(key, rec); }
       trees.push(rec);
     }
+    // (a Fish Trap: its stakes stand in the sea — sorted, so a boat beyond it is behind them; under the fog as last seen)
+    else if(tl.trap && tl.t===TERRAIN.FISH && fog[y] && fog[y][x]){
+      let key = -1 - (y*MAP + x);
+      let rec = _resPool.get(key);
+      if(!rec){ rec = {type:'trap', x:x, y:y, sortVal:y+x+0.2}; _resPool.set(key, rec); }
+      trees.push(rec);
+    }
   }
 
   let allDrawable = _drawableScratch; allDrawable.length = 0;
@@ -322,7 +333,8 @@ function renderFrame(){
       enX += (en.w || 1) / 2;
       enY += (en.h || 1) / 2;
     }
-    if (enX < minX - 4 || enX > maxX + 4 || enY < minY - 4 || enY > maxY + 4) return;
+    const far = en.utype === 'seadragon' ? 14 : 4;   // (the sea dragon: its body trails ten tiles behind the head it is placed by)
+    if (enX < minX - far || enX > maxX + far || enY < minY - far || enY > maxY + far) return;
 
     if (en.type === 'building' && isGateBtype(en.btype)) {
       let wallLineNS = en.h > en.w;
@@ -437,7 +449,7 @@ function renderFrame(){
         if (en.utype === 'sheep_carcass') sortVal = en.y + en.x + 0.05;
         else { const S = en.utype === 'villager' && vil2DState.get(en.id);   // (a villager stepped into its work spot sorts there)
           sortVal = (S && S.wx != null ? S.wy + S.wx : en.y + en.x) + 0.25; }
-        if (en.utype === 'dragon' && dragonAloft(en)) sortVal += 1000;   // aloft: over every building and tree, never behind one
+        if (dragonAloft(en)) sortVal += 1000;   // aloft: over every building and tree, never behind one
       }
       en.sortVal = sortVal;
       allDrawable.push(en);
@@ -493,6 +505,7 @@ function renderFrame(){
   });
   X.fill();
 
+  if (typeof drawSeaRings === 'function') drawSeaRings();   // (the sea dragon's water landing: js/render-seadragon.js)
   _silUnitScratch.length = 0; _silOccScratch.length = 0;
   allDrawable.forEach(e=>{
     // Fog of War checks for entities
@@ -550,6 +563,7 @@ function renderFrame(){
     else if(e.type==='stuckArrow') drawStuckArrow(e);
     else if(e.type==='tree'){ drawTreeEntity(e.x, e.y, e.part); _silOccScratch.push(e); } // trees occlude units too (AoE2)
     else if(e.type==='res') drawTileResourceAt(e.x, e.y);
+    else if(e.type==='trap') drawTrapAt(e.x, e.y);
     else {
       if (unitUnderFog(e)) return;   // (drawn under the fog overlay: drawFoggedUnits)
       drawUnit(e); wheatOverUnit(e);
@@ -584,6 +598,46 @@ function renderFrame(){
   drawMinimap();
 }
 
+// The reach of the selected shooters, on the ground: every tile one of them can hit, lightly tinted, a line round the
+// lot — under whatever stands there. A unit's from where it stands (a trebuchet's inside its minimum left clear), a boat's
+// by its archers (boatReach), a tower's, Town Center's or Castle's from its middle (as updateBuildingArrows measures).
+// RANGE_RING_MAX sources; tiles never seen left out. One set for all (no piling up); rebuilt when a source moves.
+// { tiles: [x, y, …], edges: [x0, y0, x1, y1, its tile's x, y, …] } in tile corners — 3D reads the same (pov3d updateRangeTiles).
+const RANGE_SHOW = false;   // (off for now: the look isn't settled)
+const RANGE_RING_MAX = 16, RANGE_TINT = 0.1, RANGE_EDGE = 0.5;
+let _rangeTiles = { sig: '', tiles: [], edges: [] };
+function rangeTiles(){
+  const src = [];
+  if (RANGE_SHOW) for (const e of selected) { if (src.length >= RANGE_RING_MAX) break; if (!e || e.hp <= 0 || e.garrisonedIn) continue;
+    if (e.type === 'unit' && boatReach(e) > 0) src.push([Math.round(e.x), Math.round(e.y), boatReach(e), 0]);
+    else if (e.type === 'unit' && (e.range || 0) > 0) src.push([Math.round(e.x), Math.round(e.y), e.range, (UNITS[e.utype] && UNITS[e.utype].minRange) || 0]);
+    else if (e.type === 'building' && e.complete && BLDGS[e.btype] && BLDGS[e.btype].range) { const c = footprintCenter(e); src.push([c.x, c.y, BLDGS[e.btype].range, 0]); } }
+  const sig = src.join(';') + '|' + MAP;
+  if (sig === _rangeTiles.sig) return _rangeTiles;
+  const inR = new Set(), tiles = [], edges = [];
+  for (const [cx, cy, r, mr] of src) { const R = Math.ceil(r);
+    for (let y = Math.max(0, Math.floor(cy) - R); y <= Math.min(MAP - 1, Math.ceil(cy) + R); y++) for (let x = Math.max(0, Math.floor(cx) - R); x <= Math.min(MAP - 1, Math.ceil(cx) + R); x++) {
+      const d = Math.hypot(x - cx, y - cy); if (d <= r && d >= mr) inR.add(x + y * MAP); } }
+  for (const k of inR) { const x = k % MAP, y = (k - x) / MAP; tiles.push(x, y);
+    if (!inR.has(k - MAP) || y === 0) edges.push(x, y, x + 1, y, x, y); if (!inR.has(k + MAP) || y === MAP - 1) edges.push(x, y + 1, x + 1, y + 1, x, y);
+    if (x === 0 || !inR.has(k - 1)) edges.push(x, y, x, y + 1, x, y); if (x === MAP - 1 || !inR.has(k + 1)) edges.push(x + 1, y, x + 1, y + 1, x, y); }
+  return _rangeTiles = { sig, tiles, edges };
+}
+function drawRangeTiles(minX, maxX, minY, maxY){
+  const R = rangeTiles(); if (!R.tiles.length) return;
+  const T = R.tiles, E = R.edges, G = 0.04, seen = (x, y) => fog[y] && fog[y][x];
+  X.save(); X.setLineDash([]);
+  X.fillStyle = 'rgba(255,255,255,' + RANGE_TINT + ')'; X.beginPath();
+  for (let i = 0; i < T.length; i += 2) { const x = T[i], y = T[i + 1]; if (x < minX - 1 || x > maxX + 1 || y < minY - 1 || y > maxY + 1 || !seen(x, y)) continue;
+    const a = mapToScreen(x + G, y + G), b = mapToScreen(x + 1 - G, y + G), c = mapToScreen(x + 1 - G, y + 1 - G), d = mapToScreen(x + G, y + 1 - G); if (a.sx === -9999) continue;
+    X.moveTo(a.sx, a.sy); X.lineTo(b.sx, b.sy); X.lineTo(c.sx, c.sy); X.lineTo(d.sx, d.sy); X.closePath(); }
+  X.fill();
+  X.strokeStyle = 'rgba(255,255,255,' + RANGE_EDGE + ')'; X.lineWidth = 1.2; X.lineCap = 'round'; X.beginPath();
+  for (let i = 0; i < E.length; i += 6) { const x = E[i + 4], y = E[i + 5]; if (x < minX - 1 || x > maxX + 1 || y < minY - 1 || y > maxY + 1 || !seen(x, y)) continue;
+    const a = mapToScreen(E[i], E[i + 1]), b = mapToScreen(E[i + 2], E[i + 3]); if (a.sx === -9999 || b.sx === -9999) continue;
+    X.moveTo(a.sx, a.sy); X.lineTo(b.sx, b.sy); }
+  X.stroke(); X.restore();
+}
 // Order overlays: rally and guard flags with their lines, the flag-placement
 // ghost, garrison boarding lines, right-click command markers. Drawn into X via
 // mapToScreen — the 2D map calls it inside its zoom transform; the 3D view
@@ -608,7 +662,7 @@ function drawOrderOverlays(){
   if (!window.settingRally && selected.length > 0 && selected[0].type === 'building' && selected[0].team === myTeam) {
     let bldg = selected[0];
     let bData = BLDGS[bldg.btype];
-    if (bData && bData.builds && bData.builds.length > 0 && bldg.rallyX !== undefined && bldg.rallyY !== undefined) {
+    if (bData && takesRally(bldg) && bldg.rallyX !== undefined && bldg.rallyY !== undefined) {
       let rx = bldg.rallyX, ry = bldg.rallyY;
       if (rallyPrev && rallyPrev.bldgId === bldg.id) { rx = rallyPrev.x; ry = rallyPrev.y; }
       let c = buildingCenterWorld(bldg);
@@ -676,17 +730,17 @@ function drawOrderOverlays(){
     });
   }
 
-  // Garrison-boarding lines: an own unit walking INTO a ram (AoE2 garrison-rams)
-  // traces a white dashed line to it, so you see who's boarding + their route as
-  // it loads. Ram-only for now — TC/tower garrison is hidden (see js/ui.js); to
-  // bring it back, widen this to `garrisonCap(c)<=0` and aim at buildingCenterScreen
-  // for buildings.
+  // Garrison-boarding lines: an own unit walking INTO a container — a ram, a boat, a Town Center or tower — traces a
+  // white dashed line to it, so you see who's going in and their route. Not while the town bell rings: every villager
+  // runs for shelter then, and the lines would bury the raid.
+  const bell = typeof myBellActive === 'function' && myBellActive();
   for (let i = 0; i < entities.length; i++) {
     let u = entities[i];
     if (u.type !== 'unit' || u.team !== myTeam || u.task !== 'garrison' || u.garrisonedIn) continue;
     let c = u.garrisonTarget != null ? entitiesById.get(u.garrisonTarget) : null;
-    if (!c || c.utype !== 'ram') continue;
-    drawWorldFlagLine(u.x, u.y, c.x, c.y, 0.55);
+    if (!c || c.hp <= 0) continue;
+    if (c.type === 'building') { if (bell) continue; const w = buildingCenterWorld(c); drawWorldFlagLine(u.x, u.y, w.x, w.y, 0.55); }
+    else drawWorldFlagLine(u.x, u.y, c.x, c.y, 0.55);
   }
 
   // Flag placement GHOST — armed by EITHER the Guard button (units) or the
@@ -698,6 +752,8 @@ function drawOrderOverlays(){
   if (window.__hoverCapable === undefined) {
     window.__hoverCapable = !!(window.matchMedia && matchMedia('(hover: hover)').matches);
   }
+  // (laying a Fish Trap: its ring, faint, on the open sea under the cursor — nothing where one can't go)
+  if (window.__hoverCapable && window.settingTrap && typeof mouseX === 'number') { const mt = screenToTile(mouseX, mouseY); if (mt && trapSpotAt(mt.x, mt.y)) drawTrapAt(mt.x, mt.y, true); }
   if (window.__hoverCapable && (window.settingGuard || window.settingRally) && selected.length > 0 && typeof mouseX === 'number') {
     let mt = screenToTile(mouseX, mouseY);
     if (mt) {

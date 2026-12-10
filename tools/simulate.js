@@ -151,7 +151,7 @@ function aggregate(reports) {
       // counts are exactly what defensive-AI comparisons are measured on.
       final: (r.end.final || []).map(t => ({ age: t.age, vils: t.vils, walls: t.swalls + t.pwalls,
         towers: t.towers, mills: t.mills, techs: (t.techs||[]).length, wood: t.wood, stone: t.stone, defeated: t.defeated,
-        docks: t.docks, ships: t.ships, fishing: t.fishing })),
+        docks: t.docks, ships: t.ships, fishing: t.fishing, army: t.army, houses: t.houses, castles: t.castles, racks: t.racks, food: t.food, gold: t.gold })),
       probe: r.end.probe,   // (ai.js aiProbe counters: unhashed diagnostics)
       watchdogFires: r.health.watchdogFires || 0, watchdogSamples: r.health.watchdogSamples || [],
       findings: r.findings, jsErrors: r.health.jsErrors,
@@ -177,6 +177,7 @@ function aggregate(reports) {
     seed: a.seed != null ? parseInt(a.seed, 10) : null,
     rollback: a.rollback === '1',
     bears: a.bears, // 'bears=0' disables wild bears (isolate eco/wave behavior from fauna losses)
+    dragon: a.dragon, // 'dragon=1': the map's great beast (the dragon; on Islands the sea dragon) — off unless asked
     water: a.water, // 'water=off': no sea belt
     fog: a.fog,     // 'fog=off' runs an All-Visible match (the fog match-option's no-fog paths)
     sidestep: a.sidestep == null ? null : a.sidestep === '1', // 'sidestep=0': AoE2's pass-through instead of keeping right (WALKER_SIDESTEP, js/pathfinding.js; on in the game)

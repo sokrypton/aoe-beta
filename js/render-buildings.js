@@ -206,7 +206,7 @@ function farmCropShown(e){
   if (window._ghostDraw) return 1;   // (a placement preview: the field it will be)
   // (sown: sheaf k comes up over the build's k-th 1/N and stands from its end — half a step behind the harvest's thresholds)
   if (!e.complete) return e.buildTime ? Math.min(1, (e.buildProgress || 0) / e.buildTime) - 0.5 / (FARM_CROP_ROWS.length * FARM_CROP_COLS) : 0;
-  const t = map[e.y] && map[e.y][e.x]; return (t ? t.res : 0) / (farmFoodFor(e.team) || e.maxFood || 300);
+  const t = map[e.y] && map[e.y][e.x]; return (t ? t.res : 0) / (e.farmMax || farmFoodFor(e.team) || 300);   // (farmMax: a planted farm's full food — nobody's, so no team's cards to ask)
 }
 // A field being sown: the sheaf coming up now — its rank in that order ((n·7 + seed) mod N) and how far up, 0–1 — or null
 function farmSprout(e){
@@ -1229,7 +1229,16 @@ function buildingSolidBlocks(e){
     blocks = [[0, 0], [0, w - 1], [w - 1, 0]].map(([tx, ty]) => [rect(x + tx + 0.5 - r, y + ty + 0.5 - r, x + tx + 0.5 + r, y + ty + 0.5 + r), 20 / ART_HPX, true]); }
   else if (bt === 'TC') blocks = [[rect(x, y, x + w / 2, y + h / 2), 1.6],   // (the keep)
      [rect(x + w / 2, y, x + w, y + h / 2), 0.6, true], [rect(x, y + h / 2, x + w / 2, y + h), 0.6, true]];   // (its awnings: canopies)
-  else if (bt === 'BARRACKS') { const k = w / 3; blocks = [[rect(x, y + 0.14 * k, x + 1.22 * k, y + 2.95 * k), 0.75]]; }   // (pov3d's hall, BP(±30, ∓13))
+  else if (bt === 'BARRACKS') { const k = w / 3; blocks = [[rect(x, y + 0.14 * k, x + 1.22 * k, y + 2.95 * k), 0.75]];   // (pov3d's hall, BP(±30, ∓13))
+    // …and what stands in its yard (never a wall's stop: the third field): the fence round it — Dark: the taller
+    // stockade — the dummies, and from Feudal the target, the spear rack, the horse and its hay. On the yard's own grid.
+    if (e.complete !== false) { const age = teamAge && isPlayerTeam(e.team) ? teamAge[e.team] : 0, t = 0.03 * k, fh = age ? 0.2 : 0.3;
+      const at = (A, B) => { const q = barracksYardAt(e, A, B); return [q.x + 0.5, q.y + 0.5]; };
+      const box = (A, B, r, H) => { const [cx, cy] = at(A, B); return [rect(cx - r * k, cy - r * k, cx + r * k, cy + r * k), H, true]; };
+      const run = (A0, B0, A1, B1) => { const p = at(A0, B0), q = at(A1, B1); return [rect(Math.min(p[0], q[0]) - t, Math.min(p[1], q[1]) - t, Math.max(p[0], q[0]) + t, Math.max(p[1], q[1]) + t), fh, true]; };
+      blocks.push(run(-30, 13, -30, 51), run(-30, 51, 30, 51), run(30, 13, 30, 51));
+      for (const [A, B] of barracksDummies(age)) blocks.push(box(A, B, 0.07, 0.33));
+      if (age >= 1) blocks.push(box(-15, 40, 0.09, 0.3), box(-15, 26, 0.1, 0.2), box(16, 37, 0.16, 0.36), box(19, 43, 0.08, 0.13)); } }
   else if (bt === 'LCAMP' && teamAge && isPlayerTeam(e.team) && teamAge[e.team] >= 1) blocks = [[rect(x + 0.36, y + 0.1, x + 0.94, y + 0.6), 0.75]];   // (its Feudal+ two-storey shed)
   else if (bt === 'MCAMP' && teamAge && isPlayerTeam(e.team) && teamAge[e.team] >= 1) { const S = SHAFT, R = S.hw + S.ov, cx = x + S.cx, cz = y + S.cz;   // (its shaft house: the roof, the head-frame)
     blocks = [[rect(cx - R, cz - R, cx + R, cz + R), S.Yr], [rect(cx - 0.1, cz - 0.1, cx + 0.1, cz + 0.1), S.wy + S.wr]]; }
@@ -1535,6 +1544,7 @@ function drawYardSpear2D(c, f){
   let o = yardSpear2D.get(f); if (!o) yardSpear2D.set(f, o = { id: -3e7 - c.e.id * 4 - f.i, type: 'unit', utype: 'spearman', path: [], facing: 1, hp: 1, carrying: 0 });
   Object.assign(o, { team: c.team, x: f.x - 0.5, y: f.z - 0.5, dir: f.hd / (Math.PI / 4), __deathAge: f.kind === 'die' ? f.t : undefined, path: [] });
   o.__act = f.kind === 'die' ? null : { kind: f.kind, t: f.t, opt: { unit: 'spearman', eq: soldierGear(o) } };
+  if (f.kind !== 'die') { const ft = unitFootScreen(o); drawUnitShadow(o, ft.x, ft.y); }   // (a unit's own shadow under him)
   const p = mapToScreen(o.x, o.y); X.save(); X.translate(Math.round(p.sx), Math.round(p.sy + HALF_TH)); X.scale(UNIT_SCALE, UNIT_SCALE); drawPerson2D(o); X.restore();   // (a unit's size, where he stands)
 }
 function castleYardFig2D(e, f, Y){
@@ -1571,7 +1581,7 @@ function farmsAboutFoot(f, out){ const rx = Math.round(f.wx), ry = Math.round(f.
   for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1], [1, 1]]) { const fm = buildingAtTile(rx + dx, ry + dy, b => b.btype === 'FARM'); if (fm && !out.includes(fm)) out.push(fm); } return out; }
 function wheatWalkersFrame(list){
   _wheatWalkers.clear(); _wheatFrame++; const near = [];
-  for (const e of list) { if (e.type !== 'unit' || e.garrisonedIn || e.hp <= 0 || (e.utype === 'dragon' && dragonAloft(e))) continue;
+  for (const e of list) { if (e.type !== 'unit' || e.garrisonedIn || e.hp <= 0 || dragonAloft(e)) continue;
     const f = unitFootScreen(e); for (const fm of farmsAboutFoot(f, near)) { let a = _wheatWalkers.get(fm); if (!a) _wheatWalkers.set(fm, a = []); a.push(f); } }
 }
 // After a unit is drawn: the sheaves standing just in front of its feet, again, over its legs (as it wades through)
@@ -2885,7 +2895,7 @@ function drawBuilding(e, part = null){
       X.lineWidth=1.1;
       // (No corner fence posts — the raised bed alone frames the field.)
     };
-    const farmCap=farmFoodFor(e.team)||e.maxFood||300, farmRes=map[e.y]&&map[e.y][e.x]?map[e.y][e.x].res:0;
+    const farmCap=e.farmMax||farmFoodFor(e.team)||300, farmRes=map[e.y]&&map[e.y][e.x]?map[e.y][e.x].res:0;
     if(window._ghostDraw||window._maskDraw) field(sx,sy);
     else { drawBaked(e, farmRes+'|'+farmCap+'|'+(e.exhausted?1:0)+'|'+(darken?1:0)+(typeof groundShowsField!=='function'||groundShowsField(e)?'':'|own')+(e.complete?'':'|s'+Math.floor(farmCropShown(e)*FARM_CROP_ROWS.length*FARM_CROP_COLS*5)), sx, sy, -bw-6, -18, 2*bw+12, 2*bhh+24, (x,y)=>{ const L=[]; field(x,y,L); _farmWheat.set(e,L); });
       drawFarmWheat(e, sx, sy, darken); }

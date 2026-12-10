@@ -2721,3 +2721,17 @@ canvas {
 #dragon-timer-fill { height: 100%; background: #ff9a2e; }
 #dragon-timer.ending { color: #ff8a70; border-color: #ff6a4a; }
 #dragon-timer.ending #dragon-timer-fill { background: #ff5a3c; }
+
+/* the Map picker: three picture cards (page-shell mapCardsHTML) */
+.setup-row.setup-row-map { display: block; }   /* a row of its own, centred: never a cell of the options grid */
+.setup-col.setup-col-map { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 5px; }
+.setup-col.setup-col-map h3 { flex: 0 0 auto; justify-content: center; text-align: center; }
+.map-cards { display: flex; gap: 8px; justify-content: center; }
+.map-card { flex: 0 0 84px; min-width: 0; position: relative; cursor: pointer; }
+.map-card input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; pointer-events: none; }
+.map-card-in { display: block; border-radius: 10px; padding: 4px 4px 5px; text-align: center; }
+.map-card-in img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.map-card-in b { display: block; font-family: 'Cinzel', Georgia, serif; font-size: 11px; letter-spacing: .03em; margin-top: 4px; line-height: 1.1; }
+.map-card input:focus-visible + .map-card-in { outline: 2px solid #c9a743; outline-offset: 1px; }
+.map-card-in { background: rgba(92, 59, 30, .13); color: #5c3b1e; }
+.map-card input:checked + .map-card-in { background: #8c1d1d; color: #fbeed0; }

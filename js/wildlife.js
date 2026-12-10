@@ -88,7 +88,7 @@ function updateBearBehavior(e){
     // runs on a stagger so 5 bears don't all scan every tick.
     if(!e.leashCooling && tick%T30(10)===e.id%T30(10)){
       // (a ridden dragon is no prey: it is out of reach overhead)
-      let closest=closestUnitNear(e,5.5,en=>isPlayerTeam(en.team)&&en.utype!=='dragon');
+      let closest=closestUnitNear(e,5.5,en=>isPlayerTeam(en.team)&&en.utype!=='dragon'&&!isNavalUnit(en));   // (nor a boat: it doesn't swim)
       if(closest){
         e.target=closest.id;
         clearUnitPath(e);
@@ -159,8 +159,9 @@ const DRAGON_FEED_R=4, DRAGON_RIDE=T30(3600), DRAGON_REST=T30(5400), DRAGON_FLY=
 function dragonRideSeconds(e){ return Math.max(0, Math.ceil(e.rideLeft / TPS / GAME_SPEED)); }
 // Flying home after a ride it is shown to every viewer through the fog (viewer-side only: the sim's sight is
 // unchanged). Otherwise it is hidden by fog like any unit.
-function dragonSeenByAll(e){ return e.utype==='dragon'&&!!e.homing; }
-function dragonAloft(e){ return e.utype==='dragon'&&(e.rideLeft!==undefined||!!e.homing); }
+function dragonSeenByAll(e){ return isLairBeast(e)&&!!e.homing; }
+// (the sea dragon: only while its way is over land — e.air, its ride below)
+function dragonAloft(e){ return e.utype==='seadragon'?e.air>0:e.utype==='dragon'&&(e.rideLeft!==undefined||!!e.homing); }
 // The sheep offered to it, if any: the lowest-id live sheep a player has SENT at it (offerTo: execUnitCommand) that has
 // come within DRAGON_FEED_R of it (entities are in id order) — one merely grazing by is left alone. Asleep or awake, so long as it is on the ground and whole; resting after a ride, it says so and waits.
 function dragonOffering(e){
@@ -199,7 +200,7 @@ function dragonEat(e){
       e.x=Math.max(0,Math.min(MAP-1,e.x+dx/d*st)); e.y=Math.max(0,Math.min(MAP-1,e.y+dy/d*st)); e.fromX=e.x; e.fromY=e.y; e.moveT=0; }
     if(u>=DRAGON_BITE_AT){                                                        // eaten whole: no carcass
       if(!window.__resim){ if(typeof spawnParticles==='function'){ spawnParticles(s.x,s.y,'#990000',14,0.05,1.6); spawnParticles(s.x,s.y,'#f4f1e6',10,0.05,1.4); } if(window.playSound)window.playSound('dragon_slam',s.x,s.y); }
-      s.hp=0; selected=selected.filter(v=>v.id!==s.id); entities=entities.filter(v=>v.id!==s.id); entitiesById.delete(s.id); }
+      s.hp=0; dropFromSelection(s.id); entities=entities.filter(v=>v.id!==s.id); entitiesById.delete(s.id); }
   }
   if(e.eatLeft<=0){ e.eatLeft=undefined; e.eatId=undefined; if(e.flyX===undefined){ e.flyX=e.x; e.flyY=e.y; } }
 }
@@ -230,7 +231,7 @@ function dragonFly(e,x,y,hold){
 // What its fire burns, ridden: a player's unit or building not on its rider's side (never the map's harmless animals).
 // ONE rule — its fire, its targets, its orders.
 function dragonBurns(e,o){
-  return o!==e&&o.hp>0&&!o.garrisonedIn&&isPlayerTeam(o.team)&&!sameSide(o.team,e.team)&&(o.type==='building'||(o.type==='unit'&&!isHarmlessAnimal(o)));
+  return o!==e&&o.hp>0&&!o.garrisonedIn&&isPlayerTeam(o.team)&&!sameSide(o.team,e.team)&&!isIndestructible(o)&&(o.type==='building'||(o.type==='unit'&&!isHarmlessAnimal(o)));
 }
 // With no order left — its target burnt, or arrived where it was sent — it takes on the nearest enemy its side can see
 // within DRAGON_SEEK: a unit before a building (they shoot back, or flee). Entities in id order: the first of the
@@ -323,6 +324,268 @@ function updateDragonBehavior(e){
   if(e.path.length===0&&dist(e,home)>1.5)pathUnitTo(e,Math.round(home.x),Math.round(home.y));
   if(e.path.length)dragonTurn(e,simAtan2(e.path[0].y-e.y,e.path[0].x-e.x));
   if(e.path.length===0&&tick-e.calmSince>DRAGON_SLEEP_AFTER)e.awake=false;             // back on the hoard, quiet: sleeps
+}
+// ---- The sea dragon: the dragon's cousin on Islands, asleep in a coil in the middle of the sea ----
+// The sim knows only its head — where it is and where it faces; the long body trailing it is the renderers' (viewer-only).
+// It swims the sea alone and never leaves it. Its one weapon is a jet of water (e.jet: ticks of it left; jetX/jetY where
+// it lands, following its prey): a wind-up, then a blow every SEADRAGON_BLOW ticks on everything of a player's near the spot.
+// It blows from over its prey: it closes to SEADRAGON_JET_R and rears above it; the water reaches SEADRAGON_JET_REACH and no
+// further — prey that gets out from under it is clear. Right on top of its prey (nearer than SEADRAGON_JET_MIN) it has
+// no room to rear: it draws off round its ring first.
+const SEADRAGON_WAKE_R=5, SEADRAGON_AGGRO_R=9, SEADRAGON_LEASH=16, SEADRAGON_JET_R=3, SEADRAGON_JET_MIN=1.8, SEADRAGON_JET_REACH=4.5, SEADRAGON_JET_COS=0.9, SEADRAGON_SPLASH=1.2;
+const SEADRAGON_SWIM=2/TPS, SEADRAGON_TURN=(Math.PI*0.6)/TPS, SEADRAGON_JET=T30(150), SEADRAGON_WIND=T30(36), SEADRAGON_BLOW=T30(30), SEADRAGON_GIVE_UP=T30(900);
+// Its leap (e.leap: ticks of it left, from leapX0/Y0 to leapX/Y): prey out of its jet's reach, it gathers itself under the
+// sea (SEADRAGON_CROUCH) and throws itself clear of it, over sea or land, to come down on where its prey was — a blow on
+// everything of a player's there (SEADRAGON_SLAM of its blows). It follows its prey till SEADRAGON_LEAP_AIM of the way over: a boat
+// under way can still be clear of it. Its attacks are timed to read at 2x speed, the game's own (ART_SPEED): at 1x a great beast is slow.
+const SEADRAGON_LEAP_AIM=0.75, SEADRAGON_RUNOUT=T30(30);
+// Above that speed a leap and a jet keep its pace by the clock (their counts run down by this a tick: 1/2 at 4x) — as
+// fast again they were over before they were seen. GAME_SPEED is peer-synced and rewinds with the sim (as the dragon's meal).
+function seadragonStep(){ return Math.min(1,ART_SPEED/GAME_SPEED); }
+const SEADRAGON_LEAP=T30(90), SEADRAGON_CROUCH=T30(24), SEADRAGON_LEAP_MIN=3, SEADRAGON_LEAP_MAX=10, SEADRAGON_LEAP_REST=T30(300), SEADRAGON_SLAM_R=1.6, SEADRAGON_SLAM=2;
+// Where a leap at prey `t` would come down: on it, or (prey ashore) the sea just short of it; null — none worth the leap.
+function seadragonLeapSpot(e,t,free){
+  t=seadragonAim(e,t);
+  let dx=e.x-t.x, dy=e.y-t.y, d=Math.sqrt(dx*dx+dy*dy); if(d<SEADRAGON_LEAP_MIN)return null;
+  for(let k=0;k<=4;k++){ let x=t.x+dx/d*k*0.5, y=t.y+dy/d*k*0.5, row=map[Math.round(y)], tl=row&&row[Math.round(x)];
+    if(!tl||!isSeaTile(tl))continue;
+    let l=d-k*0.5, hx=x-e.homeX, hy=y-e.homeY;
+    return l>=SEADRAGON_LEAP_MIN&&l<=SEADRAGON_LEAP_MAX&&(free||hx*hx+hy*hy<=SEADRAGON_LEASH*SEADRAGON_LEASH)?{x,y}:null; }
+  return null;
+}
+// One tick's swim toward (x, y), stopping `hold` short: it turns, and goes forward once roughly headed there — over sea only.
+// A great beast has way on it (e.spd, tiles a tick): it gathers its pace and loses it by SEADRAGON_ACC a tick, slowing in
+// to where it stops and gliding on when it only turns — never from rest to its pace, or back, in one tick.
+const SEADRAGON_ACC=SEADRAGON_SWIM/T30(20);
+function seadragonSwim(e,x,y,hold,pace){
+  const free=e.rideLeft!==undefined||!!e.homing;   // (ridden or bound home: over land as over sea — it rises to cross it, e.air)
+  let dx=x-e.x, dy=y-e.y, d=Math.sqrt(dx*dx+dy*dy), want=0;
+  // (come to its spot it keeps its heading, as the dragon does — dragonFly: turned after a point under its nose, it spun)
+  if(d>hold+0.1||(hold>0&&d>1e-6)){ let off=simAtan2(dy,dx)-(e.faceAng||0); off=simAtan2(simSin(off),simCos(off));
+    e.faceAng=(e.faceAng||0)+Math.max(-SEADRAGON_TURN,Math.min(SEADRAGON_TURN,off)); e.faceAng=simAtan2(simSin(e.faceAng),simCos(e.faceAng));
+    if(d>hold&&simCos(off)>0.3)want=Math.min(SEADRAGON_SWIM*(pace||1),Math.sqrt(2*SEADRAGON_ACC*(d-hold))); }
+  let v=e.spd||0; v+=Math.max(-SEADRAGON_ACC,Math.min(SEADRAGON_ACC,want-v));
+  if(v>0){ let nx=e.x+simCos(e.faceAng||0)*v, ny=e.y+simSin(e.faceAng||0)*v, t=map[Math.round(ny)]&&map[Math.round(ny)][Math.round(nx)];
+    if(t&&(free||isSeaTile(t))){ e.x=nx; e.y=ny; } else v=0; }
+  e.spd=v;
+  e.fromX=e.x; e.fromY=e.y; e.moveT=0;
+  return d;
+}
+// What it turns on. Wild: any unit of a player's — but not the boat bringing it a sheep it is ready for (seadragonOffering).
+// Ridden: whatever is not on its rider's side, their buildings too. ONE rule — its jet, its fall, its targets, its orders.
+function seadragonPrey(e,o){
+  if(o===e||o.hp<=0||o.garrisonedIn||!isPlayerTeam(o.team)||isIndestructible(o))return false;
+  if(e.rideLeft!==undefined)return !sameSide(o.team,e.team)&&(o.type==='building'||!isHarmlessAnimal(o));
+  return o.type==='unit'&&!isHarmlessAnimal(o)&&!(o.offerTo===e.id&&tick>=(e.tameReadyAt||0));
+}
+// Where it goes for its prey: a unit, where it is; a building, the nearest point of its footprint.
+function seadragonAim(e,t){
+  if(t.type!=='building')return t;
+  let b=BLDGS[t.btype], w=t.w||b.w, h=t.h||b.h;
+  return {x:Math.max(t.x-0.5,Math.min(e.x,t.x+w-0.5)), y:Math.max(t.y-0.5,Math.min(e.y,t.y+h-0.5))};
+}
+// Its blow at (x, y): all its prey within r of it takes n of its hits. Entities in id order.
+function seadragonBlow(e,x,y,r,n){
+  for(let i=0;i<entities.length;i++){ let o=entities[i]; if(!seadragonPrey(e,o))continue;
+    let p=seadragonAim({x,y},o), dx=p.x-x, dy=p.y-y; if(dx*dx+dy*dy<=r*r)for(let k=0;k<n&&o.hp>0;k++)damageEntity(e,o); }
+}
+// ---- Its ride: the dragon's, by sea ----
+// A boat with a sheep aboard, SENT at it (offerTo: execUnitCommand), is its offering: come within SEADRAGON_FEED_R it
+// takes sheep and boat both and is that player's for DRAGON_RIDE, under orders as the dragon is (flyTarget, or flyX /
+// flyY). It goes straight where it is sent: in the sea while its way is sea — as wild: its leap, its body in the way,
+// in reach of a boat — and ALOFT (e.air > 0: dragonAloft) while it is over land or land lies SEADRAGON_AHEAD before it,
+// and SEADRAGON_AIR after: there its jet alone, only missiles reach it, its body shuts no sea. Its time up, or beaten
+// down, it is gaia's again and goes home the same way (homing) to settle on its lair asleep; no offering taken for
+// DRAGON_REST after. All of it hashed (js/determinism.js).
+const SEADRAGON_AHEAD=4, SEADRAGON_AIR=T30(120);
+const SEADRAGON_FEED_R=4;
+function seadragonRidden(e){ return e.utype==='seadragon'&&e.rideLeft!==undefined; }
+function seadragonOffering(e){
+  for(let i=0;i<entities.length;i++){ let b=entities[i];
+    if(b.offerTo!==e.id||!isCarrierBoat(b)||b.hp<=0||!isPlayerTeam(b.team)||dist(e,b)>SEADRAGON_FEED_R)continue;
+    let s=null; for(const id of b.garrison||[]){ let u=entitiesById.get(id); if(u&&u.utype==='sheep'){ s=u; break; } }
+    if(!s){ b.offerTo=undefined; continue; }
+    if(tick>=(e.tameReadyAt||0))return {b,s};
+    if(!window.__resim&&b.team===myTeam&&(((tick-e.id)%T30(150))+T30(150))%T30(150)<5&&typeof showMsg==='function')   // (once in T30(150): checked only every 5th tick)
+      showMsg('The sea dragon is resting: it will take an offering in '+Math.ceil((e.tameReadyAt-tick)/TPS/GAME_SPEED)+'s');
+    return null; }
+  return null;
+}
+function seadragonTakeOffering(e,b,s){
+  b.garrison=b.garrison.filter(id=>id!==s.id); b.offerTo=undefined;
+  s.hp=0; dropFromSelection(s.id); entities=entities.filter(v=>v.id!==s.id); entitiesById.delete(s.id);   // eaten whole: no carcass
+  const mine=b.team===myTeam&&selected.length>0&&selected.every(u=>u.id===b.id);   // (viewer: the boat alone was in hand)
+  e.team=b.team; e.rideLeft=DRAGON_RIDE; e.awake=true; e.calmSince=tick; e.leashCooling=false; e.target=null; e.flyTarget=undefined; e.flyX=e.x; e.flyY=e.y; clearUnitPath(e);
+  // (the boat is the offering too: it goes down, and any others aboard with it — handleDeath, js/logic.js)
+  b.hp=0; handleDeath(b,GAIA_TEAM);
+  if(window.playSound)window.playSound('dragon',e.x,e.y);
+  if(!window.__resim){
+    if(typeof spawnParticles==='function')spawnParticles(b.x,b.y,'#f4f1e6',12,0.05,1.4);
+    if(typeof showMsg==='function')showMsg(e.team===myTeam?'The sea dragon takes your offering: it is yours to command!':teamName(e.team)+' commands the sea dragon!');
+    // (in the rider's hand at once: nothing, or only the boat that went down, was selected)
+    if(e.team===myTeam&&(mine||!selected.length)){ selected=[e]; if(typeof updateUI==='function')updateUI(); }
+  }
+}
+function seadragonEndRide(e){
+  if(!window.__resim&&typeof showMsg==='function')showMsg('The sea dragon returns to its lair');
+  e.possessed=false;   // (character mode lets go of it)
+  e.team=GAIA_TEAM; e.rideLeft=undefined; e.homing=true; e.target=null; e.flyTarget=undefined; e.flyX=undefined; e.explicitAttack=false; clearUnitPath(e);
+}
+// Its body in the sea, for what it blocks (rebuildBlockGrid): awake, the tiles its head last swam through (e.body:
+// x, y pairs, head first, SEADRAGON_BODY of them); asleep, its coil — the round of sea beside its head.
+const SEADRAGON_PROWL=2.6, SEADRAGON_PROWL_PACE=0.55;
+const SEADRAGON_RING=3, SEADRAGON_BODY=9, SEADRAGON_COIL=[-0.23,1.91,1.9];
+function seadragonTrack(e){
+  if(!e.awake||dragonAloft(e)){ e.body=null; return; }
+  let x=Math.round(e.x), y=Math.round(e.y), b=e.body;
+  if(e.leap>0&&SEADRAGON_LEAP-e.leap>=SEADRAGON_CROUCH)return;   // (in the air: only what of it is still in the sea)
+  if(!b){ e.body=[x,y]; return; }
+  if(b[0]===x&&b[1]===y)return;
+  b.unshift(x,y); if(b.length>SEADRAGON_BODY*2)b.length=SEADRAGON_BODY*2;
+}
+function seadragonBodyTiles(e,fn){
+  if(e.body){ for(let i=0;i<e.body.length;i+=2)fn(e.body[i],e.body[i+1]); return; }
+  let c=simCos(e.faceAng||0), s=simSin(e.faceAng||0), cx=e.x+SEADRAGON_COIL[0]*c-SEADRAGON_COIL[1]*s, cy=e.y+SEADRAGON_COIL[0]*s+SEADRAGON_COIL[1]*c, r=SEADRAGON_COIL[2];
+  for(let y=Math.ceil(cy-r);y<=cy+r;y++)for(let x=Math.ceil(cx-r);x<=cx+r;x++)if((x-cx)*(x-cx)+(y-cy)*(y-cy)<=r*r)fn(x,y);
+  fn(Math.round(e.x),Math.round(e.y));
+}
+// Its fall throws the boats round it clear (SEADRAGON_SHOVE_R): each up to two tiles straight away, where the sea is open.
+const SEADRAGON_SHOVE_R=3;
+function seadragonShove(e,o){
+  let dx=o.x-e.x, dy=o.y-e.y, l=Math.sqrt(dx*dx+dy*dy);
+  if(l<1e-6){ dx=e.leapX-e.leapX0; dy=e.leapY-e.leapY0; l=Math.sqrt(dx*dx+dy*dy)||1; }
+  for(let k=2;k>=1;k--){ let x=Math.round(o.x+dx/l*k), y=Math.round(o.y+dy/l*k), t=map[y]&&map[y][x];
+    if(!t||!isSeaTile(t)||!walkable(x,y,o.id))continue;
+    let goal=o.path.length?o.path[o.path.length-1]:null, fx=o.x, fy=o.y;
+    o.x=x; o.y=y; o.fromX=x; o.fromY=y; o.moveT=0; o.path=[];
+    if(goal)pathUnitToGoal(o,goal.x,goal.y);   // (still bound where it was going)
+    unitThrown(o,fx,fy);   // (the views draw it flung there, not set down)
+    return; }
+}
+function updateSeaDragonBehavior(e){
+  if(e.utype!=='seadragon')return;
+  seadragonThink(e); seadragonTrack(e);
+}
+// How far along its leap, by the part u of its flight run: it gathers pace under the sea over the first of it
+// (SEADRAGON_LEAP_RUNUP), and is at its full pace as it breaks out — from still to that pace at once, its length was yanked.
+const SEADRAGON_LEAP_RUNUP=0.2;
+function seadragonLeapAlong(u){ const a=SEADRAGON_LEAP_RUNUP, k=1/(1-a/2); return u<a?k*u*u/(2*a):k*(u-a/2); }
+function seadragonThink(e){
+  if(e.homeX===undefined){e.homeX=e.x;e.homeY=e.y;}
+  if(!e.awake&&e.hp<e.maxHp&&tick%DRAGON_REGEN===0)e.hp++;
+  const ridden=e.rideLeft!==undefined; if(ridden)e.rideLeft--;
+  if(ridden||e.homing){ let land=false; const c=simCos(e.faceAng||0), s=simSin(e.faceAng||0), n=(e.spd||0)>SEADRAGON_ACC?SEADRAGON_AHEAD:0;
+    for(let k=0;k<=n&&!land;k++){ const y=Math.round(e.y+s*k), t=map[y]&&map[y][Math.round(e.x+c*k)]; land=!t||!isSeaTile(t); }
+    if(land)e.air=SEADRAGON_AIR; else if(e.air>0)e.air--; }
+  else e.air=0;
+  // A leap, once begun, comes down (beaten out of the air it only falls: no blow).
+  if(e.leap>0){
+    let st=seadragonStep(), run=SEADRAGON_LEAP-e.leap+st, u=Math.max(0,(run-SEADRAGON_CROUCH)/(SEADRAGON_LEAP-SEADRAGON_CROUCH));
+    if(u<SEADRAGON_LEAP_AIM){ let t=e.target?entitiesById.get(e.target):null, L=t&&t.hp>0&&!t.garrisonedIn?seadragonLeapSpot({x:e.leapX0,y:e.leapY0,homeX:e.homeX,homeY:e.homeY},t,e.rideLeft!==undefined):null;
+      if(L){ e.leapX=L.x; e.leapY=L.y; } }
+    seadragonSwim(e,e.leapX,e.leapY,1e9);   // (turning to it only, its way running off: it leaps from where that leaves it)
+    if(u<=0){ e.leapX0=e.x; e.leapY0=e.y; }
+    if(u>0){ const f=seadragonLeapAlong(u); e.x=e.leapX0+(e.leapX-e.leapX0)*f; e.y=e.leapY0+(e.leapY-e.leapY0)*f; }
+    if((e.leap-=st)<=0){ e.leap=0; e.x=e.leapX; e.y=e.leapY; e.spd=SEADRAGON_SWIM; e.leapAt=tick+SEADRAGON_LEAP_REST; e.atkCooldown=Math.max(e.atkCooldown||0,T30(120));   // (its jet not before it has run out and come round)
+      e.calmSince=tick;
+      if(!e.spent){ if(window.playSound)window.playSound('dragon_slam',e.x,e.y);
+        seadragonBlow(e,e.x,e.y,SEADRAGON_SLAM_R,SEADRAGON_SLAM);
+        for(let i=0;i<entities.length;i++){ let o=entities[i]; if(o.type!=='unit'||!isNavalUnit(o)||!seadragonPrey(e,o))continue;
+          let dx=o.x-e.x, dy=o.y-e.y; if(dx*dx+dy*dy<=SEADRAGON_SHOVE_R*SEADRAGON_SHOVE_R)seadragonShove(e,o); }
+        e.body=null; } }
+    e.fromX=e.x; e.fromY=e.y; e.moveT=0;
+    return;
+  }
+  if(e.spent){ if(e.hp>=e.maxHp)e.spent=false; else { e.target=null; e.jet=0; e.spd=0; return; } }
+  const prey=o=>seadragonPrey(e,o);
+  let hx=e.homeX, hy=e.homeY, far=Math.sqrt((e.x-hx)*(e.x-hx)+(e.y-hy)*(e.y-hy));
+  // Home after its ride, deaf to everything: down onto its lair, asleep.
+  if(e.homing){ e.awake=true; e.target=null;
+    if(far>0.1)seadragonSwim(e,hx,hy,0,far>3?1:SEADRAGON_PROWL_PACE);
+    else { e.x=hx; e.y=hy; e.fromX=hx; e.fromY=hy; e.moveT=0; e.spd=0; e.air=0; e.homing=false; e.awake=false; e.calmSince=tick; e.leashCooling=false; e.tameReadyAt=tick+DRAGON_REST; }
+    return; }
+  let hit=e.lastEnemyHitTick!==undefined&&tick-e.lastEnemyHitTick<3; // (hashed; lastHitTick is the minimap's)
+  if(ridden){
+    if(e.rideLeft<=0&&!(e.jet>0)){ seadragonEndRide(e); return; }
+    { let warn=10*TPS*GAME_SPEED; if(!window.__resim&&e.team===myTeam&&typeof showMsg==='function'&&e.rideLeft===warn)showMsg('The sea dragon is yours for 10 more seconds'); }
+    // Its orders, as the dragon's: straight from the player's command; a ground move the unit machinery hands it (Eye
+    // View steering) is where to swim, and whatever target it hands it is dropped.
+    if(e.path.length||(e.order&&e.order.kind==='move')){ let o=e.order&&e.order.kind==='move'?e.order:e.path[e.path.length-1];
+      e.flyX=o.x; e.flyY=o.y; e.flyTarget=undefined; clearUnitPath(e); if(e.order)issueOrder(e,null); }
+    let ft=e.flyTarget!==undefined?entitiesById.get(e.flyTarget):null;
+    if(!(ft&&prey(ft))){ ft=null; if(e.flyTarget!==undefined){ e.flyTarget=undefined; e.flyX=e.x; e.flyY=e.y; } }
+    // (on its own — not steered in character mode — and come to rest where it was sent: the nearest enemy unit its side sees)
+    if(!ft&&!e.possessed&&!(e.jet>0)&&tick%5===e.id%5&&(e.spd||0)<=SEADRAGON_ACC){ ft=closestUnitNear(e,SEADRAGON_AGGRO_R,o=>prey(o)&&entityVisibleToTeam(o,e.team)); if(ft)e.flyTarget=ft.id; }
+    e.target=ft?ft.id:null;
+  } else {
+    // A sheep brought it by boat is an offering — asleep or awake (the boat that brings it never wakes it).
+    if(tick%5===e.id%5&&!(e.jet>0)){ let of=seadragonOffering(e); if(of){ seadragonTakeOffering(e,of.b,of.s); return; } }
+    if(!e.awake){
+      if(!hit&&!(tick%T30(10)===e.id%T30(10)&&closestUnitNear(e,SEADRAGON_WAKE_R,prey)))return; // still asleep
+      e.awake=true; e.calmSince=tick; e.leashCooling=false;
+      if(window.playSound)window.playSound('dragon',e.x,e.y);
+    }
+  }
+  let t=e.target?entitiesById.get(e.target):null; if(e.target&&!t)e.target=null;
+  const tp=t?seadragonAim(e,t):null;
+  // Its jet, once begun, runs its course: the water follows its prey, the sea dragon holds still.
+  if(e.jet>0){
+    if(t&&t.hp>0&&!t.garrisonedIn){ let dx=tp.x-e.x, dy=tp.y-e.y, d=Math.sqrt(dx*dx+dy*dy), k=d>SEADRAGON_JET_REACH?SEADRAGON_JET_REACH/d:1; e.jetX=e.x+dx*k; e.jetY=e.y+dy*k; }
+    seadragonSwim(e,e.jetX,e.jetY,1e9);   // (turning with it only)
+    // (a blow each SEADRAGON_BLOW of its count: on the tick the count passes it)
+    let st=seadragonStep(), run=SEADRAGON_JET-e.jet, since=run-SEADRAGON_WIND;
+    if(since>=0&&since-Math.floor(since/SEADRAGON_BLOW)*SEADRAGON_BLOW<st)seadragonBlow(e,e.jetX,e.jetY,SEADRAGON_SPLASH,1);
+    if((e.jet-=st)<=0){ e.jet=0; e.atkCooldown=UNITS.seadragon.rof; }
+    e.calmSince=tick;
+    return;
+  }
+  // Its leap carries it on: it comes down swimming and runs out ahead through the sea (SEADRAGON_RUNOUT; no further than
+  // its leash) before it turns to anything else — stopped dead where it came down, the length of it still in the air
+  // piled in on its head.
+  { let out=e.leapAt?tick-(e.leapAt-SEADRAGON_LEAP_REST):SEADRAGON_RUNOUT;
+    if(out<SEADRAGON_RUNOUT&&(ridden||far+1<SEADRAGON_LEASH)){ let dx=e.leapX-e.leapX0, dy=e.leapY-e.leapY0, l=Math.sqrt(dx*dx+dy*dy)||1, px=e.x, py=e.y;
+      seadragonSwim(e,e.x+dx/l*4,e.y+dy/l*4,0);
+      if(e.x!==px||e.y!==py)return; } }   // (land ahead: on with its fight)
+  if(t){
+    // (given up: its prey gone, out of the sea's reach for too long, or the chase run too far from its lair)
+    // (its leash counts the way on it: it turns back in time to stop inside it)
+    // (ridden, it keeps at what it was sent at: its rider calls it off)
+    if(!ridden&&(t.hp<=0||t.garrisonedIn||dist(e,t)>12||far+(e.spd||0)*(e.spd||0)/(2*SEADRAGON_ACC)>SEADRAGON_LEASH||tick-e.calmSince>SEADRAGON_GIVE_UP)){
+      let next=(t.hp<=0||t.garrisonedIn)&&far<=SEADRAGON_LEASH?closestUnitNear(e,SEADRAGON_AGGRO_R,prey):null;
+      e.target=next?next.id:null; if(!next)e.leashCooling=true; else e.calmSince=tick;
+    } else {
+      // Its fight: it swims a ring round its prey (SEADRAGON_RING; e.circ which way — turned back where land stops it), its
+      // body closing the sea behind it; an attack ready, it turns in on it — its leap whenever that is ready, then its jet.
+      let d=dist(e,tp), off=simAtan2(tp.y-e.y,tp.x-e.x)-(e.faceAng||0), jetReady=e.atkCooldown<=0, leapReady=!dragonAloft(e)&&tick>=(e.leapAt||0);   // (aloft it has no sea to leap from: its jet alone)
+      if((!jetReady||d<SEADRAGON_JET_MIN)&&!(leapReady&&d>=SEADRAGON_LEAP_MIN)&&d<=SEADRAGON_JET_R+0.5){
+        let th=simAtan2(e.y-tp.y,e.x-tp.x)+(e.circ||(e.circ=1))*0.7, rx=tp.x+simCos(th)*SEADRAGON_RING, ry=tp.y+simSin(th)*SEADRAGON_RING, px=e.x, py=e.y;
+        let headed=simCos(simAtan2(ry-e.y,rx-e.x)-(e.faceAng||0))>0.3;
+        seadragonSwim(e,rx,ry,0);
+        if(headed&&e.x===px&&e.y===py)e.circ=-e.circ;   // (headed along it and not moved: land ahead)
+        return; }
+      if(leapReady&&simCos(off)>=0.8){ let L=seadragonLeapSpot(e,t,ridden);
+        if(L){ e.leap=SEADRAGON_LEAP; e.leapX0=e.x; e.leapY0=e.y; e.leapX=L.x; e.leapY=L.y; e.calmSince=tick; if(window.playSound)window.playSound('dragon',e.x,e.y); return; } }
+      seadragonSwim(e,tp.x,tp.y,d>SEADRAGON_JET_R-0.5?SEADRAGON_JET_R-1:1e9);
+      if(jetReady&&d<=SEADRAGON_JET_R&&simCos(off)>=SEADRAGON_JET_COS){ e.jet=SEADRAGON_JET; e.jetX=tp.x; e.jetY=tp.y; e.breathTick=tick; e.calmSince=tick; if(window.playSound)window.playSound('dragon',e.x,e.y); }
+    }
+    return;
+  }
+  if(ridden){ seadragonSwim(e,e.flyX,e.flyY,0); return; }
+  if(e.leashCooling&&far<3)e.leashCooling=false;
+  if(!e.leashCooling&&(hit||tick%T30(10)===e.id%T30(10))){
+    let next=closestUnitNear(e,hit?11:SEADRAGON_AGGRO_R,prey);
+    if(next){ e.target=next.id; e.calmSince=tick; return; }
+  }
+  // Nothing left to fight: it prowls a slow ring round its lair (SEADRAGON_PROWL; e.circ which way, turned back where land
+  // stops it) — never stopped dead where its last blow fell — and after a quiet while there, back to the middle of its coil, asleep.
+  if(far>SEADRAGON_PROWL+2)e.calmSince=tick;   // (the quiet while is counted at its lair)
+  if(tick-e.calmSince<=DRAGON_SLEEP_AFTER){
+    let th=simAtan2(e.y-hy,e.x-hx)+(e.circ||(e.circ=1))*0.7, rx=hx+simCos(th)*SEADRAGON_PROWL, ry=hy+simSin(th)*SEADRAGON_PROWL, px=e.x, py=e.y;
+    let headed=simCos(simAtan2(ry-e.y,rx-e.x)-(e.faceAng||0))>0.3;
+    seadragonSwim(e,rx,ry,0,far>SEADRAGON_PROWL+2?1:SEADRAGON_PROWL_PACE);
+    if(headed&&e.x===px&&e.y===py)e.circ=-e.circ;
+  // (swum right in: it slows as it comes, and is laid on its lair from a step off — from further, it was a lurch at the last)
+  } else if(far>0.1)seadragonSwim(e,hx,hy,0,SEADRAGON_PROWL_PACE); else { e.x=hx; e.y=hy; e.fromX=hx; e.fromY=hy; e.moveT=0; e.spd=0; e.awake=false; }
 }
 function dragonScatter(u,d){
   let dx=u.x-d.x, dy=u.y-d.y, l=Math.sqrt(dx*dx+dy*dy)||1;

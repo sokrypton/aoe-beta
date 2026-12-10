@@ -308,6 +308,7 @@ function rebuildBlockGrid(){
   for(let i=0;i<entities.length;i++){
     let e=entities[i];
     if(e.type!=='unit'||e.garrisonedIn||e.hp<=0)continue;
+    if(e.utype==='seadragon'){ if(!dragonAloft(e))(dragons||(dragons=[])).push(e); continue; }   // (its body in the sea: seadragonBodyTiles)
     if(e.utype==='dragon'){ if(!dragonAloft(e))(dragons||(dragons=[])).push(e); continue; } // its whole body, stamped last (below) — on the ground
     if(e.utype==='sheep_carcass')continue; // a corpse on the ground blocks nobody (and never moves)
     if(e.path.length>0)continue; // moving units don't block
@@ -316,6 +317,7 @@ function rebuildBlockGrid(){
   }
   // The dragon blocks every tile under its body (inDragonBody, js/logic.js), moving or not: nobody walks through it.
   if(dragons)for(const d of dragons){
+    if(d.utype==='seadragon'){ seadragonBodyTiles(d,(x,y)=>{ if(x>=0&&x<MAP&&y>=0&&y<MAP){unitBlock[x+y*MAP]=d.id;_blockSet.push(x+y*MAP);} }); continue; }
     let cx=Math.round(d.x), cy=Math.round(d.y);
     for(let y=cy-2;y<=cy+2;y++)for(let x=cx-2;x<=cx+2;x++)
       if(x>=0&&x<MAP&&y>=0&&y<MAP&&inDragonBody(d,x,y,0)){unitBlock[x+y*MAP]=d.id;_blockSet.push(x+y*MAP);}
@@ -434,6 +436,7 @@ function separateUnits(){
     gathering[i]=(a.gatherX >= 0 && a.path.length === 0 && !isNavalUnit(a)) ||   // (a boat isn't pinned to its stand: crowded, they drift apart on the water)
                  (a.buildTarget !== null && a.path.length === 0) ||
                  (a.target && a.path.length === 0 && a.utype === 'villager' && isButchering(a)) || // spaces itself round the carcass
+                 (a.utype === 'barge' && a.setup > 0) ||   // (its ramp down, it lies beached: those at the ramp's foot don't shove it off)
                  a.possessed === true; // a steered character holds its spot (others make way): shoved, it shook under the controls
   }
   // Spatial hash on 1-tile cells: only same-or-adjacent-cell units can be
@@ -468,8 +471,17 @@ function separateUnits(){
     let mag=sep*(minDist-d);
     return {x:-hy*side*mag, y:hx*side*mag};
   };
+  // Where a shove may put a unit: on a tile it can stand on — and a boat, whose hull is longer than its tile, only where
+  // the water goes on half a tile further that way (shoved to its tile's edge, it lay up the beach, through a Dock's planks).
+  let sepOk=(u,nx,ny)=>{
+    if(!walkable(Math.round(nx),Math.round(ny),u.id,true))return false;
+    if(!isNavalUnit(u))return true;
+    let sx=nx>u.x?0.5:nx<u.x?-0.5:0, sy=ny>u.y?0.5:ny<u.y?-0.5:0;
+    return walkable(Math.round(nx+sx),Math.round(ny),u.id,true)&&walkable(Math.round(nx),Math.round(ny+sy),u.id,true);
+  };
   let processPair=(i,j)=>{
     let a=units[i], b=units[j];
+    if(isNavalUnit(a)!==isNavalUnit(b))return;   // (afloat and ashore: no crowd of one another's — a man on the beach shoved a boat off it, and it him)
     let aGathering=gathering[i], bGathering=gathering[j];
     let dx=a.x-b.x, dy=a.y-b.y;
     let d2=dx*dx+dy*dy, minDist=standRadius(a)+standRadius(b);
@@ -494,23 +506,23 @@ function separateUnits(){
       if(a.path.length===0&&!aGathering){
         let lp=b.path.length>0?lanePush(b,a,dx,dy,d,minDist):null;
         let nax=lp?a.x+lp.x:a.x+px, nay=lp?a.y+lp.y:a.y+py;
-        if(walkable(Math.round(nax),Math.round(nay),a.id,true)){a.x=nax;a.y=nay;}
+        if(sepOk(a,nax,nay)){a.x=nax;a.y=nay;}
       }
       if(b.path.length===0&&!bGathering){
         let lp=a.path.length>0?lanePush(a,b,-dx,-dy,d,minDist):null;
         let nbx=lp?b.x+lp.x:b.x-px, nby=lp?b.y+lp.y:b.y-py;
-        if(walkable(Math.round(nbx),Math.round(nby),b.id,true)){b.x=nbx;b.y=nby;}
+        if(sepOk(b,nbx,nby)){b.x=nbx;b.y=nby;}
       }
     } else if(d<=0.01){
       if(a.path.length===0&&!aGathering){
         let nax=a.x+simRandom()*0.3-0.15;
         let nay=a.y+simRandom()*0.3-0.15;
-        if(walkable(Math.round(nax),Math.round(nay),a.id,true)){a.x=nax;a.y=nay;}
+        if(sepOk(a,nax,nay)){a.x=nax;a.y=nay;}
       }
       if(b.path.length===0&&!bGathering){
         let nbx=b.x+simRandom()*0.3-0.15;
         let nby=b.y+simRandom()*0.3-0.15;
-        if(walkable(Math.round(nbx),Math.round(nby),b.id,true)){b.x=nbx;b.y=nby;}
+        if(sepOk(b,nbx,nby)){b.x=nbx;b.y=nby;}
       }
     }
   };

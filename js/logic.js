@@ -106,7 +106,7 @@ const GATHER_TASKS={
   mine_stone:{terrain:TERRAIN.STONE,resource:'stone',cooldown:T30(83)},
   farm:{terrain:TERRAIN.FARM,resource:'food',cooldown:T30(94),clearOccupied:true,removeFarm:true,requiresOwnCompleteFarm:true},
   forage:{terrain:TERRAIN.BERRIES,resource:'food',cooldown:T30(97)},
-  // a Fishing Ship on a school (~0.43 food/s, AoE2's deep-fish rate; Gillnets: rate 'fish')
+  // a Fishing Ship on a school (~0.43 food/s, AoE2's deep-fish rate)
   fish:{terrain:TERRAIN.FISH,resource:'food',rate:'fish',cooldown:T30(70),naval:true}
 };
 
@@ -146,9 +146,12 @@ function effectiveBuildCost(btype, replacedWalls){
   return cost;
 }
 
+// (an AI's wood kept back for the boat its army waits on — aiWoodHeld, js/ai.js: every other spend of its wood finds
+// that much less; the boat's own is made inside aiClaimSpend)
+let aiClaimSpending=false;
 function canAfford(team,cost){
-  let store=resourceStore(team);
-  return Object.entries(cost||{}).every(([key,amount])=>store[resourceName(key)]>=amount);
+  let store=resourceStore(team), held=cost&&cost.w&&!aiClaimSpending&&typeof aiWoodHeld==='function'?aiWoodHeld(team):0;
+  return Object.entries(cost||{}).every(([key,amount])=>store[resourceName(key)]>=amount+(key==='w'?held:0));
 }
 
 function spendCost(team,cost){
@@ -162,8 +165,8 @@ function refundCost(team,cost){
   Object.entries(cost||{}).forEach(([key,amount])=>{store[resourceName(key)]+=amount;});
 }
 
-function unitPop(type){   // (a boat: none of its own — its crew's villager carries the pop)
-  return (type==='sheep'||type==='bear'||type==='dragon'||type==='fishingship')?0:1;
+function unitPop(type){   // (a boat: none of its own — those aboard carry theirs)
+  return (type==='sheep'||type==='bear'||type==='dragon'||(UNITS[type]&&UNITS[type].naval))?0:1;
 }
 
 function teamPopUsed(team){
@@ -389,7 +392,7 @@ function targetableUnitGrid(){
   _ugTouchedK.length=0;
   for(let i=0;i<entities.length;i++){
     let en=entities[i];
-    if(en.type!=='unit'||en.hp<=0||en.garrisonedIn)continue;
+    if(en.type!=='unit'||en.hp<=0||en.garrisonedIn||isCrewlessBoat(en))continue;   // (an empty boat: no one's mark unordered)
     if(en.utype==='sheep'||en.utype==='sheep_carcass')continue;
     let k=((en.x/UNIT_GRID_CELL)|0)*unitGridNY+((en.y/UNIT_GRID_CELL)|0);
     let a=_ugCells[k];
@@ -505,7 +508,7 @@ function buildingAtTile(x,y,filter){
 
 function farmAtTile(x,y,team,requireComplete=true){
   return buildingAtTile(x,y,en=>
-    en.btype==='FARM'&&en.team===team&&(!requireComplete||en.complete)
+    en.btype==='FARM'&&farmOpenTo(en,team)&&(!requireComplete||en.complete)
   );
 }
 
@@ -522,10 +525,12 @@ function farmAtTile(x,y,team,requireComplete=true){
 //   shelter / lurker-gated all-clear — unchanged, for raids at the town.
 // Humans manage their own safety: the predicate is a no-op for them.
 
-// THE zone writer — prune + dedup + push + cap in one place.
-// bearId null = raid zone (expires by time only); set = bear zone (also
-// dies with its bear). Cap 7: the array is hashed per-zone in the AI digest.
-function stampDangerZone(dzAi,x,y,bearId){
+// THE zone writer — prune + dedup + push + cap in one place. A team's ONE memory of deadly ground: a raid on its
+// villagers, a camp razed, a bear's den, a shore its landing was shot up off — each a zone { x, y, r, until } and who
+// made it. bearId null = raid zone (expires by time; `by`, the raider that stamped it: updateAI lifts it once he is
+// dead and the ground seen clear); set = a beast's (also dies with it). r: its reach in tiles (4 unless given),
+// ticks: how long it is remembered. Cap 7: the array is hashed per-zone in the AI digest.
+function stampDangerZone(dzAi,x,y,bearId,by,r=4,ticks=T30(6000)){
   dzAi.dangerZones=dzAi.dangerZones.filter(z=>{
     if(tick>=z.until)return false;
     if(z.bearId==null)return true;
@@ -536,11 +541,11 @@ function stampDangerZone(dzAi,x,y,bearId){
   // Chebyshev-4 consume radius (a massacre refreshes ONE zone, not eight).
   if(bearId!=null){
     if(dzAi.dangerZones.some(z=>z.bearId===bearId))return;
-    dzAi.dangerZones.push({x,y,until:tick+T30(6000),bearId});
+    dzAi.dangerZones.push({x,y,r,until:tick+ticks,bearId});
   } else {
     let near=dzAi.dangerZones.find(z=>z.bearId==null&&Math.abs(z.x-x)<=4&&Math.abs(z.y-y)<=4);
-    if(near){near.until=tick+T30(6000);return;}
-    dzAi.dangerZones.push({x,y,until:tick+T30(6000)});
+    if(near){near.until=Math.max(near.until,tick+ticks);near.by=by;near.r=Math.max(near.r||4,r);return;}
+    dzAi.dangerZones.push({x,y,r,until:tick+ticks,by});
   }
   if(dzAi.dangerZones.length>7)dzAi.dangerZones=dzAi.dangerZones.slice(-7);
 }
@@ -559,24 +564,27 @@ function threatAt(team,x,y,r,kind='enemy'){
     if(Math.abs(e.x-x)>r||Math.abs(e.y-y)>r)continue;
     if(kind==='ally'){ if(e.team===team||!sameSide(team,e.team)||!MILITARY.has(e.utype))continue; }
     else if(!isEnemyOf(team,e)||(kind==='army'?!MILITARY.has(e.utype):e.utype==='sheep')||!entityVisibleToTeam(e,team))continue;
-    if(dist(e,{x,y})<=r)p+=unitPower(e.utype);
+    if(dist(e,{x,y})<=r)p+=unitPower(e);
   }
   return p;
 }
-function unitPower(utype){
-  let u=UNITS[utype];
-  if(!u)return 1;
-  return u.hp+u.atk*5;
+// THE measure of fighting strength the AI sizes a fight by: hit points + 5 × attack. Of a unit as it stands — its
+// wounds, its upgrades — or, by a type's name, of a fresh one (the thresholds: "two militia's worth").
+function unitPower(u){
+  if(typeof u==='string'){ u=UNITS[u]; if(!u)return 1; }
+  return u.hp+(u.atk||0)*5;
 }
 // Known-deadly ground for `team`: a live danger zone (raid: expires by time; bear: dies with its bear) covers (x,y).
 // Radius 4: bigger zones locked out whole resource regions and starved the team.
+const DANGER_BEAR_R=7;   // round a bear's den: its wander (3) and most of its charge (5.5)
 function dangerAt(team,x,y){
   let ai=AI_STATES&&AI_STATES[team];
   if(!ai||!ai.dangerZones)return false;
   for(let z of ai.dangerZones){
     if(tick>=z.until)continue;
     if(z.bearId!=null){ let bear=entitiesById.get(z.bearId); if(!bear||bear.hp<=0)continue; }
-    if(Math.abs(x-z.x)<=4&&Math.abs(y-z.y)<=4)return true;
+    const r=z.r||4;
+    if(Math.abs(x-z.x)<=r&&Math.abs(y-z.y)<=r)return true;
   }
   return false;
 }
@@ -627,12 +635,12 @@ function aiUmbrellaHas(ai,terrain,R){
 
 // Farmers per farm (AoE2 allows 1; 2 here by design). A farmer holds its place while walking there, working, or away
 // dropping its food off (task 'return', prevTask 'farm'); a sheltering villager does not.
-const FARM_MAX_FARMERS=2;
+const FARM_MAX_FARMERS=2, FARM_RESEED_REACH=12;
 function farmersOn(farm,except,exceptList){
   let n=0;
   for(let i=0;i<entities.length;i++){
     const u=entities[i];
-    if(u===except||(exceptList&&exceptList.includes(u))||u.type!=='unit'||u.utype!=='villager'||u.team!==farm.team||u.hp<=0||u.garrisonedIn)continue;
+    if(u===except||(exceptList&&exceptList.includes(u))||u.type!=='unit'||u.utype!=='villager'||u.hp<=0||u.garrisonedIn)continue;   // (any player's: the plot is shared)
     if(u.task!=='farm'&&!(u.task==='return'&&u.prevTask==='farm'))continue;
     if(u.gatherX<farm.x||u.gatherY<farm.y||u.gatherX>=farm.x+farm.w||u.gatherY>=farm.y+farm.h)continue;
     n++;
@@ -668,13 +676,14 @@ function farmSlotsNear(team,cx,cy,except){
   let n=0;
   for(let i=0;i<entities.length;i++){
     const f=entities[i];
-    if(f.type!=='building'||f.btype!=='FARM'||f.team!==team||!f.complete)continue;
+    if(f.type!=='building'||f.btype!=='FARM'||!f.complete)continue;
     if(f.x+f.w-1<cx-5||f.x>cx+5||f.y+f.h-1<cy-5||f.y>cy+5)continue;
     n+=Math.max(0,FARM_MAX_FARMERS-farmersOn(f,null,except));
   }
   return n;
 }
 function canGatherTile(e,terrain,x,y){
+  if(terrain===TERRAIN.FISH){ const t=map[y][x]; if(t.trap&&t.res<=0)return false; }   // (a Fish Trap: not till it's laid)
   if(terrain===TERRAIN.FARM){const f=farmAtTile(x,y,e.team,true);return !!f&&farmHasRoom(f,e);}
   // Farms bypass the safety predicate via the early-return above —
   // deliberately: farms sit at the TC and are the protected income.
@@ -802,7 +811,8 @@ function stanceOf(e){ return e.possessed ? STANCES.passive : STANCES[e.stance] |
 // THE target drop: forget the target, the order behind it and the walk to it (a later self-acquired fight is no order).
 // A dragon aloft is out of a blade's reach: only missiles get to it — archers, and a building's arrows. ONE rule,
 // for the blow (damageEntity), a standing target (updateUnit drops it), an attack order (assignAttack) and the AI.
-function outOfReach(attacker, target){ return target.utype === 'dragon' && dragonAloft(target) && attacker.type === 'unit' && !(attacker.range > 1); }
+// (…and an empty boat: nobody's to harm — boarded and taken, boatOpenTo)
+function outOfReach(attacker, target){ return (isCrewlessBoat(target) && !sinksBoats(attacker)) || (dragonAloft(target) && attacker.type === 'unit' && !(attacker.range > 1)); }
 function dropTarget(e){ e.target=null; e.explicitAttack=false; clearUnitPath(e); }
 // Ticks a trebuchet takes to set up (and to pack again): e.setup counts them, 0 packed, TREB_SETUP ready to shoot.
 const TREB_SETUP = T30(120), TREB_THROW = T30(24);   // (TREB_THROW: from the counterweight's drop to the stone's release)
@@ -860,6 +870,7 @@ const ASSAULT_MOP_UP = 20;
 const UNREACH_UNIT_TICKS = T30(150);
 // Ambient-behavior cadences (game-time meaningful — T30-wrapped; the animals' own live in js/wildlife.js):
 const AUTOSCOUT_REPICK_EVERY = T30(12); // player Auto Scout waypoint cadence
+const AUTOSCOUT_BEAR_R = 7;   // a scout turns away from a bear (its charge: 5.5) or an enemy soldier this near
 // Idle auto-acquire stagger: 4 => worst reaction 3 ticks = 150ms game-time at
 // TPS=20 (T30(6)=4 agrees with the pre-migration 6-tick stagger's intent of
 // staying under AoE2's 250ms command turns).
@@ -892,6 +903,9 @@ function footprintOccupiedByOther(bt){
   for(let i=0;i<entities.length;i++){
     let u=entities[i];
     if(u.type!=='unit'||u.hp<=0||u.garrisonedIn||u.utype==='sheep_carcass')continue; // (a corpse never moves: it can't clear, and blocks nobody — loop.js's block grid agrees)
+    // (nor does a sheep hold a site up: its one way off a shore tile was the builders' own stand, and a Lumber Camp
+    // lay unbuilt for half an hour — it is set down beside the site as the work starts, setCarcassesOffSite)
+    if(u.utype==='sheep')continue;
     let ux=Math.round(u.x), uy=Math.round(u.y);
     if(ux>=bt.x&&ux<bt.x+bt.w&&uy>=bt.y&&uy<bt.y+bt.h)return true;
   }
@@ -920,10 +934,10 @@ function clearFootprintForBuild(bt){
 function setCarcassesOffSite(bt){
   for(let i=0;i<entities.length;i++){
     let u=entities[i];
-    if(u.utype!=='sheep_carcass'||u.hp<=0)continue;
+    if((u.utype!=='sheep_carcass'&&u.utype!=='sheep')||u.hp<=0||u.garrisonedIn)continue;   // (and a sheep that has not walked off)
     let ux=Math.round(u.x), uy=Math.round(u.y);
     if(ux<bt.x||ux>=bt.x+bt.w||uy<bt.y||uy>=bt.y+bt.h)continue;
-    let pt=nearestBldgPerimeter(u.x,u.y,bt,u.id); u.x=u.fromX=pt.x; u.y=u.fromY=pt.y;
+    let pt=nearestBldgPerimeter(u.x,u.y,bt,u.id); u.x=u.fromX=pt.x; u.y=u.fromY=pt.y; if(u.utype==='sheep')clearUnitPath(u);
   }
 }
 function nearestBldgPerimeter(px,py,bldg,ignore,claimed){
@@ -968,12 +982,7 @@ function isTargetReachable(unit, target){
 // CURRENT hp, so an already-damaged segment scores better and the army
 // converges on one breach point (AoE2 clumping).
 const WALL_BREACH_MAX = T30(9000);   // the most a unit takes on alone: 5 game-minutes (a ram on stone: ~2.5; a militia: ~100)
-function wallBreachTicks(unit, w){
-  let dmg = (unit.atk || 0) + ((UNITS[unit.utype].bonuses || {}).building || 0); // damageEntity's building bonus, from its table
-  let armor = BLDGS[w.btype].armor || {m:0,p:0};
-  dmg = Math.max(1, dmg - (((unit.range || 0) > 0) ? armor.p : armor.m));
-  return Math.ceil(w.hp / dmg) * (UNITS[unit.utype].rof || 60);
-}
+function wallBreachTicks(unit, w){ return strikeTicks(unit, w); }
 // May this unit take on wall-like `w`? The AI leaves masonry it can't dent to the rams in its field army; with none
 // there (Feudal, or none built) its infantry hack at it anyway, as AoE2's do — standing outside a stone gate until the
 // attack timed out read as an army that wouldn't attack. A player's order breaches anyway.
@@ -1021,7 +1030,9 @@ function crowdedByUnits(u){
     if(!dx&&!dy)continue;
     let nx=ux+dx, ny=uy+dy;
     if(walkable(nx,ny,u.id,false)) return false;      // a real step exists — not boxed
-    if(walkable(nx,ny,u.id,true)) terrainOpen=true;   // blocked only by a unit
+    // blocked only by a unit — one that will move off: his own side's, not a trebuchet set up (boxed by a foe and a set-up
+    // trebuchet he waited for good, never reaching the give-up)
+    if(walkable(nx,ny,u.id,true)){ const o=unitBlock&&entitiesById.get(unitBlock[nx+ny*MAP]); if(!o||(sameSide(o.team,u.team)&&!(o.setup>0))) terrainOpen=true; }
   }
   return terrainOpen;
 }
@@ -1309,15 +1320,22 @@ function contactClaims(e, pred){
   return claim;
 }
 
+// Other boats' stands with the water a tile round each: a hull is longer than a tile, so a boat's own stand is sought a
+// tile clear of every other's (at a school, at its Dock) — failing that on any free tile.
+function boatClearOf(claims){
+  const wide=new Set();
+  for(const k of claims){ const x=k%MAP, y=(k-x)/MAP;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++) if(x+dx>=0&&y+dy>=0&&x+dx<MAP&&y+dy<MAP) wide.add((y+dy)*MAP+x+dx); }
+  return wide;
+}
 // Walk a gatherer to a free stand beside resource node (gx,gy): the cheapest contact tile no other gatherer holds — of
 // ANY node, not just this one (choppers of two neighbouring trees stood on one tile, one inside the other). Farmers
 // stand on their plot, not beside it: theirs don't count.
 function pathToGatherNode(e, gx, gy){
   if(isNavalUnit(e)){   // a boat: a stand a tile clear of every other boat's (hulls ~1.2 tiles long), else any free one —
     // never the school itself (sea: a boat could sail onto it). Crowded, they drift apart (separateUnits: a boat isn't pinned).
-    const node={x:gx,y:gy,w:1,h:1}, near=contactClaims(e, p=>p.gatherX>=0 && isNavalUnit(p)), wide=new Set([gy*MAP+gx]), tight=new Set([gy*MAP+gx]);
-    for(const k of near){ const x=k%MAP, y=(k-x)/MAP; tight.add(k);
-      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++) if(x+dx>=0&&y+dy>=0&&x+dx<MAP&&y+dy<MAP) wide.add((y+dy)*MAP+x+dx); }
+    const node={x:gx,y:gy,w:1,h:1}, tight=contactClaims(e, p=>p.gatherX>=0 && isNavalUnit(p)), wide=boatClearOf(tight);
+    tight.add(gy*MAP+gx); wide.add(gy*MAP+gx);
     const sx=Math.round(e.x), sy=Math.round(e.y);
     let path=findPath(sx,sy,gx,gy,e.id,0,node,wide);
     if(!path.length&&(wide.has(sy*MAP+sx)||!atGatherTile(e,gx,gy))) path=findPath(sx,sy,gx,gy,e.id,0,node,tight);
@@ -1420,7 +1438,7 @@ function farmLane(e){
   let others=0,lower=0;
   for(let i=0;i<entities.length;i++){
     const u=entities[i];
-    if(u===e||u.type!=='unit'||u.utype!=='villager'||u.team!==e.team||u.hp<=0||u.garrisonedIn)continue;
+    if(u===e||u.type!=='unit'||u.utype!=='villager'||u.hp<=0||u.garrisonedIn)continue;   // (any player's: they share the plot)
     if(u.task!=='farm'&&!(u.task==='return'&&u.prevTask==='farm'))continue;
     if(u.gatherX<f.x||u.gatherY<f.y||u.gatherX>=f.x+f.w||u.gatherY>=f.y+f.h)continue;
     others++; if(u.id<e.id)lower++;
@@ -1438,19 +1456,19 @@ function farmPlotNextTile(e){
 
 // THE reseed: an exhausted farm, paid for, back to life — every reseed path (the farmer's prepaid/wood one, the AI's
 // auto-reseed, the player's Reactivate) goes through here.
-function reseedFarm(bt){
+function reseedFarm(bt,team){   // (team: who replants it — its farm cards set the food)
   bt.exhausted = false;
   bt.complete = true;               // exhaustion had flagged it incomplete;
   bt.buildProgress = bt.buildTime;  // without this, canGatherTile rejects the
   bt.hp = bt.maxHp;                 // farm and the farmer silently goes idle
   let tile = map[bt.y][bt.x];
   tile.t = TERRAIN.FARM; passabilityChangedAt(bt.x, bt.y, bt.w, bt.h);
-  tile.res = farmFoodFor(bt.team);  // Horse Collar / Heavy Plow included
+  tile.res = bt.farmMax = farmFoodFor(team);  // Horse Collar / Heavy Plow included
   markMapDirty(bt.x, bt.y);
 }
 // …and its farmer `e` straight back on it (the prepaid and wood branches of updateVillagerBuild).
 function reseedFarmForFarmer(bt, e){
-  reseedFarm(bt);
+  reseedFarm(bt, e.team);
   e.task = 'farm';
   e.gatherX = bt.x;
   e.gatherY = bt.y;
@@ -1463,12 +1481,12 @@ function depleteGatherTile(pos,config,gatherer){
   if(config.removeFarm){
     let farm=entities.find(f=>f.type==='building'&&f.btype==='FARM'&&f.x===pos.x&&f.y===pos.y);
     if(farm){
-      let store = resourceStore(farm.team);
+      // (nobody's farm: the one working it as it runs out replants it from their own prepaid credit)
+      const by = gatherer ? gatherer.team : farm.team, store = resourceStore(by);
       if (store && store.prepaidFarms > 0) {
         store.prepaidFarms--;
-        tile.res = farmFoodFor(farm.team);
-        farm.hp = farm.maxHp;
-        feedbackFor(farm.team, () => showMsg("Farm auto-reseeded! (Prepaid remaining: " + store.prepaidFarms + ")"));
+        tile.res = farm.farmMax = farmFoodFor(by);
+        feedbackFor(by, () => showMsg("Farm auto-reseeded! (Prepaid remaining: " + store.prepaidFarms + ")"));
         return;
       } else {
         farm.exhausted = true;
@@ -1480,7 +1498,7 @@ function depleteGatherTile(pos,config,gatherer){
         // silent during rollback resim; non-positional so it alerts wherever
         // the view is. Rate-limited in playSound, so a wave of exhaustions on
         // the same tick collapses to one chime.
-        feedbackFor(farm.team, () => window.playSound && window.playSound('farm_exhausted'));
+        feedbackFor(by, () => window.playSound && window.playSound('farm_exhausted'));
         // Farmer continuity: hand the CURRENT farmer straight to the
         // reseed-on-approach machinery (it's already standing on the farm)
         // instead of letting it idle — that path handles prepaid → wood →
@@ -1494,7 +1512,11 @@ function depleteGatherTile(pos,config,gatherer){
       }
     }
   }
+  // (a Fish Trap run out: with Net Mending its boat lays it again — its own order; steered, the player's to decide)
+  const relay=!!tile.trap&&hasUpgrade(gatherer.team,'net_mending')&&!gatherer.possessed&&canAfford(gatherer.team,TRAP_COST);
   tile.t=config.naval?TERRAIN.WATER:TERRAIN.GRASS;   // (a school fished out: open sea)
+  tile.trap=0;
+  if(relay){ gatherer.task=null; issueOrder(gatherer,{kind:'trap',x:pos.x,y:pos.y}); }
   if(config.clearOccupied)tile.occupied=null;
   passabilityChangedAt(pos.x,pos.y);   // (a resource tile used up: open ground — or sea — now)
 }
@@ -1527,8 +1549,10 @@ function updateGatherTask(e,config){
       if(store&&((store.prepaidFarms||0)>0||(isAITeam(e.team)&&canAfford(e.team,FARM_RESEED_COST)))){
         let ex=null,best=Infinity;
         entities.forEach(en=>{
-          if(en.type!=='building'||en.btype!=='FARM'||en.team!==e.team||!en.exhausted)return;
-          let d=dist(e,en);
+          if(en.type!=='building'||en.btype!=='FARM'||!en.exhausted)return;
+          let d=dist(e,en); if(d>FARM_RESEED_REACH)return;   // (nobody's farms: the ones about it, not the map's)
+          // (one already has its hands on the way: a dozen farmers whose plots ran out together all walked to the one nearest)
+          { let n=0; for(const u of entities) if(u!==e&&u.type==='unit'&&u.task==='build'&&u.buildTarget===en.id&&++n>=FARM_MAX_FARMERS)return; }
           if(d<best||(d===best&&ex&&en.id<ex.id)){best=d;ex=en;}
         });
         if(ex){
@@ -1623,6 +1647,7 @@ function updateGatherTask(e,config){
   if(config.resource==='food') e.foodSrc = e.task==='farm' ? 'wheat' : 'berries';
   // Eco cards (Double-Bit Axe / Bow Saw / Gold Mining) shorten the cycle.
   e.gatherCooldown=gatherCooldownFor(e.team,config.rate||config.resource,config.cooldown);
+  if(tile.trap)e.gatherCooldown=Math.round(e.gatherCooldown/TRAP_RATE);   // (a Fish Trap: slower than a school)
 
   // Gathering audio: forage/farm only — no tool-swing animation, so
   // extraction time is the natural cadence. Chop/mine sounds fire on the
@@ -1747,7 +1772,7 @@ function tryBuildElsewhere(e, blockedId){
 // path-or-order move tests; folding them in would change behavior.
 function shouldRetaliate(target, attacker){
   // Nothing without a missile turns on a dragon overhead (damageEntity: it couldn't touch it).
-  if (attacker.utype === 'dragon' && dragonAloft(attacker) && !(target.range > 1)) return false;
+  if (dragonAloft(attacker) && !(target.range > 1)) return false;
   // A unit actively carrying out a player move order (a path in progress, or
   // a pending multi-leg move goal — see updateUnit()) keeps obeying it
   // instead of being yanked into combat; e.g. a retreating soldier should
@@ -1786,7 +1811,8 @@ function shouldRetaliate(target, attacker){
   // (unreachId, stamped by the stall resolver) — unless it's strikable
   // RIGHT NOW (canStrikeInPlace), when pathing is moot and the stamp
   // doesn't apply. Same nuance as auto-acquire.
-  let unreachAttacker = (target.unreachUntil>tick && target.unreachId===attacker.id)
+  // (shot from a boat: the boat is whom it turned on and found out of reach — damageEntity's foe)
+  let unreachAttacker = (target.unreachUntil>tick && (target.unreachId===attacker.id || (attacker.garrisonedIn && target.unreachId===attacker.garrisonedIn)))
     && !canStrikeInPlace(target, attacker);
   // An AI unit in tactical retreat (retreatUntil, js/ai.js) keeps running:
   // retaliating would cancel the disengage the moment the pursuer lands a
@@ -1798,7 +1824,10 @@ function shouldRetaliate(target, attacker){
   let standgroundOutOfReach = target.stance==='standground' && !canStrikeInPlace(target, attacker);
   // The AI never trades blows with the dragon (it can't be killed): its units run instead (dragonScatter).
   let aiShunsDragon = attacker.utype==='dragon' && aiDrives(target);
-  if(!(target.type==='unit'&&!isHarmlessAnimal(target)&&!isWoodVehicle(target)&&!sameSide(attacker.team,target.team)&&!hasActiveMoveOrder&&!hopelessChase&&!scoutIgnoresGaia&&!aiShunsDragon&&!passiveNoRetaliate&&!retreating&&!unreachAttacker&&!standgroundOutOfReach))return false;
+  // Nothing turns on an attacker it can't hurt: no attack of its own (a boat — its archers aboard shoot from it as it
+  // lies, boatArcherFire; chasing would only carry it off its school and into the fight).
+  let unarmed = !(target.atk > 0);
+  if(!(target.type==='unit'&&!unarmed&&!isHarmlessAnimal(target)&&!isWoodVehicle(target)&&!sameSide(attacker.team,target.team)&&!hasActiveMoveOrder&&!hopelessChase&&!scoutIgnoresGaia&&!aiShunsDragon&&!passiveNoRetaliate&&!retreating&&!unreachAttacker&&!standgroundOutOfReach))return false;
   if(!target.target)return true;
   let curT = entitiesById.get(target.target);
   // Switch target from buildings/sheep/WILDLIFE to focus the attacking
@@ -1809,22 +1838,17 @@ function shouldRetaliate(target, attacker){
     || (target.unreachId===curT.id && target.unreachUntil>tick);
 }
 
-function damageEntity(attacker, target){
-  // The dragon can be hurt but not killed: knocked out (spent), blows don't land until it has slept itself whole.
-  if (target.utype === 'dragon' && target.spent) return;
-  if (outOfReach(attacker, target)) return;
+// THE damage of one blow — attacker's attack, its bonus against this target, less the target's armour (AoE2:
+// max(1, attack − armour); 0 when it has no attack). damageEntity lands it; strikeTicks reads it to say how long a
+// target takes to bring down (the AI's choice of target, its breach of a wall).
+// Bonuses: the per-unit `bonuses` table (UNITS, js/core.js; openage game_mechanics/damage.md) — keys are target utypes
+// plus the pseudo-class 'building'; the other classic counters emerge from the armour system. Ranged units and
+// building arrows deal pierce damage, everything else melee: high building pierce armour is what makes arrows nearly
+// useless against structures. Armour cards (Scale Mail, Chain Mail): +1 both armours a card on military units, read live.
+function blowPierces(attacker){ return (attacker.range || 0) > 0 || attacker.type === 'building'; }
+function blowDamage(attacker, target){
   let dmg = attacker.atk || 0;
-  // The max(1, ...) armor floor below would turn a 0-attack "hit" (sheep,
-  // carcasses) into 1 real damage — no attack stat means no damage at all.
-  if (dmg <= 0) return;
-  // Landed a real hit this tick — records combat activity so the stuck-watchdog
-  // doesn't flag a unit that's actively fighting (e.g. sieging a wall an enemy
-  // repairs in step, so the target's SAMPLED hp reads flat though blows land).
-  attacker.lastAtkTick = tick;
-  // AoE2 attack bonuses from the per-unit `bonuses` table (UNITS, js/core.js;
-  // openage game_mechanics/damage.md). Keys are target utypes plus the
-  // pseudo-class 'building'; the other classic counters emerge from the
-  // armor system. Value rationale lives with the data in core.js.
+  if (dmg <= 0) return 0;
   if (attacker.utype) {
     let bonuses = UNITS[attacker.utype] && UNITS[attacker.utype].bonuses;
     if (bonuses) {
@@ -1832,25 +1856,40 @@ function damageEntity(attacker, target){
       else if (bonuses[target.utype]) dmg += bonuses[target.utype];
     }
   }
-
-  // AoE2 armor: damage = max(1, attack - armor). Ranged units and building
-  // arrows deal pierce damage; everything else is melee. High building pierce
-  // armor is what makes arrows nearly useless against structures.
-  let isPierce = (attacker.range || 0) > 0 || attacker.type === 'building';
   let armor = target.type === 'unit'
     ? (UNITS[target.utype].armor || {m:0,p:0})
     : (BLDGS[target.btype].armor || {m:0,p:0});
-  // Armor cards (Scale Mail at Feudal, Chain Mail at Castle): military
-  // units gain +1 melee AND pierce armor per card, read live here (the
-  // matching attack cards are applied at spawn + swept on age-up since atk
-  // is snapshotted onto entities). See UPGRADES, js/core.js.
   let ageArm = (target.type === 'unit' && MILITARY.has(target.utype)) ? upgradeArmorBonus(target.team) : 0;
-  dmg = Math.max(1, dmg - ((isPierce ? armor.p : armor.m) + ageArm));
+  return Math.max(1, dmg - ((blowPierces(attacker) ? armor.p : armor.m) + ageArm));
+}
+// Ticks for `unit`, alone, to bring `target` down: its blows on that armour, at its rate.
+function strikeTicks(unit, target){
+  return Math.ceil(target.hp / Math.max(1, blowDamage(unit, target))) * ((UNITS[unit.utype] && UNITS[unit.utype].rof) || T30(60));
+}
+function damageEntity(attacker, target){
+  // The dragon can be hurt but not killed: knocked out (spent), blows don't land until it has slept itself whole.
+  if (isLairBeast(target) && target.spent) return;
+  if (isIndestructible(target)) return;   // (a farm: nothing harms it — a shot already on its way, fire, siege)
+  // A crewed boat: the blow is someone's aboard (his armor, his hit points); the hull is chipped (BOAT_HULL_KEEP).
+  if (isCarrierBoat(target) && !isCrewlessBoat(target) && !sinksBoats(attacker)) { const who = boatDefender(target);
+    if (who) { if ((attacker.atk || 0) > 0) { target.hp = Math.max(Math.min(target.hp, Math.ceil(target.maxHp * BOAT_HULL_KEEP)), target.hp - 1); target.lastHitTick = tick; }
+      damageEntity(attacker, who);
+      if (isCrewlessBoat(target) && target.hp > 0 && entitiesById.get(target.id) === target) { target.hp = 0; handleDeath(target, attacker.team); }   // (nobody left to sail it)
+      return; } }
+  if (outOfReach(attacker, target)) return;
+  // (no attack stat means no blow at all: blowDamage's armour floor would make a sheep's "hit" 1 real damage)
+  let dmg = blowDamage(attacker, target);
+  if (dmg <= 0) return;
+  // Landed a real hit this tick — records combat activity so the stuck-watchdog
+  // doesn't flag a unit that's actively fighting (e.g. sieging a wall an enemy
+  // repairs in step, so the target's SAMPLED hp reads flat though blows land).
+  attacker.lastAtkTick = tick;
+  let isPierce = blowPierces(attacker);
 
   target.hp -= dmg;
   // A killing blow only knocks the dragon out: it keeps 1 hp and drops asleep where it stands (updateDragonBehavior).
   // (ridden, it is brought down: its ride ends and it limps home to sleep it off)
-  if (target.utype === 'dragon' && target.hp <= 0) { target.hp = 1; target.spent = true; if (dragonAloft(target)) dragonEndRide(target); else { target.awake = false; target.target = null; clearUnitPath(target); }
+  if (isLairBeast(target) && target.hp <= 0) { target.hp = 1; target.spent = true; target.jet = 0; if (target.utype === 'dragon' && dragonAloft(target)) dragonEndRide(target); else { if (seadragonRidden(target)) seadragonEndRide(target); target.awake = false; target.target = null; clearUnitPath(target); }
     if (window.playSound) window.playSound('dragon_groan', target.x, target.y); }
 
   // Combat sound + particles. Sheep don't get the steel clash — the bleat
@@ -1870,6 +1909,10 @@ function damageEntity(attacker, target){
   // here — the sim processes both teams every tick, so record for either
   // team unconditionally; the READ side filters to "mine".
   target.lastHitTick = tick;
+  // An AI's camp in the field razed by an enemy: that ground is the raid's (a danger zone, its raider remembered) —
+  // a Mining Camp went up again under the same rams twelve times.
+  if (target.type === 'building' && target.hp <= 0 && (target.btype === 'MCAMP' || target.btype === 'LCAMP') && isAITeam(target.team) && isEnemyOf(target.team, attacker)) {
+    const c = footprintCenter(target); stampDangerZone(AI_STATES[target.team], Math.round(c.x), Math.round(c.y), null, attacker.id); }
   // Enemy-PLAYER hits only (not wildlife): the AI's tactical retreat keys on
   // this — running from a bear is the documented losing move (bears outrun
   // infantry and pick off runners; the mob-fight wins), so a bear mauling
@@ -1881,11 +1924,11 @@ function damageEntity(attacker, target){
   // town's alarm radius, where the bell can't help), it also drops
   // everything and runs home — once it has noticed (aiNoticedHit). Militia villagers (explicitAttack) and
   // villagers already walking to shelter are exempt.
-  if (target.utype === 'villager' && aiDrives(target) && attacker.team !== GAIA_TEAM && isEnemyOf(target.team, attacker)) {
+  if (target.utype === 'villager' && !target.garrisonedIn && aiDrives(target) && attacker.team !== GAIA_TEAM && isEnemyOf(target.team, attacker)) {
     if (retryReady(target,RETRY.FLEE_RAID)) {
       retryStamp(target,RETRY.FLEE_RAID, T30(90));
       let dzAi = AI_STATES && AI_STATES[target.team];
-      if (dzAi && dzAi.dangerZones) stampDangerZone(dzAi, Math.round(target.x), Math.round(target.y));
+      if (dzAi && dzAi.dangerZones) stampDangerZone(dzAi, Math.round(target.x), Math.round(target.y), null, attacker.id);
     }
     if (!target.explicitAttack && target.task !== 'garrison') {
       let tc = teamTC(target.team);
@@ -1953,9 +1996,8 @@ function damageEntity(attacker, target){
   // the bear AND logs the danger.)
   if(target.utype==='villager'&&isWildPredator(attacker)&&retryReady(target,RETRY.FLEE_BEAR)){
     retryStamp(target,RETRY.FLEE_BEAR,T30(90));
-    target.fledBearId=attacker.id;
     let dzAi=aiDrives(target)&&AI_STATES&&AI_STATES[target.team];   // (the AI's learning, as the raid stamp)
-    if(dzAi&&dzAi.dangerZones)stampDangerZone(dzAi,Math.round(attacker.x),Math.round(attacker.y),attacker.id);
+    if(dzAi&&dzAi.dangerZones)stampDangerZone(dzAi,Math.round(attacker.homeX??attacker.x),Math.round(attacker.homeY??attacker.y),attacker.id,undefined,DANGER_BEAR_R);   // (its den: it wanders and charges from there)
   }
   // An AI unit the dragon hits runs away from it (~7 tiles) once it has noticed, dropping its task — the AI never fights it.
   if(attacker.utype==='dragon'&&target.type==='unit'&&aiDrives(target)&&!isHarmlessAnimal(target)&&!isRetreatingUnit(target)&&aiNoticedHit(target)) dragonScatter(target,attacker);
@@ -1964,7 +2006,7 @@ function damageEntity(attacker, target){
   // commit side-effects.
   // (a shot from inside a boat — its archer aboard — is answered at the boat: the one out there to fight)
   const foe = attacker.garrisonedIn ? entitiesById.get(attacker.garrisonedIn) || attacker : attacker;
-  if(shouldRetaliate(target, attacker)){
+  if(!target.garrisonedIn&&shouldRetaliate(target, attacker)){   // (one aboard a boat answers from it: boatStrike / boatShoot)
     // Save task details so they can resume after defending themselves
     if (target.utype === 'villager') stashVillagerTask(target);
     target.target = foe.id;
@@ -2108,6 +2150,10 @@ function restoreSavedTask(e) {
     e.prevTask = e.savedTask.prevTask;
     // A hauler sheltered mid-trip banked its load at the door: resume the job, not a walk to throw nothing.
     if (e.task === 'return' && !(e.carrying > 0)) { e.task = e.prevTask; e.prevTask = null; }
+    // A computer player's builder back from an interruption: its site staffed again meanwhile (the assigner refilled
+    // the crew) is left to them — each return piled another hand on (six on a barracks through one raid).
+    if (e.task === 'build' && aiDrives(e)) { const bt = entitiesById.get(e.buildTarget);
+      if (bt && !bt.complete && !joinableSite(e)(bt)) { e.task = null; e.buildTarget = null; e.buildQueue = []; } }
     // sheep-line work target: resume only if the sheep/carcass still
     // exists — updateUnit re-paths and the butcher loop handles the rest
     if (e.savedTask.target && entitiesById.get(e.savedTask.target))
@@ -2145,10 +2191,11 @@ function restoreSavedTask(e) {
 function garrisonCap(b){
   return (b.btype&&BLDGS[b.btype].garrisonCap)||(b.utype&&UNITS[b.utype].garrisonCap)||0;
 }
-// The seats a unit takes: a villager fills a boat on his own (the catch needs the room); anyone else, one.
-function garrisonSeats(b,u){ return b.utype==='fishingship'&&u.utype==='villager'?2:1; }
+// The seats a unit takes: a villager fills a boat on his own (the catch needs the room); of a Barge's ten, its deck's
+// room — BARGE_SEATS (js/core.js); anyone else, one.
+function garrisonSeats(b,u){ return b.utype==='barge'?(BARGE_SEATS[u.utype]||1):b.utype==='fishingship'&&u.utype==='villager'?2:1; }
 function garrisonCount(b){
-  if(!b.garrison)return 0; if(b.utype!=='fishingship')return b.garrison.length;
+  if(!b.garrison)return 0; if(!isNavalUnit(b))return b.garrison.length;
   let n=0; for(const id of b.garrison){ const u=entitiesById.get(id); n+=u?garrisonSeats(b,u):1; } return n;
 }
 // Room aboard for this one (seats by garrisonSeats)
@@ -2165,16 +2212,63 @@ function teamTC(team){
 }
 
 function canGarrisonIn(b,team,u){
-  if(b.team!==team||b.hp<=0||garrisonCap(b)<=0)return false;
+  if((b.team!==team&&!boatOpenTo(b,team))||b.hp<=0||garrisonCap(b)<=0)return false;
   if(b.type==='building')return !!b.complete&&!(u&&u.utype!=='villager');   // (a building shelters villagers only — the bell's; soldiers fight)
-  if(b.utype==='fishingship')return !!(u&&isFootUnit(u.utype));   // (a boat: one on foot rows it — a villager fishes, a soldier rides)
+  if(isCarrierBoat(b))return !!(u&&boardsBoat(b,u));   // (on a Fishing Ship a villager fishes, a soldier rides; a Ferry carries anything of the land)
   return b.utype==='ram'&&!!(u&&canRideRam(u));
 }
 // An archer aboard a stopped boat shoots from it — his own attack, range and reload — at the nearest enemy unit his
 // team sees (gaia's wildlife left alone, as a tower's). He is the shooter; his foe answers at the boat (damageEntity).
 // Under way he holds his fire. His reload ticks here: a garrisoned unit's own update never runs.
 function boatArcherFire(b){
-  for(const id of b.garrison){ const a=entitiesById.get(id); if(a&&a.range>0&&a.atk>0)boatShoot(b,a); }
+  for(const id of (b.garrison||[]).slice()){ const a=entitiesById.get(id); if(!a||!(a.atk>0)||a.garrisonedIn!==b.id)continue;
+    if(a.utype==='trebuchet')boatTreb(b,a); else if(a.range>0)boatShoot(b,a); else if(isArmyUnit(a.utype)&&isFootUnit(a.utype))boatStrike(b,a); }   // (boatBoards: cargo strikes nobody)
+}
+// A soldier without a bow, aboard a stopped boat: he strikes someone aboard the nearest crewed enemy boat within
+// BOAT_BOARD_REACH — its soldiers first, then whoever sails it (garrison order). The last of them dead, he steps across
+// and the boat is his side's (enterGarrison) — if his own keeps someone aboard to sail it.
+function boatStrike(b,a){
+  if(a.atkCooldown>0)a.atkCooldown--;
+  if(b.path.length){ a.target=null; return; }
+  if(a.atkCooldown>0)return;
+  let best=null, bd=Infinity;
+  const grid=targetableUnitGrid(), c=UNIT_GRID_CELL, gcx=(b.x/c)|0, gcy=(b.y/c)|0, gcr=Math.ceil(BOAT_BOARD_REACH/c)+1;
+  for(let gy=gcy-gcr;gy<=gcy+gcr;gy++){ if(gy<0||gy>=unitGridNY)continue;
+    for(let gx=gcx-gcr;gx<=gcx+gcr;gx++){ if(gx<0||gx>=unitGridNX)continue; const cell=grid[gx*unitGridNY+gy]; if(!cell)continue;
+      for(let k=0;k<cell.length;k++){ const en=cell[k];
+        if(en.hp<=0||!isCarrierBoat(en)||isCrewlessBoat(en)||sameSide(en.team,b.team))continue;
+        const d=dist(b,en); if(d<=BOAT_BOARD_REACH&&(d<bd||(d===bd&&en.id<best.id))){bd=d;best=en;} } } }
+  a.target=best?best.id:null;
+  if(!best)return;
+  const foe=boatDefender(best); if(!foe)return;
+  damageEntity(a,foe); a.atkCooldown=UNITS[a.utype].rof;
+  if(!isCrewlessBoat(best)||best.hp<=0)return;
+  if(b.garrison.length>1){ b.garrison=b.garrison.filter(id=>id!==a.id); a.garrisonedIn=undefined; a.target=null; enterGarrison(a,best); }
+  else { best.hp=0; handleDeath(best,a.team); }   // (no one to spare for it: it sinks)
+}
+// A trebuchet aboard a stopped Barge: its own engine on the deck — it sets up (its e.setup, as ashore), then throws at
+// a building: the one its barge was sent at (a.target, the order's) while that stands in reach, else the nearest enemy
+// building its team sees — between its minimum range and its range of the boat. Under way it throws nothing; the barge
+// waits for it to pack before it sails (bargeTrebsPack).
+function boatTreb(b,a){
+  if(a.atkCooldown>0)a.atkCooldown--;
+  if(b.path.length)return;
+  const U=UNITS.trebuchet, inReach=t=>{ const d=distToBuilding(b.x,b.y,t); return d<=a.range&&d>=U.minRange; };
+  let best=a.target!=null?entitiesById.get(a.target):null;
+  if(!(best&&best.type==='building'&&best.hp>0&&!sameSide(best.team,b.team)&&!isIndestructible(best)&&inReach(best))){ best=null; let bd=Infinity;
+    for(const t of entities){ if(t.type!=='building'||t.hp<=0||t.team===GAIA_TEAM||sameSide(t.team,b.team)||isIndestructible(t)||!inReach(t)||!entityVisibleToTeam(t,b.team))continue;
+      const d=distToBuilding(b.x,b.y,t); if(d<bd){bd=d;best=t;} } }   // (entities in id order: the first of the nearest)
+  a.target=best?best.id:null;
+  if(!best)return;
+  if((a.setup||0)<TREB_SETUP){ a.setup=(a.setup||0)+1; return; }
+  if(a.atkCooldown<=0)a.atkCooldown=U.rof;
+  else if(a.atkCooldown===U.rof-TREB_THROW)spawnProjectile(a,best);
+}
+// A Barge told to sail with an engine set up on its deck: each packs first (a tick of its clock each) — true while any is at it.
+function bargeTrebsPack(b){
+  let busy=false;
+  for(const id of b.garrison||[]){ const a=entitiesById.get(id); if(a&&a.utype==='trebuchet'&&a.setup>0){ a.setup--; busy=true; } }
+  return busy;
 }
 function boatShoot(b,a){
   if(a.atkCooldown>0)a.atkCooldown--;
@@ -2191,18 +2285,194 @@ function boatShoot(b,a){
   if(!best)return;
   spawnProjectile(a,best); a.atkCooldown=UNITS[a.utype].rof;
 }
+// A villager sent to his own Dock crews the nearest boat waiting at it (within DOCK_CREW_R of its middle) with room for
+// him — not one another is already walking out to. Nearest by distance, id tiebreak (lockstep); null if none.
+const DOCK_CREW_R = 8;
+function dockBoatFor(dock, v){
+  const c = footprintCenter(dock); let best = null, bd = DOCK_CREW_R;
+  for (const b of entities) {
+    if (b.type !== 'unit' || b.utype !== 'fishingship' || b.team !== v.team || b.hp <= 0 || b.garrisonedIn || !canGarrisonIn(b, v.team, v)) continue;
+    let seats = garrisonCount(b) + garrisonSeats(b, v);
+    for (const w of entities) if (w !== v && w.task === 'garrison' && w.garrisonTarget === b.id) seats += garrisonSeats(b, w);
+    if (seats > garrisonCap(b)) continue;
+    const d = Math.sqrt((b.x - c.x) ** 2 + (b.y - c.y) ** 2); if (d < bd || (d === bd && b.id < best.id)) { bd = d; best = b; } }
+  return best;
+}
+// A ferry's unload order, its sail done (or cut short): ashore if land is near — everyone put out walks on to the
+// tapped spot as one group (formationOffsets) — else one more leg toward it; nowhere nearer, it gives up and says so.
+// Open sea a Fish Trap can go down on: plain water, nothing built over it, sea all round it (off the shore: the
+// coast's art runs the beach over the water tiles against the land — a trap there stood on the sand).
+function canLayTrapAt(x,y){
+  const t=inMapBounds(x,y)?map[y][x]:null; if(!t||t.t!==TERRAIN.WATER||t.occupied!=null)return false;
+  for(const [dx,dy] of DIRS8){ if(!inMapBounds(x+dx,y+dy)||!isSeaTile(map[y+dy][x+dx]))return false; }
+  return true;
+}
+// A fishing ship at its 'trap' order (js/core.js TRAP_*), beside the tile: it pays and the net goes down — the tile a
+// trap of its team's, empty — then fills as it's laid; full, the boat fishes it. Not beside it (no way there), short
+// of wood, or the tile taken: the order drops.
+function boatLayTrap(e){
+  const o=e.order, x=o.x, y=o.y, t=map[y][x], near=Math.max(Math.abs(Math.round(e.x)-x),Math.abs(Math.round(e.y)-y))===1;
+  const mine=!!t.trap&&t.res<=0;   // (half laid — anyone's to finish)
+  const fishIt=()=>{ issueOrder(e,null); e.task='fish'; e.gatherX=x; e.gatherY=y; pathToGatherNode(e,x,y); };
+  if(near&&boatFishes(e)&&t.trap&&t.res>0){ fishIt(); return; }   // (laid already — another boat finished it: fish it)
+  if(!near||!boatFishes(e)||!(mine||canLayTrapAt(x,y))){ issueOrder(e,null); return; }
+  if(!mine){
+    if(unitBlock&&unitBlock[x+y*MAP])return;   // (a boat lying on it: wait for it to move off)
+    if(!canAfford(e.team,TRAP_COST)){ feedbackFor(e.team,()=>showMsg('A Fish Trap costs 100 wood')); issueOrder(e,null); return; }
+    spendCost(e.team,TRAP_COST);
+    t.t=TERRAIN.FISH; t.res=-TRAP_FOOD; t.trap=1; markMapDirty(x,y); passabilityChangedAt(x,y);
+  }
+  // (still being laid: its food below zero — what's left to lay — so nothing fishes it yet)
+  t.res+=TRAP_FOOD/TRAP_LAY; markMapDirty(x,y);
+  if(t.res>-1e-6){ t.res=TRAP_FOOD; fishIt(); }
+}
+// A BARGE'S RAMP — its people go aboard and ashore over it, one at a time, for every controller:
+//   bargeLanding(b)  — lying still on a 'pickup' or 'unload' order, the ground its ramp comes down on: of the land its
+//     order's spot is on, the tile nearest that spot within its reach (BOAT_LAND_R). Derived: no state of its own.
+//   e.setup          — the ramp's clock (the trebuchet's: it gates moving): 0 shut .. BARGE_RAMP_T down. It comes down
+//     at a landing and goes up before the barge sails.
+//   e.rampT          — someone on the ramp: ticks left of his walk, + coming aboard (already of its garrison), − going
+//     ashore (the last of its garrison: put on the ground when it runs out). The ramp stays down under him.
+const BARGE_RAMP_T=T30(16), BARGE_WALK_T=T30(30), BARGE_FOOT_R=1.6;
+function bargeLanding(b){
+  const o=b.order; if(b.utype!=='barge'||!o||(o.kind!=='pickup'&&o.kind!=='unload')||b.path.length)return null;
+  const R=regionsFor({type:'unit',utype:'villager',team:b.team}), g=regionAt(R,o.x,o.y); if(!g)return null;
+  const bx=Math.round(b.x), by=Math.round(b.y); let best=null, bd=Infinity;
+  for(let dy=-BOAT_LAND_R;dy<=BOAT_LAND_R;dy++)for(let dx=-BOAT_LAND_R;dx<=BOAT_LAND_R;dx++){ const x=bx+dx, y=by+dy;
+    if(x<0||y<0||x>=MAP||y>=MAP||R.lab[x+y*MAP]!==g)continue;
+    const d=(x-o.x)*(x-o.x)+(y-o.y)*(y-o.y); if(d<bd){ bd=d; best={x,y}; } }   // (first in scan order on a tie: the same on every peer)
+  return best;
+}
+function updateBargeRamp(e){
+  if(e.rampT>0)e.rampT--;
+  else if(e.rampT<0&&++e.rampT===0)bargeStepAshore(e);
+  if(e.path.length)return;   // (told to sail: the ramp goes up first — updateUnit's walk gate)
+  if(bargeLanding(e)){ if((e.setup||0)<BARGE_RAMP_T)e.setup=(e.setup||0)+1; }
+  else if(e.setup>0&&!e.rampT)e.setup--;
+}
+// The one on the ramp steps onto the ground at its foot, and walks on to his place round the spot they were sent
+// (the n-th of a spiral about it, n his count from the last aboard: each his own).
+function bargeStepAshore(e){
+  const g=e.garrison||[]; if(!g.length)return;
+  const id=g[g.length-1], o=e.order&&e.order.kind==='unload'?e.order:null;
+  ejectGarrison(e,u=>u.id===id,o?shoreOk(e,o.x,o.y):undefined,bargeLanding(e));
+  const u=entitiesById.get(id);
+  if(!u||u.garrisonedIn){ if(o){ feedbackFor(e.team,()=>showMsg('No room on the shore to put them ashore')); issueOrder(e,null); } return; }
+  if(!o)return;
+  let i=e.garrison.length, r=0; for(;i>=ringOffsets(r).length/2;r++)i-=ringOffsets(r).length/2;
+  const ro=ringOffsets(r); u.task=null; u.target=null;
+  issueMoveOrder(u,Math.max(0,Math.min(MAP-1,o.x+ro[2*i])),Math.max(0,Math.min(MAP-1,o.y+ro[2*i+1])));
+}
+// Its people ashore where it lies (a controller's call, not a tapped shore): a Barge's go by its ramp — an 'unload'
+// order onto the ground nearest it (ok: shoreOk's test, null any ground); any other boat's step out at once.
+function boatDisembark(b,filter,ok){
+  if(b.utype!=='barge'){ ejectGarrison(b,filter,ok); return; }
+  if(!b.garrison||!b.garrison.length||(b.order&&b.order.kind==='unload'))return;
+  if(ok===undefined)ok=shoreOk(b);
+  const crew=entitiesById.get(b.garrison[0]), s=crew&&findSpawnTile(Math.round(b.x),Math.round(b.y),BOAT_LAND_R+1,null,false,crew,ok);
+  if(!s){ ejectGarrison(b,filter,ok); return; }
+  b.task=null; clearUnitPath(b); issueOrder(b,{kind:'unload',x:s.x,y:s.y});
+}
+function boatUnload(e){
+  const o=e.order, n=e.garrison?e.garrison.length:0;
+  // (a Barge at its landing: one down the ramp at a time — the order stands till its deck is clear)
+  if(e.utype==='barge'&&n&&bargeLanding(e)){ if(e.setup>=BARGE_RAMP_T&&!e.rampT)e.rampT=-BARGE_WALK_T; return; }
+  if(e.utype==='barge'&&e.rampT)return;
+  const ok=shoreOk(e,o.x,o.y);   // (ground that leads to the spot tapped)
+  if(n&&!boatNearShore(e,ok)){ pathUnitToGoal(e,o.x,o.y); if(e.path.length)return;
+    feedbackFor(e.team,()=>showMsg('Sail closer to the shore to put them ashore')); }
+  issueOrder(e,null); if(!n||!boatNearShore(e,ok))return;
+  const ids=e.garrison.slice(); ejectGarrison(e,undefined,ok);   // (all of them: empty, it still sails where it is sent)
+  const out=ids.map(id=>entitiesById.get(id)).filter(u=>u&&!u.garrisonedIn&&u.hp>0);
+  if(!out.length)return;
+  let cx=0,cy=0; for(const u of out){cx+=u.x;cy+=u.y;} cx/=out.length; cy/=out.length;
+  const off=formationOffsets(out,false,{dx:o.x+0.5-cx,dy:o.y+0.5-cy});
+  for(const u of out){ const [ox,oy]=off.get(u.id)||[0,0]; u.task=null; u.target=null; issueMoveOrder(u,o.x+ox,o.y+oy); }
+}
+// One on foot boards a boat from the water's edge: within 2.5 of it, or on a tile of the square it puts its people
+// ashore onto (BOAT_LAND_R round its own) — a crowded shore still reaches a longer hull.
+function boatInReach(e,b){
+  if(dist(e,b)<=2.5||Math.max(Math.abs(Math.round(e.x)-Math.round(b.x)),Math.abs(Math.round(e.y)-Math.round(b.y)))<=BOAT_LAND_R)return true;
+  const d=boatDockFor(b,e.team); return !!d&&inContact(e.x,e.y,d,1.45);
+}
+// The Dock a boat lies at — its boarder's own side's, the boat within DOCK_CREW_R of its middle: boarded from the Dock
+// as from the shore (one launched on its seaward side lay out of every walker's reach, never crewed). First by id.
+function boatDockFor(b,team){
+  for(const d of entities) if(d.type==='building'&&d.btype==='DOCK'&&d.complete&&d.hp>0&&sameSide(d.team,team)&&dist(b,footprintCenter(d))<=DOCK_CREW_R)return d;
+  return null;
+}
+// The walk to board a unit container: a boat at its own Dock by way of the Dock; else to where it lies.
+// BOARDING — one walking to a carrier (a ram, a boat) has task 'garrison' on it, as one running for a shelter has on a
+// building (shelterBound, js/core.js, tells them apart). The carrier's side of it is here, for every controller:
+//   carrierAwaits(c) — someone of its own is on his way to it: it is not sent on, nor emptied, till he is aboard or
+//     has given up (updateGarrisonWalk's own retries end the wait: no timers);
+//   holdCarrier(c)   — told off to take boarders, a ram on the move stands for them (a boat puts in: pathToBoard).
+function carrierAwaits(c){
+  for(const u of entities) if(u.type==='unit'&&u.hp>0&&!u.garrisonedIn&&u.task==='garrison'&&u.garrisonTarget===c.id&&u.team===c.team)return true;
+  return false;
+}
+function holdCarrier(c){ if(c.type==='unit'&&!isNavalUnit(c)&&!c.target&&!c.possessed){ issueOrder(c,null); clearUnitPath(c); } }
+// Ashore, for a boat's people, is ground that LEADS somewhere: to the spot they were sent (x, y) — else home, their Town
+// Center or any building of theirs. A cove sealed by forest is no landing: those put down in one never left it.
+// Returns the test for a tile, or null when there is no such place to ask after (any ground will do).
+function shoreOk(b,x,y){
+  const crew=b.garrison&&b.garrison.length?entitiesById.get(b.garrison[0]):null; if(!crew)return null;
+  if(x!=null){ const R=regionsFor(crew), g=regionAt(R,x,y); return g?(tx,ty)=>R.lab[tx+ty*MAP]===g:null; }
+  const home=teamTC(crew.team)||entities.find(h=>h.type==='building'&&h.team===crew.team&&h.complete&&h.hp>0&&!isWallLikeBtype(h.btype)&&h.btype!=='DOCK'); if(!home)return null;
+  const c=centerTile(home); return (tx,ty)=>regionReaches(c.x,c.y,tx,ty,home.id,0);
+}
+// His own boat comes for him (AoE2's transport): it puts in at the shore nearest him that both can reach, and he walks
+// to the water's edge there — the first to call it sets where, the rest walk to the same shore. Another's empty boat
+// (boatOpenTo) is walked to where it lies.
+// Boarded by its ramp: his own side's Barge, not steered (another's empty one, a steered one: from the water's edge, as a Ferry).
+function boardsByRamp(e,b){ return b.utype==='barge'&&b.team===e.team&&!b.possessed; }
+function pathToBoard(e,b){
+  if(!isNavalUnit(b)){ pathUnitTo(e,Math.round(b.x),Math.round(b.y)); return; }
+  const ramp=boardsByRamp(e,b), d=ramp?null:boatDockFor(b,e.team); if(d){ pathToContact(e,d); return; }
+  if(b.team===e.team&&!b.possessed){
+    let o=b.order&&b.order.kind==='pickup'?b.order:null;
+    // (a pickup laid for others on a shore he can't walk to: he gives it up — waiting on it held the barge for good)
+    if(o&&ramp){ const R=regionsFor(e); if(regionAt(R,e.x,e.y)!==regionAt(R,o.x,o.y)){ e.task=null; e.garrisonTarget=null; return; } }
+    if(!o&&(ramp||!boatInReach(e,b))){ const s=boatPickupSpot(e,b);
+      if(s){ b.task=null; issueOrder(b,{kind:'pickup',x:s.x,y:s.y}); pathUnitToGoal(b,s.x,s.y); o=b.order; } }
+    if(o){ pathUnitTo(e,o.x,o.y); return; }
+  }
+  pathUnitTo(e,Math.round(b.x),Math.round(b.y));
+}
+// Where a boat puts in for one on foot: the ground nearest him that he can walk to, with water the boat can sail to
+// within its landing reach (BOAT_LAND_R). Rings out from him: the nearest first, the same on every peer.
+const BOAT_PICKUP_R=48;
+function boatPickupSpot(e,b){
+  const RW=regionsFor(e), RB=regionsFor(b), lw=regionAt(RW,e.x,e.y), lb=regionAt(RB,b.x,b.y); if(!lw||!lb)return null;
+  const ex=Math.round(e.x), ey=Math.round(e.y);
+  // (of a ring's tiles, the one nearest the boat: the shore between the two of them — it puts in toward him, its bow
+  // to where he comes from; first in ring order on a tie)
+  for(let r=0;r<=BOAT_PICKUP_R;r++){ let best=null, bd=Infinity;
+    for(let ro=ringOffsets(r),i=0;i<ro.length;i+=2){ const x=ex+ro[i], y=ey+ro[i+1];
+      if(x<0||y<0||x>=MAP||y>=MAP||RW.lab[x+y*MAP]!==lw)continue;
+      const d=(x-b.x)*(x-b.x)+(y-b.y)*(y-b.y); if(d>=bd)continue;
+      let sea=false; for(let dy=-BOAT_LAND_R;dy<=BOAT_LAND_R&&!sea;dy++)for(let dx=-BOAT_LAND_R;dx<=BOAT_LAND_R;dx++){ const sx=x+dx, sy=y+dy;
+        if(sx>=0&&sy>=0&&sx<MAP&&sy<MAP&&RB.lab[sx+sy*MAP]===lb){ sea=true; break; } }
+      if(sea){ bd=d; best={x,y}; } }
+    if(best)return best; }
+  return null;
+}
 // A boat may put its crew ashore wherever ground a walker stands on (the land, a Dock's deck) lies within 2 tiles.
 const BOAT_LAND_R=2;
-function boatNearShore(b){
+// ok: the test for a landing tile — shoreOk's by default (ground that leads home); null: any ground (a player's own call)
+function boatNearShore(b,ok=shoreOk(b)){
   const crew=b.garrison&&b.garrison.length?entitiesById.get(b.garrison[0]):null; if(!crew)return false;
   const bx=Math.round(b.x),by=Math.round(b.y);
   for(let dy=-BOAT_LAND_R;dy<=BOAT_LAND_R;dy++)for(let dx=-BOAT_LAND_R;dx<=BOAT_LAND_R;dx++){ const x=bx+dx,y=by+dy;
-    if(x>=0&&y>=0&&x<MAP&&y<MAP&&tilePassable(x,y,crew.id,crew))return true; }
+    if(x>=0&&y>=0&&x<MAP&&y<MAP&&tilePassable(x,y,crew.id,crew)&&(!ok||ok(x,y)))return true; }
   return false;
 }
 function enterGarrison(e,b){
   b.garrison=b.garrison||[];
   if(!garrisonHasRoom(b,e))return false;
+  // An empty boat is its first boarder's (boatOpenTo): its old owner's orders and work go; its catch stays aboard.
+  if(b.team!==e.team){ b.team=e.team; if(b.order)issueOrder(b,null); b.task=null; b.target=null; b.gatherX=-1; b.gatherY=-1; clearUnitPath(b); dropFromSelection(b.id); }
+  if(isNavalUnit(b)&&e.garrison&&e.garrison.length)ejectGarrison(e);   // (a ram goes aboard empty: its riders step out on the shore)
   clearUnitPath(e);
   e.task=null;e.target=null;e.garrisonTarget=null;
   // Order rules at the shelter door: transient orders (move/follow/escort/
@@ -2236,14 +2506,23 @@ function enterGarrison(e,b){
   // If the entering unit was selected, hand the selection to the building
   // (once its last selected unit steps inside) so the garrison grid shows up.
   if(selected.some(s=>s.id===e.id)){
-    selected=selected.filter(s=>s.id!==e.id);
+    dropFromSelection(e.id);
     if(selected.length===0)selected=[b];
   }
   return true;
 }
 // Eject garrisoned units to open tiles around the building. Optional filter
 // (e.g. villagers only for "all clear"); returns how many were ejected.
-function ejectGarrison(b,filter){
+// A beach full of those already landed (a narrow strip under a wall): the next steps ashore among them — the nearest
+// ground a walker may stand on, whoever stands there now; the crowd spreads itself (separateUnits). Held aboard for a
+// free tile, the boat lay off the shore for minutes with half its people.
+function boatCrowdedShore(x,y,ok){
+  for(let r=0;r<=BOAT_LAND_R;r++)for(let ro=ringOffsets(r),i=0;i<ro.length;i+=2){ const tx=x+ro[i], ty=y+ro[i+1];
+    if(tx>=0&&ty>=0&&tx<MAP&&ty<MAP&&walkable(tx,ty,null,true)&&(!ok||ok(tx,ty)))return {x:tx,y:ty}; }
+  return null;
+}
+function ejectGarrison(b,filter,ok,at){   // (at: a boat's people onto the ground nearest that tile — a Barge's ramp foot)
+  if(ok===undefined)ok=isNavalUnit(b)?shoreOk(b):null;   // (a boat's people: onto ground that leads home, unless the caller says where — or anywhere)
   if(!b.garrison||b.garrison.length===0)return 0;
   let keep=[],out=0;
   // Tiles already handed out THIS call — unitBlock only rebuilds next tick;
@@ -2255,7 +2534,8 @@ function ejectGarrison(b,filter){
     if(filter&&!filter(u)){keep.push(id);return;}
     // Unit containers (rams) have no w/h footprint — spawn around the wreck.
     let bx=Math.round(b.x),by=Math.round(b.y);
-    let spawn=isNavalUnit(b)?findSpawnTile(bx,by,BOAT_LAND_R+1,taken)   // (a boat's crew: onto the nearest ground beside it)
+    let spawn=isNavalUnit(b)?findSpawnTile(at?at.x:bx,at?at.y:by,BOAT_LAND_R+1,taken,false,null,ok)   // (a boat's crew: onto the nearest ground beside it)
+      ||boatCrowdedShore(at?at.x:bx,at?at.y:by,ok)
       :findSpawnTile(bx+(b.w||1),by+(b.h||1),8,taken)||findSpawnTile(bx-1,by-1,8,taken);
     // No free tile in the whole radius-8 ring: if the container still
     // stands the unit stays SHELTERED (ejecting onto the solid footprint
@@ -2361,7 +2641,7 @@ function soundAllClear(team){
     if(en.type==='building'&&en.team===team)ejectGarrison(en,u=>u.utype==='villager');
   });
   entities.forEach(e=>{
-    if(e.team===team&&e.type==='unit'&&e.utype==='villager'&&e.task==='garrison'){
+    if(e.team===team&&e.type==='unit'&&e.utype==='villager'&&shelterBound(e)){
       e.task=null;e.garrisonTarget=null;clearUnitPath(e);
     }
   });
@@ -2467,11 +2747,25 @@ function countSiteWorker(bt){
 // explored grid + simRandInt. Only reached with an empty path (arrived);
 // re-pick on a light cadence so a blocked pick doesn't churn every tick.
 // Manual orders replace the scout order (execUnitCommand).
+// Keeps clear of a bear (it barely outruns one, and its way led through the den), of enemy soldiers it sees, and of
+// an enemy building that shoots (a tower, a Town Center, a Castle): recon, not a fighter — it rode into them and was
+// lost, five and more a game. Checked on the move (its way re-laid), and it never keeps a mark: answering a tower's
+// arrow, it stood under it.
+function autoScoutShy(e){
+  if(e.target){ e.target=null; e.explicitAttack=false; }
+  if((tick+e.id)%AUTOSCOUT_REPICK_EVERY!==0)return;
+  let b=closestUnitNear(e,AUTOSCOUT_BEAR_R,u=>u.utype==='bear'||(isEnemyOf(e.team,u)&&isSoldierUnit(u)&&!isSiegeUnit(u.utype)&&entityVisibleToTeam(u,e.team)));
+  if(!b) for(const t of entities){ if(t.type!=='building'||!t.complete||t.hp<=0||!(BLDGS[t.btype].atk>0)||!isEnemyOf(e.team,t))continue;
+    const c=footprintCenter(t); if(Math.abs(c.x-e.x)<=(BLDGS[t.btype].range||0)+3&&Math.abs(c.y-e.y)<=(BLDGS[t.btype].range||0)+3&&entityVisibleToTeam(t,e.team)){ b=c; break; } }
+  if(!b)return;
+  const dx=e.x-b.x, dy=e.y-b.y, l=Math.sqrt(dx*dx+dy*dy)||1, sp=findSpawnTile(Math.round(e.x+dx/l*8),Math.round(e.y+dy/l*8),4);
+  if(sp)pathUnitTo(e,sp.x,sp.y);
+}
 function updateAutoScoutTick(e){
   if(e.target){ e.target=null; e.explicitAttack=false; }
   if(e.path.length===0 && (tick+e.id)%AUTOSCOUT_REPICK_EVERY===0){
     let home=teamTC(e.team)||null;
-    let pt=(typeof pickExploreWaypoint==='function')?pickExploreWaypoint(e.team, home):null;
+    let pt=(typeof pickExploreWaypoint==='function')?pickExploreWaypoint(e.team, home, landmassNear(e.x,e.y)):null;   // (the island it stands on)
     if(pt)pathUnitTo(e,pt.x,pt.y);
   }
   return;
@@ -2533,7 +2827,9 @@ function updateIdleMilitary(e){
     // they must NOT auto-acquire attack targets, or they wedge chasing a foe
     // near the enemy base they can't reach (partial-path jiggle → stuck-watchdog).
     // A HUMAN scout still auto-acquires (the player expects it to fight).
-    if (stanceOf(e).acquires && !isRetreatingUnit(e) && (tick + e.id) % ACQUIRE_STAGGER === 0 && !(e.utype==='scout'&&aiDrives(e))) {
+    // Nothing unarmed takes a target of its own (a ferry: it sailed into whoever came near — its archers shoot from it
+    // where it lies, boatArcherFire).
+    if (stanceOf(e).acquires && e.atk > 0 && !isRetreatingUnit(e) && (tick + e.id) % ACQUIRE_STAGGER === 0 && !(e.utype==='scout'&&aiDrives(e))) {
       let stanceScan = stanceOf(e).scan;
       let scanRange = stanceScan === 'range' ? (e.range > 0 ? e.range : 1.5) : stanceScan;
       let reachAtk=(e.range>0?e.range:1.6);
@@ -2547,7 +2843,7 @@ function updateIdleMilitary(e){
       let guardZone = guardOrderOf(e) ? guardZoneOf(e) : null;
       let closest=closestUnitNear(e,scanRange+0.1,en=>{
         if(sameSide(en.team,e.team))return false;
-        if(en.utype==='dragon'&&!(en.rideLeft!==undefined&&e.range>1))return false; // never picked a fight with on its own: only an explicit order attacks the dragon — but an enemy's, ridden, is shot at
+        if(isLairBeast(en)&&!(en.rideLeft!==undefined&&e.range>1))return false; // never picked a fight with on its own: only an explicit order attacks the dragon — but an enemy's, ridden, is shot at
         if(aiSparesVillager(e,en))return false;
         if(guardZone && guardZoneDist(guardZone, en.x, en.y) > GUARD_LEASH)return false; // outside the guard zone → not our fight
         // Skip a foe we recently proved unreachable — UNLESS we can hit it
@@ -2595,7 +2891,7 @@ function updateIdleMilitary(e){
         const blds = tickBuildings();
         for (let bi = 0; bi < blds.length; bi++) {
           let b = blds[bi];
-          if (sameSide(b.team, e.team) || b.team === GAIA_TEAM || b.hp <= 0) continue;
+          if (sameSide(b.team, e.team) || b.team === GAIA_TEAM || b.hp <= 0 || isIndestructible(b)) continue;
           if (isWallBtype(b.btype) || isGateBtype(b.btype)) continue;
           if (guardZone && guardZoneDist(guardZone, b.x + b.w/2, b.y + b.h/2) > GUARD_LEASH) continue; // outside the guard zone
           if (b.id === e.unreachId && e.unreachUntil > tick) continue;   // (found unreachable lately: don't let it hide a reachable one)
@@ -2691,8 +2987,10 @@ function updateVillagerDropoff(e){
     // haulers oscillate and wedge at chokepoints.
     if(e.path.length===0){
       // (a free stand at the wall: haulers no longer all queue onto the one cheapest tile and throw from inside each other)
-      const claims=contactClaims(e,p=>p.task==='return');
-      pathToContact(e,drop,claims);
+      // (a boat: clear of every other boat about the Dock — moored ones too — else any free stand, as the rest)
+      const naval=isNavalUnit(e), claims=contactClaims(e,p=>naval?isNavalUnit(p):p.task==='return');
+      if(naval)setUnitPath(e,findPath(Math.round(e.x),Math.round(e.y),drop.x,drop.y,e.id,0,drop,boatClearOf(claims)));
+      if(!naval||!e.path.length)pathToContact(e,drop,claims);
       if(e.path.length===0){
         avoidAdd(e,'drops',drop.id);
 
@@ -2889,6 +3187,7 @@ function updateVillagerBuild(e){
       // render-units.js (same treatment as chop/mine).
       if(bt.buildProgress>=bt.buildTime){
         bt.complete=true; passabilityChangedAt(bt.x, bt.y, bt.w, bt.h);
+        plantFarm(bt, e.team);
         bt.salvage=undefined;   // (an upgrade site is a finished piece now: nothing left to undo)
         bt.hp=Math.min(bt.maxHp,Math.round(bt.hp));
         e.buildTarget=null;
@@ -3009,7 +3308,7 @@ function updateUnitCombat(e){
     if(isHumanTeam(e.team) && e.explicitAttack==='building'){
       let wall=null, wd=Infinity, cand=[];
       for(let i=0;i<entities.length;i++){ let bx=entities[i];
-        if(bx.type!=='building'||bx.hp<=0||sameSide(bx.team,e.team)||!entityVisibleToTeam(bx,e.team))continue;
+        if(bx.type!=='building'||bx.hp<=0||sameSide(bx.team,e.team)||isIndestructible(bx)||!entityVisibleToTeam(bx,e.team))continue;
         let d=distToTarget(e,bx);
         if((isWallBtype(bx.btype)||isGateBtype(bx.btype)) && d<=3 && d<wd){ wd=d; wall=bx; }
         if(d<=ASSAULT_MOP_UP) cand.push({bx,d});
@@ -3081,6 +3380,14 @@ function updateUnitCombat(e){
           // release, or the butcher waits at 8 tiles forever (watchdog-
           // proven wedge). A full-but-reachable ring keeps its patience.
           else if(!regionReaches(e.x,e.y,t.x,t.y,e.id,SHEEP_HARVEST_RANGE))e.target=null;
+          // As near as it can stand, and NOBODY at the carcass: none of its stands is in a knife's reach (it slid off
+          // its tile against trees or the shore) — given up after a few tries, remembered a while (the AI's picker
+          // skips it: nearestAISheep). With someone carving, the ring is only full: the patience above.
+          else { let carving=false; for(const u of entities) if(u!==e&&u.utype==='villager'&&u.target===t.id&&!u.garrisonedIn&&distToTarget(u,t)<=SHEEP_HARVEST_RANGE){carving=true;break;}
+            // (the AI's waits ~8s for a place, then takes other work: one stand in reach, five stood by for minutes)
+            if(carving){ if(aiDrives(e)){ if(retryFail(e,RETRY.HARVEST_WAIT,T30(15),15)){ stampUnreachable(e,t.id,T30(900)); e.target=null; } }
+              else retryClear(e,RETRY.HARVEST_WAIT), retryStamp(e,RETRY.HARVEST_WAIT,T30(15)); }
+            else if(retryFail(e,RETRY.HARVEST_WAIT,T30(15),4)){ stampUnreachable(e,t.id,T30(3600)); e.target=null; } }
         }
       }
     } else {
@@ -3106,7 +3413,9 @@ function updateUnitCombat(e){
       const sx=t.x+RING_R*simCos(b), sy=t.y+RING_R*simSin(b);
       // (only onto open ground: a carcass at the map edge or a wall put ring spots off the map / inside the wall)
       if(walkable(Math.round(sx),Math.round(sy),null,true))pressToContact(e, sx, sy, 0, 0.05); // (separation leaves it be: loop.js)
-      if(e.carrying>=e.carryMax){
+      // (a full load of something its town has nowhere to bank is dropped by the first bite, below: it flipped
+      // between returning and carving for good)
+      if(e.carrying>=e.carryMax&&(e.carryType==='food'||nearestDrop(e,e.carryType))){
         if(e.possessed)return;   // (steered: held till banked by hand, as at any resource)
         e.prevTask=null;
         e.task='return';
@@ -3264,7 +3573,7 @@ function updateGarrisonWalk(e){
   // on it, or goes back to work — waiting at the door left it standing in the open.
   if(b&&e.utype==='villager'&&window.bellRinging&&window.bellRinging[e.team]&&canGarrisonIn(b,e.team,e)&&garrisonCount(b)>=garrisonCap(b)){
     let alt=null,ad=Infinity;
-    for(const s of entities){ if(s===b||!canGarrisonIn(s,e.team,e)||garrisonCount(s)>=garrisonCap(s))continue;
+    for(const s of entities){ if(s===b||s.type!=='building'||!canGarrisonIn(s,e.team,e)||garrisonCount(s)>=garrisonCap(s))continue;   // (a shelter is a building: never a boat, an enemy's empty one least of all)
       const d=distToBuilding(e.x,e.y,s); if(d<ad){ad=d;alt=s;} }
     if(!alt){ if(!villagerEvade(e)){ e.task=null; e.garrisonTarget=null; clearUnitPath(e); } return false; }
     e.garrisonTarget=alt.id; clearUnitPath(e); retryClear(e,RETRY.GARRISON);
@@ -3272,16 +3581,33 @@ function updateGarrisonWalk(e){
   }
   if(!b||!canGarrisonIn(b,e.team,e)||b.garrisonedIn||!garrisonHasRoom(b,e)){
     e.task=null;e.garrisonTarget=null; // savedTask (if any) resumes next tick
-  } else if(b.type==='unit' ? dist(e,b)<=(isNavalUnit(b)?2.5:1.45) : inContact(e.x,e.y,b,1.45)){   // (a boat lies off the shore: boarded from the water's edge)
+  } else if(b.type==='unit'&&boardsByRamp(e,b)){
+    // A Barge's ramp: at its foot (within BARGE_FOOT_R of the landing) he goes up it once it is down and clear — till then
+    // he waits there; the barge still sailing in for him, at the water's edge.
+    const pick=b.order&&b.order.kind==='pickup', L=pick?bargeLanding(b):null;
+    if(L&&Math.sqrt((e.x-L.x)*(e.x-L.x)+(e.y-L.y)*(e.y-L.y))<=BARGE_FOOT_R){
+      if(b.setup>=BARGE_RAMP_T&&!b.rampT&&enterGarrison(e,b)){ b.rampT=BARGE_WALK_T; return true; }
+      clearUnitPath(e);
+    } else if(e.path.length===0&&!(pick&&b.path.length)&&retryReady(e,RETRY.GARRISON)){
+      pathToBoard(e,b); if(e.task!=='garrison')return false;
+      const L2=bargeLanding(b); if(L2)pathUnitTo(e,L2.x,L2.y);
+      // (the barge lying where no ramp reaches his shore, or no way to its foot: a few tries, then he gives it up —
+      // sailing counts as coming for him only on a pickup: bound elsewhere, he stood waiting on it for good)
+      if((b.path.length&&b.order&&b.order.kind==='pickup')||e.path.length)retryStamp(e,RETRY.GARRISON,T30(10));
+      else if(retryFail(e,RETRY.GARRISON,T30(10),12)){ e.task=null; e.garrisonTarget=null; }
+    }
+  } else if(b.type==='unit' ? (isNavalUnit(b)?boatInReach(e,b):dist(e,b)<=1.45) : inContact(e.x,e.y,b,1.45)){   // (a boat lies off the shore: boarded from the water's edge)
     // Arrival: contact with the entrance — 1.45 accepts diagonal corner tiles.
     // A unit container (ram) is a point → plain distance.
     enterGarrison(e,b);
     return true;
+  } else if(e.path.length===0&&isNavalUnit(b)&&b.order&&b.order.kind==='pickup'&&b.path.length){
+    // (his boat is putting in for him: he waits at the water's edge)
   } else if(e.path.length===0&&retryReady(e,RETRY.GARRISON)){
     // A ram MOVES between re-paths: chase its current tile (riders are faster
     // than the ram, so the pursuit converges). A building: cheapest-to-walk
     // entrance via goalBldg (path once, queue carries it).
-    if(b.type==='unit') pathUnitTo(e,Math.round(b.x),Math.round(b.y));
+    if(b.type==='unit') pathToBoard(e,b);
     else pathToContact(e,b);
     if(e.path.length===0){
       // Entrance likely crowded with other garrisoning villagers — keep
@@ -3485,8 +3811,13 @@ function updateUnit(e){
       if(u){u.x=e.x;u.y=e.y;u.fromX=u.x;u.fromY=u.y;}
     }
   }
-  if(isCrewlessBoat(e)){ if(e.path.length)clearUnitPath(e); e.task=null; return; }   // (nobody aboard: it waits for its crew)
+  if(isCrewlessBoat(e))e.task=null;   // (nobody aboard: it sails where it is sent — as a sheep is driven — but works no net)
   if(isNavalUnit(e))boatArcherFire(e);
+  if(e.utype==='barge')updateBargeRamp(e);
+  if(e.order&&e.order.kind==='unload'&&!e.path.length)boatUnload(e);
+  // (put in for its boarders: pathToBoard — a Barge's order stands, its ramp down, till the last of them is up it)
+  if(e.order&&e.order.kind==='pickup'&&!e.path.length&&!(e.utype==='barge'&&(e.rampT||carrierAwaits(e))))issueOrder(e,null);
+  if(e.order&&e.order.kind==='trap'&&!e.path.length){ boatLayTrap(e); return; }
   // Targets that garrisoned mid-fight become unattackable — drop them.
   if(e.target){
     let t=entitiesById.get(e.target);
@@ -3512,6 +3843,8 @@ function updateUnit(e){
 
   updateDragonBehavior(e);
 
+  updateSeaDragonBehavior(e);
+
   // Trade cart routing: sets the path for the current leg (to a Market) and
   // delivers gold on arrival. Falls through to the shared movement step below,
   // which walks whatever path this set. Carts have no target/gather task, so
@@ -3522,8 +3855,9 @@ function updateUnit(e){
 
   dropPathIfInPosition(e);
   if(e.idleFarm!=null&&(e.task||e.target||e.order||e.path.length>0))e.idleFarm=null; // any new job ends the wait
-  if(e.path.length>0){ if(e.setup>0){ e.setup--; return; } walkUnitPath(e); return; }   // (a set-up trebuchet packs before it rolls)
-  if(e.utype==='dragon')return;   // it fights with its fire alone (updateDragonBehavior), never the generic strike
+  if(e.utype==='scout'&&e.order&&e.order.kind==='scout')autoScoutShy(e);
+  if(e.path.length>0){ if(e.setup>0){ if(!e.rampT)e.setup--; return; } if(e.utype==='barge'&&bargeTrebsPack(e))return; walkUnitPath(e); return; }   // (a set-up trebuchet packs before it rolls; a Barge's ramp goes up, once clear, before it sails)
+  if(isLairBeast(e))return;   // it fights with its breath alone (updateDragonBehavior, updateSeaDragonBehavior), never the generic strike
 
   if(e.target && e.task !== 'return'){ updateUnitCombat(e); return; }
   if(e.idleFarm!=null){ updateIdleFarmer(e); return; }
@@ -3697,11 +4031,14 @@ function handleDeath(e,killerTeam){
       else if(o.kind==='guardBuilding'&&o.id===e.id) issueOrder(g,{kind:'guard',x:o.x,y:o.y});
     }
   }
+  // One killed aboard a boat (boatStrike) leaves its crew.
+  if(e.garrisonedIn){ const c=entitiesById.get(e.garrisonedIn); if(c&&c.garrison)c.garrison=c.garrison.filter(id=>id!==e.id); e.garrisonedIn=undefined; }
   // Riders survive a destroyed ram (AoE2: units pop out of the wreck), as a building's garrison does below; a sunk
   // boat's crew goes down with it.
   if(e.type==='unit'&&e.garrison&&e.garrison.length>0){
     if(isNavalUnit(e)){ const crew=e.garrison; e.garrison=[];
-      for(const id of crew){ const u=entitiesById.get(id); if(u&&u.hp>0){ u.garrisonedIn=undefined; u.hp=0; handleDeath(u,killerTeam); } } }
+      for(const id of crew){ const u=entitiesById.get(id); if(u&&u.hp>0){ u.garrisonedIn=undefined; u.hp=0; if(u.utype==='sheep')u.utype='sheep_carcass';   // (drowned: no carcass left on the sea)
+        handleDeath(u,killerTeam); } } }
     else ejectGarrison(e);
   }
   // (Raid danger zones are stamped at HIT time — the RAID LEARNING branch
@@ -3714,7 +4051,7 @@ function handleDeath(e,killerTeam){
     e.team = GAIA_TEAM; // neutral resource — a player team here would gain pop/vision/threat side effects
     clearUnitPath(e);
     if (window.playSound) window.playSound('sheep', e.x, e.y);
-    selected=selected.filter(s=>s.id!==e.id);
+    dropFromSelection(e.id);
     return;
   }
   if(e.type==='building'){
@@ -3801,7 +4138,7 @@ function handleDeath(e,killerTeam){
       if(next)clearUnitPath(v);
     });
   }
-  selected=selected.filter(s=>s.id!==e.id);
+  dropFromSelection(e.id);
   entities=entities.filter(en=>en.id!==e.id);
   entitiesById.delete(e.id);
   // Conquest victory (AoE2): a team is defeated when it has nothing left —
@@ -3900,11 +4237,13 @@ function updateStuckWatchdog(){
     let busy = e.path.length > 0 || e.task || e.target || e.buildTarget;
     if (!busy) { e.stuck = undefined; return; }
     if (e.task === 'return' && retryActive(e,RETRY.DROP_WAIT)) { e.stuck = undefined; return; } // deliberate wait
-    if (e.task === 'garrison') { const g = entitiesById.get(e.garrisonTarget); if (g && garrisonCount(g) >= garrisonCap(g)) { e.stuck = undefined; return; } } // waiting at a full shelter's door
+    if (e.task === 'garrison') { const g = entitiesById.get(e.garrisonTarget); if (g && (garrisonCount(g) >= garrisonCap(g) || (g.order && g.order.kind === 'pickup'))) { e.stuck = undefined; return; } } // waiting at a full shelter's door, or at the water's edge for his boat
     // Actively fighting: a unit that landed a hit within the window is
     // making progress even if its target's SAMPLED hp looks flat (a wall an
     // enemy repairs in step). A genuinely wedged unit never gets to swing.
     if (e.lastAtkTick != null && tick - e.lastAtkTick < STUCK_WATCHDOG_TICKS) { e.stuck = undefined; return; }
+    // (a trebuchet set up on its target: a throw every ten seconds, most of them misses — the window sees neither)
+    if (e.utype === 'trebuchet' && e.target && (e.setup || 0) >= TREB_SETUP) { e.stuck = undefined; return; }
     // Builder deliberately waiting for its footprint to clear (AoE2: a build
     // can't START until everyone's off the site — updateVillagerBuild gates the
     // first buildProgress on this). A legitimate wait, not a wedge: own units
@@ -3956,13 +4295,13 @@ function spawnPass(x,y,walker,ignoreUnits){
   if(!walker)return walkable(x,y,null,ignoreUnits);
   return x>=0&&y>=0&&x<MAP&&y<MAP&&(ignoreUnits||!unitBlock||!unitBlock[x+y*MAP])&&tilePassable(x,y,null,walker);
 }
-function findSpawnTile(x,y,maxRadius=4,taken=null,mustOpen=false,walker=null){
+function findSpawnTile(x,y,maxRadius=4,taken=null,mustOpen=false,walker=null,ok=null){
   // Ring-only per radius so the NEAREST free tile wins (raster order over a
   // full square can pick a tile up to maxRadius-1 away first). `taken` lets
   // one call site spread a batch (e.g. ejectGarrison) across distinct tiles.
   for(let r=0;r<maxRadius;r++)for(let _ro=ringOffsets(r),_ri=0;_ri<_ro.length;_ri+=2){const dx=_ro[_ri],dy=_ro[_ri+1];
     if(taken&&taken.has((x+dx)+','+(y+dy)))continue;
-    if(spawnPass(x+dx,y+dy,walker)&&(!mustOpen||tileOpensOut(x+dx,y+dy,walker)))return{x:x+dx,y:y+dy};
+    if(spawnPass(x+dx,y+dy,walker)&&(!mustOpen||tileOpensOut(x+dx,y+dy,walker))&&(!ok||ok(x+dx,y+dy)))return{x:x+dx,y:y+dy};
   }
   return null;
 }
@@ -4012,11 +4351,14 @@ function updateBuildingFarmReseed(e){
     // remote) manages reseeding manually (js/ui.js's prepayFarm/
     // reactivateFarm) — auto-spending their wood behind their back would
     // be surprising and remove their control over the decision.
-    if (isAITeam(e.team)) {
-      let store = resourceStore(e.team);
-      if (store && canAfford(e.team, FARM_RESEED_COST)) {
-        spendCost(e.team, FARM_RESEED_COST);
-        reseedFarm(e);
+    // (a planted farm is nobody's: the AI that keeps it — it lies by that AI's food drop-offs, ai.js aiFarmKeeper —
+    // pays and replants it)
+    const keeper = aiFarmKeeper(e);
+    if (keeper >= 0) {
+      let store = resourceStore(keeper);
+      if (store && canAfford(keeper, FARM_RESEED_COST)) {
+        spendCost(keeper, FARM_RESEED_COST);
+        reseedFarm(e, keeper);
       }
     }
   }
@@ -4036,7 +4378,7 @@ function updateBarracksGuard(e){
   if (g.cd > 0) g.cd--;
   const reach = t => { const c = barracksYardClamp(e, t.x, t.y); return { c, d: dist(c, t) }; };
   const valid = t => t && t.type === 'unit' && t.hp > 0 && !t.garrisonedIn && t.team !== GAIA_TEAM && !sameSide(t.team, e.team)
-    && !(t.utype === 'dragon' && dragonAloft(t)) && reach(t).d <= MELEE_RANGE;
+    && !dragonAloft(t) && reach(t).d <= MELEE_RANGE;
   let t = g.tgt != null ? entitiesById.get(g.tgt) : null;
   if (!valid(t)) { t = null; g.tgt = null;
     if (tick >= g.scan) { g.scan = tick + GUARD_SCAN;
@@ -4198,7 +4540,8 @@ function updateBuildingTraining(e){
       if(!hasPopulationRoom(e.team,e.queue[0],false))return;
       const W=UNITS[e.queue[0]].naval?{team:e.team,naval:true}:null;   // (a boat is launched on the sea beside it)
       // (a new boat: in a free berth, beside the deck its crew walks out on; else on the sea beside it)
-      let spawn=null; if(W&&e.btype==='DOCK') for(const [bx,by] of dockBerthTiles(e)) if(spawnPass(bx,by,W)){ spawn={x:bx,y:by}; break; }
+      // (a Barge, broader than a berth: on the open sea beside the Dock)
+      let spawn=null; if(W&&e.btype==='DOCK'&&e.queue[0]!=='barge') for(const [bx,by] of dockBerthTiles(e)) if(spawnPass(bx,by,W)){ spawn={x:bx,y:by}; break; }
       spawn=spawn || findSpawnTile(e.x+e.w,e.y+e.h,4,null,true,W) || findSpawnTile(e.x,e.y,4,null,true,W)
              || findSpawnTile(e.x+e.w,e.y+e.h,4,null,false,W) || findSpawnTile(e.x,e.y,4,null,false,W); // an all-pocket site still spawns
       if(!spawn){
@@ -4224,7 +4567,9 @@ function updateBuildingTraining(e){
 // first (AoE2: spawn directly inside, no walking), else the rally
 // auto-command (trade route / build-assign / attack / gather / plain move).
 function rallyNewUnit(e, unit){
-  if(isCrewlessBoat(unit))return;   // (launched empty: it waits at its Dock for a crew — a rally is for when it can sail)
+  // A boat sails to its Dock's flag — set off the Dock itself (the default lies on it: it waits at its berth) — and
+  // lies off the nearest water when the flag is on land.
+  if(isNavalUnit(unit)){ if(isPlayerTeam(e.team)&&e.rallyX!==undefined&&(e.rallyX!==e.x+e.w||e.rallyY!==e.y+e.h)){ const rx=Math.floor(e.rallyX), ry=Math.floor(e.rallyY); issueOrder(unit,{kind:'move',x:rx,y:ry}); pathUnitToGoal(unit,rx,ry); } return; }
       // Rally point set on a garrisonable own building (including this one):
       // the fresh unit appears directly inside it, AoE2-style — no walking.
       // NOTE: this runs as part of the HOST's per-tick building-queue

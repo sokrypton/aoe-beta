@@ -28,7 +28,7 @@
   <span class="g"><span class="l">Unit</span><select id="lab-unit">
     <option value="villager">villager</option><option value="villager-f">villager ♀</option><option>militia</option><option>spearman</option>
     <option>archer</option><option>scout</option><option>knight</option><option>ram</option><option>trebuchet</option><option value="tradecart">trade cart</option>
-    <option>sheep</option><option>bear</option><option>dragon</option></select></span>
+    <option>sheep</option><option>bear</option><option>dragon</option><option>seadragon</option></select></span>
   <span class="g" id="lab-actions"><span class="l">Action</span></span>
   <span class="g" id="lab-dirs"><span class="l">Facing</span></span>
   <span class="g"><span class="l">Play</span>
@@ -46,7 +46,7 @@
 (function(){
   const v = Date.now();
   ['page-shell','audio','core','map','entities','pathfinding','iso',
-   'render-terrain','render-buildings','render-units','render-outlines',
+   'render-terrain','render-buildings','render-units','render-seadragon','render-outlines',
    'render-fx','render','logic','wildlife','triggers','aiscript'].forEach(n =>
     document.write('<script src="js/' + n + '.js?t=' + v + '"><\/script>'));
 })();
@@ -68,7 +68,7 @@
   // what each unit can do (the button row): walk is a gallop for cavalry, work is a villager's job by its load
   const ACTIONS = { villager: ['idle', 'walk', 'flee', 'carry', 'work', 'build', 'repair', 'fight', 'die'], militia: ['idle', 'walk', 'attack', 'die'], spearman: ['idle', 'walk', 'attack', 'die'],
     archer: ['idle', 'walk', 'attack', 'die'], scout: ['idle', 'walk', 'attack', 'die'], knight: ['idle', 'walk', 'attack', 'die'], ram: ['idle', 'walk', 'attack', 'die'], trebuchet: ['idle', 'walk', 'setup', 'attack', 'die'],
-    tradecart: ['idle', 'walk', 'die'], sheep: ['idle', 'walk', 'graze', 'die'], bear: ['idle', 'walk', 'attack', 'die'], dragon: ['sleep', 'wake', 'idle', 'walk', 'roar', 'attack', 'die'] };
+    tradecart: ['idle', 'walk', 'die'], sheep: ['idle', 'walk', 'graze', 'die'], bear: ['idle', 'walk', 'attack', 'die'], dragon: ['sleep', 'wake', 'idle', 'walk', 'roar', 'attack', 'die'], seadragon: ['sleep', 'wake', 'swim', 'jet', 'leap', 'attack'] };
   const S = window.LAB = { unit: 'scout', action: 'walk', dir: 0, all: false, age: 1, techs: false, load: 'wood', zoom: 4, paused: false, speed: 1,
     set(o){ if (o.pose) o.action = o.pose === 'attack' && S.unit.startsWith('villager') ? 'work' : o.pose; Object.assign(S, o); build(); sync(); },
     pause(p){ S.paused = p === undefined ? !S.paused : p; sync(); },
@@ -77,7 +77,7 @@
   const ut = () => S.unit === 'villager-f' ? 'villager' : S.unit;
   function build(){
     entitiesById.clear(); entities.length = 0;
-    for (const M of [horse2DState, sheep2DState, bear2D, dragon2D]) M.clear();
+    for (const M of [horse2DState, sheep2DState, bear2D, dragon2D, seadragon2D]) M.clear();
     const dirs = S.all ? [0, 1, 2, 3, 4, 5, 6, 7] : [S.dir];
     specs = dirs.map((d, i) => { const u = createUnit(ut(), 8 + (S.all ? (i % 4) * 9 : 12), 8 + (S.all ? Math.floor(i / 4) * 9 : 12), 0);
       if (u.utype === 'villager') u.female = S.unit === 'villager-f';
@@ -91,6 +91,17 @@
   // bear and dragon stride by the ground covered) and steps back every 2 tiles (a jump isn't a stride)
   function pose(u){
     const d = u.__d, a = S.action, walks = a === 'walk' || a === 'carry' || a === 'flee', dl = Math.hypot(...DIRV[d]);
+    // the sea dragon: asleep, waking on a loop, swimming (its body is the trail its head leaves: no treadmill), its jet on a loop
+    if (u.utype === 'seadragon') { const sec = artNow() / 1000, h0 = Math.atan2(DIRV[d][1], DIRV[d][0]), hx = Math.cos(h0), hy = Math.sin(h0);
+      // (swimming: straight on along its facing — the view goes with it; every 20 tiles it and its trail are set back as one, unseen)
+      const q = a === 'swim' ? (sec * 2) % 20 : 0, tr = seadragon2D.get(u.id);
+      if (a === 'swim' && q < u.__q && tr) SEADRAGON.shift(tr, -20 * hx, -20 * hy);
+      u.__q = q; u.x = u.__home.x + hx * q; u.y = u.__home.y + hy * q; u.faceAng = h0; u.facing = 1;
+      u.awake = a === 'wake' ? sec % 12 > 2.4 && sec % 12 < 9.6 : a !== 'sleep'; u.task = 'gallery'; u.target = null;
+      if (a === 'leap' || a === 'attack') { const per = a === 'attack' ? SEADRAGON.LAB_ATTACK : SEADRAGON.LAB_LEAP; SEADRAGON.labLeap(u, (sec % per) / per, u.__home.x, u.__home.y, h0, a === 'attack');
+        // (its prey, to see it by: a boat where the loop has it blow)
+        if (u.__prey) { const b = u.__boat || (u.__boat = createUnit('fishingship', 0, 0, 0)); b.x = b.fromX = u.__prey.x; b.y = b.fromY = u.__prey.y; b.task = 'gallery'; } return; } u.leap = 0;
+      u.jet = a === 'jet' ? Math.max(0, SEADRAGON_JET - Math.floor(sec * TPS * ART_SPEED % (SEADRAGON_JET + T30(90)))) : 0; u.jetX = u.x + Math.cos(h0) * 2.8; u.jetY = u.y + Math.sin(h0) * 2.8; u.__prey = null; return; }
     const v = (u.speed || 1) * UNIT_PX_PER_TICK / TILE_PX, w = walks ? (T * v) % 2 : 0;
     u.x = u.__home.x + DIRV[d][0] / dl * w; u.y = u.__home.y + DIRV[d][1] / dl * w;
     face(u, d); u.__lockDir = d;
@@ -128,7 +139,9 @@
       if (a === 'attack') { const t = (sec % 3.2) / 3.2;
         if (t < 0.4) u.atkCooldown = rof * 0.35 * (1 - t / 0.4); else { u.atkCooldown = rof; u.breathTick = tick - (t - 0.4) / 0.6 * T30(26); } } }
   }
-  function advance(n){ T += n; tick = Math.floor(T); }
+  // (the part of a tick run so far: the art's clock — artNow, js/core.js — runs smooth between ticks, as the game's)
+  window.timeStep = 1; window.accumulator = 0;
+  function advance(n){ T += n; tick = Math.floor(T); window.accumulator = T - tick; }
   let last = performance.now();
   function frame(now){
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -137,7 +150,7 @@
     invalidateBuildingFogMemo();
     if (typeof particles !== 'undefined') particles.length = 0;
     const dpr = window.devicePixelRatio || 1;
-    X.setTransform(dpr, 0, 0, dpr, 0, 0); X.fillStyle = '#3e7a24'; X.fillRect(0, 0, W, window.innerHeight);
+    X.setTransform(dpr, 0, 0, dpr, 0, 0); X.fillStyle = S.unit === 'seadragon' ? '#2b6cab' : '#3e7a24'; X.fillRect(0, 0, W, window.innerHeight);   // (the sea dragon: in the sea)
     const cols = S.all ? 4 : 1, rows = S.all ? 2 : 1, cw = W / cols, ch = (window.innerHeight - 60) / rows;
     specs.forEach((u, i) => {
       if (S.action !== 'die') pose(u);
@@ -147,7 +160,7 @@
       const iso = toIso(u.x, u.y); camX = iso.ix - (cx - W / 2); camY = iso.iy - (cy - H / 2 - topH);
       X.save(); X.translate(cx, cy); X.scale(z, z); X.translate(-cx, -cy);
       const scr = mapToScreen(u.x, u.y);
-      if (S.guides) { X.strokeStyle = 'rgba(255,255,255,0.25)'; X.lineWidth = 0.5; const gy = scr.sy + HALF_TH + 5 * UNIT_SCALE; X.beginPath(); X.moveTo(scr.sx - 60, gy); X.lineTo(scr.sx + 60, gy); X.stroke(); } // (the feet: drawUnit's ground, art y 5)
+      if (S.guides && u.utype !== 'seadragon') { X.strokeStyle = 'rgba(255,255,255,0.25)'; X.lineWidth = 0.5; const gy = scr.sy + HALF_TH + 5 * UNIT_SCALE; X.beginPath(); X.moveTo(scr.sx - 60, gy); X.lineTo(scr.sx + 60, gy); X.stroke(); } // (the feet: drawUnit's ground, art y 5)
       if (S.action === 'die') { // the real corpse sequence on a loop: ~2.6s of the death, then a beat of the late stage
         face(u, u.__d);   // (the corpse keeps its facing: a mirrored view's wreck is drawn mirrored)
         if (u.utype === 'sheep') { u.utype = 'sheep_carcass'; u.team = GAIA_TEAM; }
@@ -159,7 +172,8 @@
           carrying: u.utype === 'tradecart' ? 40 : 0, ageMs: age }); }
       } else {
         if (u.__carcass) drawUnit(u.__carcass);
-        drawUnitShadow(u, scr.sx, scr.sy + HALF_TH); drawUnit(u);
+        if (u.__boat && u.__prey) drawUnit(u.__boat);
+        if (u.utype !== 'seadragon') drawUnitShadow(u, scr.sx, scr.sy + HALF_TH); drawUnit(u);
       }
       X.restore();
       if (S.all) { X.setTransform(dpr, 0, 0, dpr, 0, 0); X.fillStyle = 'rgba(255,255,255,0.7)'; X.font = '12px sans-serif'; X.textAlign = 'center'; X.fillText(DIRL[u.__d], cx, cy + ch * 0.3); }

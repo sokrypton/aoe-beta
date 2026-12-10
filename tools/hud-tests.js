@@ -361,18 +361,18 @@ function pageSuite() {
     assert(hasTrain(), 'finished building must show its train actions');
   });
 
-  T('hud: Garrison button — HIDDEN for TC/tower, shown for a ram; stays "Garrison" when armed (no Done), hidden when full', () => {
+  T('hud: Garrison button — shown for a tower (villagers in) and a ram; stays "Garrison" when armed (no Done), hidden when full', () => {
     stage();
     const gbtn = () => [...document.querySelectorAll('#actions .act-btn')].find(b => { let l = b.querySelector('.btn-label'); return l && l.textContent === 'Garrison'; }) || null;
     const label = () => { let b = [...document.querySelectorAll('#actions .btn-label')].find(l => l.textContent === 'Garrison' || l.textContent === 'Done'); return b ? b.textContent : null; };
     // Deselect before each select so the strip rebuilds — stage() resets
     // nextId, so a bare select could reuse a prior test's id (selKey collision →
     // no rebuild); real play never reuses ids.
-    // TC/tower: the button is pulled back (hidden).
+    // TC/tower: tap villagers in (the phones' way in — desktop also has Alt + click).
     const tower = createBuilding('TOWER', 14, 14, 0); tower.complete = true; tower.hp = tower.maxHp;
     selected = []; window.settingGarrison = null; updateUI();
     selected = [tower]; updateUI();
-    assert(!gbtn(), 'tower must NOT show the Garrison button (hidden)');
+    assert(!!gbtn(), 'a finished tower shows the Garrison button');
     // Ram: still has the button.
     const ram = createUnit('ram', 20, 20, 0);
     selected = []; updateUI();
@@ -388,6 +388,53 @@ function pageSuite() {
     for (let i = 0; i < garrisonCap(ram); i++) { let u = createUnit('militia', 30 + i, 30, 0); u.garrisonedIn = ram.id; ram.garrison.push(u.id); }
     updateUI();
     assert(!gbtn(), 'full ram hides the Garrison button');
+  });
+
+  T('hud: Dock trains a Ferry in Feudal (its icon a sailed one after Sails); a ferry card offers Board, then Ashore and who is aboard', () => {
+    stage();
+    const btnOf = name => [...document.querySelectorAll('#actions .act-btn')].find(b => { let l = b.querySelector('.btn-label'); return l && l.textContent === name; }) || null;
+    const dock = createBuilding('DOCK', 14, 14, 0); dock.complete = true; dock.hp = dock.maxHp;
+    teamAge[0] = 1; selected = []; updateUI(); selected = [dock]; updateUI();
+    const tb = btnOf('Ferry');
+    assert(!!tb && tb.dataset.tipType === 'unit', 'a Feudal Dock offers the Ferry');
+    assert(tb && tb.querySelector('.icon-ferry'), 'its train button shows the rowed ferry');
+    applyTech(0, 'sails'); selected = []; updateUI(); selected = [dock]; updateUI();
+    assert(btnOf('Ferry') && btnOf('Ferry').querySelector('.icon-ferry-sails'), 'after Sails it shows the sailed ferry');
+    const fy = createUnit('ferry', 20, 20, 0);
+    selected = []; updateUI(); selected = [fy]; updateUI();
+    assert(!!btnOf('Board') && !btnOf('Ashore'), 'an empty ferry offers Board, not Ashore');
+    for (const t of ['militia', 'archer']) { const u = createUnit(t, 30, 30, 0); enterGarrison(u, fy); }
+    selected = []; updateUI(); selected = [fy]; updateUI();
+    assert(!!btnOf('Board') && !!btnOf('Ashore'), 'with room left and people aboard: Board and Ashore');
+    const det = document.getElementById('sel-details');
+    assert(det.querySelector('.icon-' + iconKey('militia', 0)) && det.querySelector('.icon-' + iconKey('archer', 0)), 'the card lists who is aboard');
+  });
+
+  T('hud: a crewed fishing boat offers Fish Trap from Feudal (arms the tap, greyed short of wood); the Dock offers Net Mending', () => {
+    stage();
+    const btnOf = name => [...document.querySelectorAll('#actions .act-btn')].find(b => { let l = b.querySelector('.btn-label'); return l && l.textContent === name; }) || null;
+    const show = e => { selected = []; updateUI(); selected = [e]; updateUI(); };
+    const boat = createUnit('fishingship', 20, 20, 0);
+    teamAge[0] = 1; resourceStore(0).wood = 500; show(boat);
+    assert(!btnOf('Fish Trap'), 'an empty boat has no Fish Trap button');
+    enterGarrison(createUnit('villager', 20, 20, 0), boat);
+    teamAge[0] = 0; show(boat); assert(!btnOf('Fish Trap'), 'none in the Dark Age');
+    teamAge[0] = 1; show(boat);
+    const tb = btnOf('Fish Trap');
+    assert(!!tb && tb.querySelector('.icon-fishtrap') && !tb.classList.contains('disabled'), 'a crewed boat in Feudal offers Fish Trap');
+    tb.click(); assert(window.settingTrap === boat.id && btnOf('Fish Trap').classList.contains('stance-on'), 'pressing it arms the tap');
+    window.settingTrap = null; resourceStore(0).wood = 50; show(boat);
+    assert(btnOf('Fish Trap') && btnOf('Fish Trap').classList.contains('disabled'), 'greyed short of 100 wood');
+    btnOf('Fish Trap').click(); assert(window.settingTrap == null, '…and pressing it then arms nothing');
+    resourceStore(0).wood = 500;
+    const labels = [...document.querySelectorAll('#actions .act-btn .btn-label')].map(l => l.textContent);
+    assert(labels.indexOf('Fish Trap') >= 0 && labels.indexOf('Fish Trap') < labels.indexOf('Ashore'), 'Fish Trap is listed before the boarding buttons');
+    const idleN = () => entities.filter(isIdleWorker).length, n0 = idleN();
+    assert(isIdleWorker(boat), 'an idle crewed boat counts as an idle worker');
+    boat.task = 'fish'; assert(idleN() === n0 - 1, '…not while it fishes'); boat.task = null;
+    boat.order = { kind: 'trap', x: 22, y: 20 }; assert(!isIdleWorker(boat), '…nor while it lays a trap'); boat.order = null;
+    const dock = createBuilding('DOCK', 14, 14, 0); dock.complete = true; dock.hp = dock.maxHp; show(dock);
+    assert(!!document.querySelector('#actions .icon-up-net_mending'), 'the Dock offers Net Mending');
   });
 
   T('hud: game over shows the outcome card even with units selected', () => {

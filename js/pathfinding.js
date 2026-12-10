@@ -207,8 +207,12 @@ function walkable(x,y,ignore,ignoreUnits){
         // nothing moves it; nudgeAside also leaves it alone).
         let workingVillager=blocker.utype==='villager'&&blocker.path.length===0&&
           (blocker.gatherX>=0||blocker.buildTarget);
+        // (A boat lying idle — moored, out of work — is no wall to its own side's boats either, as the idle soldier:
+        // one parked across a Dock berth's only open side shut the ferry in it for good. One at work on its school
+        // holds its place: the others' stands round it are found by it.)
+        let lyingBoat=isNavalUnit(blocker)&&!!walker&&isNavalUnit(walker)&&blocker.path.length===0&&!blocker.task&&!blocker.target;
         let pushable=blocker.utype==='sheep'||
-          (walker&&sameSide(walker.team,blocker.team)&&(workingVillager||
+          (walker&&sameSide(walker.team,blocker.team)&&(workingVillager||lyingBoat||
             ((blocker.utype==='villager'||idleSoldier)&&!isStubborn(blocker))));
         if(!harvesting&&!pushable)return false;
       }
@@ -506,7 +510,7 @@ const UNIT_BODY_R = 0.3;
 function lineWalkClear(e,ax,ay,bx,by,passUnits){
   const open=(tx,ty,units)=>{
     if(tx<0||ty<0||tx>=MAP||ty>=MAP||!walkable(tx,ty,e.id,!units))return false;
-    const b=unitBlock&&entitiesById.get(unitBlock[tx+ty*MAP]); return !(b&&b.utype==='dragon');
+    const b=unitBlock&&entitiesById.get(unitBlock[tx+ty*MAP]); return !(b&&isLairBeast(b));
   };
   const clear=(x0,y0,x1,y1,units)=>walkLineTiles(x0,y0,x1,y1,(tx,ty,px,py)=>
     open(tx,ty,units)&&(tx===px||ty===py||(open(tx,py,units)&&open(px,ty,units))));
@@ -663,14 +667,14 @@ function legPx(ax,ay,bx,by){
 // the same shapes, a trade cart recentred on its anchor as the 2D's CART_RECENTER) — a packed trebuchet is long both ways
 // (its art ×TREB_K 1.9: render-units.js — a viewer constant, so written out here), as a fishing ship's hull (BOAT_HULL ×BOAT_K). A follower
 // keeps its own front plus the leader's back behind it; units off the lane by more than their two half-widths pass.
-const WALK_BODY = { fishingship: [0.66, 0.56, 0.29], tradecart: [0.85, 0.82, 0.27], ram: [0.7, 0.5, 0.33], trebuchet: [0.92, 0.84, 0.47], bear: [0.75, 0.45, 0.3], sheep: [0.4, 0.3, 0.26] },
+const WALK_BODY = { fishingship: [0.66, 0.56, 0.29], ferry: [0.79, 0.67, 0.33], barge: [0.9, 0.85, 0.5], tradecart: [0.85, 0.82, 0.27], ram: [0.7, 0.5, 0.33], trebuchet: [0.92, 0.84, 0.47], bear: [0.75, 0.45, 0.3], sheep: [0.4, 0.3, 0.26] },
   WALK_BODY_MOUNTED = [0.6, 0.45, 0.28], WALK_BODY_FOOT = [0.25, 0.25, 0.25], WALK_REACH = 1.8, SIDESTEP_REACH = 2.45;   // (the longest front + back; front + front + SIDESTEP_LEAD)
 const walkBody = u => WALK_BODY[u.utype] || (isMountedUnit(u.utype) ? WALK_BODY_MOUNTED : WALK_BODY_FOOT);
 // Standing, its facing is the viewer's (never sim state): a round body between its length and its width — two foot
 // units 0.5 apart as ever, a cart or a trebuchet kept off its neighbour (separateUnits, js/loop.js).
 // A boat fishing lies end to end with the next round a school: half its length as the 2D draws it (×UNIT_SCALE 1.25,
 // render-units.js), not the round mean.
-const standRadius = u => { if (u.utype === 'fishingship') return 0.77; const b = walkBody(u); return ((b[0] + b[1]) / 2 + b[2]) / 2; }, STAND_R_MAX = 0.77;   // (max: the boat's)
+const standRadius = u => { if (u.utype === 'fishingship') return 0.77; if (u.utype === 'ferry') return 0.92; if (u.utype === 'barge') return 1.2; const b = walkBody(u); return ((b[0] + b[1]) / 2 + b[2]) / 2; }, STAND_R_MAX = 1.2;   // (max: the barge's)
 function crowdedAhead(e){
   const n = e.path[0]; let hx = n.x - e.x, hy = n.y - e.y; const hl = Math.sqrt(hx*hx + hy*hy);
   if (hl < 1e-4) return false; hx /= hl; hy /= hl;
@@ -815,4 +819,26 @@ function issueMoveOrder(e,x,y){
   // REPLACED any standing order (last order wins).
   e.defendX=Math.max(0,Math.min(MAP-1,x)); e.defendY=Math.max(0,Math.min(MAP-1,y)); // clamped — formation offsets at the edge go off-map
   return pathUnitToGoal(e,x,y);
+}
+
+// The island a tile stands on (0: sea): land joined side to side. The terrain never turns land to sea or back, so it is
+// built once a map — a peer-local cache derived from the map alone, never hashed.
+let landmassGrid=null, landmassMap=null;
+function landmassAt(x,y){
+  if(landmassMap!==map||!landmassGrid||landmassGrid.length!==MAP*MAP){
+    const g=new Int16Array(MAP*MAP); let n=0;
+    for(let k=0;k<MAP*MAP;k++){ if(g[k]||isSeaTile(map[(k/MAP)|0][k%MAP]))continue;
+      const q=[k]; g[k]=++n;
+      for(let h=0;h<q.length;h++){ const c=q[h], cx=c%MAP, cy=(c/MAP)|0;
+        for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const nx=cx+dx, ny=cy+dy; if(nx<0||ny<0||nx>=MAP||ny>=MAP)continue;
+          const nk=nx+ny*MAP; if(!g[nk]&&!isSeaTile(map[ny][nx])){ g[nk]=n; q.push(nk); } } } }
+    landmassGrid=g; landmassMap=map; }
+  x=Math.round(x); y=Math.round(y);
+  return x<0||y<0||x>=MAP||y>=MAP?0:landmassGrid[x+y*MAP];
+}
+// …or, for one standing off the land (a Dock's deck is over the sea), the land beside him.
+function landmassNear(x,y){
+  x=Math.round(x); y=Math.round(y);
+  for(let r=0;r<=3;r++)for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){ if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue; const L=landmassAt(x+dx,y+dy); if(L)return L; }
+  return 0;
 }

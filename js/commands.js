@@ -158,17 +158,21 @@ function execCommand(cmd, team, seat = team){
       break;
     case 'reactivate-farm': {
       let farm = entitiesById.get(cmd.bldgId);
-      if (farm && farm.team === team) {
+      if (farm && farm.btype === 'FARM' && farmOpenTo(farm, team)) {   // (a planted farm: anyone's to replant, at their own cost)
         withCommandContext(team, [], () => reactivateFarmNow(farm));
       }
       break;
     }
+    case 'trap':
+      execTrap(team, cmd.unitIds, cmd.x | 0, cmd.y | 0);
+      break;
     case 'eject-garrison': {
       let bldg = entitiesById.get(cmd.bldgId);
       if (bldg && bldg.team === team) {
-        if (isNavalUnit(bldg) && !boatNearShore(bldg)) { feedbackFor(team, () => showMsg('Sail closer to the shore to put the crew ashore')); break; }
-        // cmd.all → release EVERYONE (falsy filter ejects all); else one unit.
-        ejectGarrison(bldg, cmd.all ? null : gu => gu.id === cmd.unitId);
+        if (isNavalUnit(bldg) && !boatNearShore(bldg, null)) { feedbackFor(team, () => showMsg('Sail closer to the shore to put the crew ashore')); break; }
+        // cmd.all → release EVERYONE (falsy filter ejects all); else one unit. (The player's own call: any ground beside the boat.)
+        if (isNavalUnit(bldg)) boatDisembark(bldg, cmd.all ? null : gu => gu.id === cmd.unitId, null);   // (a Barge's: all of them, by its ramp)
+        else ejectGarrison(bldg, cmd.all ? null : gu => gu.id === cmd.unitId, null);
         if (team === myTeam && typeof updateUI === 'function') updateUI();
       }
       break;
@@ -245,7 +249,7 @@ function execCommand(cmd, team, seat = team){
       // on its own reload, leaving its walk and order alone. Possessed units only; every other unit fights by AoE2 rules.
       const u = entitiesById.get(cmd.unitId), t = entitiesById.get(cmd.targetId);
       if (!u || u.type !== 'unit' || u.team !== team || !u.possessed || u.hp <= 0 || u.garrisonedIn || (u.range || 0) > 0 || !(u.atk > 0)) break;
-      if (!t || t.hp <= 0 || t.garrisonedIn || sameSide(t.team, u.team) || (t.type === 'unit' && isHarmlessAnimal(t))) break;
+      if (!t || t.hp <= 0 || t.garrisonedIn || sameSide(t.team, u.team) || isIndestructible(t) || (t.type === 'unit' && isHarmlessAnimal(t))) break;
       if (u.utype === 'ram' && t.type !== 'building') break;
       const inReach = t.type === 'building' ? adjToBuilding(u.x, u.y, t) : dist(u, t) <= 1.5;
       if (!inReach || u.atkCooldown > 0) break;
@@ -414,13 +418,13 @@ function ramSeatsFree(container){
 
 // Garrison INTO a container (TC/tower/ram) — the container-first "load mode"
 // (Garrison button js/ui.js + garrisonLoadTap js/input.js). canGarrisonIn is the
-// per-unit gate (ANY unit into a complete own building; only riders into a ram);
+// per-unit gate (villagers into a complete own building; riders into a ram; foot units into a boat);
 // ramSeatsFree caps and counts walkers so repeated taps never double-book seats.
 // Writes the SAME field-set as the ram-board branch, so updateGarrisonWalk/
 // enterGarrison drive it with no new sim code.
 function execGarrison(cmd, team){
   let b = cmd.bldgId != null ? entitiesById.get(cmd.bldgId) : null;
-  if (!(b && b.team === team && b.hp > 0 && garrisonCap(b) > 0 &&
+  if (!(b && (b.team === team || boatOpenTo(b, team)) && b.hp > 0 && garrisonCap(b) > 0 &&
         (b.type !== 'building' || b.complete))) return; // never trust the wire
   let room = ramSeatsFree(b), sent = 0;
   (cmd.unitIds || []).forEach(id => {
@@ -432,10 +436,11 @@ function execGarrison(cmd, team){
     u.target = null; u.buildTarget = null; u.buildQueue = []; u.explicitAttack = false;
     u.task = 'garrison'; u.garrisonTarget = b.id;
     // A ram is a moving point (no footprint); a building routes to its edge.
-    if (b.type === 'unit') pathUnitTo(u, Math.round(b.x), Math.round(b.y));
+    if (b.type === 'unit') pathToBoard(u, b);
     else pathToContact(u, b);
     room--; sent++;
   });
+  if (sent) holdCarrier(b);   // (a ram on the move stands for its riders)
   feedbackFor(team, () => { if (!sent && typeof showMsg === 'function') showMsg('No room to garrison'); });
   if (team === myTeam && typeof updateUI === 'function') updateUI();
 }
@@ -474,7 +479,24 @@ function assignAttack(u, target){
 // TEAM-AGNOSTIC by construction (no isHumanTeam/myTeam in here): the human
 // command executors and js/ai.js both call this. Stance stays the unit's
 // REACTION POLICY (STANCES, js/logic.js) — orders say WHAT, stance HOW.
-const ORDER_KINDS = new Set(['move','follow','guard','guardBuilding','escort','scout']);
+// A Fish Trap ordered (js/core.js TRAP_*; the player's 'trap' command and the AI's fleet, ai.js): the first of the team's
+// crewed fishing ships given sails to beside the open-sea tile and lays it there (logic.js boatLayTrap) — or carries on
+// with a half-laid one. true: a boat took the order.
+function execTrap(team, unitIds, tx, ty){
+  const t = inMapBounds(tx, ty) ? map[ty][tx] : null;
+  if (!t || !isUnlocked(team, 'fishtrap') || !(canLayTrapAt(tx, ty) || (t.trap && t.res <= 0))) return false;
+  for (const id of unitIds || []) { const u = entitiesById.get(id);
+    if (!u || u.team !== team || u.hp <= 0 || u.utype !== 'fishingship' || !boatFishes(u) || (Math.round(u.x) === tx && Math.round(u.y) === ty)) continue;
+    u.task = null; u.target = null; clearGatherTarget(u); issueOrder(u, { kind: 'trap', x: tx, y: ty });
+    // (to the open water beside it nearest the boat — the net goes down on the tile itself; DIRS8 order breaks ties)
+    if (Math.max(Math.abs(Math.round(u.x) - tx), Math.abs(Math.round(u.y) - ty)) !== 1) { let best = null, bd = Infinity;
+      for (const [dx, dy] of DIRS8) { const nx = tx + dx, ny = ty + dy; if (!inMapBounds(nx, ny) || map[ny][nx].t !== TERRAIN.WATER || map[ny][nx].occupied != null) continue;
+        const d = (nx - u.x) * (nx - u.x) + (ny - u.y) * (ny - u.y); if (d < bd) { bd = d; best = [nx, ny]; } }
+      if (best) pathUnitToGoal(u, best[0], best[1]); }
+    return true; }   // (one boat a trap)
+  return false;
+}
+const ORDER_KINDS = new Set(['move','follow','guard','guardBuilding','escort','scout','unload','trap','pickup']);   // (unload: a ferry sails to the shore at x/y and puts its people ashore there — boatUnload)
 const GUARD_ORDER_KINDS = new Set(['guard','guardBuilding','escort']);
 function issueOrder(e, order){
   if (order != null && !ORDER_KINDS.has(order.kind)) return false;
@@ -500,7 +522,7 @@ function isRallyBuildingTarget(b, team){
   return canGarrisonIn(b, team)
     || b.btype === 'MARKET'
     || (b.team === team && !b.complete)
-    || !sameSide(b.team, team);
+    || (!sameSide(b.team, team) && !isIndestructible(b));
 }
 
 // AoE2-style Guard: ONE flag order, three target kinds —
@@ -715,7 +737,7 @@ function execRally(cmd){
   let bldg = entitiesById.get(cmd.bldgId);
   if (!bldg || bldg.type !== 'building' || bldg.team !== myTeam) return;
   let bData = BLDGS[bldg.btype];
-  if (!bData || !bData.builds || bData.builds.length === 0) return;
+  if (!takesRally(bldg)) return;
   if (!inMapBounds(cmd.tileX, cmd.tileY)) return;
   let rx = cmd.tileX, ry = cmd.tileY;
   let rTarget = cmd.targetId != null ? entitiesById.get(cmd.targetId) : null;
@@ -767,10 +789,18 @@ function execUnitCommand(cmd){
   // Re-validate: an attack target must still be attackable by this team
   // (enemy or gaia animal) — never a friendly or allied unit.
   if (target && sameSide(target.team, myTeam) && target.utype !== 'sheep' && target.utype !== 'sheep_carcass') target = null;
+  // (a farm: nobody's, never a target; an empty boat: boarded, not sunk — but by a trebuchet)
+  if (target && (isIndestructible(target) || (isCrewlessBoat(target) && !selected.some(s => sinksBoats(s))))) target = null;
   let buildTarget = cmd.buildTargetId != null ? entitiesById.get(cmd.buildTargetId) : null;
-  if (buildTarget && (buildTarget.team !== myTeam || buildTarget.type !== 'building')) buildTarget = null;
+  // (its own sites — and any planted farm run out: anyone's to replant)
+  if (buildTarget && (buildTarget.type !== 'building' || (buildTarget.team !== myTeam && !(buildTarget.btype === 'FARM' && farmOpenTo(buildTarget, myTeam))))) buildTarget = null;
   let followTarget = cmd.followId != null ? entitiesById.get(cmd.followId) : null;
   if (followTarget && (followTarget.hp <= 0 || followTarget.team !== myTeam)) followTarget = null;
+  // Alt + right-click on an own shelter (villagers go in: the town bell's walk) / a right-click on an own drop site
+  // (loaded villagers bank there — the nearest site that takes it — and go back to their work)
+  const ownLive = b => b && b.type === 'building' && b.team === myTeam && b.complete && b.hp > 0;
+  let enterAt = cmd.enterId != null ? entitiesById.get(cmd.enterId) : null; if (!ownLive(enterAt) || !(garrisonCap(enterAt) > 0)) enterAt = null;
+  let dropAt = cmd.dropId != null ? entitiesById.get(cmd.dropId) : null; if (!ownLive(dropAt)) dropAt = null;
 
   // Garrison-in-ram (AoE2 garrison-rams): a right-click on an OWN ram with
   // melee infantry selected loads them in (js/input.js ships the ram as
@@ -778,18 +808,26 @@ function execUnitCommand(cmd){
   // trade-cart Market click) because `target` is nulled for own-team
   // entities above.
   let ramTarget = cmd.targetId != null ? entitiesById.get(cmd.targetId) : null;
-  if (!(ramTarget && ramTarget.type === 'unit' && (ramTarget.utype === 'ram' || ramTarget.utype === 'fishingship')   // (a boat: one on foot boards it)
-        && ramTarget.team === myTeam && ramTarget.hp > 0 && !ramTarget.garrisonedIn)) ramTarget = null;
+  if (!(ramTarget && ramTarget.type === 'unit' && (ramTarget.utype === 'ram' || isCarrierBoat(ramTarget))   // (a boat: one on foot boards it)
+        && (ramTarget.team === myTeam || boatOpenTo(ramTarget, myTeam)) && ramTarget.hp > 0 && !ramTarget.garrisonedIn)) ramTarget = null;
   // Slot accounting across the whole selection (same idea as ringTownBell's
   // per-container reservations): seats already taken plus riders already
   // WALKING to board count against the cap, and each boarding order issued
   // below consumes one — surplus infantry fall through to the follow branch
   // (escort) instead of marching to a full ram and idling there.
-  let movers = selected.filter(s => s.type === 'unit' && !isCrewlessBoat(s));   // (an empty boat waits for its crew)
-  if (movers.length < selected.filter(s => s.type === 'unit').length) feedbackFor(myTeam, () => showMsg('Someone must board the boat first'));
+  let movers = selected.filter(s => s.type === 'unit');
   // (seats the selection's own walkers already hold are theirs again — re-clicking the ram turned all 4 away)
   let ramRoom = ramTarget ? ramSeatsFree(ramTarget) + movers.filter(m => m.task === 'garrison' && m.garrisonTarget === ramTarget.id).reduce((n, m) => n + garrisonSeats(ramTarget, m), 0) : 0;
 
+  // Only boats sent at one of their own side on foot: he is fetched — ordered aboard the nearest with a seat for him,
+  // and it puts in at his shore (pathToBoard).
+  // (its own sheep comes as a target — a villager's to butcher — not as one to follow: fetched all the same)
+  const fetched = followTarget || (target && target.utype === 'sheep' && target.team === myTeam ? target : null);
+  if (fetched && !isNavalUnit(fetched) && !fetched.garrisonedIn && movers.length && movers.every(s => isNavalUnit(s))) {
+    const boat = movers.filter(s => isCarrierBoat(s) && canGarrisonIn(s, myTeam, fetched) && garrisonHasRoom(s, fetched))
+      .sort((a, b) => dist(a, fetched) - dist(b, fetched) || a.id - b.id)[0];
+    if (boat) { execGarrison({ bldgId: boat.id, unitIds: [fetched.id] }, myTeam); return; }
+  }
   // Group-move destinations / follow stations: the shared formation
   // concept (formationOffsets above). Following a unit anchors the
   // arrangement on the LEADER (excludeCenter keeps its own tile free —
@@ -831,6 +869,7 @@ function execUnitCommand(cmd){
   let farmsFullTeam = null;
   movers.forEach(s => {
     s.groupSpeed = groupSpeed;
+    const work = s.task === 'return' ? s.prevTask : s.task, wx = s.gatherX, wy = s.gatherY;   // (a drop-off goes back to it)
     s.gatherX = -1; s.gatherY = -1; s.prevTask = null; s.savedTask = null; // fully clear old state
     // LAST ORDER WINS: every manual command replaces the standing order —
     // the branch below issues the new one (move→move, follow→follow, …).
@@ -846,10 +885,28 @@ function execUnitCommand(cmd){
       if (s.offerTo !== undefined) { s.target = null; issueMoveOrder(s, Math.round(target.x), Math.round(target.y)); return; } }
     // The dragon ridden takes its order straight (js/wildlife.js): it flies, so no path is found for it — the ground
     // pathfinder can't start from over a forest or reach a spot inside one.
+    // A boat with a sheep aboard sent AT the sea dragon brings it its offering (seadragonOffering, js/wildlife.js); any
+    // other order takes the offer back.
+    if (isCarrierBoat(s)) { s.offerTo = target && target.utype === 'seadragon' && (s.garrison || []).some(id => (entitiesById.get(id) || {}).utype === 'sheep') ? target.id : undefined;
+      if (s.offerTo !== undefined) { s.target = null; issueMoveOrder(s, Math.round(target.x), Math.round(target.y)); return; } }
+    // (the sea dragon ridden: it flies too — no path found for it)
+    if (seadragonRidden(s)) {
+      s.target = null; clearUnitPath(s);
+      if (target && seadragonPrey(s, target)) s.flyTarget = target.id; else { s.flyTarget = undefined; s.flyX = tileX; s.flyY = tileY; }
+      return;
+    }
     if (dragonAloft(s)) {
       s.target = null; clearUnitPath(s);
       // (sent at what its fire can't burn — a bear, its own side — it flies there)
       if (target && dragonBurns(s, target)) s.flyTarget = target.id; else { s.flyTarget = undefined; s.flyX = tileX; s.flyY = tileY; }
+      return;
+    }
+    if (enterAt && canGarrisonIn(enterAt, s.team, s)) {   // (the bell's walk-to-shelter: enterGarrison seats it on arrival)
+      s.target = null; s.task = 'garrison'; s.garrisonTarget = enterAt.id; pathToBuilding(s, enterAt); return;
+    }
+    if (dropAt && s.utype === 'villager' && s.carrying > 0 && dropAccepts(dropAt, s.carryType)) {
+      s.target = null; s.task = 'return'; clearUnitPath(s);
+      if (GATHER_TASKS[work] && GATHER_TASKS[work].resource === s.carryType) { s.prevTask = work; s.gatherX = wx; s.gatherY = wy; }
       return;
     }
     if (ramTarget && s.id !== ramTarget.id && canGarrisonIn(ramTarget, s.team, s) && ramRoom >= garrisonSeats(ramTarget, s)) {   // (canGarrisonIn: riders into a ram, walkers into a boat — a villager fills it)
@@ -857,7 +914,8 @@ function execUnitCommand(cmd){
       // (task='garrison' + garrisonTarget; enterGarrison seats on arrival).
       ramRoom -= garrisonSeats(ramTarget, s);
       s.target = null; s.task = 'garrison'; s.garrisonTarget = ramTarget.id;
-      pathUnitTo(s, Math.round(ramTarget.x), Math.round(ramTarget.y));
+      if (ramTarget.team === s.team && !selected.includes(ramTarget)) holdCarrier(ramTarget);   // (not one ordered along with them)
+      pathToBoard(s, ramTarget);
       return;
     }
     if (s.utype === 'tradecart') {
@@ -899,6 +957,9 @@ function execUnitCommand(cmd){
       if (buildTarget.complete && buildTarget.hp >= buildTarget.maxHp
           && !(buildTarget.btype === 'FARM' && buildTarget.exhausted)) {
         s.target = null; s.task = null; s.buildTarget = null;
+        // (a Dock: he crews the nearest boat waiting at it — the next one sent there, the next boat)
+        const crewOf = buildTarget.btype === 'DOCK' ? dockBoatFor(buildTarget, s) : null;
+        if (crewOf) { s.task = 'garrison'; s.garrisonTarget = crewOf.id; pathUnitTo(s, Math.round(crewOf.x), Math.round(crewOf.y)); return; }
         autoTaskBuilder(s, buildTarget, !isAITeam(s.team));
         if (!s.task) { // no resource found (or every farm near it full): plain walk to the camp
           if (buildTarget.btype === 'FARM') farmsFullTeam = s.team;
@@ -933,6 +994,24 @@ function execUnitCommand(cmd){
         s.target = null;
         let [ox, oy] = slotFor(s);
         s.task = null; issueMoveOrder(s, tileX + ox, tileY + oy);
+      } else if (isNavalUnit(s)) {
+        // A boat sent at an enemy: it can't strike — it sails to where its archers reach it and lies to (they shoot
+        // from a stopped boat, boatArcherFire); none aboard, it sails over as a plain move — alongside an enemy boat,
+        // its soldiers fight that one's crew hand to hand (boatStrike).
+        const reach = boatReach(s), tx = Math.round(target.x), ty = Math.round(target.y);
+        s.target = null; s.task = null; issueMoveOrder(s, tx, ty);
+        // (a trebuchet aboard: this is what it throws at, once in reach — boatTreb)
+        for (const id of s.garrison || []) { const a = entitiesById.get(id); if (a && a.utype === 'trebuchet') a.target = target.type === 'building' && !sameSide(target.team, s.team) ? target.id : null; }
+        if (reach > 0) { const stop = Math.max(1, reach - 1), at = n => simHypot(n.x - target.x, n.y - target.y) <= stop;
+          // (its route is a few long legs: stepped along a tile at a time to the first tile in reach, cut there)
+          if (at(s)) clearUnitPath(s);
+          else { let px = s.x, py = s.y, cut = false;
+            for (let k = 0; k < s.path.length && !cut; k++) { const n = s.path[k], len = Math.max(1, Math.ceil(simHypot(n.x - px, n.y - py)));
+              for (let q = 1; q <= len && !cut; q++) { const c = { x: Math.round(px + (n.x - px) * q / len), y: Math.round(py + (n.y - py) * q / len) };
+                if (at(c)) { s.path.length = k; s.path.push(c); cut = true; } }
+              px = n.x; py = n.y; } }
+          // (its order's goal: where it stops — left at the enemy, the move took up again from there, alongside)
+          const end = s.path.length ? s.path[s.path.length - 1] : { x: Math.round(s.x), y: Math.round(s.y) }; issueOrder(s, { kind: 'move', x: end.x, y: end.y }); }
       } else {
         assignAttack(s, target);
         // Butchering yields FOOD: a mismatched load is lost the instant the
@@ -958,6 +1037,12 @@ function execUnitCommand(cmd){
     } else {
       s.target = null;
       let t = map[tileY] && map[tileY][tileX];
+      // A ferry with people aboard sent onto the land: it sails as near as the sea allows and puts them ashore there
+      if (isTransportBoat(s) && s.garrison && s.garrison.length && t && !isSeaTile(t)) {
+        s.task = null; issueOrder(s, {kind:'unload', x:tileX, y:tileY}); pathUnitToGoal(s, tileX, tileY); return;
+      }
+      // A crewed fishing ship sent onto a half-laid Fish Trap carries on laying it (nothing more to pay)
+      if (s.utype === 'fishingship' && t && t.trap && t.res <= 0 && execTrap(s.team, [s.id], tileX, tileY)) return;
       if (isWorkerUnit(s) && t) {
         // Group spread (AoE2 DE): each worker claims its own tile of the
         // clicked resource — claims are visible to the next one in this
@@ -1079,7 +1164,7 @@ function commitBuildingPlacement(btype, plan, team, complete){
   if (plan.replaced.length) {
     let ids = new Set(plan.replaced.map(w => w.id));
     entities = entities.filter(en => !ids.has(en.id));
-    selected = selected.filter(s => !ids.has(s.id));
+    ids.forEach(id => dropFromSelection(id));
     ids.forEach(id => entitiesById.delete(id));
   }
   let bldg = createBuilding(btype, plan.ox, plan.oy, team, plan.gw, plan.gh);
@@ -1088,7 +1173,7 @@ function commitBuildingPlacement(btype, plan, team, complete){
     // Instant, solid building (editor only — every gameplay caller passes
     // complete=false). The editor's canPlace(rejectUnits) already refuses to
     // place on an occupied tile, so the footprint is clear here: no shove.
-    bldg.complete = true; passabilityChangedAt(bldg.x, bldg.y, bldg.w, bldg.h);
+    bldg.complete = true; passabilityChangedAt(bldg.x, bldg.y, bldg.w, bldg.h); plantFarm(bldg, team);
   } else {
     bldg.complete = false; bldg.buildProgress = 0; passabilityChangedAt(bldg.x, bldg.y, bldg.w, bldg.h);
     bldg.hp = 1; // AoE2: foundations start at ~no HP and gain it as construction progresses
@@ -1131,7 +1216,7 @@ function overwriteUnbuiltFoundation(en, team){
   refundFoundation(en);
   entities = entities.filter(e => e !== en);
   entitiesById.delete(en.id);
-  selected = selected.filter(s => s !== en);
+  dropFromSelection(en.id);
 }
 // The allied wooden piece under (x,y) that `btype` upgrades (WALL_STONE_MATCH),
 // or null. Shared by the placement + wall-drag paths so both detect an upgrade
@@ -1394,7 +1479,7 @@ function reactivateFarmNow(farm){
     return;
   }
   spendCost(myTeam, cost);
-  reseedFarm(farm);
+  reseedFarm(farm, myTeam);
   feedbackFor(myTeam, () => showMsg('Farm reactivated!'));
   if (typeof updateUI === 'function') updateUI();
 }

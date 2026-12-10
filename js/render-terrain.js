@@ -279,6 +279,7 @@ function _gPaint(A, tx0, ty0, tx1, ty1){   // repaint the tiles tx0..tx1 × ty0.
     if ((k0 | kf) & 64) k0 = kf;
     const onRim = (k0 & 64) && !((kAt(fx + farmRim, fy) & kAt(fx - farmRim, fy) & kAt(fx, fy + farmRim) & kAt(fx, fy - farmRim)) & 64);
     let t = k0 & 7; if (t === FOREST || t === BERRIES) t = GRASS;
+    if (t === TERRAIN.WATER || t === TERRAIN.FISH) t = GRASS;   // (the water is the coast's to paint, by its field: where that says land — a narrow tip of water, smoothed — it's land)
     if (t === FARM) t = GRASS;   // (a farm marks one tile of its four: the field is told by what stands on it)
     let c = PAL[t];
     // a farm's tilled earth (its own art lays the furrows and crop on it); bare under the Town Center, trodden by all
@@ -537,6 +538,33 @@ function fishJump(x, y, t){
   const x0 = x + 0.5 - c * L.len / 2, y0 = y + 0.5 - s * L.len / 2;
   return { x: x0 + c * L.len * u, y: y0 + s * L.len * u, h: L.h * 4 * u * (1 - u), hd, tip: Math.atan(L.h * 4 * (1 - 2 * u) / L.len), u, x0, y0, x1: x0 + c * L.len, y1: y0 + s * L.len };
 }
+// A Fish Trap's stakes (both views): TRAP_RING round its tile's middle ([x, y] within the tile), TRAP_STAKE tall
+// (tiles); as many in as it's laid (js/core.js trapLaid). Nobody's: no marker on it.
+const TRAP_RING = 8, TRAP_STAKE = 0.13, TRAP_COL = { stake: '#6e5138', line: 'rgba(58,50,38,0.75)' };
+// A Fish Trap (tile.trap) in 2D: a ring of stakes driven into the sea bed, a line strung round them — a fixed weir, not a
+// boat's floating net. The stakes go in one by one as it's laid. Drawn in
+// the depth-sorted pass (render.js: a 'trap' record at its tile), so a boat lying beyond it is behind its stakes.
+// (ghost: the whole ring, faint — where the Fish Trap button's tap would lay one: render.js)
+function drawTrapAt(x, y, ghost = false){
+  const tl = map[y][x]; if (!ghost && (!tl.trap || tl.t !== TERRAIN.FISH)) return;
+  const n = ghost ? TRAP_RING : trapFloats(tl), P = [];
+  for (let i = 0; i < n; i++) { const [fx, fy] = trapFloatAt(i), q = mapToScreen(x + fx, y + fy); P.push([q.sx, q.sy, i]); }
+  const top = q => q[1] - TRAP_STAKE * TREE_HPX, tie = q => top(q) + 2.5;   // (the line: at one height all round)
+  X.save(); X.lineJoin = 'round'; if (ghost) X.globalAlpha = 0.55;
+  const stake = q => {   // (cut square at the waterline: its outline up its sides and over its top; a ripple where it breaks the water, before it)
+    X.lineCap = 'butt'; X.strokeStyle = '#000'; X.lineWidth = 3.8; X.beginPath(); X.moveTo(q[0], q[1]); X.lineTo(q[0], top(q) - 0.9); X.stroke();
+    X.strokeStyle = TRAP_COL.stake; X.lineWidth = 2; X.beginPath(); X.moveTo(q[0], q[1]); X.lineTo(q[0], top(q)); X.stroke();
+    X.strokeStyle = 'rgba(236,246,248,0.7)'; X.lineWidth = 0.9; X.beginPath(); X.ellipse(q[0], q[1], 3.4, 1.5, 0, 0.1, Math.PI - 0.1); X.stroke(); };
+  const span = (a, b) => { X.strokeStyle = TRAP_COL.line; X.lineWidth = 1.1; X.lineCap = 'round'; X.beginPath(); X.moveTo(a[0], tie(a)); X.lineTo(b[0], tie(b)); X.stroke(); };
+  // far to near: each stake, then the line on from it to the next round the ring (the last back to the first once all are in)
+  const next = i => i + 1 < n ? P[i + 1] : n === TRAP_RING ? P[0] : null;
+  const items = P.map(q => ({ d: q[1], draw: () => stake(q) }));
+  P.forEach((q, i) => { const b = next(i); if (b) items.push({ d: Math.min(q[1], b[1]) + 0.01, draw: () => span(q, b) }); });   // (a span: just before its farther stake's turn ends — under the nearer one)
+  items.sort((a, b) => a.d - b.d).forEach(it => it.draw());
+  X.restore();
+}
+function trapFloatAt(i){ const a = i / TRAP_RING * Math.PI * 2 + 0.4; return [0.5 + Math.cos(a) * 0.4, 0.5 + Math.sin(a) * 0.4]; }
+function trapFloats(t){ return Math.max(1, Math.ceil(TRAP_RING * trapLaid(t))); }
 function drawSchools(o, x0, x1, y0, y1){
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(MAP - 1, x1); y1 = Math.min(MAP - 1, y1);
   const t = performance.now() / 1000; let any = false;
@@ -547,7 +575,7 @@ function drawSchools(o, x0, x1, y0, y1){
   const L0 = FISH_LEN, glints = [];
   // each fish swimming: its tail beating, its body flexing with it (the outline bent about its middle), a size of its own
   const bentAt = (u, v, wag) => { const b = wag * (u < -0.05 ? (u + 0.05) * (u + 0.05) * 3.2 : 0); return [u, v + b]; };
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (map[y][x].t !== TERRAIN.FISH) continue;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (map[y][x].t !== TERRAIN.FISH || map[y][x].res <= 0) continue;   // (a Fish Trap still being laid: no fish in it yet)
     for (let i = 0; i < FISH_SWIM.length; i++) { const [fx, fy, hd] = fishAt(x, y, i, t), sz = L0 * (0.85 + ((x * 3 + y * 5 + i * 7) % 4) * 0.1);
       const c = Math.cos(hd) * sz, s = Math.sin(hd) * sz, wag = 0.35 * Math.sin(t * 7 + x * 1.9 + y * 2.7 + i * 2.2);
       FISH_SHAPE.forEach(([u0, v0], j) => { const [u, v] = bentAt(u0, v0, wag), px = fx + u * c - v * s, py = fy + u * s + v * c; j ? X.lineTo(px, py) : X.moveTo(px, py); }); X.closePath();
@@ -565,7 +593,7 @@ function drawSchools(o, x0, x1, y0, y1){
   X.strokeStyle = 'rgba(236,246,248,0.6)'; X.lineWidth = 0.03;
   const ring = (cx, cy, ph, r) => { X.globalAlpha = Math.max(0, 1 - ph); X.beginPath(); X.ellipse(cx, cy, 0.05 + ph * r, 0.05 + ph * r, 0, 0, Math.PI * 2); X.stroke(); };
   const leaps = [];
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (map[y][x].t !== TERRAIN.FISH) continue;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (map[y][x].t !== TERRAIN.FISH || map[y][x].trap) continue;   // (netted: none rises or leaps from a trap)
     const ph = (t / 2.6 + (x * 0.37 + y * 0.61)) % 1; if (ph < 0.5) ring(x + 0.35 + ((x * 7 + y) % 3) * 0.15, y + 0.4 + ((x + y * 5) % 3) * 0.1, ph * 2, 0.2);
     const J = fishJump(x, y, t); if (!J) continue; leaps.push(J);
     ring(J.x0, J.y0, Math.min(1, J.u * 1.6), 0.35); if (J.u > 0.85) ring(J.x1, J.y1, (J.u - 0.85) / 0.15 * 0.6, 0.35); }
@@ -593,6 +621,14 @@ function drawFogVeil(o){
   X.rect(-F, -F, MAP + 2 * F, F - M); X.rect(-F, MAP + M, MAP + 2 * F, F - M); X.rect(-F, -M, F - M, MAP + 2 * M); X.rect(MAP + M, -M, F - M, MAP + 2 * M); X.fill();
   X.restore();
 }
+// Where the map ends on the sea (the water's on: COAST_BELT) — the last a boat can sail: a broken line of foam drifting
+// along the edge. Viewer-only; 3D: pov3d SEA_GLSL, the same numbers. Under the fog's veil as the sea is.
+const EDGE_FOAM_A = 0.55, EDGE_FOAM_W = 0.06, EDGE_DASH = [0.6, 0.5], EDGE_DRIFT = 0.15;
+function drawMapEdge(o){
+  X.save(); X.transform(HALF_TW, HALF_TH, -HALF_TW, HALF_TH, Math.round(o.sx), Math.round(o.sy));
+  X.strokeStyle = 'rgba(' + TOON_FOAM + ',' + EDGE_FOAM_A + ')'; X.lineWidth = EDGE_FOAM_W; X.setLineDash(EDGE_DASH); X.lineDashOffset = animTick / 30 * EDGE_DRIFT; X.strokeRect(0, 0, MAP, MAP); X.setLineDash([]);
+  X.restore();
+}
 function drawGround(minX, maxX, minY, maxY){
   if (!map || map.length < MAP) return;   // (a match being set up: MAP already its size, its map not made yet)
   // (the map's corner on LEVEL ground: mapToScreen would lift the whole picture by the height of tile 0,0)
@@ -601,6 +637,7 @@ function drawGround(minX, maxX, minY, maxY){
   if (seaInView) drawSeaBeyond(o);   // (the deep sea out past the picture's ring)
   X.save(); X.transform(HALF_TW, HALF_TH, -HALF_TW, HALF_TH, Math.round(o.sx), Math.round(o.sy)); X.imageSmoothingEnabled = false;
   X.drawImage(groundArt().c, -M, -M, MAP + 2 * M, MAP + 2 * M); X.restore();   // (the picture: the map and its sea ring; crisp)
+  if (COAST_BELT > 0 && seaInView) drawMapEdge(o);
   drawSeaWaves(o, minX <= 0 ? -M : minX, maxX >= MAP - 1 ? MAP + M : maxX, minY <= 0 ? -M : minY, maxY >= MAP - 1 ? MAP + M : maxY);
   drawSchools(o, minX, maxX, minY, maxY);
   // The trees' shadows: an oval under each (as the 3D's), all in ONE fill — a forest's don't pile up into black. Under

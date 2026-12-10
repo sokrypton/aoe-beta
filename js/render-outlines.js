@@ -94,6 +94,7 @@ function _outlineExtent(e){
   })();
   if(f!==2) return null;
 
+  if (isUnit && e.utype === 'seadragon') return null;   // (its body runs ten tiles from its head: no box to hold it — no outline ring)
   const big = isUnit && e.utype === 'dragon';
   const cssPx  = big ? SIL_DRAGON_SIZE : isUnit ? SIL_UNIT_SIZE : SIL_BLDG_SIZE;
   const anchorX = cssPx/2;

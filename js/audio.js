@@ -13,7 +13,8 @@ function initAudio() {
 // unlocks the context and clears the latch.
 let _audioResumeBlocked = false;
 function tryResumeAudio() {
-  if (!audioCtx || audioCtx.state !== 'suspended' || _audioResumeBlocked) return;
+  // (not running: suspended — or, on iOS after a call or a switch away, 'interrupted')
+  if (!audioCtx || audioCtx.state === 'running' || audioCtx.state === 'closed' || _audioResumeBlocked) return;
   _audioResumeBlocked = true;
   audioCtx.resume().then(() => { _audioResumeBlocked = false; }).catch(() => {});
 }
@@ -190,13 +191,13 @@ function playSound(type, wx, wy) {
   try {
     initAudio();
     if (!audioCtx) return;
-    if (audioCtx.state === 'suspended') {
+    if (audioCtx.state !== 'running') {
       tryResumeAudio();
       // Still suspended (no user gesture yet on this page — e.g. a freshly
       // reloaded host mid-recovery): skip scheduling entirely. currentTime
       // is frozen while suspended, so queued events would all pile onto the
       // same instant and blast at once on the unlocking click.
-      if (audioCtx.state === 'suspended') return;
+      if (audioCtx.state !== 'running') return;
     }
 
     // Rate-limit per sound type so a crowd of identical events (a mob all
@@ -833,8 +834,8 @@ function detectMusicMood() {
       if (en.type === 'building') (en.team === myTeam ? myBldgs : theirBldgs).push(en);
     });
     // The dragon awake — yours to ride, in your sight (fog is viewer-local, and so is the music) or after one of yours — outranks every
-    // other mood; held a phrase after.
-    let dragonUp = entities.some(en => { if (en.utype !== 'dragon' || en.hp <= 0 || !en.awake || en.spent) return false;
+    // other mood; held a phrase after. The sea dragon awake is the same mood: one theme for both beasts.
+    let dragonUp = entities.some(en => { if ((en.utype !== 'dragon' && en.utype !== 'seadragon') || en.hp <= 0 || !en.awake || en.spent) return false;
       const row = fog[Math.round(en.y)], t = en.target != null && entitiesById.get(en.target);
       return en.team === myTeam || (row && row[Math.round(en.x)] === 2) || (!!t && t.hp > 0 && t.team === myTeam); });
     if (dragonUp) _moodHold.dragon = ambientSeq + 1;
@@ -900,7 +901,7 @@ const MELODY_PHRASES = [
 const COMBAT_ORDER = [0, 1, 2, 3, 4, 0, 5, 2, 6, 4];
 
 // Peacetime: each age has its OWN tune — mode, tempo, melody and lead voices —
-// played once per lead, then a rest (AoE2's soundtrack breathes). Layers grow
+// played once per lead, then a breath (PEACE_REST_PHRASES of drone and a slow broken chord, no melody). Layers grow
 // with the age: Dark a lone voice, Feudal adds drum and harp chords, Castle a
 // voice in thirds on held notes.
 const AGE_TUNES = [
@@ -979,9 +980,9 @@ function playAmbientChord(at) {
   if (netRole === null && document.hidden) return rest();
   // Same self-heal as playSound: a context that re-suspended after a long
   // background stint would otherwise stay silent until the next click.
-  if (audioCtx.state === 'suspended') {
+  if (audioCtx.state !== 'running') {
     tryResumeAudio();
-    if (audioCtx.state === 'suspended') return phraseDur; // no gesture yet — inaudible anyway
+    if (audioCtx.state !== 'running') return phraseDur; // no gesture yet — inaudible anyway
   }
 
   let key = musicKey(moodName);
@@ -989,7 +990,13 @@ function playAmbientChord(at) {
   if (key !== _playedKey) { _orderPos = 0; _restLeft = 0; }
   _currentKey = _playedKey = key;
   _phraseAt = at; _phraseBeat = beat; _phraseDur = phraseDur;
-  if (peace && _restLeft > 0) { _restLeft--; return rest(); }
+  // The tune's breath between rounds: no melody, but never dead air (silence that long reads as the music stopped) —
+  // the drone held on the tonic, and a slow broken chord under it.
+  if (peace && _restLeft > 0) { _restLeft--;
+    const air = newPhraseBus(at), pluck = tune.harp ? harpPluck : lutePluck;
+    droneTo(at, degFreq(0, tune.scale) / 2, mood.droneVol);
+    [[0, 0], [4, 2], [7, 4], [4, 6]].forEach(([deg, b]) => pluck(air, at, b * beat, degFreq(deg, tune.scale) / 2, b ? 0.015 : 0.021));
+    return phraseDur; }
   let bus = newPhraseBus(at);
   let now = at;
   if (moodName === 'dragon') { droneTo(at, 0, 0); playDragonTheme(bus, now, beat, ambientSeq++); return phraseDur; }
@@ -1261,9 +1268,9 @@ function playGameOverPhrase(cfg, at) {
   let beat = 60 / cfg.bpm;
   let phraseDur = MUSIC_PHRASE_BEATS * beat;
   if (!audioCtx || window.audioMuted || window.musicEnabled === false) return phraseDur;
-  if (audioCtx.state === 'suspended') {
+  if (audioCtx.state !== 'running') {
     tryResumeAudio(); // self-heal like playSound
-    if (audioCtx.state === 'suspended') return phraseDur;
+    if (audioCtx.state !== 'running') return phraseDur;
   }
   let now = at;
   let bus = audioCtx.createGain();
@@ -1352,7 +1359,7 @@ window.stopAmbientMusic = stopAmbientMusic;
     if (!audioCtx) { try { initAudio(); } catch (err) {} }
     // Direct resume (not tryResumeAudio): a real gesture always may resume,
     // and it must also clear the auto-resume latch set before the gesture.
-    if (audioCtx && audioCtx.state === 'suspended') {
+    if (audioCtx && audioCtx.state !== 'running') {
       audioCtx.resume().then(() => { _audioResumeBlocked = false; }).catch(() => {});
     }
   }, { capture: true });

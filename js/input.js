@@ -186,7 +186,7 @@ document.addEventListener('keydown',e=>{
     // the NEXT mouseup ran finalizeWallDrag() and built the wall the player
     // just tried to cancel.
     if(window.isDraggingWall)abortWallDrag();
-    placing=null;selected=[];window.settingRally=false;window.settingGuard=false;window.settingGarrison=null;updateUI();
+    placing=null;selected=[];window.settingRally=false;window.settingGuard=false;window.settingGarrison=null;window.settingTrap=null;updateUI();
   }
   if(e.key==='Delete'||e.key==='Backspace'){
     let ownIds = selected.filter(en=>en.team===myTeam).map(en=>en.id);
@@ -485,6 +485,7 @@ C.addEventListener('mousemove',e=>{
     middleDragLast={x:e.clientX,y:e.clientY};
     return;
   }
+  if(!dragStart && !(e.buttons&1)) refreshActionCursor(C, e.clientX, e.clientY);   // (the action cursor: what a right-click here does)
   if(minimapDragging)return; // handled by the window-level listener above
   if (window.isDraggingWall) {
     updateWallDrag(e.clientX, e.clientY);
@@ -616,6 +617,8 @@ C.addEventListener('mouseup',e=>{
         dropGuardFlagAt(e.clientX, e.clientY);
       } else if (window.settingGarrison) {
         garrisonLoadTap(e.clientX, e.clientY);
+      } else if (window.settingTrap) {
+        trapTap(e.clientX, e.clientY);
       } else {
         doSelect(e.clientX,e.clientY,e.shiftKey);
       }
@@ -633,7 +636,7 @@ document.addEventListener('contextmenu',e=>{
     if(isPointOnMinimap(e.clientX,e.clientY))return; // right-click over the minimap is a no-op, not a world command
     window.settingRally=false; // right-click itself handles rally; clear the flag
     window.settingGuard=false; // right-click issues a manual order instead
-    window.settingGarrison=null; // and cancels a pending garrison load
+    window.settingGarrison=null; window.settingTrap=null; // and cancels a pending garrison load / Fish Trap
     // index.html: right-click a friendly building/unit = Guard/Escort flag,
     // then deselect (assign-and-move-on). Ground/enemy fall through to the
     // normal walk/attack below.
@@ -1071,6 +1074,7 @@ function finishMobileUnitCommand(){
   window.settingRally=false;
   window.settingGuard=false;
   window.settingGarrison=null;
+  window.settingTrap=null;
   updateUI();
 }
 // "Assign and move on": once a unit is given a real task via a BUTTON/keyboard
@@ -1104,6 +1108,16 @@ function commitRallyAt(sx, sy){
 // container itself, empty ground, an enemy, an ineligible unit — or a full/gone
 // container ENDS the mode, so the player is never trapped. The container stays
 // selected throughout so its per-unit eject grid is the visible reverse action.
+// The Fish Trap button's tap (js/ui.js appendTrapBtn; window.settingTrap: the boat): open sea it knows of — the boat
+// sails there and lays it ('trap'); anything else ends the mode with a word why.
+function trapTap(sx, sy){
+  const b = entitiesById.get(window.settingTrap), t = screenToTile(sx, sy); window.settingTrap = null;
+  if (b && b.hp > 0 && t && trapSpotAt(t.x, t.y)) submitCommand({ kind: 'trap', unitIds: [b.id], x: t.x, y: t.y });
+  else if (b && typeof showMsg === 'function') showMsg('A Fish Trap goes on open sea');
+  updateUI();
+}
+// (open sea the player has seen — or a half-laid trap, to carry on with)
+function trapSpotAt(x, y){ return inMapBounds(x, y) && fog[y] && fog[y][x] > 0 && (canLayTrapAt(x, y) || (map[y][x].trap && map[y][x].res <= 0)); }
 function garrisonLoadTap(sx, sy){
   let c = window.settingGarrison != null ? entitiesById.get(window.settingGarrison) : null;
   if(!c || c.hp<=0 || ramSeatsFree(c)<=0){
@@ -1114,6 +1128,7 @@ function garrisonLoadTap(sx, sy){
   }
   let u = getUnitUnderCursor(sx, sy);
   if(u && u.type==='unit' && u.team===myTeam && !u.garrisonedIn && canGarrisonIn(c, myTeam, u)){
+    if(ramSeatsFree(c) < garrisonSeats(c, u)){ if(typeof showMsg==='function') showMsg(isCarrierBoat(c)?'No room aboard for that one':'No room for that one'); return; }   // (a villager needs the whole boat: the mode stays armed for one that fits)
     submitCommand({ kind:'garrison', unitIds:[u.id], bldgId:c.id });
     return; // stay armed for the next unit
   }
@@ -1204,10 +1219,12 @@ function tryRightClickGuard(sx, sy){
 // selected) has no job to offer. Shared by handleTap and doCommand so the tap
 // and the command can never disagree about what counts as work.
 function selectionWorkTarget(en, haveVillagers){
-  if(!en || en.type!=='building' || en.team!==myTeam) return false;
+  // (its own buildings — and any planted farm: nobody's, anyone's to work or replant)
+  if(!en || en.type!=='building' || (en.team!==myTeam && !(en.btype==='FARM' && farmOpenTo(en,myTeam)))) return false;
   if(!haveVillagers) return false;
   return !en.complete || en.hp < en.maxHp || (en.btype==='FARM' && en.exhausted)
-      || en.btype==='LCAMP' || en.btype==='MCAMP' || en.btype==='MILL' || en.btype==='FARM';
+      || en.btype==='LCAMP' || en.btype==='MCAMP' || en.btype==='MILL' || en.btype==='FARM'
+      || en.btype==='DOCK';   // (a Dock: he crews a boat waiting at it — dockBoatFor)
 }
 
 function handleTap(sx,sy,shift){
@@ -1245,6 +1262,10 @@ function __handleTapInner(sx,sy,shift){
   // 2c. Garrison load mode: each tap sends a unit into the container (stays armed).
   if(window.settingGarrison){
     garrisonLoadTap(sx, sy);
+    return;
+  }
+  if(window.settingTrap){
+    trapTap(sx, sy);
     return;
   }
 
@@ -1308,8 +1329,10 @@ function __handleTapInner(sx,sy,shift){
   let haveUnits=selected.some(s=>s.type==='unit'&&s.team===myTeam);
   let haveVillagers=selected.some(s=>s.type==='unit'&&s.utype==='villager'&&s.team===myTeam);
   if(haveUnits){
+    // Alt + click: the second action (villagers into an own shelter, an escort) — as Alt + right-click (doCommand)
+    if(altSecondAction(sx,sy)){ doCommand(sx,sy); finishMobileUnitCommand(); return; }
     // Tapped on own sheep with villagers → harvest command; an own empty boat → they crew it
-    if(tappedOwn&&((tappedOwn.utype==='sheep'&&haveVillagers)||boatWantsCrew(tappedOwn))){
+    if(tappedOwn&&((tappedOwn.utype==='sheep'&&haveVillagers)||boatWantsCrew(tappedOwn)||boatFetches(tappedOwn))){   // (…a boat in hand, one on foot tapped: fetched)
       doCommand(sx,sy);
       finishMobileUnitCommand();
       return;
@@ -1347,6 +1370,8 @@ function __handleTapInner(sx,sy,shift){
     // Tapped on enemy, own building with work, or empty map → command
     // (move/gather/build/repair/attack) — doCommand resolves the target.
     doCommand(sx,sy);
+    // (a boat sent with its sheep to the sea dragon stays in hand: the dragon it buys is in hand after it)
+    if(tappedEnemy&&tappedEnemy.utype==='seadragon'&&selected.some(s=>isNavalUnit(s)&&(s.garrison||[]).some(id=>(entitiesById.get(id)||{}).utype==='sheep')))return;
     // One tap, both outcomes: ordering villagers onto an own UNFINISHED
     // foundation also selects the foundation itself, so its card (build
     // progress + the Cancel Build refund button) is immediately on screen
@@ -1637,7 +1662,7 @@ function getBuildingUnderCursor(sx, sy, filter) {
 
 // The dragon ridden and already in hand: a click goes THROUGH it to what is behind — aloft its box covers a good
 // part of the screen, and clicking it again means nothing (it is selected).
-function dragonInHand(e){ return e.utype === 'dragon' && e.rideLeft !== undefined && e.team === myTeam && selected.includes(e); }
+function dragonInHand(e){ return isLairBeast(e) && e.rideLeft !== undefined && e.team === myTeam && selected.includes(e); }
 function getUnitUnderCursor(sx, sy) {
   if (window.__pick3D) return window.__pick3D.unit || null; // 3D view (iso.js)
   let bestU = null;
@@ -1676,6 +1701,11 @@ function getUnitUnderCursor(sx, sy) {
         w = 70 * ZOOM + extraHit;
         hStart = 8 * ZOOM + extraHit;
         hEnd = -(dragonAloft(en) ? 150 : 80) * ZOOM - extraHit;   // (aloft it is drawn well above its spot on the ground)
+      } else if (en.utype === 'seadragon') {
+        // The Sea Dragon: its head and neck — the box for one not yet drawn; drawn, its own body is the test (below)
+        w = 34 * ZOOM + extraHit;
+        hStart = 14 * ZOOM + extraHit;
+        hEnd = -44 * ZOOM - extraHit;
       } else if (en.utype === 'tradecart') {
         // recentered wagon + yoked ox composite spans ~±42px around the
         // anchor — clicking anywhere on it (incl. the ox head) selects
@@ -1690,7 +1720,11 @@ function getUnitUnderCursor(sx, sy) {
 
       let dx = sx - scrx;
       let dy = sy - scry;
-      if (Math.abs(dx) <= w && dy <= hStart && dy >= hEnd) {
+      // …or on the drawn figure itself (entityPixelHit: the outline's own shape): at work a person leans and steps well
+      // out of the box about his tile's centre — a chopper's head and back stood outside it
+      const onArt = () => isFootUnit(en.utype) && Math.abs(dx) <= 30 * ZOOM && dy <= 12 * ZOOM && dy >= -46 * ZOOM && (() => { const l = screenToLogical(sx, sy); return entityPixelHit(en, l.x, l.y); })();
+      const drawn = en.utype === 'seadragon' ? SEADRAGON.hit(en, dx / ZOOM, dy / ZOOM, extraHit / ZOOM + 4) : null;
+      if (drawn !== null ? drawn : (Math.abs(dx) <= w && dy <= hStart && dy >= hEnd) || onArt()) {
         let sortY = en.y + en.x;
         if (sortY > bestSortY) {
           bestSortY = sortY;
@@ -1703,7 +1737,24 @@ function getUnitUnderCursor(sx, sy) {
 }
 
 function getResourceUnderCursor(sx, sy) {
-  if (window.__pick3D) return window.__pick3D.resource || null; // 3D view (iso.js)
+  const hit = window.__pick3D ? window.__pick3D.resource || null : resourceHit2D(sx, sy);   // (3D view: iso.js)
+  // (the wider pick only when it can mean the school: picking it, or sending a fishing boat — a troop boat's order on the
+  // water stays a move to the very spot)
+  return hit || (!selected.some(u => u.type === 'unit') || selected.some(u => boatFishes(u)) ? fishNear(screenToMap(sx, sy)) : null);
+}
+// A click on open water near a school picks it: the nearest seen one within FISH_PICK_R tiles of the point (its leapers
+// arc a little past its tile, and a school is a small mark to hit). Viewer-only: what the clicker has explored.
+const FISH_PICK_R = 1.6;
+function fishNear(p){
+  if (!p) return null; const tx = Math.floor(p.x), ty = Math.floor(p.y);
+  if (!inMapBounds(tx, ty) || !isSeaTile(map[ty][tx])) return null;
+  let best = null, bd = FISH_PICK_R * FISH_PICK_R;
+  for (let y = ty - 2; y <= ty + 2; y++) for (let x = tx - 2; x <= tx + 2; x++) {
+    if (!inMapBounds(x, y) || !(fog[y] && fog[y][x]) || seenTile(x, y).t !== TERRAIN.FISH) continue;
+    const d = (x + 0.5 - p.x) ** 2 + (y + 0.5 - p.y) ** 2; if (d < bd) { bd = d; best = { x, y, type: TERRAIN.FISH }; } }
+  return best;
+}
+function resourceHit2D(sx, sy) {
   let tile = screenToTile(sx, sy);
   let bestRes = null;
   let bestSortY = -9999;
@@ -1730,9 +1781,12 @@ function getResourceUnderCursor(sx, sy) {
         let hEnd = -20 * ZOOM;
         
         if (isForest) {
-          w = 12 * ZOOM;
-          hStart = 4 * ZOOM;
-          hEnd = -50 * ZOOM;
+          // (the drawn tree, no wider: its foot stands half a tile up the screen from this anchor; a pick reaching past
+          // the art took the click meant for a villager beside it)
+          scry -= 14 * ZOOM;
+          w = 7 * ZOOM;
+          hStart = 6 * ZOOM;
+          hEnd = -30 * ZOOM;
         } else if (isGold || isStone) {
           w = 16 * ZOOM;
           hStart = 2 * ZOOM;
@@ -1753,7 +1807,9 @@ function getResourceUnderCursor(sx, sy) {
         
         let clickDx = sx - scrx;
         let clickDy = sy - scry;
-        if (Math.abs(clickDx) <= w && clickDy <= hStart && clickDy >= hEnd) {
+        // a tree: its trunk's box or its crown — an oval over it (the cartoon crown, render-terrain TREE_CROWNS)
+        const crown = isForest && (clickDx / (28 * ZOOM)) ** 2 + ((clickDy + 50 * ZOOM) / (27 * ZOOM)) ** 2 <= 1;
+        if (crown || (Math.abs(clickDx) <= w && clickDy <= hStart && clickDy >= hEnd)) {
           let sortY = ty + tx;
           if (sortY > bestSortY) {
             bestSortY = sortY;
@@ -1783,12 +1839,90 @@ function selectResourceUnder(sx, sy){
   if (!(r && rt && isResourceTerrain(rt.t) && fog[r.y] && fog[r.y][r.x])) return false;
   selectResourceAt(r.x, r.y); return true;
 }
-// An own boat with a free seat while units on foot are selected: a click on it means "board it", not "select it"
+// The action cursor (desktop, viewer-only): what a right-click here would do with the selection — the same targets
+// doCommand resolves — shown as its icon (cursors/<action>.png, tools/build-cursors.py); null: the plain pointer.
+// A building the selection's loaded villagers can bank at (own, finished, taking what one of them carries) — a right-click
+// on it is a drop-off (doCommand's dropAt; execUnitCommand sends them to unload and back to their work)
+function dropSiteFor(en){
+  return en.type === 'building' && en.team === myTeam && en.complete && en.hp > 0
+    && selected.some(s => s.type === 'unit' && s.team === myTeam && s.utype === 'villager' && s.carrying > 0 && dropAccepts(en, s.carryType));
+}
+// Alt + left-click means the same second action as Alt + right-click (a Mac's trackpad has no easy right button)
+function altSecondAction(sx, sy){ if (!altHeld || !selected.some(s => s.type === 'unit' && s.team === myTeam)) return false; const a = hoverActionAt(sx, sy); return a === 'enter' || a === 'guard'; }
+// Alt held (the second actions — viewer-only: read at the click into the command's fields). Its own key never reaches
+// the browser (on Windows a bare Alt would open the menu bar); a change redraws the action cursor where the mouse is.
+let altHeld = false;
+function setAltHeld(v){ if (altHeld === v) return; altHeld = v; if (actCursorLast) refreshActionCursor(...actCursorLast); }
+window.addEventListener('keydown', e => { if (e.key === 'Alt') { if (!/INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '')) e.preventDefault(); setAltHeld(true); } });
+window.addEventListener('keyup', e => { if (e.key === 'Alt') { e.preventDefault(); setAltHeld(false); } });
+window.addEventListener('blur', () => setAltHeld(false));
+for (const ev of ['mousedown', 'mousemove', 'contextmenu']) window.addEventListener(ev, e => setAltHeld(!!e.altKey), true);
+const ACT_CURSORS = { chop: [5, 5], mine: [7, 7], build: [7, 7], attack: [4, 4], forage: [17, 15], fish: [17, 15], board: [17, 15],
+  farm: [5, 8], butcher: [7, 5], reseed: [17, 17], trade: [17, 17], enter: [17, 17], drop: [17, 17], guard: [17, 17], none: [17, 17] };   // (hotspots: a tool's head, else the middle)
+function hoverActionAt(sx, sy){
+  if (gameOver || placing || window.isDraggingWall) return null;
+  if (window.settingRally || window.settingGuard) return null;   // (planting a rally point or a guard post: its own white flag ghost shows where)
+  if (window.settingTrap != null) return null;   // (laying a Fish Trap: its ghost shows where — render.js)
+  if (window.settingGarrison != null) {   // (the Crew / Garrison load mode: the door over one that fits — its seats too)
+    const c = entitiesById.get(window.settingGarrison), u = getUnitUnderCursor(sx, sy);
+    if (!c || !u || u.team !== myTeam || u === c || u.type !== 'unit') return null;
+    return !u.garrisonedIn && canGarrisonIn(c, myTeam, u) && ramSeatsFree(c) >= garrisonSeats(c, u) ? 'enter' : 'none';
+  }
+  const mine = selected.filter(s => s.type === 'unit' && s.team === myTeam && s.hp > 0); if (!mine.length) return null;
+  // a trade cart onto another player's Market: a route
+  if (mine.some(s => s.utype === 'tradecart') && getBuildingUnderCursor(sx, sy, en => en.btype === 'MARKET' && en.team !== myTeam && isPlayerTeam(en.team))) return 'trade';
+  const vils = mine.some(s => s.utype === 'villager'), fishers = mine.some(s => isNavalUnit(s) && boatFishes(s)), fighters = mine.some(s => s.atk > 0 && !isNavalUnit(s)), shooters = fighters || mine.some(s => boatReach(s) > 0), boarders = mine.some(s => boatBoards(s));   // (a boat's archers shoot units, not buildings)
+  let u = getUnitUnderCursor(sx, sy);
+  if (u && u.team !== myTeam) { const tx = Math.floor(u.x), ty = Math.floor(u.y); if (!((fog[ty] && fog[ty][tx] === 2) || dragonSeenByAll(u))) u = null; }
+  if (u) {
+    if (u.utype === 'sheep' || u.utype === 'sheep_carcass') return vils ? 'butcher' : null;   // (a villager's one job: slaughter and carve — anyone else only walks there, execUnitCommand)
+    if (u.utype === 'ram' && u.team === myTeam && ramSeatsFree(u) > 0 && mine.some(s => canRideRam(s))) return 'enter';   // (soldiers on foot ride it)
+    if (boatWantsCrew(u) || boatFetches(u)) return 'board';   // (an enemy's empty boat too: taken, not sunk; boats in hand over one on foot: fetched)
+    if (isCrewlessBoat(u) && u.team !== myTeam) return isEnemyOf(myTeam, u) && mine.some(s => sinksBoats(s)) ? 'attack' : null;   // (an empty boat: boarded — only a trebuchet sinks it)
+    if (isEnemyOf(myTeam, u) || isWildPredator(u)) return shooters || (boarders && isCarrierBoat(u)) ? 'attack' : null;
+  }
+  if (getBuildingUnderCursor(sx, sy, en => isEnemyOf(myTeam, en) && !isIndestructible(en) && buildingFogLevel(en) >= 1)) return fighters || mine.some(s => boatSieges(s)) ? 'attack' : null;   // (a trebuchet aboard a Barge: from the sea)
+  if (altHeld) {   // (the second actions: doCommand's enterAt / escort)
+    if (vils && getBuildingUnderCursor(sx, sy, en => en.type === 'building' && en.team === myTeam && en.complete && en.hp > 0 && garrisonCap(en) > 0)) return 'enter';
+    if (u && u.team === myTeam && u.type === 'unit' && !mine.includes(u)) return 'guard';
+  }
+  if (getBuildingUnderCursor(sx, sy, en => dropSiteFor(en) && !(vils && selectionWorkTarget(en, true)))) return 'drop';
+  if (vils) { const b = getBuildingUnderCursor(sx, sy, en => selectionWorkTarget(en, true));
+    if (b) return b.btype === 'FARM' && b.exhausted ? 'reseed' : !b.complete || b.hp < b.maxHp ? 'build'
+      : b.btype === 'DOCK' ? 'board' : b.btype === 'LCAMP' ? 'chop' : b.btype === 'MCAMP' ? 'mine' : b.btype === 'FARM' ? 'farm' : 'forage'; }   // (a camp: its resource; the Mill: food)
+  const r = getResourceUnderCursor(sx, sy); if (!r || !(fog[r.y] && fog[r.y][r.x])) return null;
+  const t = seenTile(r.x, r.y).t;
+  if (t === TERRAIN.FISH) return fishers ? 'fish' : null;
+  if (!vils) return null;
+  return t === TERRAIN.FOREST ? 'chop' : t === TERRAIN.GOLD || t === TERRAIN.STONE ? 'mine' : t === TERRAIN.BERRIES ? 'forage' : t === TERRAIN.FARM ? 'farm' : null;
+}
+const actCursorCss = a => a && ACT_CURSORS[a] ? `url(cursors/${a}.png) ${ACT_CURSORS[a][0]} ${ACT_CURSORS[a][1]}, pointer` : '';
+// set on the view under the mouse (2D canvas or the 3D view's), once a frame at most; pick3D: the 3D view's picking
+let actCursorPend = false, actCursorLast = null;
+function refreshActionCursor(el, sx, sy, pick3D){
+  actCursorLast = [el, sx, sy, pick3D];
+  if (actCursorPend || !el) return; actCursorPend = true;
+  requestAnimationFrame(() => { actCursorPend = false;
+    let a = null; try { a = pick3D ? pick3D(() => hoverActionAt(sx, sy)) : hoverActionAt(sx, sy); } catch (err) { a = null; }
+    const css = actCursorCss(a); if (el.style.cursor !== css) el.style.cursor = css; });
+}
+// …again where the mouse last was (js/ui.js: the selection changed without the mouse moving)
+function refreshActionCursorNow(){ if (actCursorLast) refreshActionCursor(...actCursorLast); }
+// A boat with a free seat — an own one, or anyone's lying empty (boatOpenTo) — while units on foot are selected: a click
+// on it means "board it", not "select it" / "attack it"
+// Only boats in hand, and one of its own on foot under the click with a seat for him in one of them: "fetch him" —
+// he is ordered aboard and the boat puts in for him (execUnitCommand, pathToBoard).
+function boatFetches(u){
+  return !!u && u.type === 'unit' && u.team === myTeam && !isNavalUnit(u) && !u.garrisonedIn && selected.length > 0
+    && selected.every(s => s.type === 'unit' && s.team === myTeam && isNavalUnit(s))
+    && selected.some(s => isCarrierBoat(s) && canGarrisonIn(s, myTeam, u) && garrisonHasRoom(s, u));
+}
 function boatWantsCrew(u){
-  return u && u.utype === 'fishingship' && u.team === myTeam
-    && selected.some(s => s.type === 'unit' && isFootUnit(s.utype) && s.team === myTeam && garrisonHasRoom(u, s));
+  return u && boatOpenTo(u, myTeam)
+    && selected.some(s => s.type === 'unit' && boardsBoat(u, s) && s.team === myTeam && garrisonHasRoom(u, s));
 }
 function doSelect(sx,sy,shift){
+  if(altSecondAction(sx,sy)){ doCommand(sx,sy); return; }   // (Alt + click: the second action — classic keeps its selection, as its right-click)
   if(gameOver)return; // match is over — See Map is view-only (pan/zoom stay live)
   let tile=screenToTile(sx,sy);
   let clicked=getUnitUnderCursor(sx, sy);
@@ -1980,6 +2114,8 @@ function doCommand(sx,sy){
       target = clickedUnit;
     } else if (boatWantsCrew(clickedUnit)) {
       target = clickedUnit;   // an own empty boat with walkers selected: one boards it (execUnitCommand's boarding branch)
+    } else if (boatFetches(clickedUnit)) {
+      followTarget = clickedUnit;   // boats in hand, one of its own on foot clicked: he is fetched (execUnitCommand)
     } else {
       // Click-to-board and click-to-escort are DISABLED: a friendly unit under
       // the cursor is NOT a target — left/right-clicking it is a plain move.
@@ -1988,7 +2124,7 @@ function doCommand(sx,sy){
     }
   }
   if(!target){
-    target = getBuildingUnderCursor(sx, sy, en => isEnemyOf(myTeam, en) && buildingFogLevel(en) >= 1);   // (in sight, or seen and in the fog: AoE2 lets you attack what you remember)
+    target = getBuildingUnderCursor(sx, sy, en => isEnemyOf(myTeam, en) && !isIndestructible(en) && buildingFogLevel(en) >= 1);   // (in sight, or seen and in the fog: AoE2 lets you attack what you remember)
   }
   // Trade cart onto an ALLY's Market: an allied market is same-side-but-not-own,
   // so it's dropped by both the enemy-target and own-building filters — pass it
@@ -2020,9 +2156,19 @@ function doCommand(sx,sy){
     buildTarget = getBuildingUnderCursor(sx, sy, en => selectionWorkTarget(en, true));
   }
   if(buildTarget)followTarget=null;
+  // Alt + right-click (altHeld): the second action — villagers into an own Town Center or tower (enterAt), an escort
+  // of an own unit (followTarget); else a loaded villager's own drop site banks the load (dropAt), then back to work.
+  let enterAt = null, dropAt = null;
+  const shelterOf = en => en.type === 'building' && en.team === myTeam && en.complete && en.hp > 0 && garrisonCap(en) > 0;
+  if (altHeld && !target) {
+    const vilSel = selected.some(s => s.type === 'unit' && s.team === myTeam && s.utype === 'villager');
+    enterAt = vilSel ? getBuildingUnderCursor(sx, sy, shelterOf) : null;
+    if (enterAt) { buildTarget = null; followTarget = null; }
+    else if (clickedUnit && clickedUnit.team === myTeam && clickedUnit.type === 'unit' && !selected.includes(clickedUnit)) { followTarget = clickedUnit; buildTarget = null; }
+  } else if (!target && !buildTarget) dropAt = getBuildingUnderCursor(sx, sy, en => dropSiteFor(en));   // (a camp or Mill: work there — it banks a matching load on the way)
   if(target && target.utype==='sheep_carcass')markerColor='#ff0';
   else if(target && target.type==='building' && target.btype==='MARKET' && target.team!==myTeam)markerColor='#0af'; // trade, not attack
-  else if(target && (target.utype==='ram' || target.utype==='fishingship') && target.team===myTeam)markerColor='#0af'; // board, not attack
+  else if(target && ((target.utype==='ram' && target.team===myTeam) || boatWantsCrew(target)))markerColor='#0af'; // board, not attack
   else if(target)markerColor='#f44';
   else if(buildTarget)markerColor='#0af';
   else if(followTarget)markerColor='#0f8';
@@ -2063,7 +2209,7 @@ function doCommand(sx,sy){
     movers.forEach(s => {
       let farmFull = s.utype === 'villager' && farmSlots !== Infinity && farmSlots-- <= 0;
       // (boarding a boat: they stay selected, so the selection passes to the boat as they step in — enterGarrison)
-      let boarding = target && target.utype === 'fishingship' && target.team === myTeam && isFootUnit(s.utype);
+      let boarding = target && boatOpenTo(target, myTeam) && boardsBoat(target, s);
       let keep = unexplored || farmFull || boarding || (plainWalk && !(GATHERABLE_T && (s.utype === 'villager' || gatherTaskFor(s, t0p.t))));
       if(!keep) committedTask = true;
       pendingOrderUI.set(s.id, { t: tick, keep, farmFull });
@@ -2092,7 +2238,8 @@ function doCommand(sx,sy){
     tileX: tile.x, tileY: tile.y,
     targetId: target ? target.id : null,
     buildTargetId: buildTarget ? buildTarget.id : null,
-    followId: followTarget ? followTarget.id : null
+    followId: followTarget ? followTarget.id : null,
+    enterId: enterAt ? enterAt.id : null, dropId: dropAt ? dropAt.id : null
   });
 }
 

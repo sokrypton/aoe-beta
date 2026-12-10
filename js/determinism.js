@@ -73,6 +73,7 @@ function detEntityHash(e){
   h = detMix(h, e.garrisonedIn == null ? -1 : e.garrisonedIn);
   h = detMix(h, e.complete ? 1 : 0);
   h = detMix(h, e.setup || 0);   // a trebuchet's set-up clock (sim-read: gates its moving and its shooting)
+  h = detMix(h, e.rampT || 0);   // a Barge's ramp: the one on it (sim-read: gates its ramp, its sailing, who goes next)
   if (e.guard) { const g = e.guard; h = detMixFloat(h, g.x); h = detMixFloat(h, g.y); h = detMix(h, g.tgt == null ? -1 : g.tgt); h = detMix(h, g.cd); h = detMix(h, g.scan); }   // a barracks' yard guard (sim-read)
   // Research rides the building entity — hash it so a divergent
   // research clock trips the checksum before it silently lands a mistimed
@@ -83,8 +84,15 @@ function detEntityHash(e){
   h = detMixStr(h, e.research && typeof e.research.target === 'string' ? e.research.target : null);
   h = detMix(h, e.leashCooling ? 1 : 0); // bear leash hysteresis (sim-read)
   h = detMix(h, e.awake ? 1 : 0); h = detMix(h, e.spent ? 1 : 0); if (e.faceAng !== undefined) h = detMixFloat(h, e.faceAng); h = detMix(h, e.calmSince === undefined ? -1 : e.calmSince);
-  h = detMix(h, e.rideLeft === undefined ? -1 : e.rideLeft); h = detMixFloat(h, e.eatLeft === undefined ? -1 : e.eatLeft); h = detMix(h, e.eatId === undefined ? -1 : e.eatId); h = detMix(h, e.offered ? 1 : 0); h = detMix(h, e.offerTo === undefined ? -1 : e.offerTo); h = detMix(h, e.homing ? 1 : 0); h = detMix(h, e.tameReadyAt || 0); h = detMix(h, e.flyTarget === undefined ? -1 : e.flyTarget);
+  h = detMix(h, e.air || 0); h = detMix(h, e.rideLeft === undefined ? -1 : e.rideLeft); h = detMixFloat(h, e.eatLeft === undefined ? -1 : e.eatLeft); h = detMix(h, e.eatId === undefined ? -1 : e.eatId); h = detMix(h, e.offered ? 1 : 0); h = detMix(h, e.offerTo === undefined ? -1 : e.offerTo); h = detMix(h, e.homing ? 1 : 0); h = detMix(h, e.tameReadyAt || 0); h = detMix(h, e.flyTarget === undefined ? -1 : e.flyTarget);
   if (e.flyX !== undefined) { h = detMixFloat(h, e.flyX); h = detMixFloat(h, e.flyY); } // the dragon's sleep (sim-read)
+  if (e.jet) { h = detMixFloat(h, e.jet); h = detMixFloat(h, e.jetX); h = detMixFloat(h, e.jetY); } // the sea dragon's water jet (sim-read)
+  if (e.leap) h = detMixFloat(h, e.leap);
+  if (e.leapX0 !== undefined) { h = detMixFloat(h, e.leapX0); h = detMixFloat(h, e.leapY0); h = detMixFloat(h, e.leapX); h = detMixFloat(h, e.leapY); } // its leap (sim-read)
+  if (e.leapAt) h = detMix(h, e.leapAt);
+  if (e.circ) h = detMix(h, e.circ);
+  if (e.spd) h = detMixFloat(h, e.spd); // the sea dragon's way on it (sim-read)
+  if (e.body) for (let i = 0; i < e.body.length; i++) h = detMix(h, e.body[i]); // the tiles its body blocks (sim-read)
   // Fields the sim reads on later ticks that previously went unhashed — a
   // divergence here only tripped the checksum once it eventually moved
   // hp/x/y, often far outside the resync window.
@@ -98,6 +106,7 @@ function detEntityHash(e){
   h = detMix(h, e.carryMax || 0);
   h = detMix(h, e.maxHp || 0);
   h = detMix(h, e.exhausted ? 1 : 0);             // farm lifecycle
+  h = detMix(h, e.farmMax || 0);                  // a planted farm's full food (plantFarm / reseedFarm)
   h = detMix(h, e.trainTick || 0);                // training clock
   h = detMixFloat(h, e.buildProgress || 0);       // construction clock
   // Multi-builder census (countSiteWorker, js/logic.js): lastWorkers sets the
@@ -154,7 +163,6 @@ function detEntityHash(e){
   h = detMixStr(h, e.prevTask);
   // Stuck-watchdog watch entry (it force-clears tasks, so WHEN it fires is
   // sim state — see updateStuckWatchdog, js/logic.js).
-  h = detMix(h, e.fledBearId == null ? -1 : e.fledBearId); // bear-hunt trigger (js/ai.js reads it)
   h = detMix(h, e.stepWait || 0); // blocked-lane wait counter (stepBlocked, js/pathfinding.js)
   h = detMixFloat(h, e.groupSpeed || 0); // formation pace cap (unitMoveSpeed, js/logic.js)
   h = detMix(h, e.stuck ? e.stuck.since : -1);
@@ -206,13 +214,13 @@ const DET_HASHED_KEYS = new Set([
   'id','type','btype','utype','team','x','y','hp','task','target','buildTarget','guard',
   'garrisonTarget','path','moveT','progress','carrying','carryType','atkCooldown',
   'gatherCooldown','garrisonedIn','complete','research','leashCooling','atk','range',
-  'speed','carryMax','maxHp','exhausted','trainTick','buildProgress','workTick',
+  'speed','carryMax','maxHp','exhausted','farmMax','trainTick','buildProgress','workTick',
   'curWorkers','lastWorkers','repairAccum','rallyX','rallyY','rallyTargetId','queue',
   'garrison','buildQueue','locked','rallyResourceType','gatherX','gatherY',
   'explicitAttack','explicitReseed','defendX','defendY','savedTask','buildBackoffUntil','retry','avoid',
-  'order','prevTask','fledBearId','stepWait','groupSpeed','stuck','chaseProg',
+  'order','prevTask','stepWait','groupSpeed','stuck','chaseProg',
   'lastAtkTick','unreachUntil','unreachId','tradeHomeId','tradeDestId','tradePhase','lastDodgeTick','dodgeCount',
-  'stance','formation','formDir','retreatUntil','lastEnemyHitTick','lastMeleeHitTick','possessed','idleFarm','freeVillagerQueued','awake','calmSince','spent','faceAng','rideLeft','eatLeft','eatId','offered','offerTo','homing','tameReadyAt','flyTarget','flyX','flyY','woodDebt','stoneDebt','eatTicks','gateProgress','salvage','pressWalk',
+  'air','stance','formation','formDir','retreatUntil','lastEnemyHitTick','lastMeleeHitTick','possessed','idleFarm','freeVillagerQueued','awake','calmSince','spent','faceAng','jet','jetX','jetY','body','circ','spd','leap','leapX0','leapY0','leapX','leapY','leapAt','rideLeft','eatLeft','eatId','offered','offerTo','homing','tameReadyAt','flyTarget','flyX','flyY','woodDebt','stoneDebt','eatTicks','gateProgress','salvage','pressWalk',
 ]);
 // Viewer-only, cosmetic, constant-from-type, or derivable from already-hashed
 // state — legitimately NOT hashed:
@@ -274,6 +282,7 @@ function simChecksum(){
     for (let x = 0; x < MAP; x++) {
       h = detMix(h, row[x].t);
       if (row[x].res) h = detMixFloat(h, row[x].res);
+      if (row[x].trap) h = detMix(h, row[x].trap);   // (a Fish Trap)
     }
   }
   h = detMix(h, nextId);
@@ -329,6 +338,14 @@ function simChecksum(){
         h = detMix(h, sq ? 1 : 0);
         if (sq) { h = detMix(h, sq.state); h = detMix(h, sq.x); h = detMix(h, sq.y); h = detMix(h, sq.raid); h = detMix(h, sq.power);
           h = detMix(h, sq.since); h = detMix(h, sq.best == null ? -1 : sq.best); h = detMix(h, sq.ids.length); for (const id of sq.ids) h = detMix(h, id); } }
+      h = detMix(h, ai.lastNavyTick == null ? -1 : ai.lastNavyTick);
+      h = detMix(h, ai.seaRaided ? 1 : 0);
+      { const nv = ai.navy;                                                    // the boat detachment (aiNavy)
+        h = detMix(h, nv ? 1 : 0);
+        if (nv) { h = detMix(h, nv.ferry); h = detMix(h, nv.state); h = detMix(h, nv.land); h = detMix(h, nv.x); h = detMix(h, nv.y); h = detMix(h, nv.since); h = detMix(h, nv.sent || 0); h = detMix(h, nv.ids.length); for (const id of nv.ids) h = detMix(h, id); } }
+      h = detMix(h, ai.ferryOwed || 0);
+      h = detMix(h, ai.lifts.length);                                         // the army's ferries (aiCrossing)
+      for (const l of ai.lifts) { h = detMix(h, l.ferry); h = detMix(h, l.state); h = detMix(h, l.x); h = detMix(h, l.y); h = detMix(h, l.since); h = detMix(h, l.ids.length); for (const id of l.ids) h = detMix(h, id); }
       h = detMix(h, ai.militiaUntil == null ? -1 : ai.militiaUntil);        // civilian-militia window (bell suppression)
       h = detMix(h, ai.savingForAge ? 1 : 0);
       h = detMix(h, ai.lastAgeUpTick == null ? -1 : ai.lastAgeUpTick);
@@ -365,7 +382,7 @@ function simChecksum(){
       h = detMix(h, ai.gatePairs ? ai.gatePairs.length : -1);
       if (ai.gatesDone) for (let gi = 0; gi < (ai.gatePairs ? ai.gatePairs.length : 0); gi++) h = detMix(h, ai.gatesDone[gi] ? 1 : 0);
       h = detMixFloat(h, ai.wallRadiusUsed || 0); h = detMixFloat(h, ai.wallCx || 0); h = detMixFloat(h, ai.wallCy || 0);
-      if (ai.dangerZones) for (const z of ai.dangerZones) { h = detMix(h, z.x); h = detMix(h, z.y); h = detMix(h, z.until); h = detMix(h, z.bearId || -1); }
+      if (ai.dangerZones) for (const z of ai.dangerZones) { h = detMix(h, z.x); h = detMix(h, z.y); h = detMix(h, z.until); h = detMix(h, z.bearId || -1); h = detMix(h, z.by || -1); h = detMix(h, z.r || 4); }
     }
     let hit = lastTeamHit && lastTeamHit[t];
     h = detMix(h, hit ? hit.tick : -1);

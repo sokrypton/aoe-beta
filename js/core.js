@@ -51,6 +51,11 @@ X.scale(dpr,dpr);
 // off, the land runs to the map's edge (the sea past it only art).
 const SEA_BELT=6, LAND_SIZES={small:60,medium:90,large:120,huge:160};
 let COAST_BELT=SEA_BELT;
+// Islands (genMap carveIslands): the least sea between two islands, in tiles; a home island's radius as a share of the
+// land's width; how far its middle is drawn in from its town (×map scale); how far a rim wanders (share of the radius);
+// the smallest island worth making.
+const ISLE_SEA=10, ISLE_HOME=0.25, ISLE_INWARD=3, ISLE_WANDER=0.16, ISLE_MIN=7;
+const ISLE_MID=9, ISLE_HOME_LEAST=0.2;   // the middle island's least radius, kept for it while a home island stays this share of the land's width
 const MAP_SIZES={};
 function setSeaBelt(on){ COAST_BELT=on?SEA_BELT:0; for(const k in LAND_SIZES)MAP_SIZES[k]=LAND_SIZES[k]+2*COAST_BELT; }
 setSeaBelt(true);
@@ -170,7 +175,7 @@ const AGES = [
 const AGE_REQ = {
   spearman:1, archer:1, scout:1, knight:2, ram:2, trebuchet:2,
   TOWER:1, SWALL:1, SGATE:1, CASTLE:2,
-  MARKET:1, tradecart:1
+  MARKET:1, tradecart:1, ferry:1, fishtrap:1, barge:2
 };
 function ageReq(type){ return AGE_REQ[type] || 0; }
 function isUnlocked(team, type){ return teamAge && isPlayerTeam(team) ? teamAge[team] >= ageReq(type) : true; }
@@ -362,12 +367,12 @@ const UPGRADES = {
   // against a 0.45 impact radius, so cavalry outruns arrows. No apply sweep:
   // the aim point is computed per shot.
   ballistics: {age:2, cost:{f:300, w:175}, researchTicks:T30(1800), name:'Ballistics', desc:'Archers and towers lead moving targets'},
-  // At the Dock (AoE2 DE data: 100F 125W, 30 s; DE: fishing ships work 25% faster). No sweep: live, gatherCooldownFor.
-  gillnets: {age:1, cost:{f:100, w:125}, researchTicks:T30(900), name:'Gillnets', desc:'Boats fish 25% faster'},
   // At the Dock: the fleet rigged with sails (till then rowed). Ours, no AoE2 counterpart — its speed SAILS_SPEED ×.
   sails: {age:1, cost:{w:150}, researchTicks:T30(900), name:'Sails', desc:'Boats hoist sails and become Sailboats: they move 20% faster', apply(team){
-    entities.forEach(u => { if (u.type==='unit' && u.team===team && u.hp>0 && u.utype==='fishingship') u.speed = UNITS.fishingship.speed * SAILS_SPEED; });
+    entities.forEach(u => { if (u.type==='unit' && u.team===team && u.hp>0 && isNavalUnit(u)) u.speed = UNITS[u.utype].speed * SAILS_SPEED; });
   }},
+  // At the Dock: a boat whose Fish Trap runs out lays it again by itself (depleteGatherTile). Ours — AoE2's auto-reseed is a setting.
+  net_mending: {age:1, cost:{f:75, w:75}, researchTicks:T30(900), name:'Net Mending', desc:'A boat whose Fish Trap runs out lays it again by itself (100 wood each time)'},
 };
 const SAILS_SPEED = 1.2;
 // Stable bit index per tech (UPGRADES registry order) — teamTechs is a
@@ -510,8 +515,6 @@ function gatherCooldownFor(team, resource, baseCooldown){
     if (hasUpgrade(team,'bow_saw')) rate *= 1.2;
   } else if (resource === 'gold') {
     if (hasUpgrade(team,'gold_mining')) rate *= 1.15;
-  } else if (resource === 'fish') {
-    if (hasUpgrade(team,'gillnets')) rate *= 1.25;
   }
   return rate === 1 ? baseCooldown : Math.round(baseCooldown / rate);
 }
@@ -537,7 +540,7 @@ function buildingMaxHpFor(team, btype){
 // so the upgrade isn't dead weight until the next reseed cycle.
 function topUpTeamFarms(team, bonus){
   entities.forEach(f => {
-    if (f.type !== 'building' || f.btype !== 'FARM' || f.team !== team || f.hp <= 0) return;
+    if (f.type !== 'building' || f.btype !== 'FARM' || f.team !== team || f.hp <= 0) return;   // (its own foundations only: a planted farm is nobody's — the card counts from its next planting)
     let tile = map[f.y] && map[f.y][f.x];
     if (tile && tile.t === TERRAIN.FARM && tile.res > 0) {
       tile.res += bonus;
@@ -647,6 +650,12 @@ function freshAIState(team){
     waveCount: 0, lastWaveTick: null, lastWaveGlobalTick: null,
     // The field squad (controlAIMilitary, js/ai.js): {state, x, y, raid, power, since, best, ids} or null.
     squad: null,
+    // The boat detachment (aiNavy, js/ai.js): {ferry, ids, state, land, x, y, since, sent} or null.
+    navy: null,
+    ferryOwed: 0,       // a boat short for those waiting to cross (aiCrossing → aiEcoFund): 1 a Ferry, 2 a Barge
+    lifts: [],          // ferries carrying its army over the sea (aiCrossing): {ferry, ids, state, x, y, since}
+    seaRaided: false,   // an enemy boat has shot at its shore: a tower by its Dock is owed (planAIShoreTower)
+    lastNavyTick: -1,   // when its last patrol of the enemy's coast put out (aiNavy)
     // The seat's AI script (js/aiscript.js): the levers its rules have set (profile keys → values) and which rules
     // have fired. Hashed (aiScriptChecksum).
     scriptSet: null, scriptDone: null,
@@ -804,6 +813,43 @@ function isSeaTile(t){ return t.t===TERRAIN.WATER||t.t===TERRAIN.FISH; }
 // a terrain worked where it stands (trees, ore, bushes, schools) — what a click on it means to the gatherers; farms aside
 function isResourceTerrain(k){ return k===TERRAIN.FOREST||k===TERRAIN.GOLD||k===TERRAIN.STONE||k===TERRAIN.BERRIES||k===TERRAIN.FISH; }
 const FISH_FOOD=225;   // a school's food (AoE2's deep fish)
+// A Fish Trap (AoE2's: 100 wood, 715 food, Feudal): a net a crewed Fishing Ship lays on open sea — a school of a
+// player's making, then anyone's: a FISH tile marked tile.trap = 1 (SIM state: hashed, saved, snapshot), worked as a
+// school is, at TRAP_RATE a school's pace. Laid over TRAP_LAY ticks: till then its res is below zero,
+// what's left to lay (trapLaid: 0..1).
+const TRAP_FOOD=715, TRAP_COST={w:100}, TRAP_LAY=T30(600), TRAP_RATE=2/3;
+// Farms and Fish Traps are nobody's — a resource, as a berry bush is: any player's workers use them, and nothing can
+// damage one (only its food runs out). A Farm is its builder's while still a foundation, never planted (to build, to
+// cancel); planted it goes to gaia (plantFarm) and is anyone's to work or replant.
+// A building that takes a rally point: one that trains units (a Dock too: a boat sails there empty).
+function takesRally(b){ const d=BLDGS[b.btype]; return !!(d&&d.builds&&d.builds.length); }
+// One entity out of the viewer's selection (it died, went inside, was deleted). The list is replaced only when it
+// was in it: a picked resource (input.js selectedResource) is tied to the list it was picked with — replaced on every
+// death anywhere, the pick dropped by itself.
+function dropFromSelection(id){ if(selected.some(s=>s.id===id)) selected=selected.filter(s=>s.id!==id); }
+// How far a boat's people shoot from it: the longest range of the archers aboard (boatArcherFire) — 0, none aboard.
+// A trebuchet aboard (a Barge's): it shoots from the stopped boat — buildings, as on the land (boatTreb, js/logic.js).
+function boatSieges(b){ if(isNavalUnit(b)&&b.garrison) for(const id of b.garrison){ const a=entitiesById.get(id); if(a&&a.utype==='trebuchet')return true; } return false; }
+function boatReach(b){ let r=0; if(isNavalUnit(b)&&b.garrison) for(const id of b.garrison){ const a=entitiesById.get(id); if(a&&a.range>0&&a.atk>0&&a.range>r)r=a.range; } return r; }
+// Hand to hand between boats: a stopped boat's soldiers without a bow fight the crew of an enemy boat lying this near
+// (boatStrike, js/logic.js). boatBoards: it has such a soldier aboard.
+// A hit on a crewed boat lands on someone aboard (boatDefender); its hull is only chipped, never under BOAT_HULL_KEEP of
+// its hit points — the last of its people killed, it sinks (unless boarders step across: boatStrike).
+// Only a trebuchet's stone holes the hull itself (sinksBoats): a crewed boat goes down with all aboard, an empty one too.
+const BOAT_HULL_KEEP = 0.25;
+function sinksBoats(u){ return u.utype === 'trebuchet'; }
+function boatDefender(b){ let foe=null; if(isNavalUnit(b)&&b.garrison) for(const id of b.garrison){ const u=entitiesById.get(id); if(u&&u.hp>0&&(!foe||(!isArmyUnit(foe.utype)&&isArmyUnit(u.utype))))foe=u; } return foe; }   // (its soldiers first, then whoever sails it: garrison order)
+const BOAT_BOARD_REACH = 2;   // (hulls keep ~1.7 tiles apart)
+function boatBoards(b){ if(isNavalUnit(b)&&b.garrison) for(const id of b.garrison){ const a=entitiesById.get(id); if(a&&a.atk>0&&!(a.range>0)&&isArmyUnit(a.utype)&&isFootUnit(a.utype))return true; } return false; }   // (men on foot go over the side; a horse or a ram is cargo)
+function isIndestructible(e){ return e.type==='building'&&e.btype==='FARM'; }
+function farmIsFoundation(f){ return !f.complete&&!f.exhausted; }
+function farmOpenTo(f,team){ return !farmIsFoundation(f)||f.team===team; }
+// A farm planted by `team` (its build finished, a map's farm set down): gaia's from here; its full food — that team's
+// farm cards — kept on it for the crop's drawing (f.farmMax, hashed).
+function plantFarm(f,team){ if(f.btype!=='FARM')return; f.farmMax=farmFoodFor(team); f.team=GAIA_TEAM; }
+// (a boat at its 'trap' order is at work — laying — though it has no task: no idle mark over it)
+function layingTrap(u){ return !!(u.order&&u.order.kind==='trap'); }
+function trapLaid(t){ return t.res>0?1:Math.max(0,1+t.res/TRAP_FOOD); }
 // A Dock's frame: which face of its 3×3 has the shore (most land beside it; z0, x0, z1, x1 tie order), and T: its layout's
 // (u along the shore, v out to sea, 0..3) → tile-local (x, z). Sim state: terrain, and land/sea never changes under a Dock.
 function dockSide(x,y){
@@ -877,7 +923,7 @@ const BLDGS={
   // The Dock (AoE2 DE data: 150W, 1800 HP, 35 s, 0/7 armor, LOS 8): built ON the sea against the shore (onWater:
   // canPlace) by villagers on the land beside it; trains Fishing Ships and banks their catch (navalDrop — a villager
   // never drops at it, nor a boat anywhere else).
-  DOCK:{name:'Dock',w:3,h:3,hp:1800,cost:{w:150},onWater:true,navalDrop:'food',builds:['fishingship'],researches:['gillnets','sails'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Built on water against the shore. Trains Boats, takes in their catch, and researches Gillnets and Sails.',icon:'⚓'}
+  DOCK:{name:'Dock',w:3,h:3,hp:1800,cost:{w:150},onWater:true,navalDrop:'food',builds:['fishingship','ferry','barge'],researches:['sails','net_mending'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Built on water against the shore. Trains Boats, Ferries and Barges, takes in the catch, and researches Sails and Net Mending.',icon:'⚓'}
   // Research is distributed to the buildings that "own" each tech (AoE2-style):
   // see the `researches` arrays above — Barracks (military/armor/fortification),
   // Mill (farming), Lumber Camp (wood), Mining Camp (gold), Market (Guilds),
@@ -919,7 +965,10 @@ const UNITS={
   // at the Castle. It moves packed and shoots set up (TREB_SETUP ticks each way: e.setup, js/logic.js); nothing inside
   // minRange (AoE2 4). Packed armor; a wood vehicle (never auto-engages or retaliates — it shoots what it's sent at).
   // acc: its accuracy at a unit (AoC 15%; a ranged unit's default 80%, spawnProjectile) — a building it always hits.
-  trebuchet:{bonuses:{building:250},name:'Trebuchet',hp:150,atk:200,range:16,minRange:4,acc:0.15,speed:0.8,rof:T30(300),armor:{m:2,p:8},cost:{w:200,g:200},trainTime:T30(1500),desc:'Heavy siege engine. Hurls stones at buildings from far away. Packs up to move and sets up to shoot; helpless up close.',icon:'🪨'},
+  // bonuses.building 30 (AoE2's is 250): tuned to a ram's work on a building — ~223 a stone after a house's 7 pierce
+  // armor, one every 10 s: ~22 hp/s, the ram's 112 every 5. Its edge is its reach, not its damage: at AoE2's 450 a
+  // stone, an age early, two or three levelled a town from beyond every defence's range.
+  trebuchet:{bonuses:{building:30},name:'Trebuchet',hp:150,atk:200,range:16,minRange:4,acc:0.15,speed:0.8,rof:T30(300),armor:{m:2,p:8},cost:{w:200,g:200},trainTime:T30(1500),desc:'Heavy siege engine. Hurls stones at buildings from far away. Packs up to move and sets up to shoot; helpless up close.',icon:'🪨'},
   // Wild predator (AoE2 wolf logic, bear body): gaia team, lurks in the
   // wild, charges any player unit that wanders into its territory, then
   // returns to its den area when the prey escapes. Stronger than an AoE2
@@ -928,6 +977,7 @@ const UNITS={
   bear:{name:'Bear',hp:45,atk:7,range:0,speed:1.2,rof:T30(60),armor:{m:1,p:0},cost:{f:0},trainTime:T30(0),desc:'Wild animal. Attacks anyone who wanders too close.',icon:'🐻'},
   // The map's hazard: asleep at the centre; woken, its breath (updateDragonBehavior) burns everything in a cone.
   // It can't be killed — a killing blow knocks it out to sleep it off (damageEntity). A place to steer round.
+  seadragon:{name:'Sea Dragon',hp:800,atk:12,range:0,speed:1.0,rof:T30(150),armor:{m:2,p:3},cost:{f:0},trainTime:T30(0),desc:'Sleeps coiled in the middle of the sea — a boat that comes near wakes it, and it blows a jet of water at whatever it can reach. It cannot be killed: beaten down it only sleeps it off, healing. On its own it never leaves the water. Bring it a sheep by boat: it takes the sheep and the boat, and is yours to command for a while, over land too.',icon:'🐉'},
   dragon:{name:'Dragon',hp:800,atk:14,range:0,speed:1.0,rof:T30(75),armor:{m:2,p:3},bonuses:{building:24},cost:{f:0},trainTime:T30(0),desc:'Sleeps at the heart of the map — wake it and it breathes fire on everything near. It cannot be killed: beat it down and it only sleeps it off, healing. Keep away.',icon:'🐉'},
   sheep:{name:'Sheep',hp:7,atk:0,range:0,speed:0.7,rof:T30(60),armor:{m:0,p:0},cost:{f:0},trainTime:T30(0),food:100,desc:'Provides Food when harvested.',icon:'🐑'},
   sheep_carcass:{name:'Sheep Carcass',hp:100,atk:0,range:0,speed:0.0,rof:T30(60),armor:{m:0,p:0},cost:{f:0},trainTime:T30(0),desc:'Provides Food when harvested.',icon:'🍖'},
@@ -938,6 +988,10 @@ const UNITS={
   // Fishing Ship (AoE2 DE data: 75W, 50 HP, 1/1 armor, speed 1.26, LOS 5, 40 s): works the schools (TERRAIN.FISH) from
   // beside them and banks at a Dock (carryMax 15). Cost and train time a third of AoE2's: its crew is a 50-food villager. It floats: the sea is its ground (isNavalUnit, js/pathfinding.js).
   fishingship:{name:'Boat',hp:50,atk:0,range:0,speed:1.26,rof:T30(60),armor:{m:1,p:1},cost:{w:25},trainTime:T30(400),naval:true,carryMax:15,garrisonCap:2,desc:'Launched empty: a villager crews it alone and fishes, bringing the catch back to a Dock; or two soldiers on foot ride it along the coast (archers shoot from it when it stops).',icon:'⛵'},
+  // Ferry (AoE2 DE Transport Ship: 125W, 100 HP, 4/8 armor, 5 aboard): carries five on foot; rowed by those aboard (no
+  // crew of its own: empty, it waits as a boat does) till Sails. No pop of its own: its people carry theirs.
+  ferry:{name:'Ferry',hp:100,atk:0,range:0,speed:1.26,rof:T30(60),armor:{m:4,p:8},cost:{w:125},trainTime:T30(1380),naval:true,garrisonCap:5,transport:true,desc:'Carries five on foot — people, or sheep — across the water, rowed by those aboard (sailed after Sails). Tap the shore to put them ashore; archers aboard shoot when it stops.',icon:'⛵'},
+  barge:{name:'Barge',hp:220,atk:0,range:0,speed:1.05,rof:T30(60),armor:{m:4,p:8},cost:{w:225},trainTime:T30(1800),naval:true,garrisonCap:10,transport:true,desc:'A landing barge under sail: carries anything of the land across the water — horses, carts, rams, trebuchets. Ten places: a trebuchet or a ram takes four, a cart two. It lowers its ramp at the shore: they go aboard and ashore over it, one at a time. Tap the shore to put them ashore.',icon:'⛵'},
   tradecart:{name:'Trade Cart',hp:70,atk:0,range:0,speed:1.0,rof:T30(60),armor:{m:0,p:0},cost:{w:100,g:50},trainTime:T30(1530),desc:'Earns gold trading between your Market and another player’s. Farther Markets pay more.',icon:'🛒'}
 };
 
@@ -948,25 +1002,45 @@ const UNITS={
 const HARMLESS_ANIMALS = new Set(['sheep', 'sheep_carcass']); // never fight back, no death cry
 const WOOD_VEHICLES = new Set(['ram', 'tradecart', 'trebuchet']);          // timber rigs: collapse sound, wreck corpse, no blood, never retaliate
 function isHarmlessAnimal(u){ return HARMLESS_ANIMALS.has(u.utype); }
-// Gaia hunters with their own leashed behaviour (bear, dragon): not soldiers, no pop, no stance.
-function isWildPredator(u){ return u.utype === 'bear' || u.utype === 'dragon'; }
+// Gaia hunters with their own leashed behaviour (bear, dragon, sea dragon): not soldiers, no pop, no stance.
+function isWildPredator(u){ return u.utype === 'bear' || u.utype === 'dragon' || u.utype === 'seadragon'; }
+// The map's one great beast (the dragon; on Islands the sea dragon): never killed, only beaten into sleep; never picked a fight with unasked.
+function isLairBeast(u){ return u.utype === 'dragon' || u.utype === 'seadragon'; }
 function isWoodVehicle(u){ return WOOD_VEHICLES.has(u.utype); }
 // Afloat: the sea is its ground, the land its wall (tilePassable). A unit, or a walker stand-in ({team, naval}).
 function isNavalUnit(u){ return !!u && (u.naval === true || !!(UNITS[u.utype] && UNITS[u.utype].naval)); }
+// A boat that takes people aboard (its garrisonCap): the Fishing Ship (its crew) and the Ferry (passengers).
+function isCarrierBoat(u){ return isNavalUnit(u) && !!(UNITS[u.utype] && UNITS[u.utype].garrisonCap); }
 // Works, never fights: the villager and its fleet counterpart.
 function isWorkerUnit(u){ return u.utype === 'villager' || u.utype === 'fishingship'; }
-// A boat with nobody aboard: launched empty, it waits for someone on foot to board (canGarrisonIn) — it can't sail, fish or bank.
+// A boat with nobody aboard: launched empty, it sails where its owner sends it (as a sheep is driven) but can't fish or
+// bank, sees only the water round it (BOAT_EMPTY_LOS), and is anyone's to board (boatOpenTo) — an own boat called for puts in for its boarder (pathToBoard).
+// Is this villager on its way to SHELTER — walking to a building to hide in? One walking to board a boat (or a ram)
+// is at work: the bell's all-clear and the AI's shelter pass leave it be.
+function shelterBound(v){ if(v.task!=='garrison')return false; const g=entitiesById.get(v.garrisonTarget); return !!g&&g.type==='building'; }
+const BOAT_EMPTY_LOS = 2;
 function isCrewlessBoat(u){ return isNavalUnit(u) && !(u.garrison && u.garrison.length); }
+// Whose a boat is to board: its own team's — and, with nobody aboard, anyone's (the first aboard takes it: enterGarrison).
+// Who may go aboard: a Fishing Ship takes those on foot (one to fish or to ride) and sheep; a Ferry, the same; a
+// Barge, anything that goes by land — horse, cart, ram, a packed trebuchet (AoE2's Transport Ship).
+function boardsBoat(b, u){ return b.utype === 'barge' ? u.type === 'unit' && !isNavalUnit(u) && !isWildPredator(u) && u.utype !== 'sheep_carcass' : isFootUnit(u.utype) || u.utype === 'sheep'; }
+// What the heavy take of a Barge's ten places — an engine fills its deck's width: two of them, and two more on foot or
+// horse, fill it (bargeStow, render-units.js).
+const BARGE_SEATS = { trebuchet: 4, ram: 4, tradecart: 2 };
+// A boat that carries others over the water and lands them (the Ferry, the Barge) — not the Fishing Ship (its crew).
+function isTransportBoat(u){ return !!(u && UNITS[u.utype] && UNITS[u.utype].transport); }
+function boatOpenTo(b, team){ return isCarrierBoat(b) && (b.team === team || isCrewlessBoat(b)); }
 // Who rows it: the one aboard (any unit on foot); only a villager fishes — a soldier aboard is carried, not crew at the net.
 function boatCrewOf(u){ return isNavalUnit(u) && u.garrison && u.garrison.length ? entitiesById.get(u.garrison[0]) || null : null; }
-function boatFishes(u){ const c = boatCrewOf(u); return !!c && c.utype === 'villager'; }
+function boatFishes(u){ const c = boatCrewOf(u); return u.utype === 'fishingship' && !!c && c.utype === 'villager'; }   // (a ferry never: it only carries)
 // A SOLDIER fights on its own initiative — auto-engages, answers a sieged
 // ally's call. Not a villager (works), not an animal (bears run their own
 // leashed aggro), not a vehicle (carts are unarmed; rams strike only what
-// they're ordered onto).
+// they're ordered onto), not a boat (those aboard fight from it: a ferry called to a sieged building's defence took
+// a target it could never act on).
 function isSoldierUnit(u){
   return u.type === 'unit' && !isWorkerUnit(u) && !isWildPredator(u)
-    && !isHarmlessAnimal(u) && !isWoodVehicle(u);
+    && !isHarmlessAnimal(u) && !isWoodVehicle(u) && !isNavalUnit(u);
 }
 // Who may ride inside a ram: soldiers on foot (militia, spearmen, archers) — not villagers (AoE2), not cavalry.
 function canRideRam(u){ return u.type === 'unit' && u.utype !== 'villager' && isFootUnit(u.utype); }
@@ -1018,6 +1092,7 @@ const AI_BASE = {
   marketVil: 10,
   dockVil: 12,              // a Dock once the town has this many villagers (and fish in reach)
   maxFishingShips: 5,
+  navy: 1,                  // its boats in a fight (aiNavy): 0 none; 1 archers aboard a ferry — the shore's defence, a raid by sea; 2 a landing beside its attack's objective too
   ecoRatios: {forage:4,chop:4,mine_gold:4,mine_stone:1},
   farmShare: 4,
   targetFarms: 4,
@@ -1028,9 +1103,9 @@ const AI_BASE = {
   ageSurgeFactor: 0.6,
 };
 const AI_LEVELS = {
-  easy: { ...AI_BASE, aiTimeMult:2, name:'Easy', reactSec:2.5, decisionInterval:T30(300), maxVils:25, attackSize:2, waveCap:5, armyCap:8, armyMax:15, civilianMilitia:4, commitPercent:38, armyPerVil:0.3, attacksVillagers:false, wallRadius:4, wallAge:2, maxTowers:1, ageUpVils:[0,18,24], ageUpTick:[0,T30(21600),T30(63000)] },
+  easy: { ...AI_BASE, navy:0, aiTimeMult:2, name:'Easy', reactSec:2.5, decisionInterval:T30(300), maxVils:25, attackSize:2, waveCap:5, armyCap:8, armyMax:15, civilianMilitia:4, commitPercent:38, armyPerVil:0.3, attacksVillagers:false, wallRadius:4, wallAge:2, maxTowers:1, ageUpVils:[0,18,24], ageUpTick:[0,T30(21600),T30(63000)] },
   standard: { ...AI_BASE, aiTimeMult:1.33, name:'Medium', reactSec:1.5, decisionInterval:T30(180), maxVils:40, attackSize:3, waveCap:8, armyCap:12, commitPercent:56, armyPerVil:0.6, wallRadius:6, wallAge:2, maxTowers:1, ageUpVils:[0,20,28], ageUpTick:[0,T30(12600),T30(27000)] },
-  hard: { ...AI_BASE, aiTimeMult:1, name:'Hard', reactSec:0.8, decisionInterval:T30(120), maxVils:60, attackSize:4, waveCap:10, armyCap:24, commitPercent:75, armyPerVil:0.9, wallRadius:7, wallAge:2, maxTowers:2, ageUpVils:[0,21,30], ageUpTick:[0,T30(9000),T30(19800)] },
+  hard: { ...AI_BASE, navy:2, aiTimeMult:1, name:'Hard', reactSec:0.8, decisionInterval:T30(120), maxVils:60, attackSize:4, waveCap:10, armyCap:24, commitPercent:75, armyPerVil:0.9, wallRadius:7, wallAge:2, maxTowers:2, ageUpVils:[0,21,30], ageUpTick:[0,T30(9000),T30(19800)] },
 };
 // The AI's human limits are REAL time, so a faster game speed never makes it a faster opponent: it reacts to being hit
 // after reactSec real seconds, and above 2x its planning stretches to keep the 2x real-time pace. (GAME_SPEED is
@@ -1127,6 +1202,13 @@ function simClock(){ return (tick + simFrac()) / TPS; }
 // default 2× speed. Faster with the game, still when it pauses, never ahead of what the sim has run.
 const ART_SPEED = 2;
 function artNow(){ return simClock() * 1000 / ART_SPEED; }
+// A unit thrown by a blow (viewer-only; the sim has it set down at once, and never reads this): where the views draw it
+// meanwhile — on its way from where it was, fast at first and settling, over THROWN_MS of the art's clock.
+// thrownOffset: what to add to where it is, or null.
+const THROWN_MS = 500, _thrown = new Map();
+function unitThrown(o, fx, fy){ _thrown.set(o.id, { dx: fx - o.x, dy: fy - o.y, t: artNow() }); }
+function thrownOffset(e){ const h = _thrown.get(e.id); if (!h) return null; const u = Math.max(0, (artNow() - h.t) / THROWN_MS);   // (thrown within a tick: the drawn clock a part of a tick behind)
+  if (u >= 1 || artNow() < h.t - 1000) { _thrown.delete(e.id); return null; } const k = (1 - u) * (1 - u); return [h.dx * k, h.dy * k]; }
 function simDt(S, k){ const n = simClock(), d = S[k] == null ? 0 : Math.min(2, Math.max(0, n - S[k])); S[k] = n; return d; }
 // A corpse's age in game-time ms: sim ticks since its death plus the drawn part of the next (decay follows the game's
 // speed and pauses with it; saves and resyncs carry deathTick as is). Viewer-only: never read by the sim. A lab pins an
@@ -1717,7 +1799,8 @@ function updateTeamVision(){
       cy = Math.floor(e.y + (e.h || b.h) / 2);
     } else {
       if (e.utype === 'sheep') sight = 3;
-      else if (e.utype === 'dragon') sight = 11;   // (ridden: from the air it sees far — and ahead of its own speed)
+      else if (isCrewlessBoat(e)) sight = BOAT_EMPTY_LOS;   // (nobody aboard to look out: just enough that its owner finds it in the fog)
+      else if (isLairBeast(e)) sight = 11;   // (ridden: from the air it sees far — and ahead of its own speed)
       else if (e.utype === 'scout') sight = 7;
       else if (e.utype === 'trebuchet') sight = 18;   // (AoC LOS 18: it sees as far as it throws, range 16)
       else sight = 5;

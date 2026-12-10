@@ -34,6 +34,7 @@
 <script src="js/render-terrain.js"></script>
 <script src="js/render-buildings.js"></script>
 <script src="js/render-units.js"></script>
+<script src="js/render-seadragon.js"></script>
 <script src="js/render-outlines.js"></script>
 <script src="js/render-fx.js"></script>
 <script src="js/render.js"></script>
@@ -191,6 +192,7 @@ const ICONS = {
   sheep:             { animal: 'sheep', kind: 'idle', t: 0, yaw: 0.75, pitch: 0.2 },
   bear:              { animal: 'bear', kind: 'idle', t: 0, yaw: 0.75, pitch: 0.2 },
   dragon:            { animal: 'dragon', kind: 'roar', t: 0.5, yaw: 0.75, pitch: 0.25 },
+  seadragon:           { animal: 'seadragon', kind: 'portrait', yaw: 0.75, pitch: 0.2 },
   // ---- buildings: whole, from the map's isometric side (yaw π/4)
   'TC-dark':   { bldg: 'TC', age: 0, yaw: 0.785, pitch: 0.55 },
   'TC-feudal': { bldg: 'TC', age: 1, yaw: 0.785, pitch: 0.55 },
@@ -251,7 +253,6 @@ const ICONS = {
   'up-gold_mining':    { prop: 'tool', tool: 'pick', up: { bright: true }, dir: [0.5, 1, 0], ore: 'gold', yaw: 0.3, pitch: 0.3 },
   'up-guilds':         { prop: 'town', yaw: 0.785, pitch: 0.55 },
   'up-gillnets':       { prop: 'net', yaw: 0.3, pitch: 0.18 },
-  'up-sails':          { unit: 'fishingship', kind: 'walk', t: 0, yaw: 1.3, pitch: 0.25, eq: { sail: 1 } },
 };
 // Icons are for every player, so nothing wears a team's colour: one neutral leather tone stands in for it everywhere.
 const NEUTRAL = '#8a6440', NEUTRAL_DARK = '#5e4329';
