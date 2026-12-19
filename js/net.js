@@ -134,7 +134,7 @@ function mpTabId(){
 // stale cached build while the other has today's is a very real failure
 // mode that otherwise surfaces as inexplicable desync instead of a clear
 // "refresh your page".
-const NET_PROTOCOL_VERSION = 65; // v65: Islands — the middle is open sea, the Sea Dragon's lair
+const NET_PROTOCOL_VERSION = 66; // v66: a Barge keeps a tile clear of what stands on the shore (hullClear: its own water) — sim rule; v65: Islands — the middle is open sea, the Sea Dragon's lair
 
 // CompressionStream/DecompressionStream are stream-based (write in, read
 // chunks out), so both directions are inherently async. A single already-

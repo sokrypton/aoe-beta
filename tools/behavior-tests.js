@@ -1722,6 +1722,19 @@ async function withPage(browser, port, entry, fn){
           for (let i = 0; i < TREB_SETUP + 40; i++) update();
           T.ok('…then sails, the engine packed', tb.setup === 0 && (bg.x !== x0 || bg.y !== y0));
           hs.hp = 0; handleDeath(hs, 0); for (const u of [tb, bg]) { u.hp = 0; handleDeath(u, 1); } }
+        // a Barge's hull overhangs its tile: it keeps a tile clear of what stands on the shore — open beach excepted
+        { let g = null; for (let y = 3; y < MAP - 3 && !g; y++) for (let x = 3; x < MAP - 3 && !g; x++) { const t = map[y][x]; if (isSeaTile(t) || t.t !== TERRAIN.GRASS || t.occupied != null) continue;
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if ([1, 2, 3, 4].every(k => isSeaTile(map[y + dy * k][x + dx * k]) && map[y + dy * k][x + dx * k].occupied == null) && hullClear(x + dx, y + dy) && hullClear(x + dx * 2, y + dy * 2)) { g = { x, y, dx, dy }; break; } }
+          const ax = g.x + g.dx, ay = g.y + g.dy, bg = createUnit('barge', g.x + g.dx * 4, g.y + g.dy * 4, 0), fy = createUnit('ferry', g.x + g.dx * 4, g.y + g.dy * 4, 0), kn = createUnit('knight', bg.x, bg.y, 0); enterGarrison(kn, bg);
+          T.ok('a Barge may lie against open beach', tilePassable(ax, ay, bg.id) && regionsFor(bg).lab[ax + ay * MAP] > 0);
+          const wl = createBuilding('WALL', g.x, g.y, 1); wl.complete = true;
+          T.ok('a wall on the shore closes the water beside it to a Barge, not to a Ferry', !tilePassable(ax, ay, bg.id) && regionsFor(bg).lab[ax + ay * MAP] === 0 && tilePassable(ax, ay, fy.id) && regionsFor(fy).lab[ax + ay * MAP] > 0);
+          selected = [bg]; execUnitCommand({ tileX: g.x - g.dx, tileY: g.y - g.dy }); let near = true;
+          for (let i = 0; i < T30(600); i++) { update(); if (!hullClear(Math.round(bg.x), Math.round(bg.y))) near = false; }
+          T.ok('sent to land its load past the wall, it never comes alongside it', near && bg.hp > 0);
+          wl.hp = 0; handleDeath(wl, 0);
+          T.ok('the wall gone, the water is a Barge\'s again', tilePassable(ax, ay, bg.id) && regionsFor(bg).lab[ax + ay * MAP] > 0);
+          for (const u of [kn, bg, fy]) if (u.hp > 0) { u.hp = 0; handleDeath(u, 1); } }
         for (const u of [...cargo, rider, f2, fs, fOnly]) { u.hp = 0; handleDeath(u, 1); } }
       selected = [fy]; execUnitCommand({ tileX: 50, tileY: 50 });
       T.ok('an empty ferry sails where it is sent', fy.path.length > 0);

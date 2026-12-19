@@ -20,7 +20,8 @@ function passabilityChanged(){ passEpoch++; }
 // sim reads labels for equality only, so peers that cached different teams still agree.
 function passabilityChangedAt(x0,y0,w=1,h=1){
   if(_regMap!==map||_regEpoch!==passEpoch)return;   // (nothing cached: the next query labels afresh)
-  for(const R of _regByTeam.values())regionRefresh(R,x0,y0,w,h);
+  // (a wide hull's water turns with the shore beside it: hullClear)
+  for(const R of _regByTeam.values()){ if(R.stand&&isWideHull(R.stand))regionRefresh(R,x0-1,y0-1,w+2,h+2); else regionRefresh(R,x0,y0,w,h); }
 }
 const regionPass=(R,a,b)=>a>=0&&b>=0&&a<MAP&&b<MAP&&R.lab[a+b*MAP]>0;   // (every passable tile carries a label)
 const regionStep=(R,x,y,dx,dy)=>regionPass(R,x+dx,y+dy)&&(!dx||!dy||regionPass(R,x+dx,y)&&regionPass(R,x,y+dy));   // findPath's no-corner-cut rule
@@ -95,9 +96,9 @@ function regionSplit(R,L,tiles){
 // own footprint open to it: the AI's reach-from-the-TC tests), or null
 function regionsFor(w){
   if(_regMap!==map||_regEpoch!==passEpoch){ _regMap=map; _regEpoch=passEpoch; _regByTeam.clear(); }
-  const bld=w&&w.type==='building', nav=!bld&&isNavalUnit(w), key=!w?'-':bld?'b'+w.id:(nav?'n':'t')+w.team;   // (a fleet's sea: its own labels)
+  const bld=w&&w.type==='building', nav=!bld&&isNavalUnit(w), wide=nav&&isWideHull(w), key=!w?'-':bld?'b'+w.id:(wide?'N':nav?'n':'t')+w.team;   // (a fleet's sea: its own labels)
   let R=_regByTeam.get(key); if(R) return R;
-  const N=MAP*MAP, lab=new Int32Array(N), pass=new Uint8Array(N), size=[0], Q=new Int32Array(N), stand=!w?null:bld?w:nav?{team:w.team,naval:true}:{team:w.team}, ig=bld?w.id:null;
+  const N=MAP*MAP, lab=new Int32Array(N), pass=new Uint8Array(N), size=[0], Q=new Int32Array(N), stand=!w?null:bld?w:wide?{team:w.team,naval:true,utype:w.utype}:nav?{team:w.team,naval:true}:{team:w.team}, ig=bld?w.id:null;
   for(let y=0;y<MAP;y++)for(let x=0;x<MAP;x++) pass[x+y*MAP]=tilePassable(x,y,ig,stand)?1:0;
   const P=(x,y)=>x>=0&&y>=0&&x<MAP&&y<MAP&&pass[x+y*MAP]===1;
   for(let k0=0;k0<N;k0++){ if(!pass[k0]||lab[k0])continue;
@@ -220,6 +221,14 @@ function walkable(x,y,ignore,ignoreUnits){
   }
   return tilePassable(x,y,ignore);
 }
+// A wide hull's water: nothing solid of the land on the eight tiles round it — a tree, ore, a bush, a building (a wall).
+// Open ground is clear: it runs its bow up the beach. So it neither lies over a wood nor lands its load past a wall.
+function hullClear(x,y){
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ const a=x+dx, b=y+dy; if((!dx&&!dy)||a<0||b<0||a>=MAP||b>=MAP)continue;
+    const t=map[b][a]; if(isSeaTile(t)||t.t===TERRAIN.FARM)continue;
+    if(t.occupied||t.t===TERRAIN.FOREST||t.t===TERRAIN.GOLD||t.t===TERRAIN.STONE||t.t===TERRAIN.BERRIES)return false; }
+  return true;
+}
 // walkable() less the units standing about: the ground, buildings and gates as the walker (ignore's entity, or
 // `walker` given — the regions' stand-in for a team) finds them. Units only ever block MORE (walkable ⊆ this).
 function tilePassable(x,y,ignore,walkerGiven){
@@ -227,7 +236,7 @@ function tilePassable(x,y,ignore,walkerGiven){
   // A boat: the sea is its ground — over a school too (every footprint solid but a Dock's berths), the land its wall. A unit is
   // looked up only while one floats (navalAfloat): a walker's search never pays for it.
   { const w=walkerGiven!==undefined?walkerGiven:navalAfloat&&ignore!=null?entitiesById.get(ignore):null;   // (a stand-in walker: always asked)
-    if(w&&isNavalUnit(w))return isSeaTile(t)&&(!t.occupied||isDockBerth(entitiesById.get(t.occupied)||{},x,y)); }   // (a Dock's berths: open water)
+    if(w&&isNavalUnit(w))return isSeaTile(t)&&(!t.occupied||isDockBerth(entitiesById.get(t.occupied)||{},x,y))&&(!isWideHull(w)||hullClear(x,y)); }   // (a Dock's berths: open water)
   if(t.t===TERRAIN.FARM)return true;
 
   let isResource=isSeaTile(t)||t.t===TERRAIN.FOREST||t.t===TERRAIN.GOLD||t.t===TERRAIN.STONE||t.t===TERRAIN.BERRIES;

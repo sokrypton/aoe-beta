@@ -4538,12 +4538,14 @@ function updateBuildingTraining(e){
     if(e.trainTick<trainTime)e.trainTick++;
     if(e.trainTick>=trainTime){
       if(!hasPopulationRoom(e.team,e.queue[0],false))return;
-      const W=UNITS[e.queue[0]].naval?{team:e.team,naval:true}:null;   // (a boat is launched on the sea beside it)
+      const W=UNITS[e.queue[0]].naval?{team:e.team,naval:true,utype:e.queue[0]}:null;   // (a boat is launched on the sea beside it: its own water)
       // (a new boat: in a free berth, beside the deck its crew walks out on; else on the sea beside it)
       // (a Barge, broader than a berth: on the open sea beside the Dock)
       let spawn=null; if(W&&e.btype==='DOCK'&&e.queue[0]!=='barge') for(const [bx,by] of dockBerthTiles(e)) if(spawnPass(bx,by,W)){ spawn={x:bx,y:by}; break; }
       spawn=spawn || findSpawnTile(e.x+e.w,e.y+e.h,4,null,true,W) || findSpawnTile(e.x,e.y,4,null,true,W)
              || findSpawnTile(e.x+e.w,e.y+e.h,4,null,false,W) || findSpawnTile(e.x,e.y,4,null,false,W); // an all-pocket site still spawns
+      // (a Dock hemmed in by the shore's wood: a Barge is launched on what sea there is, and sails out)
+      if(!spawn&&W&&isWideHull(W)){ const N={team:e.team,naval:true}; spawn=findSpawnTile(e.x+e.w,e.y+e.h,4,null,false,N)||findSpawnTile(e.x,e.y,4,null,false,N); }
       if(!spawn){
         if(e.team===myTeam && tick % SHEEP_EAT_EVERY === 0){ // msg throttle (~6 game-s), reuses the cadence const
           showMsg("Spawn point blocked! Clear area near " + BLDGS[e.btype].name);

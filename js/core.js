@@ -1028,6 +1028,9 @@ function boardsBoat(b, u){ return b.utype === 'barge' ? u.type === 'unit' && !is
 // horse, fill it (bargeStow, render-units.js).
 const BARGE_SEATS = { trebuchet: 4, ram: 4, tradecart: 2 };
 // A boat that carries others over the water and lands them (the Ferry, the Barge) — not the Fishing Ship (its crew).
+// A Barge's hull overhangs its tile by most of another: it keeps a tile clear of what stands on the shore (hullClear, js/pathfinding.js).
+// (__hullAny: a sim experiment's switch, set on every peer or none)
+function isWideHull(u){ return !!u && u.utype === 'barge' && !window.__hullAny; }
 function isTransportBoat(u){ return !!(u && UNITS[u.utype] && UNITS[u.utype].transport); }
 function boatOpenTo(b, team){ return isCarrierBoat(b) && (b.team === team || isCrewlessBoat(b)); }
 // Who rows it: the one aboard (any unit on foot); only a villager fishes — a soldier aboard is carried, not crew at the net.
