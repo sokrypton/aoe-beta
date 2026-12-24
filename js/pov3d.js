@@ -19,7 +19,8 @@
   // CROWN_BIT: the stencil bit a tree crown marks (the trees); a building's rim (rimBOf) shows only on it and off the
   // building's own shape (maskB's bit 2) — under a crown in front, never on a unit, a horse, or its own parts
   const CROWN_BIT = 8;
-  let unrevealed = false;   // the world view opened, its first frame not drawn yet (window.world3D waits for it)
+  let unrevealed = false;   // the world view opened, its first whole frame not drawn yet (window.world3D waits for it)
+  let openedAt = 0; const REVEAL_MAX = 5000;   // (ms: shown by then whatever is still missing)
   let fadeIn = false;       // that first frame fades up (a match opening in 3D)
   let renderer, scene, camera, groundTex, groundData, groundMesh, groundFor = null, fowTex, fowData, SKY, VOID, SKY_H;
   const solids = new Map(), mats = new Map(), animals = new Map(); // animals: id → 3D sheep/bear
@@ -76,11 +77,34 @@
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     ctx.setTransform(ctx._ss, 0, 0, ctx._ss, 0, 0);
   }
+  // A new shader compiles in the background (KHR_parallel_shader_compile); the game stands still only if it's asked about
+  // before it is done — a second and more at a match's start on a cold cache. So a draw whose program isn't ready is left
+  // out (three first asks for a program's uniforms at its first draw: that question throws, caught round the draw) and
+  // made a frame later. New programs are also begun a few a frame (programsLeft): the GPU's own work on a burst of them
+  // holds up the picture. notReady: how many draws were left out — the opening view and the warm-ups wait for none.
+  let notReady = 0, programsLeft = Infinity;
+  function neverWait(r){
+    const gl = r.getContext(), ext = gl.getExtension('KHR_parallel_shader_compile'); if (!ext) return;
+    const ask = gl.getProgramParameter.bind(gl), create = gl.createProgram.bind(gl), draw = r.renderBufferDirect, known = new WeakSet(), COMPILING = {}, NOT_BEGUN = {};
+    let drawing = false;
+    gl.getProgramParameter = (p, what) => {
+      if (drawing && what === gl.ACTIVE_UNIFORMS && !known.has(p)) { if (!ask(p, ext.COMPLETION_STATUS_KHR)) throw COMPILING; known.add(p); }
+      return ask(p, what); };
+    gl.createProgram = () => { if (drawing && programsLeft-- <= 0) throw NOT_BEGUN; return create(); };
+    r.renderBufferDirect = function(...a){ drawing = true;
+      try { draw.apply(r, a); }
+      catch (err) { if (err !== COMPILING && err !== NOT_BEGUN) throw err; notReady++;
+        if (err === NOT_BEGUN) r.properties.get(a[3]).__version = -1; }   // (three has marked the material up to date: asked again next frame)
+      finally { drawing = false; } };
+  }
+  // three frees a program once no material holds it, and makes it all over for the next: every one made is held for good.
+  function keepPrograms(){ for (const p of renderer.info.programs) if (!p.kept) { p.kept = true; p.usedTimes++; } }
   function initScene(){
     renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); // stencil: the behind-building outlines
     // (three's shader error check reads each new program's log back — a forced, blocking compile and link: 100+ ms
     // when a dozen new shaders come into view at once. Off: a broken shader still shows as a GL error in the console.)
     renderer.debug.checkShaderErrors = false;
+    neverWait(renderer); renderer.capabilities.getMaxAnisotropy();   // (asked now, once: at the first texture it waits on the GPU)
     renderer.localClippingEnabled = true;                                   // construction sites (constructionSite)
     renderer.setPixelRatio(Math.min(isMobile ? 1.5 : 3, window.devicePixelRatio || 1)); // full res on desktop (below it, edges pixelate vs 2D); capped on phones, full screen gets heavy
     pip.insertBefore(renderer.domElement, pip.firstChild);
@@ -6150,14 +6174,20 @@ if ( vShW.w > 0.5 ) {
   function warmRender(g){
     warmRT = warmRT || asScreen(new THREE.WebGLRenderTarget(1, 1)); const cull = [];
     g.traverse(o => { if (o.frustumCulled) { cull.push(o); o.frustumCulled = false; } });
-    scene.add(g); const rt = renderer.getRenderTarget();
-    try { renderer.setRenderTarget(warmRT); renderer.render(scene, camera); } finally { renderer.setRenderTarget(rt); scene.remove(g); for (const o of cull) o.frustumCulled = true; }
+    scene.add(g); const rt = renderer.getRenderTarget(), left = notReady;
+    try { renderer.setRenderTarget(warmRT); renderer.render(scene, camera); return notReady === left; } finally { renderer.setRenderTarget(rt); scene.remove(g); for (const o of cull) o.frustumCulled = true; }
   }
   function warmCompile(g){
     fowAll(g);
     return renderer.compileAsync ? renderer.compileAsync(g, camera, scene) : Promise.resolve();
   }
+  // Drawn (warmRender) until every program it takes is ready, then done(); a few seconds at most.
+  let warming = false;
+  function warmUntilReady(g, done, tries = 40){ warming = true;
+    let ok = true; try { ok = warmRender(g); } catch (err) { /* a warm-up only */ }
+    if (ok || !tries) { warming = false; done(); } else setTimeout(() => warmUntilReady(g, done, tries - 1), 100); }
   function warmStep(){
+    if (warming) return;   // (one at a time)
     const q = warmQueue.shift(); if (!q || ((teamAge && teamAge[q.team]) || 0) !== q.age) return;
     const { btype, hurt } = q, b = BLDGS[btype];
     let wtp = null;
@@ -6174,7 +6204,7 @@ if ( vShW.w > 0.5 ) {
       // (its site and damage materials kept: three frees a program once no material holds it — dropped with the stand-in,
       // every program warmed here was gone again before the first real site, which compiled them all over)
       const done = () => { g.traverse(o => { if (o.userData.siteOwn) { warmKept.push(...[].concat(o.material)); o.userData.siteOwn = false; } }); dropSolid(rec); };
-      warmCompile(g).then(() => { warmRender(g); done(); }, done);
+      warmUntilReady(g, done);
     } catch (err) { /* a warm-up only */ }
   }
   // Two towers side by side are joined by a stretch of wall, as the 2D (a wall runs into a tower and a gate draws its own
@@ -7169,21 +7199,21 @@ if ( vShW.w > 0.5 ) {
   // at the measured average tick rate, about a tick behind the sim, eased back
   // if it drifts; every unit keeps its last few tick positions and is drawn at
   // rTick between them. aTick is the animation clock on the same footing.
-  // Paused or stalled, the clock stops at the sim's last tick.
+  // Paused or stalled, the clock stops; it never runs back (a swing going backwards reads as a blow landed, every frame).
   let aTick = 0, rTick = -1, tickRate = TPS * 2 / 1000, rateTick = -1, rateAt = 0, lastClock = 0;
   // Effects (dust, chips, smoke, debris, fire) age on GAME time, as the 2D particles do — sim events spawn them, so on a
   // wall clock a faster game piled them up. In seconds at the 2x speed they were tuned at; 0 while paused.
   let fxDt = 0;
   const tickPos = new Map();
   function clockFrame(now){
-    const r0 = rTick;
-    if (rateTick < 0 || tick < rateTick || tick - rateTick > 200) { rateTick = tick; rateAt = now; rTick = tick - 1; }
+    const r0 = rTick; let cut = false;
+    if (rateTick < 0 || tick < rateTick || tick - rateTick > 200) { cut = true; rateTick = tick; rateAt = now; rTick = tick - 1; }
     else if (now - rateAt > 250) { const r = (tick - rateTick) / (now - rateAt); tickRate = tickRate * 0.6 + r * 0.4; rateTick = tick; rateAt = now; } // ticks per ms, over ¼s windows
     const dt = lastClock ? Math.min(100, now - lastClock) : 0; lastClock = now;
     rTick += dt * tickRate;
     const target = tick - 1;                                                  // a tick behind: the next position is always known
     rTick += (target - rTick) * Math.min(1, dt / 400);                         // eased back toward it (no pops)
-    rTick = Math.max(tick - 2.5, Math.min(tick, rTick));
+    rTick = Math.max(cut ? -Infinity : Math.min(r0, tick), tick - 2.5, Math.min(tick, rTick));
     aTick = rTick * (30 / TPS);
     fxDt = r0 < 0 ? 0 : Math.min(1, Math.max(0, rTick - r0) / (TPS * 2));
   }
@@ -7821,6 +7851,7 @@ if ( vShW.w > 0.5 ) {
     bakesLeft = 1; rigSampleUntil = performance.now() + 1.5; rigTemplateBudget = 1; firstSamples = FIRST_SAMPLES; frameParts.tpl = 0; frameParts.inst = 0; frameParts.samp = 0; frameParts.pose = 0;
     if (warmFrames > 0) { if (warmFrames === 1) { prewarmDragon(); warmedKinds.clear(); warmQueue.length = 0; prewarmShapes(); } warmFrames--; bakesLeft = rigTemplateBudget = Infinity; rigSampleUntil = Infinity; } // a match's first frames: every unit in its real rig at once (no stand-ins turning into place); the building warm-up only queued (one kind a frame, a second on)
     else if (unrevealed) { bakesLeft = rigTemplateBudget = Infinity; rigSampleUntil = Infinity; }   // a switch from 2D: its first frame whole, drawn while the 2D still shows
+    programsLeft = unrevealed ? Infinity : 1; if (frame % 60 === 30) keepPrograms();
     if (steering && e) { steer(e, dt); actHeldTick(e, performance.now()); }
     const t0 = performance.now();
     if (groundFor !== map || groundData.length !== MAP * MAP * 4) { buildGround(); lastStatic = 0; }
@@ -7842,14 +7873,14 @@ if ( vShW.w > 0.5 ) {
     updateXray(); updateSelection();
     if (world) updateGhost(); mark('fx');
     const t1 = performance.now();
-    cullRigs();
+    cullRigs(); const left = notReady;
     // (drawn from the camera raised over the hills — camLift; back to the flat frame for everything else)
     castShadows(); mark('shadow');
     // (the lookup is live for this picture only: a model's portrait, drawn by another renderer, has no shadow texture)
     // (nothing moves between the two passes: the shadows' has worked out where everything stands)
     if (window.shadows3D) shMat.copy(shLive);
     camera.position.y += camLift; camera.updateMatrixWorld(); scene.matrixWorldAutoUpdate = !window.shadows3D; renderer.render(scene, camera); scene.matrixWorldAutoUpdate = true; camera.position.y -= camLift; camera.updateMatrixWorld(); shMat.elements.fill(0); mark('render');
-    if (unrevealed) { unrevealed = false; pip.style.visibility = ''; window.world3D = world;
+    if (unrevealed && (notReady === left || performance.now() - openedAt > REVEAL_MAX)) { unrevealed = false; pip.style.visibility = ''; window.world3D = world;
       if (fadeIn) { fadeIn = false;                                               // a match opening: its first frame (and the minimap) fade up from black
         for (const el of [renderer.domElement, document.getElementById('minimap-wrap')]) { if (!el) continue;
           el.style.transition = 'none'; el.style.opacity = '0'; void el.offsetWidth; el.style.transition = 'opacity 200ms ease-out'; el.style.opacity = '1'; } } }
@@ -7878,7 +7909,7 @@ if ( vShW.w > 0.5 ) {
   // panel, actions, minimap); the 2D map is not drawn under it (render.js).
   function setWorld(on){
     if (!on) { setSteering(false); if (document.pointerLockElement) document.exitPointerLock(); }
-    world = on; window.world3D = on && !unrevealed;
+    world = on; window.world3D = on && (!unrevealed || fadeIn);   // (a match opening in 3D: black till then, no 2D under it)
     { const r = document.querySelector('input[name="viewmode"][value="' + (on ? '3d' : '2d') + '"]'); if (r) r.checked = true; } // the Options switch shows it
     pip.classList.toggle('world', on);
     pip.style.top = on ? topH + 'px' : '';
@@ -8350,14 +8381,14 @@ if ( vShW.w > 0.5 ) {
         rimU: fowOff(screenHull(m(paint), HULL * 2.2, 3)), rimB: fowOff(screenHull(m(paint), HULL * 2.5, 3)) };
     }
     const M = selG.userData, used = new Set();
-    selG.visible = world; for (const pr of sTwins.values()) for (const t of pr) if (t) t.visible = false; // shown again below if still wanted
+    selG.visible = world || rehearsing; for (const pr of sTwins.values()) for (const t of pr) if (t) t.visible = false; // shown again below if still wanted
     const twin = (o, i, mat, geo) => { let pr = sTwins.get(o); if (!pr) sTwins.set(o, pr = []);
       let t = pr[i]; mat = skinnedTwin(mat, o.isSkinnedMesh);
       if (!t || t.geometry !== geo) { if (t) selG.remove(t);
         if (o.isSkinnedMesh) { t = new THREE.SkinnedMesh(geo, mat); t.bindMode = 'detached'; t.bind(o.skeleton, o.bindMatrix); } else t = new THREE.Mesh(geo, mat);
         t.matrixAutoUpdate = false; t.matrixWorldAutoUpdate = false; t.frustumCulled = false; t.renderOrder = i; pr[i] = t; selG.add(t); }
       t.material = mat; t.matrix.copy(o.matrixWorld); t.matrixWorld.copy(o.matrixWorld); t.visible = true; };
-    if (world) for (const s of selected) {
+    if (world || rehearsing) for (const s of selected) {
       if (!s || s.hp <= 0 || s.garrisonedIn || (s.id === followId && mode === 'eye')) continue;
       // (the sea dragon: its body marked, its ink shell rimmed — not its shadow, nor what of it shows through the sea)
       if (s.utype === 'seadragon') { const r = seadragons.get(s.id); if (r && r.obj.visible) { const { body, hull } = r.obj.userData; r.obj.updateWorldMatrix(true, true);
@@ -8581,10 +8612,11 @@ if ( vShW.w > 0.5 ) {
   // The 3D world view (the 2D/3D toggle): anchored to the selected unit, if one.
   // atStart: a match opening in 3D shows its black backdrop while the first frame builds — not a flash of the 2D map.
   function openWorld(atStart){
+    endRehearsal();
     ensurePip();
     followId = null; eye = null; mode = 'orbit';                                // the 2D view's camera carries over (a 2D follow too)
     distFromZoom();                                                             // …and its zoom
-    unrevealed = true; pip.style.visibility = atStart ? '' : 'hidden';          // mid-game: the 2D map stays up until the first 3D frame is drawn (no black while loading)
+    unrevealed = true; openedAt = performance.now(); pip.style.visibility = atStart ? '' : 'hidden';          // mid-game: the 2D map stays up until the first 3D frame is drawn (no black while loading)
     // mid-game, the match's warm-up (every kind of building made and thrown away) isn't spent in this first frame: the
     // view's own buildings are built whole (unrevealed), the rest of the warm-up one kind a frame after (drawFrame)
     if (!atStart && warmFrames > 0) { warmFrames = 0; warmedKinds.clear(); warmQueue.length = 0; prewarmShapes(); }
@@ -8655,16 +8687,47 @@ if ( vShW.w > 0.5 ) {
   // A match (or a loaded save) opens in the view the player last switched to — the 3D world view until they pick one.
   // ?view=2d|3d overrides; automated browsers (the test battery drives the 2D map) default to 2D.
   window.enterDefaultView = () => {
+    endRehearsal();
     warmFrames = 2;                                                             // every match start, the world already open (a rematch) or not
     eye = null; camFrom = null; camLast = null;                                 // a new match CUTS to its base (no glide from the last match's view)
     const v = preferredView();
     if (!world && (v ? v !== '2d' : !navigator.webdriver)) openWorld(true);
   };
   window.povWorld = () => world;
-  // Fetch three.js and set up the renderer and scene (nothing of a match's) while the menu is up, so a match opens
-  // straight into 3D.
+  // The map behind the menu, drawn in 3D out of sight, a frame now and then: what a match's first minute draws — its
+  // shaders above all — is made here, a piece at a time, not in one long stop as the match opens. Dropped when done, or
+  // when a match starts (its programs are kept).
+  let rehearsing = false;
+  function rehearse(){
+    if (rehearsing || gameStarted || world || !entities.length) return;
+    if (!teamAge) resetTeamAge(); if (!teamTechs) resetTeamTechs();   // (as a match's start sets them)
+    rehearsing = true; let quiet = 0; const until = performance.now() + 30000;
+    followId = null; eye = null; mode = 'orbit'; distFromZoom();
+    warmedKinds.clear(); warmQueue.length = 0; prewarmDragon(); prewarmShapes();
+    for (const btype of ['HOUSE', 'LCAMP', 'MCAMP', 'MILL', 'BARRACKS']) for (const whole of [true, false]) warmQueue.push({ btype, hurt: false, whole, team: myTeam, age: 0 });   // (what's built first)
+    pip.style.visibility = 'hidden'; pip.style.display = 'block'; pip.classList.add('world'); resize();
+    // (the menu's map lies in the dark: for these frames only, the start is seen, the land round it explored, all of it selected)
+    const tc = entities.find(e => e.btype === 'TC' && e.team === myTeam) || entities[0];
+    const lit = fog.map((row, y) => row.map((_, x) => { const d = Math.hypot(x - tc.x - 1.5, y - tc.y - 1.5); return d < 11 ? 2 : d < 16 ? 1 : 0; }));
+    const picked = entities.filter(e => e.team === myTeam && e.type === 'unit').concat(tc);   // (and the selection's outline)
+    const step = () => {
+      if (!rehearsing) return;
+      const left = notReady, dark = fog, sel = selected; lastLoad = -60;
+      fog = lit; selected = picked; invalidateBuildingFogMemo();
+      try { drawFrame(performance.now()); } catch (err) { console.error('3D rehearsal', err); endRehearsal(); }
+      finally { fog = dark; selected = sel; invalidateBuildingFogMemo(); }
+      quiet = notReady === left && !bldLeft && !warming && !warmQueue.length ? quiet + 1 : 0;
+      if (quiet > 5 || performance.now() > until) endRehearsal(); else setTimeout(step, 50); };
+    setTimeout(step, 50);
+  }
+  function endRehearsal(){
+    if (!rehearsing) return; rehearsing = false; keepPrograms();
+    pip.style.display = 'none'; pip.style.visibility = ''; pip.classList.remove('world'); eye = null;
+    dropUnits(); dropBuildings();
+  }
+  // Fetch three.js and set up the renderer and scene while the menu is up, so a match opens straight into 3D.
   if (preferredView() !== '2d' && !navigator.webdriver)
-    window.addEventListener('load', () => setTimeout(() => loadThree().then(() => { ensurePip(); if (!renderer) initScene(); }).catch(() => {}), 500), { once: true });
+    window.addEventListener('load', () => setTimeout(() => loadThree().then(() => { ensurePip(); if (!renderer) initScene(); rehearse(); }).catch(() => {}), 500), { once: true });
   window.__povYaw = a => { if (a !== undefined) yaw = a; return yaw; }; // dev: the view's heading (tests; given one, sets it)
   window.__povAnimYaw = id => { const a = animals.get(id); return a ? a.yaw : null; }; // dev: an animal's drawn heading (tests)
   window.__pov3dScene = () => scene; // dev: profiling
@@ -8726,6 +8789,6 @@ if ( vShW.w > 0.5 ) {
     let tv = 0; for (const T of rigTemplates.values()) tv += T.verts || 0; let cv = 0; for (const c of vilCache.values()) cv += c.verts || 0;
     return { rigSamples: rigSamples.size, rigSampleMB: +(sz(rigSamples) / 1048576).toFixed(1), rigTemplates: rigTemplates.size, templateVertsK: Math.round(tv / 1000), vilCache: vilCache.size, vilCacheVertsK: Math.round(cv / 1000),
       siteTpl: siteTemplates.size, siteTplVertsK: Math.round([...siteTemplates.values()].reduce((n, t) => { t.g.traverse(o => { if (o.geometry && o.geometry.attributes.position) n += o.geometry.attributes.position.count; }); return n; }, 0) / 1000), tickPos: tickPos.size, heading: heading.size, lastPh: lastPh.size, legMaps: legMaps.size, mats: mats.size, blobGeos: blobGeos.size, painted: painted.size, villagers: villagers.size }; }; // dev: cache sizes
-  window.povStats = () => ({ frames: frame, jsMs: +stats.js.toFixed(2), glMs: +stats.gl.toFixed(2), units: villagers.size, animals: animals.size, buildings: solids.size, arrows: feat.shaft ? feat.shaft.n : 0, shadows: feat.shadow ? feat.shadow.mesh.count : 0, calls: renderer ? renderer.info.render.calls : 0, tris: renderer ? renderer.info.render.triangles : 0,
+  window.povStats = () => ({ frames: frame, notReady, unrevealed, jsMs: +stats.js.toFixed(2), glMs: +stats.gl.toFixed(2), units: villagers.size, animals: animals.size, buildings: solids.size, arrows: feat.shaft ? feat.shaft.n : 0, shadows: feat.shadow ? feat.shadow.mesh.count : 0, calls: renderer ? renderer.info.render.calls : 0, tris: renderer ? renderer.info.render.triangles : 0,
     programs: renderer ? renderer.info.programs.length : 0, geos: renderer ? renderer.info.memory.geometries : 0, tex: renderer ? renderer.info.memory.textures : 0 });   // (programs / geos / tex rising in a slow frame: what it was building)
 })();

@@ -265,13 +265,13 @@ function _renderRingGroup(infos, originLeft, originTop, bufW, bufH, color='#ffff
 // state not in the key) — they stay on the live drawBuilding path.
 // Key axes that DO change the shape: btype, depth-split part, footprint w/h,
 // the h override, owner age (materials/keep geometry), and complete (some
-// body geometry only draws when finished). Follows _treeArtCache; render-only,
+// body geometry only draws when finished), and the way a Dock faces. Follows _treeArtCache; render-only,
 // no determinism impact.
 const _bldgSilCache = new Map();
 function _bldgSil(en, part){
   const b = BLDGS[en.btype];
   const age = (typeof teamAge!=='undefined' && teamAge && isPlayerTeam(en.team)) ? (teamAge[en.team]||0) : 0;
-  const key = en.btype+'|'+(part||'')+'|'+b.w+'|'+b.h+'|'+(en.h===undefined?'':en.h)+'|'+age+'|'+(en.complete?1:0);
+  const key = en.btype+'|'+(part||'')+'|'+b.w+'|'+b.h+'|'+(en.h===undefined?'':en.h)+'|'+age+'|'+(en.complete?1:0)+(en.btype==='DOCK'?'|'+dockSide(en.x,en.y):'');
   let a = _bldgSilCache.get(key);
   if(a) return a;
   // Extents about the footprint-top corner — same generous box the candidate
@@ -282,7 +282,7 @@ function _bldgSil(en, part){
   const ax = Math.ceil(halfW), ay = Math.ceil(above);
   const cv = document.createElement('canvas');
   cv.width = ax + Math.ceil(halfW); cv.height = ay + Math.ceil(below);
-  const cx = cv.getContext('2d');
+  const cx = cv.getContext('2d', { willReadFrequently: true });   // (a CPU canvas: _silGrid reads it)
   // Position a synthetic camera so drawBuilding's footprint-top corner lands
   // at (ax,ay) in the buffer. Big W/H keep isOffscreen (drawBuilding's early
   // bail) from tripping on the far-from-centre anchor.
@@ -294,9 +294,24 @@ function _bldgSil(en, part){
   window._maskDraw=true; window._flatDraw=true;
   try { drawBuilding(en, part); }
   finally { window._maskDraw=svMask; window._flatDraw=false; X=sv.X;camX=sv.camX;camY=sv.camY;W=sv.W;H=sv.H;topH=sv.topH;ZOOM=sv.ZOOM; }
-  a = { canvas: cv, ax, ay };
+  const out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height; out.getContext('2d').drawImage(cv, 0, 0);
+  a = { canvas: out, ax, ay, grid: _silGrid(cv), gw: Math.ceil(cv.width/SIL_CELL), gh: Math.ceil(cv.height/SIL_CELL) };
   _bldgSilCache.set(key, a);
   return a;
+}
+// Which SIL_CELL-px squares of a silhouette have anything in them
+const SIL_CELL=6;
+function _silGrid(cv){
+  const w=cv.width, h=cv.height, gw=Math.ceil(w/SIL_CELL), g=new Uint8Array(gw*Math.ceil(h/SIL_CELL));
+  const d=cv.getContext('2d').getImageData(0,0,w,h).data;
+  for(let py=0,i=3;py<h;py++) for(let px=0;px<w;px++,i+=4) if(d[i]) g[(py/SIL_CELL|0)*gw+(px/SIL_CELL|0)]=1;
+  return g;
+}
+// Is any of a baked silhouette, its corner at (x, y), inside the box?
+function _silTouches(sil, x, y, l, t, r, b){
+  const x0=Math.max(0,Math.floor((l-x)/SIL_CELL)), x1=Math.min(sil.gw-1,Math.floor((r-x)/SIL_CELL)), y0=Math.max(0,Math.floor((t-y)/SIL_CELL)), y1=Math.min(sil.gh-1,Math.floor((b-y)/SIL_CELL));
+  for(let j=y0;j<=y1;j++) for(let i=x0;i<=x1;i++) if(sil.grid[j*sil.gw+i]) return true;
+  return false;
 }
 
 // The occluders that hide a group, drawn into ctx (already transformed: logical screen coords at ZOOM=1 -> the target).
@@ -318,13 +333,10 @@ function _drawOccBuilding(d){
   // silhouette at the footprint-top corner drawBuilding would have drawn it at, rounded through mapToScreen as
   // drawBuilding does (the live wall-like branch draws through it too).
   if(isWallLike(en)){ drawBuilding(en, part); return; }
-  const sil = _bldgSil(en, part);
-  const b = BLDGS[en.btype];
-  const p = groundToScreen(en.x+b.w/2, en.y+b.h/2);
-  const rsx = Math.round(p.sx);
-  const rsy = Math.round(p.sy) - b.h*HALF_TH;
-  X.drawImage(sil.canvas, rsx-sil.ax, rsy-sil.ay);
+  const sil = _bldgSil(en, part), q = _silSpot(en);
+  X.drawImage(sil.canvas, q.x-sil.ax, q.y-sil.ay);
 }
+function _silSpot(en){ const b=BLDGS[en.btype], p=groundToScreen(en.x+b.w/2, en.y+b.h/2); return { x:Math.round(p.sx), y:Math.round(p.sy)-b.h*HALF_TH }; }
 // The clip for BUILDINGS behind trees: what is left of the trees once everything is painted in depth order (occs: draw
 // order) — a tree adds its shape, a building rubs out what it covers (and r px round it: where its own ring runs). So
 // a building's ring shows only on a tree standing in front of it, never on a tree behind it or on a nearer building.
@@ -345,16 +357,16 @@ function _drawTreeClip(ctx, occs, r){
 // (mask -> flat -> ring -> screen, ~4 per group) — that, not the drawing, was most of the pass.
 // jobs: [{infos, l, t, w, h (the group's logical screen rect), color, occs}]
 const BSIL_ATLAS_W=2048;
-let _bsilAtlas=null;
-function _bsilAtlasFor(w,h){
-  const A=_bsilAtlas;
+const _bsilAtlases={};   // by slot: 'units', 'blds'
+function _bsilAtlasFor(slot,w,h){
+  const A=_bsilAtlases[slot];
   if(A && A.w>=w && A.h>=h) return A;
   const W2=Math.max(w, A?A.w:0), H2=Math.max(h, A?A.h:0);
   const mk=()=>{ const c=document.createElement('canvas'); c.width=W2; c.height=H2; return c; };
   const mask=mk(), clip=mk(), ring=mk();
-  return _bsilAtlas={ w:W2, h:H2, mask, clip, ring, maskX:mask.getContext('2d'), clipX:clip.getContext('2d'), ringX:ring.getContext('2d') };
+  return _bsilAtlases[slot]={ w:W2, h:H2, mask, clip, ring, maskX:mask.getContext('2d'), clipX:clip.getContext('2d'), ringX:ring.getContext('2d') };
 }
-function _renderBehindRings(jobs){
+function _renderBehindRings(jobs, slot='units'){
   if(!jobs.length) return;
   const ss=_silSuperSample(), R=2*ss, PAD=Math.ceil(R)+2;
   // shelf-pack the cells (PAD apart: the dilation never reaches a neighbour)
@@ -365,7 +377,7 @@ function _renderBehindRings(jobs){
     if(x+j.pw+PAD>aw && x>PAD){ x=PAD; y+=rowH+PAD; rowH=0; }
     j.cx=x; j.cy=y; x+=j.pw+PAD; if(j.ph>rowH) rowH=j.ph;
   }
-  const ah=y+rowH+PAD, A=_bsilAtlasFor(aw,ah), mx=A.maskX, cx=A.clipX, rx=A.ringX;
+  const ah=y+rowH+PAD, A=_bsilAtlasFor(slot,aw,ah), mx=A.maskX, cx=A.clipX, rx=A.ringX;
   mx.setTransform(1,0,0,1,0,0); mx.clearRect(0,0,aw,ah);
   cx.setTransform(1,0,0,1,0,0); cx.clearRect(0,0,aw,ah);
   for(const j of jobs){
@@ -390,8 +402,21 @@ function _renderBehindRings(jobs){
   rx.globalCompositeOperation='source-atop';
   for(const j of jobs){ rx.fillStyle=j.color; rx.fillRect(j.cx-PAD/2,j.cy-PAD/2,j.pw+PAD,j.ph+PAD); }
   rx.globalCompositeOperation='source-over';
-  // onto the screen at each group's logical size, through the caller's active ZOOM transform
-  for(const j of jobs) X.drawImage(A.ring, j.cx,j.cy,j.pw,j.ph, j.l,j.t,j.w,j.h);
+  _blitBehindRings(jobs, slot);
+}
+// onto the screen at each group's logical size, through the caller's active ZOOM transform
+function _blitBehindRings(jobs, slot){ const A=_bsilAtlases[slot]; for(const j of jobs) X.drawImage(A.ring, j.cx,j.cy,j.pw,j.ph, j.l,j.t,j.w,j.h); }
+// The buildings' rings on the trees in front of them span the screen, and only the wind moves them: while the camera and
+// the buildings ringed stay the same, the last ones are shown again for BLD_RING_MS (the sway goes < 0.5 px in it).
+const BLD_RING_MS=100;
+let _bldRings={ key:'', at:0, jobs:[] };
+function _renderBuildingRings(jobs){
+  if(!jobs.length){ _bldRings.key=''; return; }
+  const now=performance.now();
+  const key=[camDX(),camDY(),ZOOM,dpr,W,H,topH].join()+jobs.map(j=>'|'+j.color+','+j.occs.length+','+j.infos.map(i=>i.e.id).join()).join('');
+  if(key===_bldRings.key && now-_bldRings.at<BLD_RING_MS){ _blitBehindRings(_bldRings.jobs,'blds'); return; }
+  _renderBehindRings(jobs,'blds');
+  _bldRings={ key, at:now, jobs };
 }
 
 // AoE2-style white silhouette ring for selected units and buildings. Call
@@ -459,20 +484,21 @@ const BSIL_FOOT=[-30,30,-64,14], BSIL_RIDER=[-36,36,-72,16], BSIL_CART=[-48,48,-
 const BSIL_BODY={ villager:BSIL_FOOT, militia:BSIL_FOOT, spearman:BSIL_FOOT, archer:BSIL_FOOT, scout:BSIL_RIDER, knight:BSIL_RIDER, ram:BSIL_CART, tradecart:BSIL_CART };
 
 // Screen bbox of an occluder drawable (building/gate/market part proxy, or a
-// tree) — deliberately generous: sortVal decides "in front", pixels decide
-// overlap (the clip mask trims the ring to real occluder pixels), so a false
-// positive costs nothing. The candidate sweep reads only sortVal + the box; the
-// exact draw is re-derived in _drawOccluders.
+// tree) — generous: sortVal decides "in front", pixels decide overlap (the clip
+// mask trims the ring to real occluder pixels). A false positive draws a ring
+// nobody sees, so a building with a baked silhouette (rec.sil, its corner at
+// silX, silY) is asked for its true shape too.
 function _bsilFillOccBox(rec, d){
-  rec.sortVal = d.sortVal;
+  rec.sortVal = d.sortVal; rec.sil = null;
   if(d.type==='tree'){
     // 1-tile canopy; box from the tile's screen anchor (mapToScreen, same as
     // drawTreeEntity), padded up for the canopy and down to the trunk base.
     const p = mapToScreen(d.x, d.y);
     const ax = Math.round(p.sx), ay = Math.round(p.sy), cy = ay + HALF_TH;
-    // (each part its own box, padded for the biggest tree, its nudge and sway: the narrow trunk, the canopy round its top)
+    // (each part its own box, padded for its nudge and sway: the narrow trunk; the canopy, by the tree's own size)
+    const k = treeSize(d.x, d.y);
     if (d.part === 'trunk') { rec.left = ax-14; rec.right = ax+14; rec.top = cy-62; rec.bottom = cy+10; }
-    else if (d.part === 'crown') { rec.left = ax-(HALF_TW+18); rec.right = ax+(HALF_TW+18); rec.top = cy-125; rec.bottom = cy-14; }
+    else if (d.part === 'crown') { const hw = 40*k + 9; rec.left = ax-hw; rec.right = ax+hw; rec.top = cy-88*k-6; rec.bottom = cy-14; }
     else { rec.left = ax-(HALF_TW+18); rec.right = ax+(HALF_TW+18); rec.top = cy-125; rec.bottom = cy+10; }
     return;
   }
@@ -482,10 +508,13 @@ function _bsilFillOccBox(rec, d){
   const p = groundToScreen(en.x+fw/2, en.y+fh/2);
   const ax = Math.round(p.sx);
   const ay = Math.round(p.sy) - fh*HALF_TH; // footprint-top anchor, same as drawBuilding
+  // a wall piece is low: its post and slabs keep to its tile (on a hill, up or down with the ground)
+  if(isWallBtype(en.btype)){ const up=elevAny?32:0; rec.left=ax-34; rec.right=ax+34; rec.top=ay-18-up; rec.bottom=ay+34+up; return; }
   const halfW = (fw+fh)/2*HALF_TW + 14;
   rec.left = ax-halfW; rec.right = ax+halfW;
   rec.top = ay - (60 + 18*Math.max(fw,fh)); // conservative art-height pad
   rec.bottom = ay + (fh + (fw+fh)/2)*HALF_TH + 16; // footprint bottom + below-hang slack
+  if(!isWallLike(en)){ const q=_silSpot(en); rec.sil=_bldgSil(en, proxyPart(d)); rec.silX=q.x-rec.sil.ax; rec.silY=q.y-rec.sil.ay; }
 }
 // Draw a team-color OUTLINE of each occluded unit (AoE2's mechanism for units
 // behind buildings/trees), reusing the selection-ring path. A unit is a
@@ -519,6 +548,7 @@ function drawBehindBuildingOutlines(units, occs){
       const o=_bsilOccBoxes[j];
       if(o.sortVal<=e.sortVal) continue;
       if(o.right<bl||o.left>br||o.bottom<bt||o.top>bbt) continue;
+      if(o.sil && !_silTouches(o.sil, o.silX, o.silY, bl, bt, br, bbt)) continue;
       _occIdxScratch.push(j); // ascending j → key is order-stable without sorting
     }
     if(!_occIdxScratch.length) continue; // in front of everything overlapping it → visible
@@ -549,6 +579,7 @@ function drawBehindBuildingOutlines(units, occs){
   });
   // BUILDINGS (walls, gates, towers too) behind trees: one ring per team round their joined shapes, on the trees in
   // front of them (_drawTreeClip). Only trees bring it on — a building behind a building shows none.
+  const bldJobs=[];
   let anyTree=false; for(let j=0;j<nOcc&&!anyTree;j++) anyTree=occs[j].type==='tree';
   if(anyTree){
     const byTeam=new Map(), done=new Set();
@@ -569,8 +600,9 @@ function drawBehindBuildingOutlines(units, occs){
       if(r-l<=0||bt-t<=0) return;
       // (everything from the group's rearmost piece forward that touches its rect, in draw order)
       const list=[]; for(let j=0;j<nOcc;j++){ const o=_bsilOccBoxes[j]; if(o.sortVal>=g.sort&&!(o.right<l||o.left>r||o.bottom<t||o.top>bt)) list.push(occs[j]); }
-      jobs.push({infos:g.infos, l, t, w:r-l, h:bt-t, color:teamColorMinimap(team), occs:list, trees:true});
+      bldJobs.push({infos:g.infos, l, t, w:r-l, h:bt-t, color:teamColorMinimap(team), occs:list, trees:true});
     });
   }
   _renderBehindRings(jobs);
+  _renderBuildingRings(bldJobs);
 }

@@ -1629,8 +1629,10 @@ function partsPaths(list){
     if (!pt.merge) { const o = pt.strokePath ? cap(pt.strokePath) : q; if (!o) return null; out.addPath(o); }
     runs.push({ col: pt.col, path: q, line: pt.line });
   }
-  return { out, all, runs };
+  return { out, all, runs, bare: runs.filter(r => !SHADES.has(r.pt ? r.pt.col : r.col)) };
 }
+// The shades on a body are about a pixel wide zoomed out past SHADE_ZOOM: left off there (paintParts: bare)
+const SHADES = new Set([ART_SHADE, ART_HIDE, 'rgba(60,20,20,0.16)']), SHADE_ZOOM = 0.75;
 // partTint: colours swapped as a list is painted ({ from: to }) — a person's own skin and hair over a pose everyone shares.
 let partTint = null;
 function paintParts(list, lw = 1){ if (!list.length) return; const TAU = Math.PI * 2, tint = partTint, col = c => tint && tint[c] || c;
@@ -1649,7 +1651,7 @@ function paintParts(list, lw = 1){ if (!list.length) return; const TAU = Math.PI
   for (const pt of list) if (pt.outline && pt.merge) { X.save(); for (const m of [].concat(pt.merge)) { X.beginPath(); X.rect(m.c[0] - 200, m.c[1] - 200, 400, 400); X.ellipse(m.c[0], m.c[1], m.r1, m.r2, m.rot, 0, TAU); X.clip('evenodd'); }
     X.beginPath(); (pt.strokePath || pt.path)(); X.stroke(); X.restore(); }
   X.lineWidth = 1.2 * lw / UNIT_SCALE;
-  if (pp) { for (const r of pp.runs) { if (r.pt) { X.fillStyle = col(r.pt.col); X.beginPath(); r.pt.path(); X.fill(); if (r.pt.line) X.stroke(); } else { X.fillStyle = col(r.col); X.fill(r.path); if (r.line) X.stroke(r.path); } } }
+  if (pp) { for (const r of ZOOM < SHADE_ZOOM && !window._povDraw ? pp.bare : pp.runs) { if (r.pt) { X.fillStyle = col(r.pt.col); X.beginPath(); r.pt.path(); X.fill(); if (r.pt.line) X.stroke(); } else { X.fillStyle = col(r.col); X.fill(r.path); if (r.line) X.stroke(r.path); } } }
   else for (const pt of list) { X.fillStyle = col(pt.col); X.beginPath(); pt.path(); X.fill(); if (pt.line) X.stroke(); }
   X.restore(); }
 // A posed model projected into the 2D view at map heading h (rad) — the horse's and the sheep's shared kit. Parts are
@@ -2644,7 +2646,7 @@ const tallyBuilt = new Map(), TALLY_BUILT_MAX = 256;
 function orderTally(key, act, build){
   const loops = LOOPS.has(act.kind), t0 = act.t, at = q => { q = (Math.round(q * PERSON_STEPS) % PERSON_STEPS + PERSON_STEPS) % PERSON_STEPS; const k = key + '@' + q; let s = orderTallies.get(k);
     if (!s) { orderTallies.set(k, s = new Map()); openTally = { open: true, sum: s, key: k }; act.t = q / PERSON_STEPS; try { build(); } finally { act.t = t0; openTally = null; } } return s; };
-  if (orderTallies.size > 6000) orderTallies.clear();
+  while (orderTallies.size > 6000) orderTallies.delete(orderTallies.keys().next().value);   // (oldest out, never all at once)
   const whole = loops && orderTallies.get(key); if (whole) return whole;
   const sum = new Map(), h = 1 / PERSON_STEPS;
   for (const q of loops ? [0, 0.25, 0.5, 0.75] : [t0, t0 - h, t0 + h]) for (const [k, v] of at(q)) {

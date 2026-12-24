@@ -415,6 +415,8 @@ function groundArt(){
     _gart.ver++; _gart.dirty = null; return _gart; }
   const A = _gart, K = A.kind, R0 = GROUND_WEAR_ON ? Math.ceil(GROUND_WEAR) + 1 : 1, ch = []; let x0, y0, x1, y1;
   if (A.away > 0) return A;   // (being painted in the workers: mended once it's all in — the tiles' codes wait till then)
+  // (the whole map is looked over for changes: ten times a second in a match, not every frame)
+  const now = performance.now(); if (gameStarted && now - (A.seenAt || 0) < 100) return A; A.seenAt = now;
   // (a change mends as far round as a building wears the ground)
   let wetCh = false;
   for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) { const o = K[y * MAP + x], k = _gCode(x, y, o); if (k !== o) { K[y * MAP + x] = k;
@@ -825,6 +827,12 @@ function _treeArt(crown, rotStep, shade, darken, scale, part = null, lean = 0){
   _treeArtCache.set(key, a);
   return a;
 }
+// While the menu is up, the standing trees' pictures are made a few at a time: a match's first frame wants them all.
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('load', () => { let i = 0;
+  const step = () => { if (gameStarted || i >= 72 || (window.preferredView && preferredView() !== '2d')) return;
+    for (let k = 0; k < 3; k++, i++) _treeArt(i % 3, (i / 3 | 0) % 4, (i / 12 | 0) % 3, false, Math.max(1, Math.ceil(ZOOM * dpr)), i < 36 ? 'trunk' : 'crown');
+    setTimeout(step, 30); };
+  setTimeout(step, 600); }, { once: true });
 // part: 'trunk' or 'crown' (render.js sorts them apart), else the whole tree
 // A tree's own size (both views: the art's per-tree noise).
 function treeSize(x, y){ return 1.05 * (0.8 + ((x * 17 + y * 23) % 5) * 0.08); }
