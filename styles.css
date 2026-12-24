@@ -271,7 +271,7 @@ canvas {
   cursor: pointer;
 }
 #sel-portrait.sprite-icon{
-  background-image: url('sprites.png');
+  background-image: url('sprites.webp');
   background-size:var(--sprite-bg-size);
   background-repeat: no-repeat;
 }
@@ -616,7 +616,7 @@ canvas {
    the right cap is the same cell mirrored. */
 .research-box::before, .research-box::after{
   content:''; position:absolute; top:0; bottom:0; width:18px; z-index:0;
-  background-image:url('sprites.png'); background-size:var(--sprite-bg-size);
+  background-image:url('sprites.webp'); background-size:var(--sprite-bg-size);
   background-position:var(--cell-scroll-roll);
   background-repeat:no-repeat;
 }
@@ -805,7 +805,7 @@ canvas {
 }
 .btn-emoji.ai-emoji{ font-size:40px; line-height:40px; margin:0; } /* the size of the strip's sprite icons */
 
-/* ---- SPRITE ICONS (sprites.png) ----
+/* ---- SPRITE ICONS (sprites.webp, made from sprites.png: tools/build-icons.js) ----
    --sprite-bg-size (from SHEET_COLS/SHEET_ROWS, js/page-shell.js) makes each
    cell exactly fill the element regardless of its box size, so the generated
    .icon-* background-positions are fractions rather than pixel offsets — the
@@ -814,7 +814,7 @@ canvas {
 */
 .sprite-icon{
   display:inline-block;
-  background-image:url('sprites.png');
+  background-image:url('sprites.webp');
   background-repeat:no-repeat;
   background-size:var(--sprite-bg-size);
 }
@@ -2053,7 +2053,7 @@ canvas {
   width: 13px;
   height: 13px;
   vertical-align: -2px;
-  background-image: url('sprites.png');
+  background-image: url('sprites.webp');
   background-repeat: no-repeat;
   background-size:var(--sprite-bg-size);
 }
@@ -2061,7 +2061,7 @@ canvas {
   display: inline-block;
   width: 14px;
   height: 14px;
-  background-image: url('sprites.png');
+  background-image: url('sprites.webp');
   background-repeat: no-repeat;
   background-size:var(--sprite-bg-size);
   flex-shrink: 0;

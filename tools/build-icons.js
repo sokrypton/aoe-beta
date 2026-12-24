@@ -1,6 +1,6 @@
 // Rebuild sprites.png from the icon studio (icons.html): every recipe there is rendered from the game's 3D models into
 // its SPRITE_CELLS cell; cells without a recipe (UI chrome: back, cancel, scroll caps, …) keep the sheet's current art.
-//   node tools/build-icons.js            → sprites.png (then optimized: Pillow, if python3 has it)
+//   node tools/build-icons.js            → sprites.png and sprites.webp, the one the game loads (Pillow needed)
 //   node tools/build-icons.js out.png    → elsewhere
 //   node tools/build-icons.js sprites.png up-sails DOCK   → only those cells (the rest kept as they are: a render
 //                                                           differs a little every run)
@@ -24,7 +24,7 @@ const out = path.resolve(process.argv[2] || path.join(ROOT, 'sprites.png')), onl
   fs.writeFileSync(out, Buffer.from(res.png.split(',')[1], 'base64'));
   console.log(`${res.done.length} cells rendered → ${path.relative(ROOT, out)}`, errs.length ? errs : '');
   await b.close(); srv.close();
-  // smaller file, same pixels: Pillow's zlib at max effort (lossless)
-  try { execFileSync('python3', ['-c', `from PIL import Image; im = Image.open(${JSON.stringify(out)}); im.load(); im.save(${JSON.stringify(out)}, optimize=True, compress_level=9)`]);
+  // smaller file, same pixels: Pillow's zlib at max effort (lossless) — and the sheet the game loads, a fifth the size: sprites.webp
+  try { execFileSync('python3', ['-c', `from PIL import Image; im = Image.open(${JSON.stringify(out)}); im.load(); im.save(${JSON.stringify(out)}, optimize=True, compress_level=9); im.save(${JSON.stringify(out.replace(/\.png$/, '.webp'))}, quality=92, method=6, alpha_quality=100)`]);
     console.log('optimized:', fs.statSync(out).size, 'bytes'); } catch (e) { console.log('(not optimized: python3 + Pillow needed)'); }
 })();

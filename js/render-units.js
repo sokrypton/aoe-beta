@@ -3744,8 +3744,12 @@ function drawDragonBody(e){
     dragonGaitStep(e, a, moved, dt, DRAGON_STRIDE);
     a.P = e.__deathAge != null ? dragonDeathPose(e.__deathAge) : dragonAnim(e, a, dt);
     if (e.__deathAge == null) {
-      for (const i of a.P.ev.steps) spawnParticles(e.x, e.y, '#b7a27a', 2, 0.02, 0.6);
-      if (a.P.ev.slam) spawnParticles(e.x, e.y, '#b7a27a', 8, 0.04, 1.4);
+      // (the dust at the foot that lands, as the 3D's; a slam's at both fore feet)
+      const Q = a.P, dust = (i, n, sp, r) => { const hind = i < 2, hd = (e.faceAng || 0) - (Q.yaw || 0), z = (hind ? 0.29 : 0.27) * (i % 2 ? 1 : -1) + (Q.bodyZ || 0),
+        x = Q.bodyX + (hind ? -0.45 : 0.36) * Math.cos(Q.pitch) - 0.62 * Math.sin(Q.pitch) + dragonStride(a.phase, i).x * DRAGON_STRIDE * Q.g;
+        spawnParticles(e.x + x * Math.cos(hd) - z * Math.sin(hd), e.y + x * Math.sin(hd) + z * Math.cos(hd), '#b7a27a', n, sp, r); };
+      for (const i of Q.ev.steps) dust(i, 2, 0.02, 0.6);
+      if (Q.ev.slam) for (const i of [2, 3]) dust(i, 4, 0.04, 1.4);
       dragonSounds(e, a.P.ev);
     }
   }

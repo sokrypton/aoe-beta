@@ -593,10 +593,10 @@ function drawTCAnnexRoof(sx, sy, side, tc, tcD, darken, { hK = 28, hO = 18, soft
     X.fillStyle = cols[i % 2]; X.beginPath(); const p0 = at(u0, 0); X.moveTo(p0.x, p0.y); run(u0, 0, 1); run(u1, 1, 0); X.closePath(); X.fill();
     if (h === (lit ? 1 : 0)) { X.fillStyle = 'rgba(0,0,0,0.1)'; X.fill(); }
   }
-  // the beam's shade across the cloth, and its hem as it turns down: each edge the cloth's own sag, not its folds (scallops read as blots)
-  { const m = n * 8, flat = (u, t) => { const p = L(L(K1r, K2r, u), L(O1r, O2r, u), t); return { x: p.x, y: p.y + C.sag * soft * 4 * t * (1 - t) + C.fold * 0.6 * t * (2 - t) + C.drape * soft * 4 * u * (1 - u) * t * t - clothWind(u, t, s + sx * 0.01) }; };
-    for (const [t0, t1, col] of [[0, 0.14, bsh(0.26)], [0.82, 1, bsh(0.13)]]) { X.fillStyle = col; X.beginPath();
-      for (let j = 0; j <= m; j++) { const q = (t0 ? flat : at)(j / m, t0); j ? X.lineTo(q.x, q.y) : X.moveTo(q.x, q.y); } for (let j = m; j >= 0; j--) { const q = (t1 < 1 ? flat : at)(j / m, t1); X.lineTo(q.x, q.y); } X.closePath(); X.fill(); } }
+  // the beam's shade across the cloth: its lower edge the cloth's own sag, not its folds (scallops read as blots)
+  { const m = n * 8, T = 0.14, flat = u => { const p = L(L(K1r, K2r, u), L(O1r, O2r, u), T); return { x: p.x, y: p.y + C.sag * soft * 4 * T * (1 - T) + C.fold * 0.6 * T * (2 - T) + C.drape * soft * 4 * u * (1 - u) * T * T - clothWind(u, T, s + sx * 0.01) }; };
+    X.fillStyle = bsh(0.26); X.beginPath();
+    for (let j = 0; j <= m; j++) { const q = at(j / m, 0); j ? X.lineTo(q.x, q.y) : X.moveTo(q.x, q.y); } for (let j = m; j >= 0; j--) { const q = flat(j / m); X.lineTo(q.x, q.y); } X.closePath(); X.fill(); }
   X.strokeStyle = '#000'; X.lineWidth = 1.3; X.beginPath();
   for (let j = 0; j <= 12; j++) { const q = at(j / 12, 0); j ? X.lineTo(q.x, q.y) : X.moveTo(q.x, q.y); }
   for (let j = 0; j <= M; j++) { const q = at(0, j / M); X.lineTo(q.x, q.y); }

@@ -207,7 +207,7 @@ canvas {
   cursor: pointer;
 }
 #sel-portrait.sprite-icon{
-  background-image: url('sprites.png');
+  background-image: url('sprites.webp');
   background-size:var(--sprite-bg-size);
   background-repeat: no-repeat;
 }
@@ -485,7 +485,7 @@ canvas {
 }
 .btn-emoji.ai-emoji{ font-size:36px; line-height:1; margin:0; } /* fills the tile like the sprite icons */
 
-/* ---- SPRITE ICONS (sprites.png) ----
+/* ---- SPRITE ICONS (sprites.webp, made from sprites.png: tools/build-icons.js) ----
    --sprite-bg-size (from SHEET_COLS/SHEET_ROWS, js/page-shell.js) makes each
    cell exactly fill the element regardless of its box size; the .icon-* cell
    positions are generated from the same registry, so both skins stay in sync
@@ -493,7 +493,7 @@ canvas {
 */
 .sprite-icon{
   display:inline-block;
-  background-image:url('sprites.png');
+  background-image:url('sprites.webp');
   background-repeat:no-repeat;
   background-size:var(--sprite-bg-size);
 }
@@ -1701,7 +1701,7 @@ canvas {
   width: 13px;
   height: 13px;
   vertical-align: -2px;
-  background-image: url('sprites.png');
+  background-image: url('sprites.webp');
   background-repeat: no-repeat;
   background-size:var(--sprite-bg-size);
 }
@@ -1709,7 +1709,7 @@ canvas {
   display: inline-block;
   width: 14px;
   height: 14px;
-  background-image: url('sprites.png');
+  background-image: url('sprites.webp');
   background-repeat: no-repeat;
   background-size:var(--sprite-bg-size);
   flex-shrink: 0;
@@ -1909,7 +1909,7 @@ canvas {
    the placeholder (same specificity, later in the cascade) was blanking
    out every multi-select/garrison icon. */
 #sel-portrait.sprite-icon, .sel-unit-icon.sprite-icon{
-  background-image: url('sprites.png');
+  background-image: url('sprites.webp');
   background-size:var(--sprite-bg-size);
   background-repeat: no-repeat;
 }
