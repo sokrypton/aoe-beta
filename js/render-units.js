@@ -458,8 +458,8 @@ function drawRamBody(e){
   const dir = artTurn(e), logQ = Math.round(dLog * 2) / 2, half = Math.PI;
   const roll = rolling ? Math.round((((wheelSpin(e, RAM_DIM.WR * RAM_DIM.SCALE) % half) + half) % half) / half * 10) / 10 * half : 0.6;
   const key = [dir, logQ, roll.toFixed(3), tc].join('|');
-  let parts = ramCache.get(key);
-  if (!parts) { if (ramCache.size > 1500) ramCache.clear(); ramCache.set(key, parts = ramRig2D(dir * Math.PI / 4, { log: logQ, roll }, tc)); }
+  let parts = lruGet(ramCache, key);
+  if (!parts) parts = lruSet(ramCache, key, ramRig2D(dir * Math.PI / 4, { log: logQ, roll }, tc), 400);
   X.save();
   if (rolling) X.translate(0, Math.sin(paceClock(e)*0.2 + e.id) * 0.5);   // (rolling: a gentle sway)
   if (e.facing === -1) X.scale(-1, 1);   // (it draws its own heading: undo drawUnit's mirror)
@@ -472,6 +472,9 @@ function drawRamBody(e){
 // wheels' turn). Painted far to near by what the heading shows: far wheels, the wall and gable it sees, the log, near
 // wheels, the roof over all.
 const ramCache = new Map(), ramWreckCache = new Map();
+// A store of built poses (tens of KB each): the least recently used go one at a time — never all at once, a burst of rebuilding.
+function lruGet(c, key){ const v = c.get(key); if (v) { c.delete(key); c.set(key, v); } return v; }
+function lruSet(c, key, v, max){ while (c.size >= max) c.delete(c.keys().next().value); c.set(key, v); return v; }
 // The ram's wreck (ramModel's, part for part on its hinges): age ms since it died; weathered: settled and grey. Its
 // pieces lie apart, so they sort by depth (the living ram's order is fixed: its roof covers it).
 function ramWreck2D(h, age, grey, tc){
@@ -807,8 +810,8 @@ function drawTrebuchetBody(e){
   const key = [artTurn(e), pose.p != null ? Math.round(pose.p * 240) : 's' + pose.s, pose.roll.toFixed(3), pose.stone ? 1 : 0, teamColor(e.team)].join('|'), dir = artTurn(e);   // (a throw by its phase: 240 frames a reload)
   // (setting up or packing: drawn from its pose each frame, ~0.15 ms — no frames kept; packed, set up and the throw: kept)
   const live = pose.p == null && pose.s > 0 && pose.s < 1;
-  let parts = live ? null : trebCache.get(key);
-  if (!parts) { parts = trebRig2D(dir * Math.PI / 4, pose, teamColor(e.team)); if (!live) { if (trebCache.size > 2000) trebCache.clear(); trebCache.set(key, parts); } }
+  let parts = live ? null : lruGet(trebCache, key);
+  if (!parts) { parts = trebRig2D(dir * Math.PI / 4, pose, teamColor(e.team)); if (!live) lruSet(trebCache, key, parts, 400); }
   X.save(); if (e.facing === -1) X.scale(-1, 1); paintParts(parts); X.restore();   // (it draws its own heading: undo drawUnit's mirror)
 }
 const cart2DState = new Map(), cartCache = new Map();
@@ -1343,13 +1346,13 @@ function drawBoatBody(e){
   // kept (boatCache); its oars, or its mast and sail, are built anew every frame over it (boatRig2D's parts: 'hull',
   // 'moving'): a stroke, a flutter, a furl costs a few lines, never the hull again.
   const key = [e.utype, h.toFixed(3), pose.load, teamColor(e.team)].join('|');
-  let hull = boatCache.get(key); if (hull) { boatCache.delete(key); boatCache.set(key, hull); }   // (most recently used last)
+  let hull = lruGet(boatCache, key);
   if (!hull) { const r = boatRig2D(h, { load: pose.load, part: 'hull' }, teamColor(e.team), S);
     // fittings: the far side's and the far end's behind the hull, the near ones over its side
     const near = f => boatFitNear(k, f);
     hull = { base: r.base, skin: r.skin, stand: r.stand, under: r.deco.filter(f => !near(f)).flatMap(f => f.parts), over: r.deco.filter(near).flatMap(f => f.parts) };
     // (the least recently used out, one at a time: cleared whole when full, every boat on screen was built again at once)
-    if (boatCache.size >= 600) boatCache.delete(boatCache.keys().next().value); boatCache.set(key, hull); }
+    lruSet(boatCache, key, hull, 600); }
   // (the rig — mast, yard, sail — sorts by the sail's side, not by depth: a sail's centre against a seat mis-sorts off to
   // one side. Who sits on the side the view sees is drawn after it; who sits beyond it, before)
   // (rowed, as the boat is built: the oars' inboard lengths, over the boat, before or behind him by depth — under the
@@ -1465,8 +1468,8 @@ function drawTradeCartBody(e){
   if (pose.step != null) pose.step = Q(pose.step, PERSON_STEPS) % 1;
   pose.roll = Q((((pose.roll % spoke) + spoke) % spoke) / spoke, 8) * spoke; pose.tail = Q(pose.tail, 20);
   const dir = artTurn(e), key = [dir, pose.load ? 1 : 0, pose.step, pose.roll.toFixed(3), pose.tail, teamColor(e.team)].join('|');
-  let parts = cartCache.get(key);
-  if (!parts) { parts = cartRig2D(dir * Math.PI / 4, pose, teamColor(e.team)); if (cartCache.size > 2000) cartCache.clear(); cartCache.set(key, parts); }
+  let parts = lruGet(cartCache, key);
+  if (!parts) parts = lruSet(cartCache, key, cartRig2D(dir * Math.PI / 4, pose, teamColor(e.team)), 500);
   X.save(); if (e.facing === -1) X.scale(-1, 1); paintParts(parts); X.restore();   // (it draws its own heading: undo drawUnit's mirror)
 }
 // The cart's wreck: the rig's own (cartRig2D's wreck), with chips and dust as it breaks and the ox's blood under it
@@ -1713,10 +1716,10 @@ function horse2D(e, tc){
   const ph = moving ? (Math.round(((S.stride / HORSE_STRIDE.gallop) % 1 + 1) % 1 * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS : 0;
   const nod = moving ? 0 : q(Math.sin(animTick * 0.05 + e.id), 8) * 0.06, tail = moving ? 0 : q(Math.sin(animTick * 0.08 + e.id), 8) * 0.25;
   const key = [e.utype, artTurn(e), tc, moving ? 'g' + ph : nod + ',' + tail].join('|');
-  let rig = horseCache.get(key);
+  let rig = lruGet(horseCache, key);
   if (!rig) { const gait = moving ? horseGait('gallop', ph) : { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, nod, tail };
     rig = horseRig2D(artTurn(e) * Math.PI / 4, gait, HORSE_PAL[e.utype] || HORSE_PAL.scout, tc, null); rig.gait = gait;
-    if (horseCache.size > 2000) horseCache.clear(); horseCache.set(key, rig); }
+    lruSet(horseCache, key, rig, 300); }
   const gait = rig.gait, m = e.facing === -1 ? -1 : 1;
   const at = f => f && (() => { X.save(); X.scale(m, 1); X.translate(0, 5); f(); X.restore(); });   // (it draws its own heading: undo drawUnit's mirror)
   return { back: at(rig.back), front: at(rig.front), body: at(rig.body), head: at(rig.head), frontHead: rig.frontHead, seat: [rig.seat[0] * m, rig.seat[1] + 5], gait };
@@ -2580,7 +2583,7 @@ const quadPts = (a, ctl, c, n = 6) => Array.from({ length: n + 1 }, (_, i) => { 
 // a person's draw layers (drawPerson2D's DRAW ORDER; FAR_SIDE: beyond a horse's far flank, painted before the horse),
 // and its pose cache: the parts built for a pose key
 const FAR_SIDE = -40, BACK_TOOL = -30, FAR_ARM = -20, LEGS = -10, BODY = 0, NEAR_ARM = 50, HEAD = 100, HAIR_FRONT = 150, RAISED_ARM = 200, FRONT_TOOL = 210;
-const PERSON_STEPS = 24, personCache = new Map();
+const PERSON_STEPS = 24, personCache = new Map(), PERSON_CACHE = isMobile ? 2000 : 4000;
 // New poses a game frame may build (render() sets it, then lifts it): a battle's opening shows thousands of never-seen
 // poses at once (~0.3 ms each) — past the budget a unit keeps last frame's pose and catches up a frame or two later.
 // Unlimited outside render() (gallery, labs, the 3D view's billboards).
@@ -2713,12 +2716,9 @@ function drawPerson2D(e){
   const hq = Math.round(hd / (2 * Math.PI) * 64);   // (the heading in 64 steps: the cache key)
   const key = dying ? null : [e.utype + (e.__ride ? '^' : ''), e.female ? 1 : 0, teamColor(e.team), hq, act.kind, act.t, act.legs ? act.legs.t : '',
     JSON.stringify(act.opt), horse ? [Math.round(horse.gait.bob * 40), Math.round((horse.gait.nod || 0) * 100), isUnitMoving(e) ? 1 : 0, horse.frontHead ? 1 : 0].join(',') : ''].join('|');
-  let parts = still ? still.parts : key && personCache.get(key);
-  // (least-recently-used out, one at a time: clearing it whole when full rebuilt every pose on screen at once — a
-  // battle's opening seconds filled it twice)
-  if (parts && key) { personCache.delete(key); personCache.set(key, parts); }
+  let parts = still ? still.parts : key && lruGet(personCache, key);
   if (!parts && poseBuildBudget <= 0 && S.parts && !dying) parts = S.parts;   // (the outline pass too: it must match the sprite)
-  if (!parts) { poseBuildBudget--; parts = buildPerson(); if (key) { if (personCache.size >= 4000) personCache.delete(personCache.keys().next().value); personCache.set(key, parts); }
+  if (!parts) { poseBuildBudget--; parts = buildPerson(); if (key) lruSet(personCache, key, parts, PERSON_CACHE);
     else if (dying && e.__deathAge >= DEATH_STILL) _stillCorpse.set(e, { parts, fallen }); }
   if (!dying) S.parts = parts;
   function buildPerson(){

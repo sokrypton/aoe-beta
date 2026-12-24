@@ -1980,9 +1980,9 @@ function drawBuilding(e, part = null){
       const gp=graze&&visible?horseGrazePose(animTick/30,e.id*0.37%1):{neck:0,head:0,tail:0};
       // (kept by pose, in steps too small to see, as horse2D's)
       const q=(v,s)=>Math.round(v/s)*s, neck=q(gp.neck,0.02), head=q(gp.head,0.04), tail=q(gp.tail*0.5,0.025), key=[knight?1:0,darken?1:0,tc,k,neck.toFixed(2),head.toFixed(2),tail.toFixed(3)].join('|');
-      let rig=yardHorseCache.get(key);
+      let rig=lruGet(yardHorseCache,key);
       if(!rig){ rig=horseRig2D(0,{legs:[[0,0],[0,0],[0,0],[0,0]],bob:0,nod:0,tail},C,darken?darkenColor(tc):tc,{neck,head},1.25/k);   // (its ink at its own width)
-        if(yardHorseCache.size>=600) yardHorseCache.delete(yardHorseCache.keys().next().value); yardHorseCache.set(key,rig); }
+        lruSet(yardHorseCache,key,rig,300); }
       X.save();X.translate(hx,hy);X.scale(k*1.05/1.35,k*1.05/1.35);rig.back();if(rig.front)rig.front();X.restore();
     };
     // Shared compound geometry: everything (hall, yard, fence, props)
