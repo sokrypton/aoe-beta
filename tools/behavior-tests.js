@@ -2396,6 +2396,17 @@ async function withPage(browser, port, entry, fn){
         T.ok('…to sleep on its lair, and takes no offering for a while', !s.homing && !s.awake && s.x === s.homeX && s.y === s.homeY && s.tameReadyAt > tick); }
       return T;
     })),
+    'seadragon-beaten-ridden': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 48, y: 48, team: 1 }] });
+      const make = (x, hx) => { const d = createUnit('seadragon', x, 30, GAIA_TEAM); d.homeX = hx; d.homeY = 30; d.awake = false; d.calmSince = 0; d.faceAng = 0; return d; };
+      const d = make(30, 20); d.team = 0; d.awake = true; d.rideLeft = 5000; d.flyX = 30; d.flyY = 30; for (let i = 0; i < 5; i++) update();
+      const a = createUnit('archer', 40, 30, 1); a.stance = 'none'; d.hp = 1; damageEntity(a, d);
+      T.ok('beaten while ridden over land: its ride is over, and it is bound home awake', dragonAloft(d) && d.spent && d.homing && d.awake && d.team === GAIA_TEAM);
+      damageEntity(a, d); for (let i = 0; i < T30(1200) && d.homing; i++) update();
+      T.ok('…and sleeps it off on its lair, not in the air on the way', !d.homing && !d.awake && d.x === 20 && d.y === 30 && !dragonAloft(d));
+      return T;
+    })),
     'dragon-ride': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
       const T = window.__T;
       loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [

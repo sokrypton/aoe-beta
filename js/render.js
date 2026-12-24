@@ -63,6 +63,26 @@ const PROXY_PARTS = {
   market_part: null, farm_part: null,
 };
 function isBuildingProxy(e){ return !!e && PROXY_PARTS[e.type] !== undefined; }
+// A long body (a ram, a cart, a horse: walkBody) sorted by its middle alone came out over a house its whole length stands
+// behind. Against each building close by, it is in front or behind by the side it is clearest of (the building's four
+// sides, its own reach along each; its end poking in: by its middle's side), and its place in the order moves past those it
+// was on the wrong side of. Two that disagree: the nearer has it.
+function settleLongBodies(list){
+  let blds = null;
+  for (const u of list) {
+    if (u.type !== 'unit' || !(WALK_BODY[u.utype] || isMountedUnit(u.utype)) || dragonAloft(u)) continue;
+    blds = blds || list.filter(b => b.type === 'building');
+    const [f, b, w] = walkBody(u), h = artTurn(u) * Math.PI / 4, c = Math.cos(h), s = Math.sin(h), rx = Math.abs(c) * (f + b) / 2 + Math.abs(s) * w, ry = Math.abs(s) * (f + b) / 2 + Math.abs(c) * w;
+    const ux = u.x + c * (f - b) / 2, uy = u.y + s * (f - b) / 2; let over = -Infinity, under = Infinity, near = null, nd = Infinity;
+    for (const o of blds) { const hw = (o.w || 1) / 2, hh = (o.h || 1) / 2, dx = ux - (o.x + hw - 0.5), dy = uy - (o.y + hh - 0.5), gx = Math.abs(dx) - rx - hw, gy = Math.abs(dy) - ry - hh;
+      const gap = Math.max(gx, gy); if (gap > 1) continue;
+      const ax = gap > -0.15 ? gx > gy : Math.abs(u.x - (o.x + hw - 0.5)) - hw > Math.abs(u.y - (o.y + hh - 0.5)) - hh, front = (ax ? dx : dy) > 0;
+      if (front) over = Math.max(over, o.sortVal); else under = Math.min(under, o.sortVal);
+      if (gap < nd) { nd = gap; near = { at: o.sortVal, front }; } }
+    if (over >= under) { if (near.front) under = Infinity, over = near.at; else over = -Infinity, under = near.at; }
+    if (u.sortVal <= over) u.sortVal = under === Infinity ? over + 0.01 : Math.min(over + 0.01, (over + under) / 2); else if (u.sortVal >= under) u.sortVal = over === -Infinity ? under - 0.01 : Math.max(under - 0.01, (over + under) / 2);
+  }
+}
 // The real building behind a drawable — itself, when it isn't a proxy.
 function proxyEntity(e){ return isBuildingProxy(e) ? e.entity : e; }
 // Which part drawBuilding should paint for this drawable (null = the whole building).
@@ -455,6 +475,8 @@ function renderFrame(){
       allDrawable.push(en);
     }
   });
+
+  settleLongBodies(allDrawable);
 
   corpses.forEach(c => {
     if (c.x >= minX - 2 && c.x <= maxX + 2 && c.y >= minY - 2 && c.y <= maxY + 2) {

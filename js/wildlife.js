@@ -496,7 +496,8 @@ function seadragonThink(e){
     e.fromX=e.x; e.fromY=e.y; e.moveT=0;
     return;
   }
-  if(e.spent){ if(e.hp>=e.maxHp)e.spent=false; else { e.target=null; e.jet=0; e.spd=0; return; } }
+  // (beaten down, it sleeps it off where it lies — unless it was ridden: then home first, over whatever lies between)
+  if(e.spent){ if(e.hp>=e.maxHp)e.spent=false; else if(!e.homing){ e.target=null; e.jet=0; e.spd=0; return; } }
   const prey=o=>seadragonPrey(e,o);
   let hx=e.homeX, hy=e.homeY, far=Math.sqrt((e.x-hx)*(e.x-hx)+(e.y-hy)*(e.y-hy));
   // Home after its ride, deaf to everything: down onto its lair, asleep.

@@ -1792,9 +1792,11 @@ function resourceHit2D(sx, sy) {
           hStart = 2 * ZOOM;
           hEnd = -28 * ZOOM; // the spire + glints top out ~24px up — clicking the visible rock's top fell through to the tile behind (user caught it)
         } else if (isBerries) {
+          // (the drawn bush: its foot stands half a tile up the screen from this anchor)
+          scry -= 16 * ZOOM;
           w = 14 * ZOOM;
-          hStart = 2 * ZOOM;
-          hEnd = -22 * ZOOM;
+          hStart = 6 * ZOOM;
+          hEnd = -20 * ZOOM;
         } else if (isFarm) {
           w = 28 * ZOOM;
           hStart = 8 * ZOOM;

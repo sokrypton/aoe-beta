@@ -1,3 +1,51 @@
+// A unit's heading as drawn, in eighths of a turn (viewer-only): eased round to `want` (its own: e.dir) at its kind's pace,
+// rad an authored tick, slowing as it comes round — in ART_TURN_Q steps (cached poses). First seen, or after a gap: as it is.
+const ART_TURN = { scout: 0.16, knight: 0.14, tradecart: 0.075, ram: 0.06, trebuchet: 0.05 }, ART_TURN_FOOT = 0.26, ART_TURN_Q = 32, artTurns = new Map();
+function artTurn(e, want = e.dir !== undefined ? e.dir : e.utype === 'ram' || e.utype === 'trebuchet' || e.utype === 'tradecart' ? 7 : 0){
+  if (!UNITS[e.utype]) return want;
+  if (e.utype === 'sheep' || e.utype === 'bear') { const s = (e.utype === 'sheep' ? sheep2DState : bear2D).get(e.id); return s && s.hd !== undefined ? s.hd / Math.PI * 4 : want; }   // (they ease their own: the shadow keeps under them)
+  const now = (tick + (typeof accumulator === 'undefined' ? 0 : Math.max(0, Math.min(1, accumulator / timeStep)))) * 30 / TPS, s = artTurns.get(e.id), w = want * Math.PI / 4; if (!s) { artTurns.set(e.id, { h: w, at: now }); return want; }
+  const dt = now - s.at, d = Math.atan2(Math.sin(w - s.h), Math.cos(w - s.h)), r = (ART_TURN[e.utype] || ART_TURN_FOOT) * Math.max(0.35, Math.min(1, Math.abs(d) / 0.6)); s.at = now;
+  if (dt < -2 || dt > 30) s.h = w; else if (dt > 0) s.h += Math.max(-r * dt, Math.min(r * dt, d));
+  return Math.abs(Math.atan2(Math.sin(w - s.h), Math.cos(w - s.h))) < 1e-3 ? want : ((Math.round(s.h / (2 * Math.PI) * ART_TURN_Q) % ART_TURN_Q) + ART_TURN_Q) % ART_TURN_Q * 8 / ART_TURN_Q; }
+// The dragon turns by the sim, a step a tick (dragonTurn): drawn part way from its last heading to this one, as every unit's
+// place is (withDrawPositions) — a jump (a rider's aimed fire) or a gap is taken at once. Viewer-only.
+const artFaces = new Map();
+function artFace(e){ const f = e.faceAng; if (f === undefined) return f; let s = artFaces.get(e.id); if (!s || tick < s.at) artFaces.set(e.id, s = { p: f, f, at: tick });
+  if (tick !== s.at) { s.p = tick - s.at > 4 ? f : s.f; s.f = f; s.at = tick; }
+  const d = Math.atan2(Math.sin(s.f - s.p), Math.cos(s.f - s.p)), u = typeof accumulator === 'undefined' ? 1 : Math.max(0, Math.min(1, accumulator / timeStep)); return Math.abs(d) > 0.8 ? s.f : s.p + d * u; }
+// (a colour's share is how often it's listed)
+const ART_HAIR = ['#ecc75c', '#ecc75c', '#ecc75c', '#b58e3d', '#7a4a24', '#7a4a24', '#a4532b', '#3f2b23'], ART_HAIR_DARK = ['#3f2b23', '#3f2b23', '#3f2b23', '#5e3925'];
+const ART_SKIN = ['#f0cda4', '#f0cda4', '#e0b080', '#c98c58', '#a5683f'];   // (the deepest still light enough for the eyes and hair to read on it)
+function artLook(id){ let n = Math.imul((id | 0) + 1, 0x9E3779B1); n = Math.imul(n ^ (n >>> 15), 0x85EBCA6B); n = (n ^ (n >>> 13)) >>> 0; const s = (n >>> 8) % 5, h = s >= 3 ? ART_HAIR_DARK : ART_HAIR; return { hair: h[n % h.length], skin: ART_SKIN[s] }; }
+// the side away from the light (upper left), as a layer of its own over a kit's part: a crescent on an ellipse (b: what blob
+// returns), a band down the far edge of a tube, or half of a flat face
+const ART_SHADE = 'rgba(20,10,50,0.2)', ART_HIDE = 'rgba(22,10,16,0.26)', ART_L = [0.6, 0.8];
+function artCrescent(k, b, d, grp, k0 = 0.5, col = ART_SHADE){ const a0 = Math.atan2(ART_L[1], ART_L[0]) - b.rot, c = Math.cos(b.rot), s = Math.sin(b.rot), ca = Math.cos(a0), sa = Math.sin(a0);
+  const pt = (q, th) => { const u0 = q * Math.cos(th), v0 = Math.sin(th), u = (u0 * ca - v0 * sa) * b.r1, v = (u0 * sa + v0 * ca) * b.r2; return [b.c[0] + u * c - v * s, b.c[1] + u * s + v * c]; }, ps = [];
+  for (let i = 0; i <= 14; i++) ps.push(pt(1, -Math.PI / 2 + i / 14 * Math.PI)); for (let i = 14; i >= 0; i--) ps.push(pt(k0, -Math.PI / 2 + i / 14 * Math.PI));
+  artPoly(k, ps, d, grp, col); }
+function artPoly(k, ps, d, grp, col = ART_SHADE, cut = null){ k.add(col, d, () => { if (cut) { X.save(); X.beginPath(); X.rect(-300, -300, 600, 600); X.moveTo(cut.c[0] + cut.r1 * Math.cos(cut.rot), cut.c[1] + cut.r1 * Math.sin(cut.rot)); X.ellipse(cut.c[0], cut.c[1], cut.r1, cut.r2, cut.rot, 0, Math.PI * 2); X.clip('evenodd'); X.beginPath(); }
+  X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); if (cut) { X.fill(); X.restore(); X.beginPath(); } }, grp, false); }
+function artTube(k, pts, r, d, grp, w = 0.9, cut = null, col = ART_SHADE){ const s = pts.map(q => k.P(...q)), n = s.length, R = i => Array.isArray(r) ? r[i] : r;
+  const N = s.map((_, i) => { const a = s[Math.max(0, i - 1)], b = s[Math.min(n - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-6; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; });
+  const L = N.map(v => v[0] * ART_L[0] + v[1] * ART_L[1]), g = L.reduce((a, b) => a + b, 0) < 0 ? -1 : 1;
+  const at = (i, q) => [s[i][0] + N[i][0] * g * q, s[i][1] + N[i][1] * g * q];
+  artPoly(k, s.map((_, i) => at(i, R(i))).concat(s.map((_, i) => at(n - 1 - i, R(n - 1 - i) * (1 - w * Math.max(0, L[n - 1 - i] * g))))), d, grp, col, cut); }
+// the half of a flat piece (a line down its middle, a to b, its two edges at +v and -v) turned from the light
+const artFarSide = (k, at) => { const a = k.P(...at(1)), b = k.P(...at(-1)); return (a[0] - b[0]) * ART_L[0] + (a[1] - b[1]) * ART_L[1] > 0 ? 1 : -1; };
+// the far edge of a convex outline (screen points), w deep where it faces most away from the light, thinning round to nothing
+function artEdge(k, ps, w, d, grp, col = ART_SHADE){ const n = ps.length, cx = ps.reduce((a, q) => a + q[0], 0) / n, cy = ps.reduce((a, q) => a + q[1], 0) / n;
+  const N = ps.map((q, i) => { const a = ps[(i + n - 1) % n], b = ps[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-6; let x = (b[1] - a[1]) / l, y = -(b[0] - a[0]) / l; if (x * (q[0] - cx) + y * (q[1] - cy) < 0) { x = -x; y = -y; } return [x, y, x * ART_L[0] + y * ART_L[1]]; });
+  const i0 = N.findIndex((v, i) => v[2] > 0 && N[(i + n - 1) % n][2] <= 0); if (i0 < 0) return; w /= Math.max(0.4, ...N.map(v => v[2]));   // (a log lying toward the light keeps its full shade)
+  const run = [(i0 + n - 1) % n]; for (let j = 0; j < n && N[(i0 + j) % n][2] > 0; j++) run.push((i0 + j) % n); run.push((run[run.length - 1] + 1) % n);
+  artPoly(k, run.map(i => ps[i]).concat(run.slice(1, -1).reverse().map(i => [ps[i][0] - N[i][0] * w * N[i][2], ps[i][1] - N[i][1] * w * N[i][2]])), d, grp, col); }
+// a convex outline (screen points) cut to the part of it past t along n from c
+const artPast = (ps, c, n, t) => { const h = q => (q[0] - c[0]) * n[0] + (q[1] - c[1]) * n[1] - t, out = [];
+  ps.forEach((q, i) => { const b = ps[(i + 1) % ps.length], u = h(q), v = h(b); if (u >= 0) out.push(q); if (u * v < 0) out.push([q[0] + (b[0] - q[0]) * u / (u - v), q[1] + (b[1] - q[1]) * u / (u - v)]); }); return out; };
+// a tube, a ball with its shaded side (at its own depth: added after it, painted next)
+const litTube = (k, col, pts, r, d, grp, w = 0.9) => { const t = k.tube(col, pts, r, grp); t.d = d; artTube(k, pts, r, d, grp, w, null, ART_HIDE); return t; };
+const litBall = (k, col, m, x, y, z, rx, ry, rz, d, grp, k0 = 0.45, shade = ART_HIDE) => { const b = k.blob(col, m, x, y, z, rx, ry, rz, grp); b.pt.d = d ?? b.pt.d; artCrescent(k, b, b.pt.d, grp, k0, shade); return b; };
 // The swing's angle at phase ph (0..1, the hit at SWORD_HIT) — both views' sword swing (pov3d follows the same arc).
 const SWORD_HIT = 0.52;
 function swordSwingCurve(ph){
@@ -407,7 +455,7 @@ function drawRamBody(e){
 
   // Drawn as the 3D ram is built (ramRig2D: pov3d's ramModel, projected at its true heading): kept by heading, thrust and
   // wheel turn — a stroke or a roll picks a kept frame.
-  const dir = e.dir !== undefined ? e.dir : 7, logQ = Math.round(dLog * 2) / 2, half = Math.PI;
+  const dir = artTurn(e), logQ = Math.round(dLog * 2) / 2, half = Math.PI;
   const roll = rolling ? Math.round((((wheelSpin(e, RAM_DIM.WR * RAM_DIM.SCALE) % half) + half) % half) / half * 10) / 10 * half : 0.6;
   const key = [dir, logQ, roll.toFixed(3), tc].join('|');
   let parts = ramCache.get(key);
@@ -474,54 +522,7 @@ function ramWreck2D(h, age, grey, tc){
   slope(-near); slope(near);
   return k.parts;
 }
-function ramRig2D(h, pose, tc){
-  const k = projKit(h), D = RAM_DIM, K = D.SCALE, { L, WB, CB, CE, CR, RLOG, WR, WA, WTH } = D, WE = D.WE, T = 1, Lr = L + D.OV;
-  const kick = Math.max(0, pose.log || 0) * 0.2, m = (x, y, z) => [(x + kick) * K, y * K, z * K], S = q => k.P(...m(...q)), F = n => k.faces(n);
-  const WALL = '#987848', ROOF = '#b89868', SEAM = '#6f5632', DARK = '#33261a', FACE = '#5a4630';
-  let seq = 0; const poly = (col, pts, outline = true) => { const sp = pts.map(S); return k.add(col, seq++, () => { X.moveTo(...sp[0]); for (const v of sp.slice(1)) X.lineTo(...v); X.closePath(); }, 'ram', outline); };
-  // (a seam, a spoke: a thin strip between two points, w px wide on the screen)
-  const line = (col, a, b, w) => { const p = S(a), q = S(b), l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = -(q[1] - p[1]) / l * w / 2, ny = (q[0] - p[0]) / l * w / 2;
-    k.add(col, seq++, () => { X.moveTo(p[0] + nx, p[1] + ny); X.lineTo(q[0] + nx, q[1] + ny); X.lineTo(q[0] - nx, q[1] - ny); X.lineTo(p[0] - nx, p[1] - ny); X.closePath(); }, 'ram', false); };
-  const near = F([0, 0, 1]) >= 0 ? 1 : -1, front = F([1, 0, 0]) > 0.02, back = F([-1, 0, 0]) > 0.02, side = Math.abs(F([0, 0, 1])) > 0.02;
-  // a wheel: a solid drum on its axle (its tread the hull of its two faces), the outer face with its cross-bar turning
-  const wheel = (x, s) => { const z0 = s * (WB + 0.1), z1 = s * (WB + 0.1 + WTH), N = 18, ring = z => Array.from({ length: N }, (_, i) => { const a = i / N * 2 * Math.PI; return [x + WR * Math.cos(a), CB + WR * Math.sin(a), z]; });
-    const hull = loadHull(ring(z0).concat(ring(z1)).map(S)); k.add(DARK, seq++, () => { X.moveTo(...hull[0]); for (const v of hull.slice(1)) X.lineTo(...v); X.closePath(); }, 'ram');
-    if (F([0, 0, s]) > 0.02) { poly(FACE, ring(z1)); const a = pose.roll || 0, c = Math.cos(a) * (WR - 0.5), sn = Math.sin(a) * (WR - 0.5);
-      line('#3a2c1c', [x - c, CB + sn, z1], [x + c, CB - sn, z1], 1.1); const hub = S([x, CB, z1]); k.add('#8a6a4a', seq++, () => { X.moveTo(hub[0] + 0.9, hub[1]); X.arc(hub[0], hub[1], 0.9, 0, Math.PI * 2); }, 'ram', false); } };
-  // the log (ramModel's: 12 long, half of it out of the port at rest). Seen from the front only what is out of the port is
-  // drawn — the rest is inside, behind the gable: drawn whole it came out of the wall above its hole
-  const log = () => { const dl = (pose.log || 0) - kick, x0 = front ? Math.max(L, 6 + dl) : 6 + dl, x1 = 18 + dl; if (x1 - x0 < 0.3) return;
-    const N = 14, ring = x => Array.from({ length: N }, (_, i) => { const t = i / N * 2 * Math.PI; return [x, CE + RLOG * Math.sin(t), RLOG * Math.cos(t)]; });
-    const hull = loadHull(ring(x0).concat(ring(x1)).map(S)); k.add(TREE_BARK, seq++, () => { X.moveTo(...hull[0]); for (const v of hull.slice(1)) X.lineTo(...v); X.closePath(); }, 'ram');
-    if (front) poly('#8a6a4a', ring(x1)); };
-  const axles = F([1, 0, 0]) >= 0 ? [-WA, 0, WA] : [WA, 0, -WA];   // (the far axle first)
-  for (const x of axles) wheel(x, -near);
-  if (!front) log();   // (its tip beyond the far gable: the shed stands before it)
-  // the wall the view sees, its planks' seams along it
-  if (side) { const z = near * WB; poly(shadeHex(WALL, near * k.P(0, 0, 1)[0] < 0 ? 0.92 : 0.78), [[-L, CB, z], [L, CB, z], [L, CE, z], [-L, CE, z]]);
-    for (const y of [CB + 2, CB + 4]) line(SEAM, [-L + 0.4, y, z], [L - 0.4, y, z], 0.7); }
-  // the gable it sees: the front's with the log's port, the back's plain planks
-  for (const [sx, vis] of [[1, front], [-1, back]]) { if (!vis) continue; const x = sx * L, g = shadeHex(WALL, sx * k.P(1, 0, 0)[0] < 0 ? 0.95 : 0.82);
-    poly(g, [[x, CB, -WB], [x, CB, WB], [x, CE, WB], [x, CR, 0], [x, CE, -WB]]);
-    for (const y of [CB + 2, CB + 4]) line(SEAM, [x, y, -WB + 0.4], [x, y, WB - 0.4], 0.7);
-    if (sx > 0) poly('#2a1f14', [[x, 6.1, -2.95], [x, 6.1, 2.95], [x, 11.9, 2.95], [x, 11.9, -2.95]]); }
-  if (front) log();
-  for (const x of axles) wheel(x, near);
-  // the roof: each slope a slab from its eave up to the ridge — the far one first; of each, the edges the view sees
-  // (its ends, its eave), then its top with the seams of its planks and the team's fascia along the eave
-  const rise = CR - CE, w0 = Math.hypot(WE, rise);
-  for (const s of [-near, near]) { const dz = -s * WE / w0, dy = rise / w0, n = [0, WE / w0 * T, s * rise / w0 * T];   // (up the slope; through the slab)
-    const at = (x, u, up) => [x, CE + dy * u + (up ? n[1] : 0), s * WE + dz * u + (up ? n[2] : 0)], U = w0 + 0.4, top = F([0, n[1], n[2]]) > 0.02;
-    const lit = shadeHex(ROOF, s === near ? 1 : 0.86), edge = shadeHex(ROOF, 0.7);
-    // (the far slope's overhang past the gable: its underside shows from this side — without it the slab's end stood off the wall)
-    if (s !== near) for (const sx of [-1, 1]) if (F([sx, 0, 0]) > 0.02 && F([0, -n[1], -n[2]]) > 0.02) poly(shadeHex(ROOF, 0.55), [at(sx * L, 0), at(sx * L, U), at(sx * Lr, U), at(sx * Lr, 0)], false);
-    for (const sx of [-1, 1]) if (F([sx, 0, 0]) > 0.02) poly(edge, [at(sx * Lr, 0), at(sx * Lr, U), at(sx * Lr, U, 1), at(sx * Lr, 0, 1)]);
-    if (F([0, -dy, -dz]) > 0.02) poly(edge, [at(-Lr, 0), at(Lr, 0), at(Lr, 0, 1), at(-Lr, 0, 1)]);
-    if (!top) continue;
-    poly(lit, [at(-Lr, 0, 1), at(Lr, 0, 1), at(Lr, U, 1), at(-Lr, U, 1)]);
-    for (const f of [0.38, 0.62, 0.86]) line(shadeHex(ROOF, 0.74), at(-Lr + 0.3, w0 * f, 1), at(Lr - 0.3, w0 * f, 1), 0.7);
-    poly(tc, [at(-Lr, 0, 1), at(Lr, 0, 1), at(Lr, 1.5, 1), at(-Lr, 1.5, 1)]); }
-  return k.parts;
+function ramRig2D(h, pose, tc){ return artRamRig2D(h, pose, tc);
 }
 
 // ---- The trade cart: pov3d's cartModel projected at its heading (projKit) ----
@@ -549,80 +550,9 @@ function box2D(k, m, col, top, x0, y0, z0, x1, y1, z1, bias = 0){
     const v = k.faces(n); if (v <= 0.02) return; const isTop = a === 2 && sgn > 0, P2 = ix.map(i => S[i]);
     const sx = (P2[0][0] + P2[2][0]) / 2 - (S.reduce((t, q) => t + q[0], 0) / 8);   // (left of the centre: the lit side)
     k.add(isTop ? top : shadeHex(col, sx < 0 ? 0.9 : 0.78), d + 0.0001 * (f + 1), () => { X.moveTo(...P2[0]); for (const q of P2.slice(1)) X.lineTo(...q); X.closePath(); }, 'cart', false); });
+  return d;
 }
-function cartRig2D(h, pose, tc){
-  const k = projKit(h), { tube, blob } = k, kc = 1.32, R = r => r * kc, Wr = pose.wreck, age = Wr ? Wr.age : 0, grey = !!(Wr && Wr.weathered);
-  const cl = v => Math.max(0, Math.min(1, v)), fall = (a, d) => Wr ? (grey ? 1 : cl((age - a) / d) ** 2) : 0;
-  const bump = (a, d, amp) => Wr && !grey && age > a && age < a + d ? amp * Math.sin((age - a) / d * Math.PI) : 0;
-  const G = c => grey ? '#8a826f' : c, TC = grey ? '#8f877a' : tc, shift = [-CART_RECENTER, 0, 0];
-  const WR = 7.4, y0 = R(WR - 1.2), y1 = R(WR - 1.2 + 7.6), w = 5, L = 9, t = 0.5, jog = pose.step != null ? R(0.25) * Math.abs(Math.sin(2 * Math.PI * pose.step * 2)) : 0;
-  // the bed rides the axle; drops when the wheels go
-  const bedY = jog - (y0 - R(0.6)) * fall(280, 300) + bump(580, 220, R(0.5)), bedRx = 0.06 * fall(280, 300);
-  const mB = p => addV(addV(cartRot(p, 'x', bedRx), [0, bedY, 0]), shift), mb = (x, y, z) => mB([x, y, z]);
-  box2D(k, mb, G('#3a2c1c'), G('#4a3826'), R(-L), y0 - R(0.6), R(-w), R(L), y0, R(w));                       // floor
-  const tw = (Math.PI / 2) * fall(600, 450) - bump(1050, 200, 0.07);                                            // the walls fall open about their bottom edges
-  for (const [a0, b0, a1, b1, ax_, sg] of [[-L, -w, L, -w + t, 'x', -1], [-L, w - t, L, w, 'x', 1], [-L, -w, -L + t, w, 'z', -1], [L - t, -w, L, w, 'z', 1]]) {
-    const o = ax_ === 'x' ? [0, y0, R(sg > 0 ? w : -w)] : [R(sg > 0 ? L : -L), y0, 0], rot = ax_ === 'x' ? ['x', sg * tw] : ['z', -sg * tw];
-    box2D(k, (x, y, z) => mB(addV(o, cartRot([x - o[0], y, z - o[2]], rot[0], rot[1]))), TC, G('#b48c58'), R(a0), 0, R(b0), R(a1), y1 - y0, R(b1));
-  }
-  if (pose.load) { // a big fat sack heaped high over the rim, its neck tied off on top; it slumps out as the walls fall
-    const sf = cl((age - 650) / 500), iL = L - t - 0.35, iW = w - t - 0.3, up = 7.4, sp = [R(7) * sf, y1 - (y1 - y0 - R(4)) * sf, R(3.5) * sf];
-    const ms = (x, y, z) => mB(addV(sp, cartRot([x, y, z], 'z', -0.5 * sf))), sack = G('#cdb98c');
-    const belly = blob(sack, ms, 0, 0, 0, R(iL), R(up) * (1 - 0.2 * sf), R(iW), 'cart');                          // the belly
-    // the gathered neck, its tie and its tuft, each just over the last (they sit on the belly's top: sorted by their own
-    // depths, from some sides the neck went under the belly and the tie with it)
-    const neck = blob(sack, ms, -R(0.5), R(up - 0.2), 0, R(2), R(2), R(1.8), 'cart'), nd = neck.pt.d = belly.pt.d + 0.01;
-    // the cord round it: its far half under the neck, its near half over it (a whole ring over it read as painted on)
-    { const cx = -R(0.4), cy = R(up - 1.2), r = R(1.7), dp = q => k.depth(q[0], q[2]), c0 = dp(ms(cx, cy, 0));
-      const th = Math.atan2(dp(ms(cx, cy, r)) - c0, dp(ms(cx + r, cy, 0)) - c0);   // the angle round it that faces us
-      for (const [a0, d] of [[th + Math.PI / 2, nd - 0.001], [th - Math.PI / 2, nd + 0.001]])
-        tube(G('#8b5a2b'), Array.from({ length: 7 }, (_, i) => { const a = a0 + i / 6 * Math.PI; return ms(cx + r * Math.cos(a), cy, r * Math.sin(a)); }), R(0.45), 'cart').d = d; }
-    blob(sack, ms, -R(0.7), R(up + 1.7), 0, R(1.4), R(1.3), R(1.5), 'cart').pt.d = nd + 0.002;                // the tuft above the tie
-  }
-  for (const s of [-1, 1]) { // spoked wheels, each hinged at its outer rim: rolling alive, tipping off in the wreck
-    const kk = s > 0 ? 1 : 0, tw2 = (Math.PI / 2) * fall(600 + kk * 70, 320) - bump(920 + kk * 70, 180, 0.08), cz = s * R(w + 1.2);
-    const mw = (x, y, z) => addV(addV([0, 0, cz + s * R(0.6)], cartRot(addV([0, R(WR), -s * R(0.6)], cartRot([x, y, z], 'z', -(pose.roll || 0))), 'x', s * tw2)), shift);
-    const wc = G('#5a4630'), wd = k.depth(mw(0, 0, 0)[0], mw(0, 0, 0)[2]);
-    tube(wc, Array.from({ length: 25 }, (_, i) => { const a = i / 24 * 2 * Math.PI; return mw(R(WR - 0.5) * Math.cos(a), R(WR - 0.5) * Math.sin(a), 0); }), R(0.75), 'cart').d = wd;
-    for (let i = 0; i < 3; i++) { const a = i * Math.PI / 3, dx = Math.cos(a) * R(WR - 0.8), dy = Math.sin(a) * R(WR - 0.8); tube(G('#74593a'), [mw(-dx, -dy, 0), mw(dx, dy, 0)], R(0.45), 'cart').d = wd + 0.001; }
-    blob(G('#74593a'), mw, 0, 0, 0, R(1.6), R(1.6), R(0.75), 'cart').pt.d = wd + 0.002;                          // the hub
-  }
-  // The ox: heavy barrel, shoulder hump, stocky legs stepping with the walk, the head low on a thick neck nodding, big
-  // horns, the yoke (O: the ox's art px, y down, ×1.2)
-  const K = 1.2, O = (x, y, z = 0) => [x * K, (5 - y) * K, z * K], q = v => v * K, coat = G('#8d6b47'), root = [R(L + 13), 0, 0];
-  const of = cl((age - 350) / 700), orot = Wr ? (Math.PI / 2.1) * (grey ? 1 : of * of) * (age > 1050 && age < 1350 && !grey ? 1 + 0.07 * Math.sin((age - 1050) / 300 * Math.PI) : 1) : 0;
-  const mO = p => addV(addV(addV(root, [0, q(5.4) * Math.sin(Math.min(orot, Math.PI / 2)) * 0.9, 0]), cartRot(p, 'x', -orot)), shift);
-  const gait = pose.step != null ? horseGait('walk', pose.step) : { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, nod: 0 };
-  const B = gait.bob * 0.6, OB = (x, y, z = 0) => O(x, y - B, z), mo = (x, y, z) => mO([x, y, z]);
-  if (grey) oxBones2D(k, (x, y, z) => addV(addV(root, [x, y, z - 13.8]), shift));                              // (rolled onto its side: a body-height over)
-  else {
-    const bar = blob(coat, mo, ...OB(0, -6.5), q(8), q(5.4), q(5), 'ox'), bd = bar.pt.d;                            // heavy barrel
-    blob(coat, mo, ...OB(3.5, -9.8), q(3.8), q(2.6), q(3.6), 'ox');                                                // shoulder hump
-    [[-5, -2.6], [-4.4, 2.6], [4.4, -2.6], [5, 2.6]].forEach(([x, z], i) => { const [dx, lift] = gait.legs[i], d = dx * 1.3, hy = 3.6 - lift * 0.7;
-      const foot = mO(O(x + 0.3 + d, hy - 0.2, z)), fd = k.depth(foot[0], foot[2]);                                 // (behind the barrel: only what hangs below shows)
-      tube(G('#705232'), [mO(OB(x, -5, z)), mO(O(x + 0.3 + d * 0.5, (-5 - B + hy) / 2, z)), foot], q(1.25), 'ox').d = bd - 1 + (fd - bd) * 0.01;
-      blob(G('#241408'), mo, ...O(x + 0.3 + d, hy + 0.35, z), q(1.55), q(1), q(1.4), 'ox').pt.d = bd - 1 + (fd - bd) * 0.01 + 1e-4; });
-    const pv = OB(6, -8), hr = -(gait.nod || 0) - 0.3 * (Wr ? of : 0), H = (x, y, z = 0) => mO(addV(pv, cartRot(addV(OB(x, y, z), pv.map(v => -v)), 'z', hr)));
-    const hm = (x, y, z) => mO(addV(pv, cartRot([x - pv[0], y - pv[1], z - pv[2]], 'z', hr)));                   // (the head's frame, for blobs: O coords in)
-    tube(coat, [H(6, -8), H(9, -8.8), H(10.5, -6.5)], q(2.6), 'ox');                                             // thick neck sloping down
-    const hc = O(12, -5.8 + B * 0), head = blob(coat, hm, ...OB(12, -5.8), q(3.4), q(3), q(3), 'ox');            // head, low
-    blob(G('#5a3f28'), hm, ...OB(14.6, -4.3), q(1.9), q(1.7), q(2.2), 'ox', 0.01);                                // broad muzzle
-    for (const s of [-1, 1]) {
-      const c = OB(12, -5.8), dd = [0.55 / q(3.4), 0.45 / q(3), s * 0.75 / q(3)], tl = 1 / Math.hypot(...dd), p = [c[0] + 0.55 * tl, c[1] + 0.45 * tl, c[2] + s * 0.75 * tl];
-      const ep = hm(...p), ec = head.o; if (k.faces(ep.map((v, i) => v - ec[i])) > 0.25) blob('#141414', hm, ...p, q(0.5), q(0.5), q(0.5), 'ox', 0.02, false);   // eyes
-      tube(G('#ece4cf'), [H(11.2, -8.4, s * 1.8), H(11, -9.6, s * 5.8), H(10.6, -12.8, s * 6.6)], q(0.75), 'ox');   // horns: out, then up
-      blob(coat, hm, ...OB(10.2, -7.2, s * 3.6), q(1.6), q(0.6), q(1), 'ox');                                      // droopy ears
-    }
-    const sw = pose.tail || 0, rt = OB(-7.6, -8), T = (x, y) => mO(addV(rt, cartRot(cartRot(addV(OB(x, y), rt.map(v => -v)), 'z', 0.15 * Math.abs(sw)), 'x', 0.5 * sw)));   // the tail swishes from its root
-    tube(G('#5a3f28'), [T(-7.6, -8), T(-9.2, -4), T(-8.6, -1)], q(0.8), 'ox'); const tp = T(-8.6, -0.6); blob(G('#3a2818'), (x, y, z) => [x, y, z], ...tp, q(1), q(1.3), q(1), 'ox');   // tail and its tuft
-    // the yoke: a round rod lying on the neck's crest, forward of the hump, its bows down either side to the shafts
-    const YX = 8.4, YY = -11.8;
-    tube(G(WOOD.beam), [mO(O(YX, YY + B, -5.6)), mO(O(YX, YY + B, 5.6))], q(0.8), 'ox');
-    for (const s of [-1, 1]) tube(G(WOOD.beam), [mO(O(YX, YY + B, s * 5)), mO(O(YX, -6.2 + B, s * 5))], q(0.5), 'ox');
-  }
-  // the shafts: from the bed's front corners to the foot of each bow, wherever the ox is (walking, falling)
-  if (!grey) for (const s of [-1, 1]) tube(G('#6e5138'), [mb(R(L), y0 + R(2.5), s * R(5)), mO(O(8.4, -6.2 + B, s * 5))], R(0.6), 'cart');
-  return k.parts;
+function cartRig2D(h, pose, tc){ return artCartRig2D(h, pose, tc);
 }
 // ---- The trebuchet: one shape for both views (pov3d's trebModel builds it, trebRig2D projects it) ----
 // Square-cut timber, joined as a carpenter would (art px: x forward — where it throws — y up, z across): two rails and
@@ -659,7 +589,7 @@ function trebParts(tc, pose){
     put({ rod: [[x, 3.2, Math.sign(z) * 6.5], [x, 3.2, Math.sign(z) * 7.2]], r: 0.75, col: iron }); }   // (the stub axle: the rail to the wheel)
   const H = TREB_AXLE, legX = y => 9 - (9 - 1.4) * (y - 7) / (H - 2 - 7);                              // a leg's middle at height y
   for (const z of [-5.5, 5.5]) { G = z < 0 ? 'frame0' : 'frame1';                                     // the A-frames, on the rails
-    for (const sx of [-1, 1]) post(wood, woodT, [sx * 9, 7, z], [sx * 1.4, H - 2, z], 1.8, 1.8);
+    for (const sx of [-1, 1]) post(wood, woodT, [sx * 9, 7, z], [sx * 1.4, H - 2, z], 1.8, 1.8), out[out.length - 1].edge = true;
     box(dark, darkT, -2.6, H - 2, z - 1.1, 2.6, H + 1.8, z + 1.1);                                     // its head block, the axle through it
     const zi = z - Math.sign(z) * 1.4, bx = legX(15.7) + 0.9;                                          // the brace, against the legs' inner faces
     box(dark, darkT, -bx, 15, zi - 0.5, bx, 16.4, zi + 0.5); }
@@ -673,7 +603,7 @@ function trebParts(tc, pose){
   const phi = W ? TREB_REST : pk ? pk.arm : pose.arm;
   G = 'arm';
   const c = Math.cos(phi), sn = Math.sin(phi), at = r => [r * c, H + r * sn, 0], tip = at(TREB_ARM[0]), tail = at(-TREB_ARM[1]);
-  beam(wood, woodT, at(-TREB_ARM[1] - 1.2), tip, 2);                                                   // the arm, a little past its pin
+  beam(wood, woodT, at(-TREB_ARM[1] - 1.2), tip, 2); out[out.length - 1].edge = true;                                                   // the arm, a little past its pin
   for (const z of [-1, 1]) put({ rod: [[tail[0], tail[1], z], [tail[0], tail[1], z * 2.9]], r: 0.75, col: iron });   // the pin, either side of the arm
   const rope = C('#c8b48a');
   // the counterweight: hung plumb (swinging: pose.cw) on its straps, or — packed — off its pin, riding on the base, or
@@ -683,7 +613,7 @@ function trebParts(tc, pose){
   else { const ps = pose.cw || 0; top = [tail[0] + Math.sin(ps) * TREB_HANG[0], tail[1] - Math.cos(ps) * TREB_HANG[0]]; }
   const dirC = pk && pk.cw ? [0, -1] : [Math.sin(pose.cw || 0), -Math.cos(pose.cw || 0)], bot = [top[0] + dirC[0] * TREB_HANG[1], top[1] + dirC[1] * TREB_HANG[1]];
   if (!pk || pk.hooked) for (const z of [-2.4, 2.4]) put({ rod: [[tail[0], tail[1], z], [top[0], top[1], z]], r: pk && pk.hauling ? 0.35 : 0.55, col: pk && pk.hauling ? rope : iron, strap: true });   // its straps (hauled up: the ropes)
-  G = 'cw'; beam(C(tc), C(shadeHex(tc, 1.15)), [top[0], top[1], 0], [bot[0], bot[1], 0], 6.2, 6.2);   // the weight
+  G = 'cw'; beam(C(tc), C(shadeHex(tc, 1.15)), [top[0], top[1], 0], [bot[0], bot[1], 0], 6.2, 6.2); out[out.length - 1].edge = true;   // the weight
   G = 'arm';
   // the sling: coiled at the tip while it travels; else a rope from the tip to the pouch, the stone in it — resting on
   // the ground behind, or whirled round
@@ -833,7 +763,7 @@ function trebRig2D(h, pose, tc){
   const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), avg = P => P.reduce((a, v) => a.map((c, i) => c + v[i] / P.length), [0, 0, 0]);
   // a prism: its outline, then each face it shows — shaded by which way it really faces (up: the top; else lit turned to
   // the left, the light's side, shaded to the right)
-  const prism = (Q, col, top) => {
+  const prism = (Q, col, top, edge) => {
     const W3 = Q.map(c => m(...c)), S = W3.map(c => k.P(...c)), ctr = avg(W3), cq = avg(Q), d = across(cq[2]) + depth3(cq);
     const hull = loadHull(S); k.add(col, d, () => { X.moveTo(...hull[0]); for (const p2 of hull.slice(1)) X.lineTo(...p2); X.closePath(); }, 'treb');
     const o0 = k.P(0, 0, 0)[0];
@@ -844,22 +774,24 @@ function trebRig2D(h, pose, tc){
       if (k.faces(n) <= 0.02) return;
       const shade = n[1] / Math.hypot(...n) > 0.6 ? top : shadeHex(col, k.P(...n)[0] - o0 < 0 ? 0.92 : 0.7), P2 = ix.map(i => S[i]);
       k.add(shade, d + 0.0001 * (f + 1), () => { X.moveTo(...P2[0]); for (const p2 of P2.slice(1)) X.lineTo(...p2); X.closePath(); }, 'treb', false); });
+    if (edge) k.add('rgba(0,0,0,0)', d + 0.0009, () => { X.save(); X.beginPath(); X.moveTo(...hull[0]); for (const p2 of hull.slice(1)) X.lineTo(...p2); X.closePath(); X.strokeStyle = '#3a2616'; X.lineWidth = 0.8 / UNIT_SCALE; X.stroke(); X.restore(); X.beginPath(); }, 'treb', false);
   };
   for (const q of trebParts(tc, pose)) {
-    if (q.prism) prism(q.prism, q.col, q.top);
+    if (q.prism) prism(q.prism, q.col, q.top, q.edge);
     else if (q.rod) { const [A, B] = q.rod, n = cuts(Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]));   // (a rod across the frames: a length in each)
       // cut square at its ends (a tube's round caps reached past them, into the wood it enters), and sorted a little before
       // what's round it: the block or the arm it goes into covers the joint
       for (let i = 0; i < n; i++) { const a = lerp(A, B, i / n), b = lerp(A, B, (i + 1) / n), c = avg([a, b]), sa = k.P(...m(...a)), sb = k.P(...m(...b));
         const L = Math.hypot(sb[0] - sa[0], sb[1] - sa[1]) || 1e-6, r = q.r * K, nx = -(sb[1] - sa[1]) / L * r, ny = (sb[0] - sa[0]) / L * r;
-        k.add(q.col, across(c[2]) + depth3(c) - 0.5, () => { X.moveTo(sa[0] + nx, sa[1] + ny); X.lineTo(sb[0] + nx, sb[1] + ny); X.lineTo(sb[0] - nx, sb[1] - ny); X.lineTo(sa[0] - nx, sa[1] - ny); X.closePath(); }, 'treb'); } }
-    else if (q.ball) k.blob(q.col, m, ...q.ball, q.r, q.r, q.rz || q.r, 'treb').pt.d = across(q.ball[2]) + depth3(q.ball);
+        k.add(q.col, across(c[2]) + depth3(c) - 0.5, () => { X.moveTo(sa[0] + nx, sa[1] + ny); X.lineTo(sb[0] + nx, sb[1] + ny); X.lineTo(sb[0] - nx, sb[1] - ny); X.lineTo(sa[0] - nx, sa[1] - ny); X.closePath(); }, 'treb');
+        if (q.r > 0.5) { const g = nx * ART_L[0] + ny * ART_L[1] > 0 ? 1 : -1; artPoly(k, [sa, sb].map(v => [v[0] + nx * g, v[1] + ny * g]).concat([sb, sa].map(v => [v[0] + nx * g * 0.1, v[1] + ny * g * 0.1])), across(c[2]) + depth3(c) - 0.5, 'treb', ART_HIDE); } } }
+    else if (q.ball) { const b = k.blob(q.col, m, ...q.ball, q.r, q.r, q.rz || q.r, 'treb'), bd = b.pt.d = across(q.ball[2]) + depth3(q.ball); artCrescent(k, b, bd + 0.0008, 'treb', 0.4, ART_HIDE); }
     else if (q.wheel) { // a solid wheel: its tread, the face toward us with two spokes turning, the hub
       // (tilt: tipped about its rolling direction — a wreck's broken wheel)
       const [cx, cy, cz] = q.wheel, w = q.w / 2, tl = q.tilt || 0, ct = Math.cos(tl), st = Math.sin(tl), side = k.faces([0, -st, ct]) > 0 ? 1 : -1, wd = across(cz) + depth3(q.wheel);
       const mt = (x, y, z) => { const dy = y - cy, dz = z - cz; return m(x, cy + dy * ct - dz * st, cz + dy * st + dz * ct); }, zf = cz + side * w;
       k.blob('#33261a', mt, cx, cy, cz, q.r, q.r, w, 'treb').pt.d = wd;
-      k.blob('#6b5236', mt, cx, cy, zf, q.r - 0.7, q.r - 0.7, 0.05, 'treb', 0, false).pt.d = wd + 0.001;
+      { const f = k.blob('#7d6040', mt, cx, cy, zf, q.r - 0.7, q.r - 0.7, 0.05, 'treb', 0, false); f.pt.d = wd + 0.001; artCrescent(k, f, wd + 0.0025, 'treb', 0.5, ART_HIDE); }
       for (let i = 0; i < 2; i++) { const a = q.roll + i * Math.PI / 2, dx = Math.cos(a) * (q.r - 0.9), dy = Math.sin(a) * (q.r - 0.9);
         k.tube('#4a3826', [mt(cx - dx, cy - dy, zf), mt(cx + dx, cy + dy, zf)], 0.35 * K, 'treb').d = wd + 0.002; }
       k.blob('#a8adb3', mt, cx, cy, zf, 0.9, 0.9, 0.3, 'treb').pt.d = wd + 0.003; }
@@ -872,7 +804,7 @@ function drawTrebuchetBody(e){
   if (!window._maskDraw) a.stride += Math.hypot(...walkedSince(a, e));
   const pose = trebPose(e), Q = (v, n) => Math.round(v * n) / n, spoke = Math.PI / 2;
   pose.roll = Q(((a.stride * TREB_ROLL % spoke) + spoke) % spoke / spoke, 6) * spoke;   // (the spokes repeat every quarter turn)
-  const key = [e.dir !== undefined ? e.dir : 7, pose.p != null ? Math.round(pose.p * 240) : 's' + pose.s, pose.roll.toFixed(3), pose.stone ? 1 : 0, teamColor(e.team)].join('|'), dir = e.dir !== undefined ? e.dir : 7;   // (a throw by its phase: 240 frames a reload)
+  const key = [artTurn(e), pose.p != null ? Math.round(pose.p * 240) : 's' + pose.s, pose.roll.toFixed(3), pose.stone ? 1 : 0, teamColor(e.team)].join('|'), dir = artTurn(e);   // (a throw by its phase: 240 frames a reload)
   // (setting up or packing: drawn from its pose each frame, ~0.15 ms — no frames kept; packed, set up and the throw: kept)
   const live = pose.p == null && pose.s > 0 && pose.s < 1;
   let parts = live ? null : trebCache.get(key);
@@ -972,7 +904,7 @@ const boatPose = pose => p => addV(cartRot(cartRot(p.map(v => v * BOAT_K), 'x', 
 // caller); skin(): the hull's outer faces turned to the view, last — over the fisherman's legs and the mast's foot (he
 // stands in the boat), outlined only on their own edges }.
 function boatRig2D(h, pose, tc, S = BOAT_SPEC){
-  const k = projKit(h), { tube, blob } = k, m = boatPose(pose), H = S.hull, F = S.floor, FLR = S.flare, n = H.length, TAU = Math.PI * 2;
+  const k = projKit(h), { tube, blob } = k, m = boatPose(pose), H = S.open && pose.part !== 'moving' ? S.fine || (S.fine = artCurve(S.hull, S === BOAT_SPEC ? 4 : 2)) : S.hull, F = S.floor, FLR = S.flare, n = H.length, TAU = Math.PI * 2;
   const G = H.map(([x, w, y]) => [m([x, y, -w]), m([x, y, w])]), Wl = H.map(([x, w]) => [m([x, 0, -w * FLR]), m([x, 0, w * FLR])]);
   const P = q => k.P(...q), all = G.flat().concat(Wl.flat()).map(P), sil = loadHull(all);
   const ring = (y, f) => H.map(([x, w, gy]) => P(m([x, y == null ? gy : y, -w * f]))).concat(H.slice().reverse().map(([x, w, gy]) => P(m([x, y == null ? gy : y, w * f]))));
@@ -986,6 +918,7 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
     let nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; if ((nn[2] > 0) !== (sd === 1)) nn = nn.map(v => -v);
     quads.push({ sd, i, pts: [a, b, c, d].map(P), vis: k.faces(nn) > 0 }); }
   const tr = { pts: [G[0][0], G[0][1], Wl[0][1], Wl[0][0]].map(P), vis: k.faces([-1, 0, 0]) > 0 };
+  const bw = { pts: [G[n - 1][0], G[n - 1][1], Wl[n - 1][1], Wl[n - 1][0]].map(P), vis: k.faces([1, 0, 0]) > 0 };
   const vis = (sd, i) => i >= 0 && i < n - 1 && quads[sd * (n - 1) + i].vis;
   const strake = (sd, i) => { const [xa, wa, ya] = H[i], [xb, wb, yb] = H[i + 1], z = sd ? 1 : -1;
     return [P(m([xa, ya - 1.2, z * wa * 0.98])), P(m([xb, yb - 1.2, z * wb * 0.98])), P(m([xb, yb - 2.4, z * wb * 0.93])), P(m([xa, ya - 2.4, z * wa * 0.93]))]; };
@@ -995,6 +928,7 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
     X.fillStyle = BOAT_COL.deck; X.beginPath(); path(rim); X.fill();   // (the gunwale's top: it faces up — the light wood, pov3d's rim)
     X.save(); X.beginPath(); path(open); X.clip();
     X.fillStyle = S.open ? S.open.inside : BOAT_COL.inside; X.fill(); X.fillStyle = S.open ? S.open.floor : BOAT_COL.deck; X.beginPath(); path(floor); X.fill();
+    X.save(); X.fillStyle = 'rgba(30,14,8,0.24)'; X.beginPath(); X.rect(-300, -300, 600, 600); X.translate(2.2, 2.4); path(open); X.fill('evenodd'); X.restore();
     // (a planked deck — S.planks: its seams fore and aft, each at its share of the deck's width)
     if (S.planks) { X.save(); X.strokeStyle = S.open ? S.open.seam : BOAT_COL.strake; X.globalAlpha = 0.8; X.lineWidth = 1.2 / UNIT_SCALE; X.beginPath();
       for (const f of S.planks.deck) H.forEach(([x, w], i) => { const q = P(m([x, F, w * FLR * 0.86 * f])); if (i) X.lineTo(...q); else X.moveTo(...q); });
@@ -1012,8 +946,11 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
   const skin = () => {
     if (window._maskDraw) return;
     X.fillStyle = BOAT_COL.hull; X.beginPath();
-    for (const q of quads) if (q.vis) path(q.pts); if (tr.vis) path(tr.pts); X.fill();
+    for (const q of quads) if (q.vis) path(q.pts); if (tr.vis) path(tr.pts); if (bw.vis) path(bw.pts); X.fill();
     X.fillStyle = BOAT_COL.strake; X.beginPath(); for (const q of quads) if (q.vis) path(strake(q.sd, q.i)); X.fill();
+    { const o0 = P([0, 0, 0])[0], mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], foot = ([a, b, c, d]) => path([mix(a, d, 0.66), mix(b, c, 0.66), c, d]);
+      X.fillStyle = 'rgba(30,14,8,0.2)'; X.beginPath(); for (const q of quads) if (q.vis && P([0, 0, q.sd ? 1 : -1])[0] > o0) path(q.pts); if (tr.vis && P([-1, 0, 0])[0] > o0) path(tr.pts); if (bw.vis && P([1, 0, 0])[0] > o0) path(bw.pts); X.fill();
+      X.fillStyle = 'rgba(30,14,8,0.22)'; X.beginPath(); for (const q of quads) if (q.vis) foot(q.pts); if (tr.vis) foot(tr.pts); if (bw.vis) foot(bw.pts); X.fill(); }
     // (planked sides — S.planks: a seam along each, by its height from the rail down to the water)
     if (S.planks) { X.save(); X.strokeStyle = BOAT_COL.strake; X.globalAlpha = 0.6; X.lineWidth = 0.9 / UNIT_SCALE; X.beginPath();
       for (const q of quads) if (q.vis) for (const y of S.planks.side) { const [a, b, c, d] = q.pts, ya = H[q.i][2], yb = H[q.i + 1][2]; if (y > ya - 2.8 || y > yb - 2.8) continue;
@@ -1024,13 +961,18 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
     for (const q of quads) { if (!q.vis) continue; const [a, b, c, d] = q.pts;
       X.moveTo(...d); X.lineTo(...c);
       if (!vis(q.sd, q.i - 1) && !(q.i === 0 && tr.vis)) { X.moveTo(...a); X.lineTo(...d); }
-      if (!vis(q.sd, q.i + 1)) { X.moveTo(...b); X.lineTo(...c); } }
-    if (tr.vis) { const [a, b, c, d] = tr.pts; X.moveTo(...b); X.lineTo(...c); X.lineTo(...d); X.lineTo(...a); }
+      if (!vis(q.sd, q.i + 1) && !(q.i === n - 2 && bw.vis)) { X.moveTo(...b); X.lineTo(...c); } }
+    
+    const ends = [[tr, 0], [bw, n - 2]].filter(([f]) => f.vis);
+    for (const [f, i] of ends) { const [a, b, c, d] = f.pts; X.moveTo(...c); X.lineTo(...d); if (!vis(0, i)) { X.moveTo(...d); X.lineTo(...a); } if (!vis(1, i)) { X.moveTo(...b); X.lineTo(...c); } }
     X.stroke();
     X.lineWidth = 1.2 / UNIT_SCALE; X.beginPath();
+    for (const [f, i] of ends) { const [a, b, c, d] = f.pts; X.moveTo(...a); X.lineTo(...b); if (S.open && S.deco) continue; if (vis(0, i)) { X.moveTo(...d); X.lineTo(...a); } if (vis(1, i)) { X.moveTo(...b); X.lineTo(...c); } }
     for (const q of quads) if (q.vis) { X.moveTo(...q.pts[0]); X.lineTo(...q.pts[1]); }
     if (tr.vis) { X.moveTo(...tr.pts[0]); X.lineTo(...tr.pts[1]); }
-    X.stroke(); };
+    X.stroke();
+    if (S === BOAT_SPEC && k.faces([1, 0, 0]) > 0) { const [bx, , by] = H[n - 1], a = P(m([bx + 0.2, by + 0.7, 0])), b = P(m([bx + 0.2, 0, 0])); X.save(); X.lineCap = 'round';
+      for (const [c, w] of [['#000', 4.6], [BOAT_COL.mast, 2.2]]) { X.strokeStyle = c; X.lineWidth = w / UNIT_SCALE; X.beginPath(); X.moveTo(...a); X.lineTo(...b); X.stroke(); } X.restore(); } };
   // its fittings (S.deco: posts, shields), each with the side it stands on (sd: −1 port .. 1 starboard, 0 an end), apart from the rig
   // (pose.part — drawBoatBody's split: 'hull' this far and no further, kept a heading; 'moving' the oars or the rig
   // alone, every frame. None: the whole boat, as the pose says — a wreck's)
@@ -1047,21 +989,22 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
       const near = k.faces([0, 0, o.s]) > 0, lk = (a) => m([o.lock[0] + ux * a, o.lock[1] + uy * a, o.lock[2] + uz * a]);
       // (one shaft in two lengths, painted apart: the later one's round end drew its outline across the earlier at the oarlock —
       // a bare patch of shaft over the joint, on whichever is painted last, makes it one again)
-      const patch = d => { const sp = [lk(-1.3), lk(1.3)].map(P), rr = BOAT_OAR.r * 0.72, l = Math.hypot(sp[1][0] - sp[0][0], sp[1][1] - sp[0][1]) || 1, nx = -(sp[1][1] - sp[0][1]) / l * rr, ny = (sp[1][0] - sp[0][0]) / l * rr;
+      const patch = d => { const sp = [lk(-1.3), lk(1.3)].map(P), rr = BOAT_OAR.r * (1), l = Math.hypot(sp[1][0] - sp[0][0], sp[1][1] - sp[0][1]) || 1, nx = -(sp[1][1] - sp[0][1]) / l * rr, ny = (sp[1][0] - sp[0][0]) / l * rr;
         k.add(BOAT_OAR.shaft, d, () => { X.moveTo(sp[0][0] + nx, sp[0][1] + ny); X.lineTo(sp[1][0] + nx, sp[1][1] + ny); X.lineTo(sp[1][0] - nx, sp[1][1] - ny); X.lineTo(sp[0][0] - nx, sp[0][1] - ny); X.closePath(); }, 'boat', false); };
       const it = tube(BOAT_OAR.shaft, [m(oarEnd(o)), m(o.lock)], BOAT_OAR.r, 'boat'); if (!near) patch(it.d + 0.001); const inb = k.parts.splice(0);   // (over the boat, to its oarlock: its end past his fist)
       const ot = tube(BOAT_OAR.shaft, [m(o.lock), m([o.blade[0] - ux * 3.2, o.blade[1] - uy * 3.2, o.blade[2] - uz * 3.2])], BOAT_OAR.r, 'boat'); if (near) patch(ot.d + 0.001);   // (out over the water)
       // the paddle: a flat blade along the oar's end, wider than the shaft, its tip rounded
       const pad = [at(-3.6, 0.5), at(-2.6, 1.6), at(-0.4, 1.7), at(0.2, 1), at(0.2, -1), at(-0.4, -1.7), at(-2.6, -1.6), at(-3.6, -0.5)];
-      k.add(BOAT_OAR.blade, k.depth(...(([x, , z]) => [x, z])(m(o.blade))), () => path(pad), 'boat');
+      { const pd = k.depth(...(([x, , z]) => [x, z])(m(o.blade))); k.add(BOAT_OAR.blade, pd, () => path(pad), 'boat'); { const half = (pad[1][0] - pad[6][0]) * ART_L[0] + (pad[1][1] - pad[6][1]) * ART_L[1] > 0 ? pad.slice(0, 4) : pad.slice(4), c0 = at(-3.6, 0), c1 = at(0.2, 0); artPoly(k, half === pad ? pad : (half[0] === pad[0] ? [c0, ...half, c1] : [c1, ...half, c0]), pd + 0.0005, 'boat', ART_HIDE); } }
       return { near, inb, outb: k.parts.splice(0) }; });   // (each in two: in over the boat, out over the water — layered apart)
     return { base, rig: [], skin, oars, deco }; }
   // the mast, and the team's square sail on its yard, bellied by the wind
   const [mx, mh] = S.mast, Sl = S.sail, b = Sl.belly * (pose.sail == null ? 1 : pose.sail);
   const mast = tube(BOAT_COL.mast, [m([mx, S.mastFoot || F, 0]), m([mx, mh, 0])], 1.1, 'boat');
+  const mastEnd = () => { artTube(k, [m([mx, S.mastFoot || F, 0]), m([mx, mh, 0])], 1.1, mast.d + 0.00001, 'boat', 0.9, null, ART_HIDE); };
   // everything on the mast hangs forward of it: before it when the view sees the boat's front, else behind — by the
   // heading alone (side-on their depths tie, and the rocking would flip them frame to frame)
-  const rigged = () => { const ds = k.parts.filter(q => q !== mast).map(q => q.d); if (ds.length) mast.d = k.faces([1, 0, 0]) >= 0 ? Math.min(...ds) - 1e-4 : Math.max(...ds) + 1e-4;
+  const rigged = () => { const ds = k.parts.filter(q => q !== mast).map(q => q.d); if (ds.length) mast.d = k.faces([1, 0, 0]) >= 0 ? Math.min(...ds) - 1e-4 : Math.max(...ds) + 1e-4; mastEnd();
     return { base, rig: k.parts, skin, deco }; };
   const Y0 = Sl.y1 + 0.8, X0 = mx + 0.6, R0 = 0.8;   // (the yard: its height, its offset forward of the mast, its radius)
   const yard = tube(BOAT_COL.mast, [m([X0, Y0, -Sl.half - 1]), m([X0, Y0, Sl.half + 1])], R0, 'boat', 0.004);
@@ -1087,6 +1030,15 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
     if (pose.furl >= 1) return rigged(); }
   // the sail in the Town Center's canvas (TC_CANVAS): team and tan stripes by turns, its back a shade darker
   const tp = i => P(m(boatSailAt(i, false, pose, S))), bt = i => P(m(boatSailAt(i, true, pose, S)));
+  { const back = k.faces([1, 0, 0]) < 0, cols = back ? [shadeHex(tc, 0.82), TC_CANVAS.tanD] : [tc, TC_CANVAS.tan], sd = k.depth(...(([x, , z]) => [x, z])(m([mx + 2, 0, 0]))) + 0.004;
+    const at3 = (i, v) => { const a = boatSailAt(i, false, pose, S), b = boatSailAt(i, true, pose, S); return [a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v, a[2] + (b[2] - a[2]) * v]; };
+    const pt = (i, v) => P(m(at3(i, v))), VS = [0, 1, 2, 3, 4, 5, 6].map(j => j / 6), strip = (l, r) => VS.map(v => pt(l(v), v)).concat(VS.slice().reverse().map(v => pt(r(v), v)));
+    const col8 = Array.from({ length: 16 }, (_, j) => strip(() => j / 2, () => j / 2 + 0.5)), dq = col8.map((_, j) => { const q = m(at3(j / 2 + 0.25, 0.5)); return k.depth(q[0], q[2]); }), d0 = Math.min(...dq);
+    const cloth = [k.add(cols[0], sd, () => { for (const q of col8) path(q); }, 'boat')]; col8.forEach((q, j) => cloth.push(k.add(cols[(j >> 2) & 1], sd + 0.00001 + (dq[j] - d0) * 1e-5, () => path(q), 'boat', false)));
+    const top = Math.max(...cloth.map(c => c.d)), a = pt(0, 0.5), b = pt(8, 0.5), w = Math.min(1, Math.abs(b[0] - a[0]) / (Sl.half * BOAT_K * 1.2)), R = b[0] > a[0], i8 = i => R ? i : 8 - i;
+    if (w > 0.25 && !(pose.furl > 0)) { cloth.push(k.add('rgba(38,22,20,' + (0.17 * w).toFixed(3) + ')', top + 2e-6, () => path(strip(v => i8(6.9 - 1.5 * Math.sin(v * Math.PI / 2)), () => i8(8))), 'boat', false)); }
+    if (roll) { roll.d = Math.max(roll.d, ...cloth.map(c => c.d)) + 1e-6; for (const q of onRoll) q.d = roll.d; }
+    return rigged(); }
   const HS = Array.from({ length: 17 }, (_, j) => j / 2);   // (half-column steps: a swag's curve)
   const sail = HS.map(tp).concat(HS.slice().reverse().map(bt)), sd = k.depth(...(([x, , z]) => [x, z])(m([mx + 2, 0, 0]))) + 0.004;
   const back = k.faces([1, 0, 0]) < 0, cols = back ? [shadeHex(tc, 0.82), TC_CANVAS.tanD] : [tc, TC_CANVAS.tan];
@@ -1099,7 +1051,7 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
   if (roll) { roll.d = Math.max(roll.d, ...cloth.map(c => c.d)) + 1e-6; for (const q of onRoll) q.d = roll.d; }
   return rigged();
 }
-const boat2DState = new Map(), boatCache = new Map();
+const boat2DState = new Map(), boatCache = new Map(), boatMoving = new WeakMap();   // (boatMoving: a boat's oars or sail as last built)
 // The fishing ship afloat: rocking on the swell (its own phase), pitching as it makes way; its net out while it fishes. Viewer-only.
 // How a fishing ship is drawn (both views): fishing, it lies broadside to its school, the net out over that side onto
 // the fish and its fisherman facing it, hauling; otherwise on its heading, the fisherman aft at the tiller.
@@ -1228,9 +1180,9 @@ const FERRY_SPEC = { open: BOAT_OPEN, planks: { deck: [-0.66, -0.33, 0, 0.33, 0.
   flare: FERRY_FLARE, floor: 1.6, mast: [-1, 31], sail: { y0: 10.5, y1: 27, half: 11, belly: 3.2 },
   rows: [-10.5, -3.5, 3.5, 10.5, 17.5].map(x => [x, ferryLongW(x - 3.5) - 0.3]),
   deco: tc => [
-    ...[-1, 1].map(e => ({ sd: 0, end: e, make: (k, m) => k.tube(BOAT_COL.mast, [[22.6, 7.2], [24.8, 10], [26.2, 13.8], [25.8, 17], [23.8, 18], [22.6, 16.8]].map(([x, y]) => m([e * x * FERRY_LX, y, 0])), 1.15, 'boat') })),
+    ...[-1, 1].map(e => ({ sd: 0, end: e, make: (k, m) => {  const c = artCurve([[23.1, 0.4], [23.3, 4], [24, 8], [25.4, 12], [25.8, 15.4], [24.6, 17.8], [22.8, 17.6], [22.4, 16]], 4), ps = c.map(([x, y]) => m([e * x * FERRY_LX, y, 0])), r = ps.map((_, i) => 1.75 - 0.85 * i / (ps.length - 1)); const d = k.tube(BOAT_COL.mast, ps, r, 'boat').d; artTube(k, ps, r, d + 0.0001, 'boat', 0.8, null, ART_HIDE); } })),
     ...[-1, 1].flatMap(sd => Array.from({ length: 6 }, (_, i) => { const [x, y, z, r] = ferryShieldAt(i, sd);
-      return { sd, make: (k, m) => { const M = (a, b, c) => m([a, b, c]); k.blob(i % 2 ? TC_CANVAS.tan : tc, M, x, y, z, r, r, 0.45, 'boat'); k.blob('#8d8f8c', M, x, y, z + sd * 0.5, r * 0.3, r * 0.3, 0.4, 'boat'); } }; }))] };
+      return { sd, make: (k, m) => { const M = (a, b, c) => m([a, b, c]); { const b = k.blob(i % 2 ? TC_CANVAS.tan : tc, M, x, y, z, r, r, 0.45, 'boat'); artCrescent(k, b, b.pt.d + 0.0001, 'boat', 0.5); } k.blob('#8d8f8c', M, x, y, z + sd * 0.5, r * 0.3, r * 0.3, 0.4, 'boat'); } }; }))] };
 // The Barge (pov3d bargeModel): a landing barge — broad and blunt, a flat deck from end to end, a rail down each side,
 // its bow a ramp held up on ropes under way, the mast and its sail aft. Sailed, never rowed.
 const BARGE_L = 37, BARGE_FLOOR = 3.4, bargeW = x => 15.5 * (1 - 0.3 * Math.pow(Math.abs(x) / BARGE_L, 3)), bargeRailH = x => 6.2 + 2.2 * Math.pow(Math.abs(x) / BARGE_L, 3);
@@ -1358,7 +1310,7 @@ function drawBoardHop(e){
     const lift = Math.sin(Math.PI * k) * 0.35 + dockDeckH(h.x0, h.y0) * (1 - k), p = mapToScreen(x, y);
     let f = hopper2D.get(h.id); if (!f) hopper2D.set(h.id, f = { id: -6e7 - h.id, type: 'unit', utype: 'villager', path: [], facing: 1, hp: 1, carrying: 0, gatherX: -1, gatherY: -1, __ride: true });
     const dir = spriteDir(e.x - h.x0, e.y - h.y0);
-    Object.assign(f, { utype: crew ? crew.utype : 'villager', team: e.team, female: !!(crew && crew.female), x, y, dir, __act: { kind: 'walk', t: (k * 2) % 1, opt: {} } }); setFacingFromDir(f, dir);
+    Object.assign(f, { lookId: h.id, utype: crew ? crew.utype : 'villager', team: e.team, female: !!(crew && crew.female), x, y, dir, __act: { kind: 'walk', t: (k * 2) % 1, opt: {} } }); setFacingFromDir(f, dir);
     X.save(); X.translate(Math.round(p.sx), Math.round(p.sy + HALF_TH - lift * TREE_HPX)); X.scale(f.facing * UNIT_SCALE, UNIT_SCALE);
     // (a sheep goes aboard as a sheep: drawn as a person it had no pose, and the whole frame stopped there)
     if (f.utype === 'sheep') drawSheep2D(f); else drawPerson2D(f); X.restore(); }
@@ -1402,7 +1354,10 @@ function drawBoatBody(e){
   // one side. Who sits on the side the view sees is drawn after it; who sits beyond it, before)
   // (rowed, as the boat is built: the oars' inboard lengths, over the boat, before or behind him by depth — under the
   // hull's near side; outboard, out over the water: the far one behind it all, the near one with its paddle after that side)
-  const mv = boatRig2D(h, { ...pose, part: 'moving' }, teamColor(e.team), S);
+  // (kept from this frame's picture to its outline pass)
+  const mk = key + JSON.stringify(pose); let mv = boatMoving.get(e);
+  if (!mv || mv.k !== mk) boatMoving.set(e, mv = { k: mk, r: boatRig2D(h, { ...pose, part: 'moving' }, teamColor(e.team), S) });
+  mv = mv.r;
   // (its moving fitting — a Barge's ramp: with the far end's fittings or the near's, as the hull's own are)
   if (S.live) { const un = hull.under.slice(), ov = hull.over.slice();
     for (const f of S.live(teamColor(e.team), { ramp: bargeRampOpen(e) })) { f.make(k, m); (boatFitNear(k, f) ? ov : un).push(...k.parts.splice(0, k.parts.length)); }
@@ -1458,7 +1413,7 @@ function drawBoatBody(e){
     const u = s.u, rider = u.utype !== 'villager', fk = e.id * 16 + s.i;
     let f = fisher2D.get(fk); if (!f) fisher2D.set(fk, f = { id: -5e7 - fk, type: 'unit', utype: 'villager', path: [], facing: 1, hp: 1, carrying: 0, gatherX: -1, gatherY: -1, __ride: true });
     const mark = rider && !L.rows && u.target != null && MIL_IMPACT[u.utype] != null ? entitiesById.get(u.target) : null;   // (an archer turns to his mark)
-    Object.assign(f, { utype: u.utype, team: e.team, female: !!u.female, x: e.x, y: e.y, dir: mark ? spriteDir(mark.x - e.x, mark.y - e.y) : s.i && !ferry ? dir : L.fd, target: rider ? u.target : null,
+    Object.assign(f, { lookId: u.id, utype: u.utype, team: e.team, female: !!u.female, x: e.x, y: e.y, dir: mark ? spriteDir(mark.x - e.x, mark.y - e.y) : s.i && !ferry ? dir : L.fd, target: rider ? u.target : null,
       __act: L.rows && (!s.i || ferry) ? { kind: 'row', t: boatRowT(e, t, moving), opt: { aft: ferry } } : rider ? { ...boatRiderAct(u, idleT), opt: {} } : L.laying ? { kind: 'build', t: boatLayT(e), opt: {} } : fishing ? { kind: 'haul', t: boatHaulT(e, t), opt: {} } : L.rows ? { kind: 'row', t: boatRowT(e, t, moving), opt: { aft: ferry } } : { kind: 'idle', t: idleT, opt: {} } });
     const sp = k.P(...s.P); X.save(); X.translate(sp[0], sp[1] - BOAT_CREW_UP); X.scale(BOAT_FISHER_K, BOAT_FISHER_K); drawPerson2D(f); X.restore(); }
   inbTo(Infinity); paintParts(parts.front); X.save(); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineJoin = 'round'; parts.skin(); X.restore(); paintParts(parts.over); if (ramper && ramper.near) rampWalk(); paintParts(parts.after);   // (the near oars last: out through their oarlocks over the rail's shields)
@@ -1509,7 +1464,7 @@ function drawTradeCartBody(e){
   const Q = (v, n) => Math.round(v * n) / n, spoke = Math.PI / 3;
   if (pose.step != null) pose.step = Q(pose.step, PERSON_STEPS) % 1;
   pose.roll = Q((((pose.roll % spoke) + spoke) % spoke) / spoke, 8) * spoke; pose.tail = Q(pose.tail, 20);
-  const dir = e.dir !== undefined ? e.dir : 7, key = [dir, pose.load ? 1 : 0, pose.step, pose.roll.toFixed(3), pose.tail, teamColor(e.team)].join('|');
+  const dir = artTurn(e), key = [dir, pose.load ? 1 : 0, pose.step, pose.roll.toFixed(3), pose.tail, teamColor(e.team)].join('|');
   let parts = cartCache.get(key);
   if (!parts) { parts = cartRig2D(dir * Math.PI / 4, pose, teamColor(e.team)); if (cartCache.size > 2000) cartCache.clear(); cartCache.set(key, parts); }
   X.save(); if (e.facing === -1) X.scale(-1, 1); paintParts(parts); X.restore();   // (it draws its own heading: undo drawUnit's mirror)
@@ -1576,7 +1531,7 @@ function bodyShadow(e){
 // upper-left light, matching the building shadows (buildingShadowPath).
 function drawUnitShadow(e, sx, sy){
   let f = UNIT_SHADOW[e.utype] || {len:0.18, wid:0.18};
-  let ta = e.faceAng !== undefined ? e.faceAng : isNavalUnit(e) ? boatLook(e).h : (e.dir || 0) * Math.PI / 4; // facing angle in TILE space (the dragon: its own smooth heading; a boat: its drawn hull — broadside to its school, fishing)
+  let ta = e.faceAng !== undefined ? e.faceAng : isNavalUnit(e) ? boatLook(e).h : artTurn(e) * Math.PI / 4; // facing angle in TILE space (the dragon: its own smooth heading; a boat: its drawn hull — broadside to its school, fishing)
   X.save();
   X.fillStyle = SHADOW_FILL;
   // No horizontal nudge: units are small enough that the buildings' cast-
@@ -1659,32 +1614,6 @@ function horseGrazePose(sec, seed){
   const graze = ss(0.12, 0.2, ph) - ss(0.86, 0.94, ph);
   return { neck: -1.05 * graze + 0.04 * graze * Math.sin(t * 3.6) + 0.04 * (1 - graze) * Math.sin(t * 0.9), head: -0.8 * graze, tail: 0.35 * Math.sin(t * 2.3 + seed * 6) };
 }
-// The 2D animals' light from above (the bear's, the villager's): a band of a group's MERGED outline (so overlapping
-// parts leave no seams) — the shape less itself moved up by lift (+: the underside in shade; −: a lit band along the
-// top) — masked on a scratch canvas and laid on at alpha. paths: the parts' path fns (drawing on X); bb: their local box.
-// Scratch canvases for the shade-band masks, handed out round-robin: rewriting ONE canvas right after drawing it onto
-// the screen made the GPU finish that draw first — a stall per band, most of an awake dragon's frame
-const _bandRing = []; let _bandNext = 0;
-function bandCanvas(w, h){
-  let c = _bandRing[_bandNext]; if (!c) c = _bandRing[_bandNext] = document.createElement('canvas');
-  _bandNext = (_bandNext + 1) % 24;
-  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
-  return c;
-}
-function silhouetteBand(paths, bb, lift, col, alpha){
-  if (window._maskDraw) return;
-  const m = X.getTransform(); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const [u, v] of [[bb[0], bb[1]], [bb[2], bb[1]], [bb[0], bb[3]], [bb[2], bb[3]]]) {
-    const dx = m.a * u + m.c * v + m.e, dy = m.b * u + m.d * v + m.f; x0 = Math.min(x0, dx); y0 = Math.min(y0, dy); x1 = Math.max(x1, dx); y1 = Math.max(y1, dy); }
-  x0 = Math.floor(x0) - 2; y0 = Math.floor(y0) - 2; const w = Math.ceil(x1) + 2 - x0, h = Math.ceil(y1) + 2 - y0;
-  if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return;
-  const bandC = bandCanvas(w, h), O = bandC.getContext('2d'), X0 = X; O.setTransform(1, 0, 0, 1, 0, 0); O.clearRect(0, 0, w, h);
-  O.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0); X = O;                           // (the path helpers draw on X)
-  try { O.fillStyle = col; O.beginPath(); for (const p of paths) p(); O.fill();
-    O.globalCompositeOperation = 'destination-out'; O.translate(0, -lift); O.beginPath(); for (const p of paths) p(); O.fill();
-    O.globalCompositeOperation = 'source-over'; } finally { X = X0; }
-  X.save(); X.setTransform(1, 0, 0, 1, 0, 0); X.globalAlpha *= alpha; X.drawImage(bandC, 0, 0, w, h, x0, y0, w, h); X.restore();
-}
 // Paint a kit's parts (projKit): outlines far to near, then fills — see projKit's paint notes
 // A parts list's paths, built once as Path2Ds (a cached pose's — personCache, horseCache, cartCache — is painted every
 // frame; rebuilding its tubes' arcs was most of the cost): the outline, the silhouette, and each outlined part's fill
@@ -1695,14 +1624,16 @@ function partsPaths(list){
   const cap = fn => { const P = new Path2D(), sv = X; X = P; try { fn(); return P; } catch (err) { return null; } finally { X = sv; } };
   const out = new Path2D(), all = [], runs = [];
   for (const pt of list) {
-    if (!pt.outline) { runs.push({ pt }); continue; }
+    if (!pt.outline) { const q = cap(pt.path); runs.push(q && !pt.line ? { col: pt.col, path: q } : { pt }); continue; }   // (a shade, a mark: its shape kept too)
     const q = cap(pt.path); if (!q) return null; all.push(q);
     if (!pt.merge) { const o = pt.strokePath ? cap(pt.strokePath) : q; if (!o) return null; out.addPath(o); }
-    runs.push(pt.line ? { pt } : { col: pt.col, path: q });
+    runs.push({ col: pt.col, path: q, line: pt.line });
   }
   return { out, all, runs };
 }
-function paintParts(list, lw = 1){ if (!list.length) return; const TAU = Math.PI * 2;
+// partTint: colours swapped as a list is painted ({ from: to }) — a person's own skin and hair over a pose everyone shares.
+let partTint = null;
+function paintParts(list, lw = 1){ if (!list.length) return; const TAU = Math.PI * 2, tint = partTint, col = c => tint && tint[c] || c;
   // (sorted, and its paths built on its second paint: a one-off list — a body falling — never pays for them)
   if (list.__pp === undefined) { list.sort((p, q) => p.d - q.d); if ((list.__n = (list.__n || 0) + 1) >= 2) list.__pp = partsPaths(list); }
   const pp = list.__pp;
@@ -1715,11 +1646,11 @@ function paintParts(list, lw = 1){ if (!list.length) return; const TAU = Math.PI
     for (const pt of list) if (pt.outline) { X.beginPath(); pt.path(); X.fill(); } X.restore(); return; }
   // the plain outlines in one stroke; a merged part clips its own
   if (pp) X.stroke(pp.out); else { X.beginPath(); for (const pt of list) if (pt.outline && !pt.merge) (pt.strokePath || pt.path)(); X.stroke(); }
-  for (const pt of list) if (pt.outline && pt.merge) { X.save(); const m = pt.merge; X.beginPath(); X.rect(m.c[0] - 200, m.c[1] - 200, 400, 400); X.ellipse(m.c[0], m.c[1], m.r1, m.r2, m.rot, 0, TAU); X.clip('evenodd');
+  for (const pt of list) if (pt.outline && pt.merge) { X.save(); for (const m of [].concat(pt.merge)) { X.beginPath(); X.rect(m.c[0] - 200, m.c[1] - 200, 400, 400); X.ellipse(m.c[0], m.c[1], m.r1, m.r2, m.rot, 0, TAU); X.clip('evenodd'); }
     X.beginPath(); (pt.strokePath || pt.path)(); X.stroke(); X.restore(); }
   X.lineWidth = 1.2 * lw / UNIT_SCALE;
-  if (pp) { for (const r of pp.runs) { if (r.pt) { X.fillStyle = r.pt.col; X.beginPath(); r.pt.path(); X.fill(); if (r.pt.line) X.stroke(); } else { X.fillStyle = r.col; X.fill(r.path); } } }
-  else for (const pt of list) { X.fillStyle = pt.col; X.beginPath(); pt.path(); X.fill(); if (pt.line) X.stroke(); }
+  if (pp) { for (const r of pp.runs) { if (r.pt) { X.fillStyle = col(r.pt.col); X.beginPath(); r.pt.path(); X.fill(); if (r.pt.line) X.stroke(); } else { X.fillStyle = col(r.col); X.fill(r.path); if (r.line) X.stroke(r.path); } } }
+  else for (const pt of list) { X.fillStyle = col(pt.col); X.beginPath(); pt.path(); X.fill(); if (pt.line) X.stroke(); }
   X.restore(); }
 // A posed model projected into the 2D view at map heading h (rad) — the horse's and the sheep's shared kit. Parts are
 // ellipsoids and tapered tubes in art px (forward, up, across; heights 1:1 as the 2D art draws them, the ground plane
@@ -1767,52 +1698,7 @@ function projKit(h, xf = null){
 // palette; graze: { neck, head } (horseGrazePose); lw: outline weight (×, for contexts not under UNIT_SCALE). Returns
 // { back, front, seat }: painters in a frame with the ground under the horse at (0,0) — back the whole horse when nothing
 // is nearer than its saddle, else the neck and head go in front (over a rider) — and seat, the saddle point in that frame.
-function horseRig2D(h, gait, C, tc, graze, lw = 1, xf = null){
-  const coat = C.coat, mane = C.mane, legC = C.leg, muzzle = C.muzzle, k = 1.35, TAU = Math.PI * 2;
-  const { P, depth, faces, parts, add, blob, tube, paint, ID } = projKit(h, xf);
-  const B = gait.bob;
-  // horseKit's frames, ×k: H rides the bob (body, neck, head), G is the ground (feet)
-  const H = (x, y, z = 0) => [x * k, (5 - y + B) * k, z * k], G = (x, y, z = 0) => [x * k, (5 - y) * k, z * k];
-  // the neck lowered about the withers (grazing)
-  const W = H(4.5, -7.5), gn = graze ? graze.neck : 0, gc = Math.cos(gn), gs = Math.sin(gn);
-  const NK = q => { const dx = q[0] - W[0], du = q[1] - W[1]; return [W[0] + dx * gc - du * gs, W[1] + dx * gs + du * gc, q[2]]; };
-  // barrel, and the team saddle cloth over its back (clipped to the barrel: one silhouette)
-  const bc = H(-0.4, -6.2), barrel = blob(coat, ID, ...bc, 8.2 * k, 4.4 * k, 5.4 * k, 'body');
-  const bodyD = depth(bc[0], bc[2]);
-  // (the team tell: draped down both flanks to a hem under the barrel's middle — the band of the barrel within
-  // the cloth's length, above the hem)
-  { const cc = H(-0.6, -6.2), cl = blob(tc, ID, ...cc, 3.5 * k, 6 * k, 6 * k, 'body', 0.001, false); parts.pop();
-    const hemY = barrel.c[1] + barrel.r2 * 0.35;
-    add(tc, bodyD + 0.001, () => { X.save(); X.beginPath(); X.ellipse(barrel.c[0], barrel.c[1], barrel.r1 - 0.4, barrel.r2 - 0.4, barrel.rot, 0, TAU); X.clip();
-      X.beginPath(); X.ellipse(cl.c[0], hemY - 30, cl.r1 * 1.25, 31.2, 0, 0, TAU); X.clip();       // (the hem dips at the middle)
-      X.beginPath(); X.ellipse(cl.c[0], cl.c[1], cl.r1, cl.r2, cl.rot, 0, TAU); X.fill(); X.restore(); X.beginPath(); }, 'body', false); }
-  // legs: hip in the body → knee/hock → hoof (planted or lifted), a dark hoof; the far pair a shade darker
-  HORSE_LEGS.forEach(([x, z, bend], i) => { const [dx, lift] = gait.legs[i], hy = 3.9 - lift;
-    const hip = H(x, -5, z), knee = G(x + bend * (0.25 + lift * 0.45) + dx * 0.5, (-5 - B + hy) / 2, z), hoof = G(x + dx, hy, z);
-    const far = depth(hoof[0], hoof[2]) < bodyD;
-    const lg = tube(far ? C.legFar : legC, [hip, knee, hoof], [1.3 * k, 0.95 * k, 0.75 * k], 'legs', 0); lg.d = bodyD - 0.5 + (depth(hoof[0], hoof[2]) - bodyD) * 0.01;
-    blob(far ? C.hoofFar : C.hoof, ID, ...G(x + dx + 0.3, hy + 0.4, z), 1.3 * k, 0.75 * k, 1.1 * k, 'legs').pt.d = lg.d + 1e-4; });
-  // tail (from the rump), neck + mane, and the long head nose-down off the poll (nodding with the gait)
-  // the tail as horseKit's: hanging, streaming at a gallop (gait.tail)
-  const tl = gait.tail; tube(mane, [H(-8.2, -7.6), H(-10.4 - 2 * tl, -4.5 - 2 * tl), H(-9.6 - 4 * tl, -0.8 - 4.5 * tl)], 1.05 * k, 'tail');
-  // (the neck and mane grow out of the body: no outline inside its silhouette, even drawn over a rider)
-  tube(coat, [H(4.5, -7.5), H(8.5, -10.5), H(9.6, -14.2)].map(NK), [2.8 * k, 2.3 * k, 1.9 * k], 'head').merge = barrel;
-  tube(mane, [H(3.6, -9.5), H(7.6, -13.6), H(9.4, -15.8)].map(NK), 0.95 * k, 'head', 0.01).merge = barrel;
-  const poll = NK(H(10, -14)), a = -0.55 - gait.nod + gn + (graze ? graze.head : 0), ca = Math.cos(a), sa = Math.sin(a);
-  const hd = (x, y, z) => [poll[0] + (x * ca - y * sa) * k, poll[1] + (x * sa + y * ca) * k, poll[2] + z * k];   // head frame (y up), rotated about z
-  blob(coat, hd, 2.8, 0, 0, 4, 2.3, 2.2, 'head', 0.02);
-  blob(muzzle, hd, 5.9, -0.2, 0, 1.8, 1.9, 1.9, 'head', 0.03);
-  // ears: pricked leaves on the poll, the 2D art's size (the 3D's read as nubs here), each lined against the head
-  for (const zz of [-1, 1]) blob(coat, (x, y, z) => hd(x - 0.35 * y, y, z), -0.2, 2.6, zz * 1.05, 0.8, 1.9, 0.55, 'head', 0.025).pt.line = true;
-  // eyes: only the ones clearly facing us (one just round the silhouette's edge read as a stray dot)
-  { const hc = hd(2.8, 0, 0); for (const zz of [-1, 1]) { const ex = 1.9, ey = 0.7, fxe = 0.2, fye = 0.4, fze = 0.9 * zz, t = 1 / Math.hypot(fxe / 1.6, fye / 1.6, fze / 2.2), m = hd(ex + fxe * t, ey + fye * t, fze * t);
-      if (faces([m[0] - hc[0], m[1] - hc[1], m[2] - hc[2]]) > 0.3) blob(C.eye, ID, ...m, 0.55, 0.55, 0.55, 'head', 0.05, false); } }
-  // the neck and head go over a rider when nearer than the saddle
-  const seatP = H(HORSE_SEAT[0] / k, 5 - HORSE_SEAT[1] / k), seatD = depth(seatP[0], seatP[2]);
-  const headD = depth(...(q => [q[0], q[2]])(hd(2.8, 0, 0))), frontHead = headD > seatD + 2;
-  const back = parts.filter(p => !(frontHead && p.grp === 'head')), front = frontHead ? parts.filter(p => p.grp === 'head') : [];
-  const body = parts.filter(p => p.grp !== 'head'), head = parts.filter(p => p.grp === 'head');
-  return { back: () => paint(back, lw), front: front.length ? () => paint(front, lw) : null, body: () => paint(body, lw), head: () => paint(head, lw), frontHead, seat: P(...seatP) };
+function horseRig2D(h, gait, C, tc, graze, lw = 1, xf = null){ return artHorseRig2D(h, gait, C, tc, graze, lw, xf, !graze);
 }
 // A cavalry unit's mount: its gallop (a stride per 1.3 tiles walked), or standing with a slow nod and tail swish.
 // Returns { back, front, seat } in drawUnit's (possibly mirrored) frame, the ground at y 5; a corpse keeps its pose.
@@ -1824,10 +1710,10 @@ function horse2D(e, tc){
   const q = (v, n) => Math.round(v * n) / n, moving = isUnitMoving(e);
   const ph = moving ? (Math.round(((S.stride / HORSE_STRIDE.gallop) % 1 + 1) % 1 * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS : 0;
   const nod = moving ? 0 : q(Math.sin(animTick * 0.05 + e.id), 8) * 0.06, tail = moving ? 0 : q(Math.sin(animTick * 0.08 + e.id), 8) * 0.25;
-  const key = [e.utype, e.dir || 0, tc, moving ? 'g' + ph : nod + ',' + tail].join('|');
+  const key = [e.utype, artTurn(e), tc, moving ? 'g' + ph : nod + ',' + tail].join('|');
   let rig = horseCache.get(key);
   if (!rig) { const gait = moving ? horseGait('gallop', ph) : { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, nod, tail };
-    rig = horseRig2D((e.dir || 0) * Math.PI / 4, gait, HORSE_PAL[e.utype] || HORSE_PAL.scout, tc, null); rig.gait = gait;
+    rig = horseRig2D(artTurn(e) * Math.PI / 4, gait, HORSE_PAL[e.utype] || HORSE_PAL.scout, tc, null); rig.gait = gait;
     if (horseCache.size > 2000) horseCache.clear(); horseCache.set(key, rig); }
   const gait = rig.gait, m = e.facing === -1 ? -1 : 1;
   const at = f => f && (() => { X.save(); X.scale(m, 1); X.translate(0, 5); f(); X.restore(); });   // (it draws its own heading: undo drawUnit's mirror)
@@ -1868,6 +1754,8 @@ function horseDeath2D(e, age, tc){
 // reach, matches the leg so a planted foot keeps pace with the ground)
 const SHEEP = { A: 0.55, L: 0.2, lift: 0.03, bob: 0.01, cy: 0.27, wool: '#f2eddd', face: '#3f3b34', ear: '#4d4940', legCol: '#3d3a35', hoof: '#1e1b16',
   hips: [[-0.11, -0.075], [-0.11, 0.075], [0.1, -0.07], [0.1, 0.07]], hipY: 0.21, leg: 0.2, legPhase: [0, 0.5, 0.25, 0.75].map(f => f * 2 * Math.PI) };
+// the wool on its head, in its owner's colour, both views: [x, y, z, r] from the head's middle
+const SHEEP_TUFT = [[-0.02, 0.142, 0, 0.062], [0.018, 0.122, -0.04, 0.046], [0.018, 0.122, 0.04, 0.046], [-0.058, 0.118, -0.038, 0.048], [-0.058, 0.118, 0.038, 0.048]];
 // a: per-sheep state (gait, phase, graze); moved: tiles walked since the last frame; clk: the authored-tick clock.
 // Returns { bob, breath, neck (nod, − lowers), look (turn), legs: [{ ang, up }] (hind −z, hind +z, fore −z, fore +z) }.
 function sheepAnim(e, a, dt, moved, clk){
@@ -1906,61 +1794,7 @@ function drawSheep2D(e){
     if (now - (a.walkT || -1e9) < 400 && a.cx !== undefined) { const want = Math.atan2(a.cy, a.cx); a.hd += Math.atan2(Math.sin(want - a.hd), Math.cos(want - a.hd)) * Math.min(1, dt * 6); }
     a.P = sheepAnim(e, a, dt, moved, animTick);
   }
-  const P = a.P, C = SHEEP, S = 0.75 * HALF_TW * Math.SQRT2 / UNIT_SCALE;                // art px per tile (×0.75: the 2D sheep's size beside the 2D villagers)
-  // dead: rolled about its long axis onto its −z flank (three's rotation.x = −rot), lifted by its half-width
-  const cr = Math.cos(dead ? a.rot : 0), sr = Math.sin(dead ? a.rot : 0), lift = dead ? SHEEP_DEAD_HALF * S * Math.sin(Math.min(a.rot, Math.PI / 2)) : 0;
-  const { P: pj, depth, faces, parts, blob, tube, paint } = projKit(a.hd, dead ? ([x, y, z]) => [x, y * cr + z * sr + lift, z * cr - y * sr] : null), TAU = Math.PI * 2;
-  // harvested (the food left, 1 → 0): the legs go at the first bite, the fleece puff by puff (the side up first), the bones at the end
-  const left = dead ? Math.max(0, Math.min(1, e.hp / (e.maxHp || 100))) : 1, wool = Math.max(0, Math.min(1, (left - 0.12) / 0.88)), bare = left < 0.12;
-  // frames (tiles in, art px out): the body rides the bob and breathes; the legs and neck hang from it
-  const bd = (x, y, z) => [x * S, (y * (1 + P.breath) + P.bob) * S, z * S];
-  const nz = Math.cos(P.neck), ns = Math.sin(P.neck), ly = Math.cos(P.look), ls = Math.sin(P.look);
-  const nk = (x, y, z) => { const x1 = x * nz - y * ns, y1 = x * ns + y * nz, x2 = x1 * ly + z * ls, z2 = -x1 * ls + z * ly; return bd(0.2 + x2, C.cy + 0.03 + y1, z2); };
-  const tc = e.team === GAIA_TEAM ? C.wool : teamColor(e.team);                        // the fringe: its owner's colour (white: nobody's yet)
-  // the fleece: a fat core, eight puffs over the upper body (golden-angle spiral) and a ring of twelve standing out of
-  // its edge — a scalloped fleece, not a smooth ball (as the 3D)
-  const core = blob(C.wool, bd, 0, C.cy, 0, 0.24, 0.17, 0.2, 'body'), bodyD = core.pt.d;
-  if (bare) parts.pop();
-  const puffs = Array.from({ length: 8 }, (_, i) => { const v = 1 - (i + 0.5) / 8 * 1.45, r = Math.sqrt(Math.max(0, 1 - v * v)), an = i * 2.39996;
-    return [Math.cos(an) * r * 0.21, C.cy + v * 0.13, Math.sin(an) * r * 0.16, 0.1 + (i % 3) * 0.012]; });
-  for (let i = 0; i < 12; i++) { const an = i / 12 * TAU + 0.26; puffs.push([Math.cos(an) * 0.235, C.cy + (i % 2 ? 0.05 : -0.01), Math.sin(an) * 0.19, 0.07 + (i % 3) * 0.008]); }
-  const kept = dead ? puffs.slice().sort((p, q) => q[2] - p[2] || q[1] - p[1]).slice(Math.round(puffs.length * (1 - wool))) : puffs;   // (pulled off the up-facing, +z, side first)
-  for (const [x, y, z, pr] of kept) blob(C.wool, bd, x, y, z, pr, pr, pr, 'body');
-  if (bare) sheepBones2D({ blob, tube }, bd, nk);
-  // the belly's shade (as the 2D art had it): a soft band along the bottom of the fleece, clipped to its outline
-  if (!bare) { const fleece = parts.filter(p => p.grp === 'body'), dTop = Math.max(...fleece.map(p => p.d)), b0 = core.c;
-    parts.push({ col: 'rgba(110,95,70,0.24)', d: dTop + 1e-4, grp: 'body', outline: false, path: () => { X.save(); X.beginPath(); for (const p of fleece) p.path(); X.clip();
-      X.beginPath(); X.ellipse(b0[0], b0[1] + core.r2 * 1.05, core.r1 * 1.15, core.r2 * 0.75, core.rot, 0, TAU); X.fill(); X.restore(); X.beginPath(); } }); }
-  // legs from the belly (lifted on the swing), a dark hoof; drawn behind the fleece so only what hangs below shows
-  if (left > 0.9) C.hips.forEach(([hx, hz], i) => { const L = P.legs[i], sa = Math.sin(L.ang), ca = Math.cos(L.ang), hy = C.hipY + L.up;
-    // (a size up on the 3D's: at 2D size its thin legs vanished under the fleece)
-    const lg = tube(C.legCol, [bd(hx, hy, hz), bd(hx + C.leg * sa, hy - C.leg * ca, hz)], 0.03 * S, 'legs'), fd = depth(...(m => [m[0], m[2]])(bd(hx, 0, hz)));
-    lg.d = bodyD - 1 + (fd - bodyD) * 0.01; blob(C.hoof, bd, hx + (C.leg + 0.01) * sa, hy - (C.leg + 0.01) * ca, hz, 0.036, 0.026, 0.032, 'legs').pt.d = lg.d + 1e-4; });
-  // the head: big and dark, pale eyes, ears out to the sides, the fringe on top — its pieces sorted against the head
-  // itself, not by their own depths (as it nods and turns, those crossed the fleece's at other moments: the fringe
-  // popped in front of the fleece and back while the head didn't)
-  const hx = 0.12, hy = 0.035;
-  if (!bare) { const head = blob(C.face, nk, hx, hy, 0, 0.1, 0.115, 0.09, 'head', 0.01), hd = head.pt.d;
-  // ears out to the sides, drooping (the 3D's: tipped 0.35 down about the head's long axis), one piece with the head
-  // (no line of their own: end-on, in profile, an outlined ear read as a second eye)
-  for (const z of [-1, 1]) { const ec = [hx - 0.025, hy + 0.04 - 0.012, z * 0.105], ca = Math.cos(z * -0.35), sa = Math.sin(z * -0.35);
-    const ef = (x, y, zz) => { const dy = y - ec[1], dz = zz - ec[2]; return nk(x, ec[1] + dy * ca - dz * sa, ec[2] + dy * sa + dz * ca); };
-    const ear = blob(C.ear, ef, ...ec, 0.033, 0.017, 0.06, 'head'); ear.pt.d = hd + (depth(ear.o[0], ear.o[2]) > depth(head.o[0], head.o[2]) ? 0.0015 : -0.0015); }   // (the near ear over the head, the far one under)
-  if (!dead) { const hc = head.o; for (const z of [-1, 1]) { const fx = 0.55, fy = 0.35, fz = 0.55 * z, t = 1 / Math.hypot(fx / 0.1, fy / 0.115, fz / 0.09), sz = 0.027;
-      const m = nk(hx + fx * t, hy + fy * t, fz * t); if (faces([m[0] - hc[0], m[1] - hc[1], m[2] - hc[2]]) <= 0.3) continue;   // (only the eyes clearly facing us: one round the edge read as a stray dot)
-      // the 3D's eyes: pale, a dark pupil set forward on each along the head's surface normal
-      const ex = hx + fx * t, ey = hy + fy * t, ez = fz * t, nl = Math.hypot(fx / 0.01, fy / 0.013225, fz / 0.0081), n3 = [fx / 0.01 / nl, fy / 0.013225 / nl, fz / 0.0081 / nl];
-      blob('#f4efe2', nk, ex, ey, ez, sz, sz, sz, 'head', 0, false).pt.d = hd + 0.003;
-      blob('#141414', nk, ex + n3[0] * sz * 0.55, ey + n3[1] * sz * 0.55, ez + n3[2] * sz * 0.55, sz * 0.6, sz * 0.6, sz * 0.6, 'head', 0, false).pt.d = hd + 0.004; } }
-  // (the fringe a size up on the 3D's: it's the owned-sheep tell, and read small at 2D size)
-  if (wool > 0.5) { const f = blob(tc, nk, hx - 0.01, hy + 0.115, 0, 0.075, 0.07, 0.075, 'head'); f.pt.d = hd + 0.002; f.pt.line = e.team !== GAIA_TEAM; } }
-  X.save(); if (e.facing === -1) X.scale(-1, 1);                                      // (it draws its own heading: undo drawUnit's mirror)
-  X.translate(0, 5); paint(parts);
-  // grazing: a few blades at the mouth
-  const mo = nk(hx + 0.09, hy - 0.06, 0);
-  if (!dead && e.eatingGrass && depth(mo[0], mo[2]) > bodyD) { const m = pj(...mo);   // (not when the mouth is behind the fleece)
-    X.strokeStyle = '#4e8c2d'; X.lineWidth = 1.2 / UNIT_SCALE; X.beginPath(); X.moveTo(m[0], m[1]); X.lineTo(m[0] + 2.5, m[1] + 2); X.moveTo(m[0] - 0.4, m[1] + 0.3); X.lineTo(m[0] + 1.6, m[1] + 2.8); X.stroke(); }
-  X.restore();
+  return artSheep2D(e, a, dead);
 }
 // The harvested sheep's bones (pov3d's sheepBones), in the body frame bd and the neck frame nk (tiles): the fewest that
 // read — a spine, two fat ribs arching up over it once it lies on its side (+z up), a big skull with big sockets
@@ -1976,6 +1810,10 @@ function sheepBones2D(k, bd, nk){
 // The same build (art px: x forward, y down to the ground at 5, z across) and the same poses as the 3D view: two-bone
 // legs knee-forward, the torso (or the dress, a lathe) turning at the hips, the head at the neck, two-bone arms with a
 // puffed sleeve, hair. Walk and idle are shared (villagerWalkPose / villagerIdlePose).
+// Every villager's straw hat, both views (art px in the head's frame, its middle at −14): brim [radius, y, how far its edge
+// droops], crown [radius, y] from the band up, tip: tilted back off the eyes. Under a load: level, the crown pressed flat.
+const STRAW_HAT = { col: '#ecca6a', band: '#b98f3c', bandH: 1, tip: 0.36, brim: [6.7, -15.9, 0.7], crown: [[3.9, -16.4], [3.6, -17.9], [2.8, -19.2], [1.5, -19.8]] };
+const STRAW_HAT_LADEN = { ...STRAW_HAT, tip: 0, crown: [[3.9, -16.4], [3.8, -17.6], [3.2, -18.3]] };
 const HUMAN_COL = { skin: '#edc9a0', hair: '#b58e3d', leg: '#5b3a1e', boot: '#3a2412' };
 const VIL_STRIDE = 2.6;                                                                // art px of foot travel
 // walk: each foot half the cycle planted, sweeping back, half swinging forward with a lift; the arms swing opposite the
@@ -2368,7 +2206,7 @@ function spearmanPose(kind, t, eq){
     return { hands: [front, rear], weapon: { hand: rear, dir }, torso: { yaw: -0.5 + 0.2 * lunge - 0.15 * Math.max(0, th) * 4, lean: 0.08 + 0.5 * lunge, dip: 1.8 * lunge }, headYaw: 0.2, feet: [[2 + 3.2 * lunge, 0.6 * Math.max(0, Math.sin(Math.PI * lunge))], [-1.8 - 0.6 * lunge, 0]] };
   }
   const walk = kind === 'walk' ? villagerWalkPose(t) : null, L = carryLife(kind, t), hand = addP([5, -6.5, 3.6], L.d), dir = [0.3 + L.tilt, 0.95, 0]; // the spear tip sways with the step
-  return { hands: [walk ? walk.hands[0] : [1, -2.4, -5.6], hand], weapon: { hand, dir }, torso: villagerIdlePose(t).torso, headYaw: kind === 'idle' ? villagerIdlePose(t).headYaw * 0.5 : 0, feet: walk ? walk.feet : L.feet, bob: walk ? walk.bob : 0 };
+  return { oneHand: true, hands: [walk ? walk.hands[0] : [1, -2.4, -5.6], hand], weapon: { hand, dir }, torso: villagerIdlePose(t).torso, headYaw: kind === 'idle' ? villagerIdlePose(t).headYaw * 0.5 : 0, feet: walk ? walk.feet : L.feet, bob: walk ? walk.bob : 0 };
 }
 function archerPose(kind, t, eq){
   if (kind === 'attack') { // side-on: the bow arm out, nock, draw to the cheek, hold, loose (the string hand flicks back), recover
@@ -2783,6 +2621,66 @@ function villagerWorkSpot(e, act, S){
   const f = Math.min(1, dt * 10); S.wx += dx * f; S.wy += dy * f;
   return hd == null ? null : { act, hd };
 }
+// Which of two things a person is made of is nearer the eye where they cross on screen. A node: its parts, and s: balls
+// along it, [screen x, y, depth along the line of sight, radius, how far it stands out toward the eye]. Read at every
+// ball of either: the front of each there, averaged (each point's word capped, so one deep spot can't outvote the rest).
+function nodeFront(s, x, y){ let f = -Infinity; for (const b of s) { const q = ((x - b[0]) ** 2 + (y - b[1]) ** 2) / (b[3] * b[3]); if (q < 1) f = Math.max(f, b[2] + b[4] * Math.sqrt(1 - q)); } return f; }
+function nodeNearer(A, B){ let sum = 0, n = 0;   // > 0: A over B; 0: they don't cross
+  if (A.x0 > B.x1 || B.x0 > A.x1 || A.y0 > B.y1 || B.y0 > A.y1) return 0;
+  for (const S of [A.s, B.s]) for (const p of S) { const a = nodeFront(A.s, p[0], p[1]); if (a === -Infinity) continue; const b = nodeFront(B.s, p[0], p[1]); if (b === -Infinity) continue;
+    sum += Math.max(-2, Math.min(2, a - b)); n++; }
+  return n ? sum / n : 0; }
+// A person's drawing order, settled by depth: the layers (BACK_TOOL…FRONT_TOOL) say what goes over what by default; where
+// two things cross on screen and the one that is clearly nearer (ORDER_SURE, art px) lies under the other, it comes over it. The body and the head
+// stay put: the arms, hands, weapon and shield move round them. (node.over: what it always lies over — a fist on its handle)
+const WALKS = new Set(['walk', 'gallop', 'flee']), ORDER_SURE = 0.45, ORDER_SURE_BODY = 1;   // (with a weapon, tool or shield in it; between arms, body and head)
+// loop: what the tally says of each pair (orderTally), so no near-tie flickers from one step to the next.
+const LOOPS = new Set(['walk', 'gallop', 'idle']), orderTallies = new Map();
+let openTally = null;   // (the one being taken: buildPerson runs for its nodes alone)
+// What a tally's runs built, kept a while: the same step is wanted next, for painting (taken once: settling it moves its parts).
+const tallyBuilt = new Map(), TALLY_BUILT_MAX = 256;
+// How far each pair of nodes lies apart in depth over several steps of the action: a walk's or an idle's over its whole
+// cycle (one order for every step of it), any other's over this step and the ones either side.
+function orderTally(key, act, build){
+  const loops = LOOPS.has(act.kind), t0 = act.t, at = q => { q = (Math.round(q * PERSON_STEPS) % PERSON_STEPS + PERSON_STEPS) % PERSON_STEPS; const k = key + '@' + q; let s = orderTallies.get(k);
+    if (!s) { orderTallies.set(k, s = new Map()); openTally = { open: true, sum: s, key: k }; act.t = q / PERSON_STEPS; try { build(); } finally { act.t = t0; openTally = null; } } return s; };
+  if (orderTallies.size > 6000) orderTallies.clear();
+  const whole = loops && orderTallies.get(key); if (whole) return whole;
+  const sum = new Map(), h = 1 / PERSON_STEPS;
+  for (const q of loops ? [0, 0.25, 0.5, 0.75] : [t0, t0 - h, t0 + h]) for (const [k, v] of at(q)) {
+    if (typeof v === 'number') { if (loops && !sum.has(k)) sum.set(k, v); } else { const s = sum.get(k) || [0, 0]; s[0] += v[0]; s[1] += v[1]; sum.set(k, s); } }
+  const res = { sum, loops }; if (loops) orderTallies.set(key, res); return res;
+}
+function settleOrder(nodes, loop){
+  const N = nodes.length, own = p => !(Object.getOwnPropertyDescriptor(p, 'd') || {}).get;
+  for (const n of nodes) { n.d = (n.name.startsWith('upper') ? Math.max : Math.min)(...n.ps.map(p => p.d));   // (the sleeve over its own forearm)
+    n.x0 = n.y0 = Infinity; n.x1 = n.y1 = -Infinity; for (const b of n.s) { n.x0 = Math.min(n.x0, b[0] - b[3]); n.x1 = Math.max(n.x1, b[0] + b[3]); n.y0 = Math.min(n.y0, b[1] - b[3]); n.y1 = Math.max(n.y1, b[1] + b[3]); } }
+  // (a layer is one of the loop's too: an arm swung a shade past the body's middle doesn't jump behind it and back)
+  let moved = false;
+  if (loop && (loop.open || loop.loops)) for (const n of nodes) if (n.limb) { if (!loop.sum.has(n.name)) loop.sum.set(n.name, n.d); const d = loop.sum.get(n.name); if (Math.abs(d - n.d) > 1) moved = true; n.d = d; }
+  nodes.sort((a, b) => a.d - b.d);
+  const under = nodes.map(() => new Set());   // under[i]: what must be painted before i
+  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { const a = nodes[i], b = nodes[j]; if (a.fixed && b.fixed) { under[j].add(i); continue; }
+    if (b.over && b.over.includes(a.name)) { under[j].add(i); continue; } if (a.over && a.over.includes(b.name)) { under[i].add(j); moved = true; continue; }
+    
+    // (one arm's own pieces keep their order, and so does an arm that only swings: their depths cross and re-cross every stride)
+    if ((a.limb && a.limb === b.limb) || (a.swings && !b.gear) || (b.swings && !a.gear)) { under[j].add(i); continue; }
+    const pair = a.name < b.name ? a.name + ' ' + b.name : b.name + ' ' + a.name, sg = a.name < b.name ? 1 : -1;
+    if (loop && loop.open) { const w = nodeNearer(a, b); if (w) { const s = loop.sum.get(pair) || [0, 0]; s[0] += sg * w; s[1]++; loop.sum.set(pair, s); } continue; }
+    const s = loop && loop.sum.get(pair), v = loop ? (s ? sg * s[0] / s[1] : 0) : nodeNearer(a, b); if (!v) continue;
+    if (v > (a.gear || b.gear ? ORDER_SURE : ORDER_SURE_BODY)) { under[i].add(j); moved = true; } else under[j].add(i); }
+  if (!moved || (loop && loop.open)) return;
+  const out = [], left = new Set(nodes.keys());
+  while (left.size) { let pick = -1; for (const i of left) { let free = true; for (const u of under[i]) if (left.has(u)) { free = false; break; } if (free) { pick = i; break; } }
+    if (pick < 0) pick = left.values().next().value;   // (a ring of three: the layers decide)
+    left.delete(pick); out.push(nodes[pick]); }
+  // new depths: a mover's place among the body and the head, in turn; what it was over the horse's head for stays (p.top)
+  const lo = [FAR_ARM - 9, BODY + 10, RAISED_ARM + 10]; let zone = 0, k = 0;
+  for (const n of out) { if (n.fixed) { zone = n.name === 'head' ? 2 : 1; k = 0; continue; }
+    const d0 = zone === 0 && n.d > LEGS && n.d < BODY ? n.d : lo[zone] + 0.1 * ++k;   // (a shield behind him, over his legs, stays there)
+    n.ps.filter(own).sort((p, q) => p.d - q.d).forEach((p, i) => { p.top = p.d >= FRONT_TOOL; p.d = d0 + i * 0.001; }); }
+}
+const ARC15 = Array.from({ length: 15 }, (_, i) => { const t = -Math.PI / 2 + i / 14 * Math.PI; return [Math.cos(t), Math.sin(t)]; });   // (a half circle's steps: the crescents')
 function drawPerson2D(e){
   let S = vil2DState.get(e.id); if (!S) vil2DState.set(e.id, S = { px: e.x, py: e.y, stride: 0 });
   if (!window._maskDraw) S.stride += Math.hypot(...walkedSince(S, e));
@@ -2800,6 +2698,7 @@ function drawPerson2D(e){
   if (mark) { const c = mark.type === 'building' ? centerOf(mark) : mark; if (c.x !== e.x || c.y !== e.y) hd = Math.atan2(c.y - e.y, c.x - e.x); }
   // (__ride: a figure something carries — a fishing ship's crew — drawn exactly where it's put, never easing into a work spot of its own)
   if (!soldier && !dying && !e.__ride) { const spot = villagerWorkSpot(e, act, S); if (spot) { act = spot.act; hd = spot.hd; } }
+  if (!dying && !e.__ride && !e.__act) hd = artTurn(e, hd / Math.PI * 4) * Math.PI / 4;
   // (phases snap to PERSON_STEPS a cycle: each pose is built once and cached — the 3D's pose cache, in 2D)
   if (!dying) { act.t = (Math.round(act.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; if (act.legs) act.legs.t = (Math.round(act.legs.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; }
   // a rider sits on the horse rig (horse2D): his seat 14 px up (pov3d's riderFig), riding the gait's rise
@@ -2821,6 +2720,12 @@ function drawPerson2D(e){
     else if (dying && e.__deathAge >= DEATH_STILL) _stillCorpse.set(e, { parts, fallen }); }
   if (!dying) S.parts = parts;
   function buildPerson(){
+  const tkey = dying || openTally ? '' : [e.utype, e.__ride ? 1 : 0, e.female ? 1 : 0, hq, act.kind, JSON.stringify(act.opt)].join('|');
+  const loop = dying || openTally ? openTally : orderTally(tkey, act, buildPerson);
+  // (only what the tally's key tells apart: not a rider on his horse's gait, a walker's own legs, gear it doesn't name)
+  const sameBuild = !dying && !horse && !act.legs && (!soldier || !!act.opt.eq);
+  if (sameBuild && !openTally) { const k = tkey + '@' + Math.round(act.t * PERSON_STEPS) % PERSON_STEPS, b = tallyBuilt.get(k);
+    if (b && b.tc === teamColor(e.team)) { tallyBuilt.delete(k); if (b.settle) settleOrder(b.nodes, loop); return b.parts.sort((p, q) => p.d - q.d); } }
   const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : act.kind === 'row' ? t => rowPose(t, false, !!act.opt.aft) : VIL2D_POSE[act.kind];
   const o = pose(act.t), tool = !soldier && (VIL2D_TOOL[act.kind] || (act.kind === 'walk' && act.opt.tool)), up = act.opt.up || {};
   if (act.kind === 'walk' && tool) o.hands = [o.hands[0], VIL_SHOULDER];              // a work tool on the shoulder, the other arm swinging
@@ -2851,10 +2756,22 @@ function drawPerson2D(e){
   const bodyD = (q => depth(q[0], q[2]))(mU(0, -6, 0)), nearer = q => depth(q[0], q[2]) > bodyD;
   const grips = ({ chop: [0, 1], split: [0, 1], mine: [0, 1], build: [0, 1], farm: [0, 1], repair: [1], butcher: [1], fight: [1], walk: [1] }[act.kind] || []).slice();
   let toolFront = false, toolHead = null, bodyOutline = null;
+  // (what settleOrder compares: the parts added since the last mark, as balls along pts — r: radius on screen, b: toward the eye)
+  const nodes = []; let marked = 0;
+  const mark = (name, pts, r, b = r, o) => { if (parts.length > marked) nodes.push({ name, gear: !/^(body|head|upper|fore|fist)/.test(name), ps: parts.slice(marked), s: pts.map(q => [...P(...q), q[0] * view[0] + q[1] * view[1] + q[2] * view[2], r, b]), ...o }); marked = parts.length; };
+  const skip = () => { marked = parts.length; }, steps = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a.map((v, j) => v + (b[j] - v) * i / n));
   // a screen point inside the body's outline (the hand behind it is hidden there)
   const overBody = q => { const [x, y] = q; let inside = false;
     for (let i = 0, j = bodyOutline.length - 1; i < bodyOutline.length; j = i++) { const [xi, yi] = bodyOutline[i], [xj, yj] = bodyOutline[j];
       if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside; } return inside; };
+  // a shaded side away from the light (upper left): on an ellipse, a crescent; on any outline, what a shifted copy leaves
+  const SHADE = 'rgba(20,10,50,0.2)';
+  const crescent = (b, d, grp, k0 = 0.5, col = SHADE) => { const a0 = Math.atan2(0.8, 0.6) - b.rot, c = Math.cos(b.rot), s = Math.sin(b.rot), ca = Math.cos(a0), sa = Math.sin(a0);
+    const ps = [], pt = (k, i) => { const u0 = k * ARC15[i][0], v0 = ARC15[i][1], u = (u0 * ca - v0 * sa) * b.r1, v = (u0 * sa + v0 * ca) * b.r2; ps.push([b.c[0] + u * c - v * s, b.c[1] + u * s + v * c]); };
+    for (let i = 0; i <= 14; i++) pt(1, i); for (let i = 14; i >= 0; i--) pt(k0, i);
+    add(col, d, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, grp, false); };
+  const SKIN_SHADE = 'rgba(60,20,20,0.16)';
+  const shadeClip = (path, d, grp, w) => add(SHADE, d, () => { X.save(); X.beginPath(); path(); X.clip(); X.beginPath(); X.rect(-200, -200, 400, 400); X.translate(-w, -w * 0.8); path(); X.fill('evenodd'); X.restore(); X.beginPath(); }, grp, false);
   // torso / dress
 
   if (dress) { const rings = []; for (let i = 0; i + 1 < VIL_DRESS.length; i++) { const [r0, y0] = VIL_DRESS[i], [r1, y1] = VIL_DRESS[i + 1], n = Math.max(1, Math.ceil(Math.abs(y1 - y0) / 0.5));
@@ -2863,7 +2780,8 @@ function drawPerson2D(e){
     // one crisp polygon, not a pile of overlapping ellipses whose soft edges stack up)
     const pts = []; for (const [r, y] of rings) for (let k = 0; k < 24; k++) { const th = k / 24 * TAU; pts.push(P(...mU(r * Math.cos(th), y, r * Math.sin(th)))); }
     const hl = loadHull(pts); bodyOutline = hl; add(tc, BODY, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'body');
-  } else { const t = blob(tc, mU, 0, -6, 0, 4.6, 5, 4.2, 'body'); t.pt.d = BODY;
+    shadeClip(() => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, BODY + 0.001, 'body', 1.8);
+  } else { const t = blob(tc, mU, 0, -6, 0, 4.6, 5, 4.2, 'body'); t.pt.d = BODY; crescent(t, BODY + 0.001, 'body');
     // armor over the tunic (pov3d's armorMat, the 2D read): SCALE — forge-steel scallop rows over the lower torso, the
     // chest left team colour; CHAIN — steel over the whole torso, finer rows, a faint team wash
     if (kit && eq.torso) { const tp = t.pt.path, chain = eq.torso === 'chain', top = t.c[1] - t.r2 + (chain ? 0 : t.r2 * 0.95), M = eq.metal;
@@ -2874,10 +2792,11 @@ function drawPerson2D(e){
         if (!rows) { rows = new Path2D(); for (let y = top + r, i = 0; y < t.c[1] + t.r2 + 2; y += r * 1.3, i++) for (let x = t.c[0] - 12 + (i % 2) * r; x < t.c[0] + 12; x += r * 2) { rows.moveTo(x + r, y); rows.arc(x, y, r, 0, Math.PI); } }
         X.stroke(rows); X.restore(); X.beginPath(); }, 'body', false); }
     bodyOutline = Array.from({ length: 24 }, (_, i) => { const a = i / 24 * TAU, x = t.r1 * Math.cos(a), y = t.r2 * Math.sin(a); return [t.c[0] + x * Math.cos(t.rot) - y * Math.sin(t.rot), t.c[1] + x * Math.sin(t.rot) + y * Math.cos(t.rot)]; }); }
+  mark('body', dress ? [[-1.6, 5], [-4, 4.9], [-6.5, 4.4], [-9, 3.7]].map(q => mU(0, q[0], 0)) : [-8, -7, -6, -5, -4].map(y => mU(0, y, 0)), dress ? 4.6 : 4.2, dress ? 4.6 : 4, { fixed: true });
   // a rider's legs astride: the thigh curving out round the barrel, the shin down the flank to the stirrup (pov3d's
   // human() riding); the far one goes behind the horse
   if (o.riding) for (const s of [-1, 1]) { const lg = riderLeg(s, o.riding), far = depth(...(q => [q[0], q[2]])(mG(...lg.foot))) < bodyD, g = far ? 'farleg' : 'legs';
-    tube(C.leg, quadPts(lg.hip, lg.ctrl, lg.foot).map(K), 1.15, g).d = LEGS;
+    tube(C.leg, quadPts(lg.hip, lg.ctrl, lg.foot).map(K), 1.15, g).d = LEGS; artTube({ P, add }, quadPts(lg.hip, lg.ctrl, lg.foot).map(K), 1.15, LEGS + 0.0025, g, 0.9);
     blob(C.boot, mG, ...lg.boot, 1.8, 1, 1.3, g).pt.d = LEGS + 0.005; }
   // legs (behind the tunic: only what shows below it), knee forward, a boot
   if (!o.riding) for (const s of [-1, 1]) { const [fx, lift] = (o.feet && o.feet[s > 0 ? 1 : 0]) || [0, 0], z = s * (dress ? 1.9 : 2.2), hipY = (dress ? -2 : -3) + dip;
@@ -2885,7 +2804,9 @@ function drawPerson2D(e){
     const dx = foot[0] - hip[0], dy = foot[1] - hip[1], d = Math.hypot(dx, dy) || 1e-6, h = Math.sqrt(Math.max(0, seg * seg - d * d / 4));
     const kn = [(hip[0] + foot[0]) / 2 + dy / d * h, (hip[1] + foot[1]) / 2 - dx / d * h, z];
     tube(C.leg, quadPts(hip, kn.map((v, i) => 2 * v - (hip[i] + foot[i]) / 2), foot).map(K), dress ? 0.85 : 0.95, 'legs').d = LEGS + 0.01 * depth(foot[0], z);
+    artTube({ P, add }, quadPts(hip, kn.map((v, i) => 2 * v - (hip[i] + foot[i]) / 2), foot).map(K), dress ? 0.85 : 0.95, LEGS + 0.0025 + 0.01 * depth(foot[0], z), 'legs', 0.9);
     blob(C.boot, mG, fx + 0.6, 3.9 - lift, z, dress ? 1.3 : 1.5, 0.9, dress ? 1 : 1.2, 'legs').pt.d = LEGS + 0.005 + 0.01 * depth(foot[0], z); }
+  skip();
   // head; the hair over it; the face — a patch of the head on its front, clipped to the head — over the hair where the
   // front faces us (so hair frames a face head-on, shows behind it in profile, and covers the head from behind); eyes
   const head = blob(C.skin, mH, 0, -14, 0, 4, 4, 4, 'head'); head.pt.d = HEAD;
@@ -2904,19 +2825,32 @@ function drawPerson2D(e){
   } else if (kit) {
     // the helmet (pov3d's human() hats: hood, kettle, Norman, spiked) over the head, the face traced in front of it
     const hm = SOLDIER_HELM[eq.helmet] || SOLDIER_HELM.hood, hcol = eq.helmet === 'hood' ? tc : hm[6];
-    blob(hcol, mH, ...hm.slice(0, 6), 'head').pt.d = H0 + 0.1;
-    const face = headFaceOutline(hc, mH, view, hm);
+    if (eq.helmet !== 'kettle') { const hb = blob(hcol, mH, ...hm.slice(0, 6), 'head'); hb.pt.d = H0 + 0.1; artCrescent({ add }, hb, H0 + 0.15, 'head', 0.5); }
+    const u0 = mH(0, 0, 0), under = eq.helmet === 'kettle' && faces(mH(0, -1, 0).map((v, i) => v - u0[i])) <= 0, face = under ? null : headFaceOutline(hc, mH, view, hm);   // (under: seen from below its brim)
     if (face) { const hp = head.pt.path, fp = face.map(q => P(...q));
       add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); X.moveTo(...fp[0]); for (const q of fp.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); }
     // a ring round the helmet at height y, radius r: its points, and which face us (the near arc)
     const ringPts = (cx, y, r) => Array.from({ length: 33 }, (_, i) => { const a = i / 32 * TAU, q = mH(cx + r * Math.cos(a), y, r * Math.sin(a)), c = mH(cx, y, 0);
       return { q, near: depth(q[0], q[2]) > depth(c[0], c[2]) }; });
-    if (eq.helmet === 'kettle') {  // the wide brim; the dome rises out of it — over its far half, under its near half
-      const br = blob(hm[6], mH, 0, -15.2, 0, 5.6, 0.7, 5.6, 'head'); br.pt.d = H0 + 0.4; br.pt.line = true;
-      const ring = ringPts(0, -15.2, 5.6).filter(o => o.near).map(o => P(...o.q)), dome = blob(hm[6], mH, ...hm.slice(0, 6), 'head'), dp = dome.pt.path;
-      dome.pt.d = H0 + 0.45; dome.pt.line = true; dome.pt.outline = false;
-      // (no near arc — a body lying flat, side-on — leaves no brim in front: the dome then draws whole)
-      if (ring.length >= 3) dome.pt.path = () => { X.save(); X.beginPath(); X.rect(-200, -200, 400, 400); X.moveTo(...ring[0]); for (const q of ring.slice(1)) X.lineTo(...q); X.closePath(); X.clip('evenodd'); X.beginPath(); dp(); X.fill(); X.stroke(); X.restore(); X.beginPath(); }; }
+    if (eq.helmet === 'kettle') {  // a wide brim with the dome standing on it: seen from above the dome hides the brim's far side, from below the brim hides the dome's foot, and the head stands in front of the brim
+      const y0 = -15.2, up = mH(0, y0 - 1, 0).map((v, i) => v - mH(0, y0, 0)[i]), above = faces(up) > 0, foot = new Set(), pts = [];
+      const br = blob(hm[6], mH, 0, y0, 0, 5.6, 0.7, 5.6, 'head'); br.pt.d = H0 + (above ? 0.4 : 0.1); artCrescent({ add }, br, br.pt.d + 0.0005, 'head', 0.6);
+      // (its own line along the edge over the face; none where it meets the dome, at any tilt)
+      const c0 = P(...mH(0, y0, 0)), c1 = P(...mH(0, y0 - 1, 0)), lowS = -(c1[0] - c0[0]) * Math.sin(br.rot) + (c1[1] - c0[1]) * Math.cos(br.rot) > 0 ? Math.PI : 0;
+      const edge = (r, r2, s0) => () => { const f = s0 ? -1 : 1; X.moveTo(br.c[0] + f * r * Math.cos(br.rot), br.c[1] + f * r * Math.sin(br.rot)); X.ellipse(br.c[0], br.c[1], r, Math.max(0.2, r2), br.rot, s0, s0 + Math.PI); };
+      if (above) add(hm[6], H0 + 0.401, edge(br.r1, br.r2, lowS), 'head', false).line = true;
+      else { const hs = [], R = Math.sqrt(16 - (y0 + 14) ** 2);   // (the head under the brim, and the line where they meet)
+        for (let i = 0; i <= 6; i++) { const y = y0 + (-10 - y0) * i / 6, rr = Math.sqrt(Math.max(0, 16 - (y + 14) ** 2)); for (let k = 0; k < 24; k++) hs.push(P(...mH(rr * Math.cos(k / 24 * TAU), y, rr * Math.sin(k / 24 * TAU)))); }
+        add(C.skin, H0 + 0.2, loadPoly(loadHull(hs)), 'head', false); const m = R / 5.6, ln = add('rgba(0,0,0,0)', H0 + 0.201, edge(br.r1 * m, br.r2 * m, Math.PI - lowS), 'head', false); ln.line = true; }
+      const a0 = -Math.asin((y0 - hm[1]) / hm[4]);
+      for (let i = 0; i < 6; i++) { const a = a0 + (Math.PI / 2 - a0) * i / 6, r = hm[3] * Math.cos(a), y = hm[1] - hm[4] * Math.sin(a);
+        for (let k = 0; k < 24; k++) { const b = k / 24 * TAU, q = P(...mH(r * Math.cos(b), y, r * Math.sin(b))); pts.push(q); if (!i) foot.add(q); } }
+      pts.push(P(...mH(0, hm[1] - hm[4], 0)));
+      const hl = loadHull(pts), n = hl.length, i0 = hl.findIndex((q, i) => !foot.has(q) && foot.has(hl[(i + n - 1) % n])), d = H0 + (above ? 0.45 : 0.05);
+      add(hm[6], d, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'head'); shadeClip(() => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, d + 0.0005, 'head', 1.5);
+      // (its line runs over the top only: none where it meets the brim)
+      const over = []; for (let i = 0; i < n; i++) { const q = hl[(Math.max(0, i0) + i) % n]; if (!foot.has(q)) over.push(q); }
+      if (over.length > 1) add(hm[6], d + 0.001, () => { X.moveTo(...over[0]); for (const q of over.slice(1)) X.lineTo(...q); }, 'head', false).line = true; }
     if (eq.helmet === 'norman') {  // the gold band: a thin rim round the helm, the arc that faces us
       const arc = ringPts(-0.3, -15.2, 4.55), runs = []; let cur = [];
       for (const o of arc) { if (o.near) cur.push(o.q); else if (cur.length) { runs.push(cur); cur = []; } } if (cur.length) runs.push(cur);
@@ -2952,14 +2886,31 @@ function drawPerson2D(e){
     const ch = hullOf(capPts), cap = add(C.hair, Hf + 0.1, poly(ch), 'head');
     // (no line: the crown flows into the curtain)
   } else {
-    blob(C.hair, mH, -0.6, -15.6, 0, 3.9, 3.2, 4.1, 'head').pt.d = H0 + 0.1;
+    { const hb = blob(C.hair, mH, -0.6, -15.6, 0, 3.9, 3.2, 4.1, 'head'); hb.pt.d = H0 + 0.1; artCrescent({ add }, hb, H0 + 0.11, 'head', 0.55); }
     // the face over it: the part of the head sphere in FRONT of the hair ellipsoid along the line of sight (the 3D's
     // hairline is where the two surfaces cross) — found by tracing, an outline marched out from the face's middle
     const face = headFaceOutline(hc, mH, view);
     if (face) { const hp = head.pt.path, fp = face.map(q => P(...q));
       add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); X.moveTo(...fp[0]); for (const q of fp.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); }
   }
+  if (!kit) { // the straw hat: the brim, the crown standing on it (seen from below, behind it), a band round its foot
+    const hat = act.kind === 'carry' && act.opt.load ? STRAW_HAT_LADEN : STRAW_HAT, ct = Math.cos(hat.tip), st = Math.sin(hat.tip), M = (x, y, z) => mH(x * ct + (y + 14) * st, -14 - x * st + (y + 14) * ct, z);
+    const o0 = M(0, -14, 0), above = faces(M(0, -15, 0).map((v, i) => v - o0[i])) > 0, [bR, bY, droop] = hat.brim, [cR, cY] = hat.crown[0];
+    const ring = (r, y) => Array.from({ length: 36 }, (_, k) => P(...M(r * Math.cos(k / 36 * TAU), y, r * Math.sin(k / 36 * TAU))));
+    // (the half of a ring nearer us, left to right)
+    const near = (r, y) => { const a = P(...M(0, y, 0)), u = P(...M(0, y - 1, 0)), n = [u[0] - a[0], u[1] - a[1]], R = ring(r, y), side = R.map(q => (q[0] - a[0]) * n[0] + (q[1] - a[1]) * n[1] <= 0.001 * r === above), i0 = Math.max(0, side.findIndex((v, i) => v && !side[(i + 35) % 36])), out = [];
+      for (let i = 0; i < 36 && side[(i0 + i) % 36]; i++) out.push(R[(i0 + i) % 36]); return out.length && out[0][0] > out[out.length - 1][0] ? out.reverse() : out; };
+    const line = (ps, d) => { if (ps.length > 1) add('rgba(0,0,0,0)', d, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); }, 'head', false).line = true; };
+    const dB = HAIR_FRONT + 4, dC = dB + (above ? 0.1 : -0.1), brim = loadPoly(loadHull(ring(bR, bY + droop).concat(ring(bR - 0.5, bY - 0.45)))), foot = ring(cR, cY), cr = loadHull(foot.concat(...hat.crown.slice(1).map(q => ring(...q)))), crown = loadPoly(cr);
+    add(hat.col, dB, brim, 'head'); shadeClip(brim, dB + 0.001, 'head', 1.3); line(near(bR, bY + droop), dB + 0.002);
+    add(hat.col, dC, crown, 'head'); shadeClip(crown, dC + 0.001, 'head', 1.5);
+    const b0 = near(cR + 0.05, cY), b1 = near(cR, cY - hat.bandH); if (b0.length > 1 && b1.length > 1) add(hat.band, dC + 0.002, loadPoly(b0.concat(b1.reverse())), 'head', false);
+    // (the crown's own line against the brim behind it: none along its foot)
+    if (above) { const F = new Set(foot.map(q => q.join())), n = cr.length, on = q => F.has(q.join()), i0 = Math.max(0, cr.findIndex((q, i) => !on(q) && on(cr[(i + n - 1) % n]))); line(Array.from({ length: n }, (_, i) => cr[(i0 + i) % n]).filter(q => !on(q)), dC + 0.003); } }
+  if (kit && eq.helmet === 'great') { const hm = parts.find(p => p.col === '#c6cdd8' && p.outline); shadeClip(hm.path, H0 + 0.12, 'head', 1.8); } else crescent(head, H0 + 0.28, 'head', 0.68, 'rgba(60,20,20,0.16)');
   if (!(soldier && eq.helmet === 'great')) for (const zz of [-1, 1]) { const m = mH(3.75, -14.45, zz * 1.31); if (faces([m[0] - hc[0], m[1] - hc[1], m[2] - hc[2]]) > 0.15) blob('#141414', (x, y, z) => [x, y, z], ...m, 0.68, 0.68, 0.68, 'head', 0, false).pt.d = H0 + 0.3; }   // (the 3D's eye reads a size up at its camera)
+  const OVER = ['quiver', 'upperL', 'upperR'];   // (the shoulders and the quiver tuck in under the head)
+  if (!dress) mark('head', [mH(0, -14, 0), mH(-0.3, -15.6, 0)], 4.3, 4.3, { fixed: true, over: OVER }); else { nodes.push({ name: 'head', ps: parts.slice(marked).filter(p => p.d >= HEAD), s: [[0, -14.2, 0], [-0.6, -11.5, 0]].map(q => { const m = mH(...q); return [...P(...m), m[0] * view[0] + m[1] * view[1] + m[2] * view[2], 4.4, 4.4]; }), fixed: true, over: OVER }); skip(); }
   let toolK = null;
   if (tool) { const T = TOOLS2D[tool], wk = act.kind === 'walk';
     const dir = wk ? [-0.62, 0.76, 0.14] : tool === 'knife' ? o.kdir : o.dir, grip = wk ? VIL_SHOULDER : tool === 'knife' ? o.knife : o.grip;
@@ -3007,9 +2958,6 @@ function drawPerson2D(e){
     shieldFace = faces(q1.map((v, i) => v - q0[i])) > 0;
     shieldL = nearer(q0) ? (shieldFace ? NEAR_ARM + 5 : NEAR_ARM + 1) : (shieldFace ? BODY - 0.5 : FAR_ARM - 0.5); }
   // arms: shoulder → elbow (two-bone, bent back and out; across the body it wraps forward) → hand, a puffed sleeve
-  // (each forearm's depth and layer [left, right]: the weapon reads them — an arrow along the bow arm. viewDepth: toward
-  // the eye looking down 30° — height counts: an arm held over a shaft hides it, as in the round)
-  const foreArms = [], viewDepth = q => depth(q[0], q[2]) / Math.SQRT2 * 0.866 - q[1] * 0.5;
   for (const s of [-1, 1]) { const shA = [0, -8, s * (dress ? 3.4 : 3.9)], hand = Uinv((o.hands && o.hands[s > 0 ? 1 : 0]) || [1, -2.4, s * 5.6]);
     if (dress && hand[0] < 3.5 && hand[1] > -9 && s * hand[2] > 0) hand[2] = s * Math.max(s * hand[2], 6.7);
     const D = hand.map((v, i) => v - shA[i]), d = Math.hypot(...D) || 1e-6, n = D.map(v => v / d);
@@ -3025,28 +2973,37 @@ function drawPerson2D(e){
     // outline it shows all the same; a forearm from a near shoulder to a hand that far crosses behind the back)
     const handBehind = !nearer(hq) && (overBody(P(...hq)) || depth(hq[0], hq[2]) < bodyD - 0.5);
     const foreL = (upperL === NEAR_ARM || gripFront) && !handBehind ? (hand[1] < -9 && nearer(hq) ? RAISED_ARM : NEAR_ARM) : FAR_ARM;
+    const side = s > 0 ? 'R' : 'L', limb = { limb: side, swings: WALKS.has(act.kind) && !grips.includes(s > 0 ? 1 : 0) }; skip();
     tube(C.skin, arm.slice(0, 5).map(q => mU(...q)), 1.05, 'arm').d = upperL;           // shoulder → elbow
     tube(tc, arm.slice(0, 3).map(q => mU(...q)), 1.45, 'arm').d = upperL + 0.001;      // the puffed sleeve: the arm's first stretch (as the 3D's 0.22)
+    artTube({ P, add }, arm.slice(2, 5).map(q => mU(...q)), 1.05, upperL + 0.0005, 'arm', 0.8, null, SKIN_SHADE);
+    if (!farGrip) mark('upper' + side, arm.slice(1, 5).map(q => mU(...q)), 1.35, 1.35, limb);
     const shArm = shieldL != null && s === shieldArm, foreD = shArm ? shieldL + (shieldFace ? -0.01 : 0.01) : farGrip ? FAR_SIDE + 0.001 : foreL;   // (the shield arm: inside the shield)
-    { const fa = tube(C.skin, arm.slice(4).map(q => mU(...q)), 1.05, 'arm'); fa.d = foreD; fa.fore = true; }   // elbow → wrist (fore: the reach of the arm an __armsOnly repaint draws again)
-    { const eW = mU(...E); foreArms[s > 0 ? 1 : 0] = { depth: (viewDepth(eW) + viewDepth(hq)) / 2, d: foreD }; }
+    { const fa = tube(C.skin, arm.slice(4).map(q => mU(...q)), 1.05, 'arm'); fa.d = foreD; fa.fore = true; artTube({ P, add }, arm.slice(4).map(q => mU(...q)), 1.05, foreD + 0.0005, 'arm', 0.8, null, SKIN_SHADE); parts[parts.length - 1].fore = true; }   // elbow → wrist (fore: the reach of the arm an __armsOnly repaint draws again)
+    if (!farGrip) mark('fore' + side, arm.slice(5).map(q => mU(...q)), 1.05, 1.05, limb);
     // a fist over the handle it grips — but under the tool's head where that head covers it on screen, nearer us (a
     // blow coming down at us hides the fists behind it)
     const hp = P(...hq), th = toolHead && P(...toolHead.q), hidden = gripFront && th && Math.hypot(hp[0] - th[0], hp[1] - th[1]) < toolHead.r && depth(toolHead.q[0], toolHead.q[2]) > depth(hq[0], hq[2]) + 0.5;
     const wFront = wL != null && wK && wK.grips.includes(s > 0 ? 1 : 0) ? wL : FRONT_TOOL;   // (a fist rides its weapon's layer)
-    if (gripFront && wFront !== FRONT_TOOL) { tube(C.skin, arm.slice(4).map(q => mU(...q)), 1.05, 'arm').d = wFront + 0.001; }
-    { const fist = blob(C.skin, mU, ...hand, 1.3, 1.3, 1.3, 'arm').pt; fist.d = shArm || farGrip ? foreD + 0.002 : gripFront ? wFront + (hidden ? -0.002 : 0.002) : foreL + 0.002; fist.fore = true; } }
+    { const fist = blob(C.skin, mU, ...hand, 1.3, 1.3, 1.3, 'arm').pt; fist.d = shArm || farGrip ? foreD + 0.002 : gripFront ? wFront + (hidden ? -0.002 : 0.002) : foreL + 0.002; fist.fore = true; }
+    if (!farGrip) mark('fist' + side, [hq], 1.3, 1.3, { ...limb, over: ['fore' + side] }); }
+  skip();
   // the tool (pov3d's tool()/knife(), in the character's frame): its handle along dir from the hands, the head on top, the
   // blade side toward edge; in front of the body or behind it by where its head is
-  if (toolK) TOOLS2D[tool].draw({ ...toolK, d: toolFront ? FRONT_TOOL : BACK_TOOL });
-  if (wK) wK.draw({ tube, add, blob, P, faces, quadPts, mG, tc, eq, d: wL != null ? wL : toolFront ? FRONT_TOOL : BACK_TOOL, nearer, depth: q => depth(q[0], q[2]), viewDepth, foreArms, layers: { BACK_TOOL, BODY, NEAR_ARM, FRONT_TOOL } });
-  if (shield) drawShield2D({ add, blob, P, faces, mG, tc, shieldL }, shield, eq.shield);
+  if (toolK) { TOOLS2D[tool].draw({ ...toolK, d: toolFront ? FRONT_TOOL : BACK_TOOL }); const T = TOOLS2D[tool], knife = tool === 'knife', b = knife ? -1.6 : T.top - (tool === 'scythe' ? 17 : 13), e = knife ? 1.4 : T.top - 1;
+    const headParts = parts.splice(marked + 2); mark('tool', steps(toolK.at(b, 0), toolK.at(e, 0), 14), 0.9, 0.7);   // (its handle and the shade on it, the first drawn; then its head)
+    parts.push(...headParts); mark('toolhead', knife ? steps(toolK.at(1.4, 0), toolK.at(6.5, 0), 5) : steps(toolK.at(T.top - 0.5, -1), toolK.at(T.top - 0.5, tool === 'scythe' ? 7 : 3), 5), knife ? 0.9 : tool === 'mallet' ? 2.2 : 1.4, tool === 'mallet' ? 2 : 0.7, { over: ['tool'] }); }
+  if (wK) wK.draw({ tube, add, blob, P, faces, quadPts, mG, tc, eq, d: wL != null ? wL : toolFront ? FRONT_TOOL : BACK_TOOL, nearer, depth: q => depth(q[0], q[2]), mark: wL === FAR_SIDE ? null : mark, steps, layers: { BACK_TOOL, BODY, NEAR_ARM, FRONT_TOOL } });
+  skip();
+  if (shield) { drawShield2D({ add, blob, P, faces, mG, tc, shieldL }, shield, eq.shield); const { c, n } = shield, ax = [-n[2], 0, n[0]], q = eq.shield === 'round' ? 3.8 : 4.4;
+    mark('shield', [-1, 0, 1].flatMap(i => [-1, 0, 1].map(j => mG(c[0] + ax[0] * i * q * 0.8 + n[0] * 0.5, c[1] + j * q, c[2] + ax[2] * i * q * 0.8 + n[2] * 0.5))), 2.3, 0.4); }
   if (sawK) { const L = toolFront ? FRONT_TOOL : BACK_TOOL;
-    tube(VIL_TOOL_COL.handle, quadPts([4, -4.5], [4.6, -11], [11.5, -11], 6).concat(quadPts([11.5, -11], [18.4, -11], [19, -4.5], 6).slice(1)).map(([x, y]) => sawK(x, y)), 0.8, 'tool').d = L;  // the bowed frame
+    litTube({ P, add, tube }, VIL_TOOL_COL.handle, quadPts([4, -4.5], [4.6, -11], [11.5, -11], 6).concat(quadPts([11.5, -11], [18.4, -11], [19, -4.5], 6).slice(1)).map(([x, y]) => sawK(x, y)), 0.8, L, 'tool');  // the bowed frame
     const pts = [[3.4, 0]]; for (let x = 3.4; x < 19.6; x += 1.35) pts.push([x + 0.45, -1.1], [x + 1.35, -0.55]);
     pts.push([19.6, -0.55], [19.6, 0.9], [3.4, 0.9]);                                    // the blade: a bright strip, toothed along its lower edge
     const bp = pts.map(([x, y]) => P(...sawK(x, -4.5 - y)));
     add('#f2f6fb', L + 0.001, () => { X.moveTo(...bp[0]); for (const q of bp.slice(1)) X.lineTo(...q); X.closePath(); }, 'tool'); }
+  if (sawK) mark('saw', steps(sawK(4.5, -10), sawK(18.5, -10), 10), 0.9, 0.7);
   if (rigK) barrowRig2D({ ...rigK, tube, blob, add, P, depth, faces, quadPts, d: toolFront ? FRONT_TOOL : BACK_TOOL, kind: act.kind, load: act.opt.load });
   // the load overhead (pov3d's load(): its own frame — x forward, y up, z across — ×1.5, rocking a little with the step)
   if (act.kind === 'carry' && act.opt.load) { const k = 1.5, ld = act.opt.load, tilt = 0.08 * Math.sin(4 * Math.PI * act.t), ct = Math.cos(tilt), st = Math.sin(tilt);
@@ -3054,6 +3011,11 @@ function drawPerson2D(e){
     const LOAD = 205, ld3 = q => LOAD + 0.01 * depth(q[0], q[2]);
     VIL_LOADS[ld]({ L, k, tube, blob, add, P, faces, ld3 }); }
   if (act.kind === 'forage' && o.berry && !e.__ride) blob('#cc3344', mG, o.berry[0] + 0.8, o.berry[1] - 0.6, o.berry[2], 1.1, 1.1, 1.1, 'tool').pt.d = RAISED_ARM + 0.003;
+  // (a grip is over its handle: the fists on a tool, a hilt, a shaft — unless it points at us, nearer than the hands on it;
+  // a bow's stave crosses over the hand held out behind it)
+  const endOn = n => { const a = n.s[0], b = n.s[n.s.length - 1]; return Math.abs(b[2] - a[2]) > 2.6 * Math.hypot(b[0] - a[0], b[1] - a[1]); };
+  if (!dying && !rigK) { const held = wK ? ['weapon', 'hilt'] : ['tool', 'saw']; if (wK && !nodes.some(n => n.name === 'arrow' && endOn(n))) for (const n of nodes) if (n.name.startsWith('fist')) { const under = nodes.some(m => m.name === 'limb0' && m.over && m.over.includes(n.name)); if (!under) n.over.push('arrow', ...(n.name === 'fistL' ? ['limb0', 'limb1'] : [])); } for (const n of nodes) if (n.name.startsWith('fist') && grips.includes(n.name === 'fistR' ? 1 : 0)) n.over.push(...held.filter(h => !nodes.some(m => m.name === h && endOn(m)))); if (!openTally) settleOrder(nodes, loop); else settleOrder(nodes.slice(), loop); }
+  if (openTally) { if (sameBuild) { if (tallyBuilt.size >= TALLY_BUILT_MAX) tallyBuilt.delete(tallyBuilt.keys().next().value); tallyBuilt.set(openTally.key, { parts, nodes, tc, settle: !rigK }); } return parts; }
   // Fallen with the head lying beyond the feet (on his back, facing the view): the standing order — legs, body, head —
   // is back to front. The head goes under the body, the legs over it.
   if (dying) { const hq = mH(0, -11, 0), fq = mG(0, 4, 0);
@@ -3063,15 +3025,16 @@ function drawPerson2D(e){
   }
   // (it draws its own heading: undo drawUnit's mirror; its ground: drawUnit's art y 5; a villager at its drawn spot)
   const ddx = S.wx != null ? S.wx - e.x : 0, ddy = S.wy != null ? S.wy - e.y : 0;
-  const paintSet = list => { X.save(); if (e.facing === -1) X.scale(-1, 1); X.translate((ddx - ddy) * HALF_TW / UNIT_SCALE, (ddx + ddy) * HALF_TH / UNIT_SCALE + 5); paintParts(list); X.restore(); };
+  const own = artLook(e.lookId ?? e.id), look = { [HUMAN_COL.skin]: own.skin, [HUMAN_COL.hair]: own.hair };
+  const paintSet = list => { X.save(); if (e.facing === -1) X.scale(-1, 1); X.translate((ddx - ddy) * HALF_TW / UNIT_SCALE, (ddx + ddy) * HALF_TH / UNIT_SCALE + 5); partTint = look; paintParts(list); partTint = null; X.restore(); };
   // a rider: what's past the horse's far flank (his far leg, a sword on that side), the horse, the rest of him, the
   // horse's head (when nearer than the saddle), a weapon held in front
   if (horse) { // (its subsets kept on the cached pose: their paths are built once, as the pose's)
     const sub = parts.__sub || (parts.__sub = (() => { const far = p => p.grp === 'farleg' || p.d < FAR_SIDE + 1, rest = parts.filter(p => !far(p));
-      return { far: parts.filter(far), rest, under: rest.filter(p => p.d < FRONT_TOOL), over: rest.filter(p => p.d >= FRONT_TOOL) }; })());
-    paintSet(sub.far); horse.body();
+      return { far: parts.filter(far), rest, under: rest.filter(p => !(p.top ?? p.d >= FRONT_TOOL)), over: rest.filter(p => p.top ?? p.d >= FRONT_TOOL) }; })());
+    paintSet(sub.far); const whole = !horse.frontHead; if (whole) horse.back(); else horse.body();
     if (horse.frontHead) { paintSet(sub.under); horse.head(); paintSet(sub.over); }
-    else { horse.head(); paintSet(sub.rest); } }
+    else { if (!whole) horse.head(); paintSet(sub.rest); } }
   else if (fallen) { const h = (e.dir || 0) * Math.PI / 4, nearer0 = (Math.cos(h) + Math.sin(h)) * (-0.8 + 0.25 * HORSE_TILE * thrown) + (Math.cos(h) - Math.sin(h)) * (-0.72 * HORSE_TILE * thrown) > 0;   // (thrown clear: in front of the horse or behind it, by where he lands)
     if (nearer0) { fallen(); paintSet(parts); } else { paintSet(parts); fallen(); } }
   // (__armsOnly: his forearms and fists again — reaching out over a boat's near side — and all above them: his head stays
@@ -3080,31 +3043,42 @@ function drawPerson2D(e){
   return true;
 }
 // The loads in 2D (pov3d's load(), in its frame L: x forward, y up, z across, before the ×k cartoon size).
-const loadHull = ps => { ps = ps.slice().sort((p, q) => p[0] - q[0] || p[1] - q[1]); const cr = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]), lo = [], up = [];
-  for (const p of ps) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
-  for (const p of ps.slice().reverse()) { while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
-  return lo.slice(0, -1).concat(up.slice(0, -1)); };
+const loadHull = ps => { ps = ps.slice().sort((p, q) => p[0] - q[0] || p[1] - q[1]); const lo = [], up = [], N = ps.length;
+  // (in line, not a helper: thousands of these a second while new poses are built)
+  for (let i = 0, n = 0; i < N; i++) { const p = ps[i];
+    while (n > 1) { const a = lo[n - 2], b = lo[n - 1]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break; lo.length = --n; } lo[n++] = p; }
+  for (let i = N - 1, n = 0; i >= 0; i--) { const p = ps[i];
+    while (n > 1) { const a = up[n - 2], b = up[n - 1]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break; up.length = --n; } up[n++] = p; }
+  lo.pop(); up.pop(); return lo.concat(up); };
 const loadPoly = ps => () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); };
 const VIL_LOADS = {
-  wood: g => { for (const z of [-1.7, 1.7]) {                                          // two logs along the head, a light cut end toward us
-    const end = x => Array.from({ length: 16 }, (_, i) => g.L(x, 1.9 * Math.cos(i / 16 * 2 * Math.PI), z + 1.9 * Math.sin(i / 16 * 2 * Math.PI)));
-    const a = end(-6.5), b = end(6.5), mid = g.L(0, 0, z); g.add(TREE_BARK, g.ld3(mid), loadPoly(loadHull(a.concat(b).map(q => g.P(...q)))), 'load');
-    const ax = g.L(1, 0, z).map((v, i) => v - mid[i]), cap = g.faces(ax) > 0 ? b : a;
-    if (Math.abs(g.faces(ax)) > 0.05) g.add(TREE_CUT, g.ld3(mid) + 0.001, loadPoly(cap.map(q => g.P(...q))), 'load').line = true; } },
-  stone: g => { for (const [x, y, z] of [[-2, 0, 0], [2, 0.2, 0.6], [0, 3, 0.2]]) {      // three blocks, the top face lit
-    const c = [], top = []; for (const dx of [-2.1, 2.1]) for (const dz of [-2.1, 2.1]) { for (const dy of [-1.6, 1.6]) c.push(g.L(x + dx, y + dy, z + dz)); top.push(g.L(x + dx, y + 1.6, z + dz)); }
-    const d = g.ld3(g.L(x, y, z)); g.add('#9d9d9d', d, loadPoly(loadHull(c.map(q => g.P(...q)))), 'load');
-    g.add('#b8b8b8', d + 0.0001, loadPoly(loadHull(top.map(q => g.P(...q)))), 'load', false); } },
-  gold: g => { for (const [x, y, z] of [[-2, 0, 0], [2, 0, 0.6], [0, 0, -2], [0, 2.1, 0.2], [1.1, 1.6, 1.8]]) { const b = g.blob('#e8b90f', g.L, x, y, z, 1.9, 1.9, 1.9, 'load'); b.pt.d = g.ld3(b.o); } },
+  wood: g => { let top = -Infinity; for (const [y, z] of g.logs || LOAD_LOGS) {                                          // logs along the head, a light cut end toward us
+    const end = x => Array.from({ length: 16 }, (_, i) => g.L(x, y + 1.9 * Math.cos(i / 16 * 2 * Math.PI), z + 1.9 * Math.sin(i / 16 * 2 * Math.PI)));
+    const a = end(-6.5), b = end(6.5), mid = g.L(0, y, z), d = y ? top : g.ld3(mid); top = Math.max(top, d);   // (one heaped on the others: after them all)
+    const hl = loadHull(a.concat(b).map(q => g.P(...q))); g.add(TREE_BARK, d, loadPoly(hl), 'load').line = true;
+    // (its length lit along the top and in shade below: the bark's too dark for a shade alone to show)
+    { const p = g.P(...g.L(-6.5, y, z)), q = g.P(...g.L(6.5, y, z)), l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1e-6; let n = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l]; if (n[0] * ART_L[0] + n[1] * ART_L[1] < 0) n = n.map(v => -v);
+      const r = 1.9 * g.k, dark = artPast(hl, p, n, r * 0.2), lit = artPast(hl, p, n.map(v => -v), r * 0.15);
+      if (dark.length > 2) artPoly(g, dark, d, 'load', 'rgba(22,10,16,0.36)'); if (lit.length > 2) artPoly(g, lit, d, 'load', 'rgba(255,214,170,0.22)'); }
+    const ax = g.L(1, y, z).map((v, i) => v - mid[i]), cap = g.faces(ax) > 0 ? b : a;
+    if (Math.abs(g.faces(ax)) > 0.05) { const c = cap.map(q => g.P(...q)); g.add(TREE_CUT, d, loadPoly(c), 'load').line = true; artEdge(g, c, 0.9 * g.k, d, 'load'); } } },
+  stone: g => { for (const [x, y, z] of [[-2, 0, 0], [2, 0.2, 0.6], [0, 3, 0.2]]) {      // three blocks: the top lit, the side to the left between, the right in shade
+    const at = (dx, dy, dz) => g.L(x + dx * 2.1, y + dy * 1.6, z + dz * 2.1), o = at(0, 0, 0), d = g.ld3(o), S = [-1, 1], c = S.flatMap(a => S.flatMap(b => S.map(e => at(a, b, e))));
+    const face = (n, q) => { const v = at(...n).map((w, i) => w - o[i]); if (g.faces(v) <= 0.02) return; g.add(n[1] ? '#bcbcbc' : g.P(...at(...n))[0] < g.P(...o)[0] ? '#a3a3a3' : '#868686', d, loadPoly(q.map(p => g.P(...at(...p)))), 'load', false); };
+    g.add('#9d9d9d', d, loadPoly(loadHull(c.map(q => g.P(...q)))), 'load');
+    for (const s of S) { face([s, 0, 0], [[s, -1, -1], [s, -1, 1], [s, 1, 1], [s, 1, -1]]); face([0, 0, s], [[-1, -1, s], [1, -1, s], [1, 1, s], [-1, 1, s]]); }
+    face([0, 1, 0], [[-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]]); } },
+  gold: g => { for (const [x, y, z] of [[-2, 0, 0], [2, 0, 0.6], [0, 0, -2], [0, 2.1, 0.2], [1.1, 1.6, 1.8]]) litBall(g, '#e8b90f', g.L, x, y, z, 1.9, 1.9, 1.9, g.ld3(g.L(x, y, z)), 'load'); },
   food: g => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {             // a wheat sheaf: stalks pinched at the tie, grain heads at one end
     const pin = g.L(0, a * 0.35, b * 0.35);
-    g.tube('#d4ab2c', [g.L(-4, a * 0.9, b * 0.9), pin, g.L(5.2, a * 1.9, b * 1.9)], 0.5 * g.k, 'load').d = g.ld3(pin);
-    const h = g.blob('#e8c84a', g.L, 6.4, a * 2.1, b * 2.1, 1.7, 0.85, 0.85, 'load'); h.pt.d = g.ld3(h.o) + 0.001; }
-    const t = g.blob('#8b5a2b', g.L, 0, 0, 0, 0.4, 1.3, 1.3, 'load'); t.pt.d = g.ld3(t.o) + 0.002; },                 // the cord round the middle
+    litTube(g, '#d4ab2c', [g.L(-4, a * 0.9, b * 0.9), pin, g.L(5.2, a * 1.9, b * 1.9)], 0.5 * g.k, g.ld3(pin), 'load');
+    litBall(g, '#e8c84a', g.L, 6.4, a * 2.1, b * 2.1, 1.7, 0.85, 0.85, g.ld3(g.L(6.4, a * 2.1, b * 2.1)) + 0.001, 'load'); }
+    litBall(g, '#b5772e', g.L, 0, 0, 0, 0.4, 1.3, 1.3, g.ld3(g.L(0, 0, 0)) + 0.002, 'load'); },                 // the cord round the middle
   wool: g => { for (const [x, y, z, r] of [[0, 0, 0, 2.6], [-2.2, -0.3, 0.8, 2], [2.2, -0.2, -0.6, 2.1], [0.4, 1.8, 0.2, 1.9], [-0.8, 0.2, -1.8, 1.8], [1, 0.3, 1.9, 1.8]]) {
-    const b = g.blob('#f2eddd', g.L, x, y, z, r, r, r, 'load'); b.pt.d = g.ld3(b.o); } },                           // a fluffy bundle of fleece
-  berries: g => { for (let n = 0; n < 11; n++) { const a = n * 2.39996, rr = n < 7 ? 1.9 : 0.9;                                  // a heap of red berries
-    const b = g.blob('#cc3344', g.L, Math.cos(a) * rr, (n < 7 ? 0 : 1.3) + (n % 2) * 0.3, Math.sin(a) * rr, 1.05, 1.05, 1.05, 'load'); b.pt.d = g.ld3(b.o); } },
+    litBall(g, '#f2eddd', g.L, x, y, z, r, r, r, g.ld3(g.L(x, y, z)), 'load', 0.5, 'rgba(70,50,40,0.17)'); } },                           // a fluffy bundle of fleece
+  berries: g => { let top = -Infinity; for (let n = 0; n < 11; n++) { const a = n * 2.39996, rr = n < 7 ? 1.9 : 0.9;                                  // a heap of red berries
+    const b = g.blob('#cc3344', g.L, Math.cos(a) * rr, (n < 7 ? 0 : 1.3) + (n % 2) * 0.3, Math.sin(a) * rr, 1.05, 1.05, 1.05, 'load'); top = Math.max(top, b.pt.d = g.ld3(b.o)); }
+    const hl = [[2.5, 0], [1.6, 1.3]].flatMap(([r, y]) => Array.from({ length: 24 }, (_, i) => g.P(...g.L(r * Math.cos(i / 12 * Math.PI), y, r * Math.sin(i / 12 * Math.PI))))); artEdge(g, loadHull(hl), 1.3 * g.k, top, 'load', ART_HIDE); },   // (one shade over the heap: a berry's own is too small to see)
 };
 // ---- Soldiers in 2D: the same body as the villager (drawPerson2D), their gear from pov3d's models ----
 // helmets: [x, y, z, rx, ry, rz] (head-frame art px) and steel
@@ -3132,15 +3106,21 @@ function soldierWeapon2D(ut, o, eq, mG){
   if (ut === 'militia' || isMountedUnit(ut)) { const { hand, dir, edge } = o.weapon, at = frame(hand, dir, edge), ext = eq.weapon >= 2 ? 3 : eq.weapon >= 1 ? 1.5 : 0;
     // gripped in the right hand (a rider's too), both hands without a shield
     return { hand, tip: at(20, 0), grips: ut === 'militia' && !eq.shield ? [0, 1] : [1], draw: k => {
-      k.tube('#5c3d24', [at(-2.7, 0), at(2.7, 0)], 0.8, 'tool').d = k.d;                                                     // the grip
+      litTube(k, '#5c3d24', [at(-2.7, 0), at(2.7, 0)], 0.8, k.d, 'tool');                                                     // the grip
+      if (k.mark) k.mark('hilt', k.steps(at(-2.7, 0), at(2.7, 0), 6), 0.9, 0.7);
+      k.tube('#daa520', [at(3.6, -3), at(3.6, 3)], 0.85, 'tool').d = k.d + 0.0009;                                            // (the crossguard's thickness: seen end-on it stays a gold block)
       poly(k, [[-3.8, 2.7], [3.8, 2.7], [3.8, 4.5], [-3.8, 4.5]].map(([v, u]) => at(u, v)), '#daa520', k.d + 0.001);          // the crossguard
+      { const g = artFarSide(k, v => at(3.6 + v, 0)); artPoly(k, [[-3.8, 3.6], [3.8, 3.6], [3.8, 3.6 + 0.9 * g], [-3.8, 3.6 + 0.9 * g]].map(([v, u]) => k.P(...at(u, v))), k.d + 0.001, 'tool', ART_HIDE); }
       const steel = ['#a7abb0', '#dde3ea', '#f2f6fb'][eq.weapon] || '#a7abb0';
       k.tube(steel, [at(4.5, 0), at(21 + ext, 0)], [0.6, 0.35], 'tool').d = k.d + 0.0004;                                     // (the blade's thickness: edge-on it stays a steel sliver)
-      poly(k, [[-2.2, 4.5], [2.2, 4.5], [1.9, 19.5 + ext], [0, 24.5 + ext], [-1.9, 19.5 + ext]].map(([v, u]) => at(u, v)), steel, k.d + 0.0005); } }; }
+      poly(k, [[-2.2, 4.5], [2.2, 4.5], [1.9, 19.5 + ext], [0, 24.5 + ext], [-1.9, 19.5 + ext]].map(([v, u]) => at(u, v)), steel, k.d + 0.0005);
+      { const g = artFarSide(k, v => at(10, v)); artPoly(k, [[0, 4.5], [g * 2.2, 4.5], [g * 1.9, 19.5 + ext], [0, 24.5 + ext]].map(([v, u]) => k.P(...at(u, v))), k.d + 0.0006, 'tool'); }
+      if (k.mark) k.mark('blade', k.steps(at(3.6, -3), at(3.6, 3), 4).concat(k.steps(at(4.5, 0), at(22 + ext, 0), 16)), 1.6, 0.9, { over: ['hilt'] }); } }; }
   if (ut === 'spearman') { const { hand, dir } = o.weapon, at = frame(hand, dir);
-    return { hand, tip: at(18, 0), grips: [0, 1], draw: k => {
-      k.tube('#8B4513', [at(-9, 0), at(16, 0)], 0.8, 'tool').d = k.d;                                                        // the shaft
-      k.tube(eq.metal, [at(16, 0), at(21, 0)], [1.5, 0.15], 'tool').d = k.d + 0.001; } }; }                                // the steel point (a cone: round from any side)
+    return { hand, tip: at(18, 0), grips: o.oneHand ? [1] : [0, 1], draw: k => {
+      litTube(k, '#8B4513', [at(-9, 0), at(16, 0)], 0.8, k.d, 'tool');                                                        // the shaft
+      k.tube(eq.metal, [at(16, 0), at(21, 0)], [1.5, 0.15], 'tool').d = k.d + 0.001; artTube(k, [at(16, 0), at(21, 0)], [1.5, 0.15], k.d + 0.0015, 'tool', 1);
+      if (k.mark) k.mark('weapon', k.steps(at(-9, 0), at(20, 0), 26), 0.9, 0.8); } }; }                                // the steel point (a cone: round from any side)
   // archer: the bow at its grip, the string drawn back to the pull hand, an arrow on the string
   // (the stave runs along `up` — upright unless dropped — and bends toward the pull hand, square to it)
   const b = o.bow, G = b.grip, pull = b.pull, up = b.up || [0, -1, 0], d0 = pull.map((v, i) => v - G[i]), du = d0[0] * up[0] + d0[1] * up[1] + d0[2] * up[2];
@@ -3151,23 +3131,25 @@ function soldierWeapon2D(ut, o, eq, mG){
   return { hand: G, tip: G, grips: [0], draw: k => {
     // (limbs and string by their depth: drawn toward us, the bow is nearer than the string at the cheek — its wood over it)
     const bowNear = !!k.depth && k.depth(mG(...G)) > k.depth(mG(...Pq)), dL = k.d + (bowNear ? 0.0015 : 0), dS = k.d + (bowNear ? 0.0005 : 0.001);
-    for (const tp of tips) { const c = [(G[0] + tp[0]) / 2 - back[0] * 1.2, (G[1] + tp[1]) / 2, (G[2] + tp[2]) / 2 - back[2] * 1.2];
-      const fa = k.foreArms && k.foreArms[0], under = fa && k.viewDepth && k.viewDepth(mG(...c)) < fa.depth;   // (the bow arm nearer: over the limb; its fist over the grip regardless)
-      k.tube('#b3874a', quadPts(G, c, tp, 5).map(q => mG(...q)), 0.75, 'tool').d = under ? fa.d - 0.03 : dL; }           // the two limbs
-    // the string, each half: under the bow arm where that arm is nearer the eye (drawn across it), else with the bow
-    for (const tp of tips) { const fa = k.foreArms && k.foreArms[0], m = tp.map((v, i) => (v + Pq[i]) / 2), under = fa && k.viewDepth && k.viewDepth(mG(...m)) < fa.depth;
-      k.tube('#e8e8e8', [mG(...tp), mG(...Pq)], 0.22, 'tool').d = under ? fa.d - 0.02 : dS; }
+    // (each limb, half of string and arrow is its own thing to settleOrder: the bow arm may pass over one and under the next;
+    // among themselves they keep the order drawn here)
+    const mark = k.mark || (() => {}), BOW = { limb: 'bow' };
+    // (the palm wraps the stave from outside, his left and a little behind: seen from the other side the bow covers the hand)
+    if (k.depth && k.depth(mG(G[0] - 0.4, G[1], G[2] - 0.9)) < k.depth(mG(...G))) BOW.over = ['foreL', 'fistL'];
+    tips.forEach((tp, i) => { const c = [(G[0] + tp[0]) / 2 - back[0] * 1.2, (G[1] + tp[1]) / 2, (G[2] + tp[2]) / 2 - back[2] * 1.2];
+      litTube(k, '#b3874a', quadPts(G, c, tp, 5).map(q => mG(...q)), 0.75, dL, 'tool'); mark('limb' + i, quadPts(G, c, tp, 12).map(q => mG(...q)), 0.75, 0.75, BOW); });
+    tips.forEach((tp, i) => { const a = mG(...tp), q = mG(...Pq); k.tube('#e8e8e8', [a, q], 0.22, 'tool').d = dS; if (k.mark) mark('string' + i, k.steps(a, q, 16), 0.4, 0.2, BOW); });
     const nock = b.arrow ? Pq : b.fetched ? pull : null;
     if (nock) { const d = [G[0] - nock[0], G[1] - nock[1], G[2] - nock[2]], dl = Math.hypot(...d) || 1, at = u => nock.map((v, i) => v + d[i] / dl * u);
-      // (on the bow: over it — unless the bow arm lies nearer than the shaft (drawn turned from us), which then hides it
-      // but for its head past the fist)
-      const fa = k.foreArms && k.foreArms[0], under = fa && k.viewDepth(mG(...at(7))) < fa.depth - 0.3, ad = under ? fa.d - 0.01 : k.d + 0.002;
+      const ad = k.d + 0.002;
       k.tube(ARROW_SHAFT, [mG(...at(0)), mG(...at(15))], 0.35, 'tool').d = ad;                                                 // the shaft
-      k.tube('#dde3ea', [mG(...at(14.2)), mG(...at(16.4))], [0.9, 0.1], 'tool').d = under ? k.d + 0.003 : ad + 0.001;        // the head
-      if (eq.feather) k.tube(lightOfHex(k.tc), [mG(...at(0.4)), mG(...at(3.4))], [1, 0.3], 'tool').d = ad + 0.0005; }  // Fletching's vanes
+      k.tube('#dde3ea', [mG(...at(14.2)), mG(...at(16.4))], [0.9, 0.1], 'tool').d = ad + 0.001;        // the head
+      if (eq.feather) k.tube(lightOfHex(k.tc), [mG(...at(0.4)), mG(...at(3.4))], [1, 0.3], 'tool').d = ad + 0.0005;  // Fletching's vanes
+      if (k.mark) mark('arrow', k.steps(mG(...at(0)), mG(...at(16)), 16), 0.45, 1.1, BOW); }   // (the arrow rests on the hand's near side, not in its middle)
     if (eq.quiver) { const c = [-4.2, -9, 1.5], ax = [0.247, -0.91, 0.332], q = u => mG(...c.map((v, i) => v + ax[i] * u)), qd = k.nearer(mG(...c)) ? k.layers.NEAR_ARM + 1 : k.layers.BACK_TOOL - 0.5;   // (facing away it's on top of his back and shoulder, under the head)
-      k.tube('#7a5230', [q(-4), q(4)], 1.5, 'tool').d = qd;                                                                   // the quiver on his back, fletchings showing
-      for (const z of [-0.8, 0.8]) k.tube(eq.feather ? lightOfHex(k.tc) : ARROW_SHAFT, [mG(...c.map((v, i) => v + ax[i] * 3.6 + (i === 2 ? z : 0))), mG(...c.map((v, i) => v + ax[i] * 5.8 + (i === 2 ? z : 0)))], 0.5, 'tool').d = qd + 0.001; } } };
+      k.tube('#7a5230', [q(-4), q(4)], 1.5, 'tool').d = qd; artTube(k, [q(-4), q(4)], 1.5, qd + 0.0005, 'tool', 0.9);                                                                   // the quiver on his back, fletchings showing
+      for (const z of [-0.8, 0.8]) k.tube(eq.feather ? lightOfHex(k.tc) : ARROW_SHAFT, [mG(...c.map((v, i) => v + ax[i] * 3.6 + (i === 2 ? z : 0))), mG(...c.map((v, i) => v + ax[i] * 5.8 + (i === 2 ? z : 0)))], 0.5, 'tool').d = qd + 0.001;
+      if (k.mark) mark('quiver', k.steps(q(-4), q(5.5), 6), 1.5); } } };
 }
 // An arrow's shaft, in the hand and in flight (both views): light tan wood, a shade off the bow's limbs, that still reads
 // as a thin line in the air
@@ -3283,14 +3265,15 @@ function buildBones2D(c, age){
 function drawShield2D(k, S, kind){
   const L = k.shieldL, ct = Math.cos(S.th), st = Math.sin(S.th), c = S.c;
   const R = (x, y, z) => k.mG(c[0] + x * ct + z * st, c[1] + y, c[2] - x * st + z * ct), facing = q => { const a = k.mG(...c); return k.faces(q.map((v, i) => v - a[i])) > 0; };
-  if (kind === 'round') { k.blob('#a5723a', R, 0, 0, 0, 0.6, 4.8, 4.8, 'tool').pt.d = L;
-    if (facing(R(1, 0, 0))) k.blob('#f5f5f0', R, 0.7, 0, 0, 0.5, 1.6, 1.6, 'tool').pt.d = L + 0.001; return; }
+  if (kind === 'round') { const disc = k.blob('#a5723a', R, 0, 0, 0, 0.6, 4.8, 4.8, 'tool'); disc.pt.d = L; artCrescent(k, disc, L + 0.0005, 'tool', 0.55);
+    if (facing(R(1, 0, 0))) { const boss = k.blob('#f5f5f0', R, 0.7, 0, 0, 0.5, 1.6, 1.6, 'tool'); boss.pt.d = L + 0.001; artCrescent(k, boss, L + 0.0015, 'tool', 0.3); } return; }
   const face = facing(R(0, 0, 1)), zn = face ? 1 : 0, at = (x, y, z = zn) => R(x, -y, z);
   const poly = (pts, col, d) => { const ps = pts.map(([x, y]) => k.P(...at(x, y))); k.add(col, d, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, 'tool', false); };
   const kite = [[-4.2, 5.5], [-5.6, 0], [0, -8.5], [5.6, 0], [4.2, 5.5]], slab = loadHull(kite.flatMap(([x, y]) => [k.P(...at(x, y, 0)), k.P(...at(x, y, 1))]));
   k.add('#7a5230', L, () => { X.moveTo(...slab[0]); for (const q of slab.slice(1)) X.lineTo(...q); X.closePath(); }, 'tool');
   poly(kite, face ? '#f5f5f0' : SHIELD_BACK, L + 0.0005);
   if (face) { poly([[-0.85, -6.5], [0.85, -6.5], [0.85, 5], [-0.85, 5]], k.tc, L + 0.001); poly([[-4.4, 1], [4.4, 1], [4.4, 2.7], [-4.4, 2.7]], k.tc, L + 0.001); }
+  { const g = artFarSide(k, v => at(v, 0)); poly([[0, 5.5], [g * 4.2, 5.5], [g * 5.6, 0], [0, -8.5]], ART_SHADE, L + 0.0015); }
 }
 // A rider's pose (2D and pov3d's riderFig): the sword arm (riderArm) on his right, as on foot; the other hand on the
 // reins — or the shield out on his left — the hands jogging with the horse, leaning into a gallop and back on the windup.
@@ -3307,12 +3290,16 @@ function riderPose(kind, t, eq, gait = {}){
 }
 // The wheelbarrow and the Heavy Plow in 2D (pov3d's barrowRig): k.R maps rig px (x forward, h up, z across) to the kit;
 // parts in layer k.d, ordered among themselves by depth — the wheel and handles under the tray, the load in it, the rim.
+// The barrow's load, both views: [height, scale, x, tilt] — the sheaf leans front-up on the raked wall
+const BARROW_FIT = { wood: [8.1, 0.92, 13.7, 0.06], stone: [7.2, 0.95], gold: [7.4, 0.95], food: [7.8, 0.9, 12.8, 0.36], wool: [7.4, 0.95], berries: [7.8, 1.35] };
+// a load of wood's logs, [up, across]: a pair on the head; in the barrow a third heaped on them, clear of its rim
+const LOAD_LOGS = [[0, -1.7], [0, 1.7]], BARROW_LOGS = [[0, -1.95], [0, 1.95], [3.2, 0]];
 const RIG_WOOD = { beam: '#6e5138', plank: '#b89868', inside: '#7d6448' };
 function barrowRig2D(k){
   const { R, P, d } = k, dd = q => d + 0.001 * k.depth(q[0], q[2]), poly = ps => () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); };
-  const pole = (a, b, r, col, bias = 0) => { k.tube(col, [R(...a), R(...b)], r * 1.25, 'rig').d = dd(R((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)) + bias; };
+  const pole = (a, b, r, col, bias = 0) => litTube(k, col, [R(...a), R(...b)], r * 1.25, dd(R((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)) + bias, 'rig');
   for (const z of [-1, 1]) pole([0.3, 9.62, z * 3.21], [22, 3.6, z * 1.6], 0.6, RIG_WOOD.beam, -0.02);   // handles running to the axle ends
-  const wh = k.blob('#5a4630', R, 22, 3.6, 0, 3.6, 3.6, 0.75, 'rig'); wh.pt.d = dd(wh.o) - 0.03;           // the wheel, a hub cap toward us
+  const wh = k.blob('#5a4630', R, 22, 3.6, 0, 3.6, 3.6, 0.75, 'rig'); wh.pt.d = dd(wh.o) - 0.03; artCrescent(k, wh, wh.pt.d, 'rig', 0.5, ART_HIDE);           // the wheel, a hub cap toward us
   for (const z of [-1, 1]) { const c = R(22, 3.6, z * 0.9), ax = R(22, 3.6, z).map((v, i) => v - R(22, 3.6, 0)[i]);
     if (k.faces(ax) > 0.05) k.blob('#3a2c1c', R, 22, 3.6, z * 0.9, 1.1, 1.1, 0.2, 'rig', 0, false).pt.d = wh.pt.d + 0.0001; }
   pole([22, 3.6, -1.9], [22, 3.6, 1.9], 0.5, RIG_WOOD.beam, -0.031);                                    // the axle
@@ -3322,12 +3309,15 @@ function barrowRig2D(k){
     for (const z of [-1, 1]) pole([9.5, 2.7, z * 2.4], [9.5, 0, z * 2.4], 0.5, RIG_WOOD.beam, -0.025);  // two legs to rest on
     const hull = loadHull(B.concat(T).map(q => P(...R(...q)))), mid = R(13.5, 5, 0);
     k.add(RIG_WOOD.plank, dd(mid), poly(hull), 'rig');
-    k.add(RIG_WOOD.inside, dd(mid) + 0.0001, poly(T.map(q => P(...R(...q)))), 'rig', false);
-    // the load heaped in it (pov3d's FIT: [height, scale, x, tilt] — logs and the sheaf lean front-up on the raked wall)
-    const FIT = { wood: [7.6, 0.88, 14, 0.32], stone: [7.2, 0.95], gold: [7.4, 0.95], food: [7.8, 0.9, 12.8, 0.36], wool: [7.4, 0.95], berries: [7.8, 1.35] };
-    if (k.load) { const [y, sc, x = 13.5, tilt = 0] = FIT[k.load] || [7, 1.15], c = Math.cos(tilt), sn = Math.sin(tilt);
+    // (its outer sides: lit to the left, shaded to the right; inside, the far walls over the floor, the light on the one facing it)
+    const side = (i, a, b) => [a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]].map(q => P(...R(...q))), out = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]].map(n => { const v = R(...n).map((c, i) => c - R(0, 0, 0)[i]); return { seen: k.faces(v), right: P(...R(...n))[0] > P(...R(0, 0, 0))[0] }; });
+    // (the near sides over the load too: what's low in the tray is hidden behind them)
+    out.forEach((o, i) => { if (o.seen > 0.02) for (const c of o.right ? [RIG_WOOD.plank, ART_HIDE] : [RIG_WOOD.plank]) k.add(c, dd(mid) + 0.0018, poly(side(i, T, B)), 'rig', false); });
+    const rim = poly(T.map(q => P(...R(...q)))); k.add(RIG_WOOD.inside, dd(mid) + 0.0001, rim, 'rig', false);
+    out.forEach((o, i) => { if (o.seen < -0.02) k.add(o.right ? 'rgba(255,235,200,0.12)' : ART_HIDE, dd(mid) + 0.0001, () => { X.save(); X.beginPath(); rim(); X.clip(); X.beginPath(); poly(side(i, T, B))(); X.fill(); X.restore(); X.beginPath(); }, 'rig', false); });
+    if (k.load) { const [y, sc, x = 13.5, tilt = 0] = BARROW_FIT[k.load], c = Math.cos(tilt), sn = Math.sin(tilt);
       const L = (lx, ly, lz) => R(x + (lx * c - ly * sn) * sc, y + (lx * sn + ly * c) * sc, lz * sc);
-      VIL_LOADS[k.load]({ L, k: sc * 1.25, tube: k.tube, blob: k.blob, add: k.add, P, faces: k.faces, ld3: q => dd(mid) + 0.001 + 0.00001 * k.depth(q[0], q[2]) }); }
+      VIL_LOADS[k.load]({ L, k: sc * 1.25, logs: BARROW_LOGS, tube: k.tube, blob: k.blob, add: k.add, P, faces: k.faces, ld3: q => dd(mid) + 0.001 + 0.00001 * k.depth(q[0], q[2]) }); }
     for (let i = 0; i < 4; i++) k.tube(RIG_WOOD.beam, [R(...T[i]), R(...T[(i + 1) % 4])], 0.55 * 1.25, 'rig').d = dd(mid) + (k.depth(...(q => [q[0], q[2]])(R((T[i][0] + T[(i + 1) % 4][0]) / 2, 7.5, (T[i][2] + T[(i + 1) % 4][2]) / 2))) > k.depth(mid[0], mid[2]) ? 0.002 : -0.00005); // the rim (its near edges over the load)
   } else {
     // a crossbar between the handles (where they pass x 12.5), the standard down to the share: one curved steel blade
@@ -3336,7 +3326,7 @@ function barrowRig2D(k){
     pole([12.5, cy, -cz], [12.5, cy, cz], 0.6, RIG_WOOD.beam);
     pole([12.5, cy, 0], [12.5, 3, 0], 0.6, RIG_WOOD.beam, -0.001);
     const S = (x, h, z) => R(12.5 + x, 3 + h, z);
-    k.tube('#b8bfc6', k.quadPts([0, 0, 0], [1.5, -3, 0], [5.5, -2.8, 0], 6).map(q => S(...q)), 1.1 * 1.25, 'rig').d = dd(S(3, -2.5, 0)) - 0.002;
+    litTube(k, '#b8bfc6', k.quadPts([0, 0, 0], [1.5, -3, 0], [5.5, -2.8, 0], 6).map(q => S(...q)), 1.1 * 1.25, dd(S(3, -2.5, 0)) - 0.002, 'rig');
     const pt = k.blob('#b8bfc6', S, 5.9, -2.8, 0, 1.4, 0.7, 1.1, 'rig'); pt.pt.d = dd(pt.o) - 0.0019;
   }
 }
@@ -3344,18 +3334,22 @@ function barrowRig2D(k){
 // where the head sits; draw: its parts at layer k.d.
 const toolPoly = (k, pts, col) => { const ps = pts.map(([v, u]) => k.P(...k.at(u, v)));
   k.add(col, k.d + 0.001, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, 'tool'); };
-const toolHandle = (k, len) => { k.tube(VIL_TOOL_COL.handle, [k.at(-len * 0.45, 0), k.at(len * 0.55, 0)], 0.8, 'tool').d = k.d; };
+const toolHandle = (k, len) => litTube(k, VIL_TOOL_COL.handle, [k.at(-len * 0.45, 0), k.at(len * 0.55, 0)], 0.8, k.d, 'tool');
+// a flat blade's half turned from the light (split along its middle, from [v0, u0] to [v1, u1]; e: its edge either side), and its ground edge
+const bladeShade = (k, a, b, e) => { const g = artFarSide(k, s => { const q = e(s)[0]; return k.at(q[1], q[0]); }); artPoly(k, [a, b, ...e(g)].map(([v, u]) => k.P(...k.at(u, v))), k.d + 0.001, 'tool'); };
+const axeBlade = (k, t, s) => { const q = pts => pts.map(([v, u]) => [v * s, t + u]);
+  toolPoly(k, q([[0.3, 1.8], [4.6, 3.2], [5, 0], [4.6, -3.2], [0.3, -1.4]]), VIL_TOOL_COL.steel); bladeShade(k, ...q([[0.3, 0.2], [5, 0]]), g => q([[4.6, 3.2 * g], [0.3, g > 0 ? 1.8 : -1.4]]));
+  k.add('#e4e9ef', k.d + 0.001, loadPoly(q([[4.6, 3.2], [5, 0], [4.6, -3.2], [3.6, -2.9], [3.9, 0], [3.6, 2.9]]).map(([v, u]) => k.P(...k.at(u, v)))), 'tool', false); };
 const TOOLS2D = {
-  axe: { top: 7.15, headR: 3.5, draw: k => { toolHandle(k, 13); const t = 7.15 - 1.5, blade = [[0.3, 1.8], [4.6, 3.2], [5, 0], [4.6, -3.2], [0.3, -1.4]];  // a flat wedge off the handle top
-    toolPoly(k, blade.map(([v, u]) => [v, t + u]), VIL_TOOL_COL.steel);
-    if (k.up.double) toolPoly(k, blade.map(([v, u]) => [-v, t + u]), VIL_TOOL_COL.steel); } },                                           // Double-Bit: a second blade mirrored
+  axe: { top: 7.15, headR: 3.5, draw: k => { toolHandle(k, 13); axeBlade(k, 5.65, 1); if (k.up.double) axeBlade(k, 5.65, -1); } },   // a flat wedge off the handle top (Double-Bit: a second mirrored)
   pick: { top: 7.15, headR: 2.5, draw: k => { toolHandle(k, 13); const t = 7.15;                                                                          // a curved double point across the top
-    k.tube(k.up.bright ? VIL_TOOL_COL.bright : VIL_TOOL_COL.steel, k.quadPts([-4.2, t - 1.4, 0], [0, t + 1.2, 0], [4.6, t - 1.4, 0], 6).map(([v, u]) => k.at(u, v)), 0.7, 'tool').d = k.d + 0.001; } },
-  mallet: { top: 7.15, headR: 3, draw: k => { toolHandle(k, 13); k.tube(VIL_TOOL_COL.wood, [k.at(7.15, -3.75), k.at(7.15, 3.75)], 2.2, 'tool').d = k.d + 0.001; } }, // a fat wooden barrel head
+    litTube(k, k.up.bright ? VIL_TOOL_COL.bright : VIL_TOOL_COL.steel, k.quadPts([-4.2, t - 1.4, 0], [0, t + 1.2, 0], [4.6, t - 1.4, 0], 6).map(([v, u]) => k.at(u, v)), 0.7, k.d + 0.001, 'tool'); } },
+  mallet: { top: 7.15, headR: 3, draw: k => { toolHandle(k, 13); const e = [-3.75, 3.75].map(v => k.at(7.15, v)); k.tube(VIL_TOOL_COL.wood, e, 2.2, 'tool').d = k.d + 0.001;
+    artEdge(k, loadHull(e.flatMap(q => { const c = k.P(...q); return Array.from({ length: 24 }, (_, i) => [c[0] + 2.2 * Math.cos(i / 12 * Math.PI), c[1] + 2.2 * Math.sin(i / 12 * Math.PI)]); })), 1.8, k.d + 0.001, 'tool', ART_HIDE); } }, // a fat wooden barrel head
   scythe: { top: 9.35, headR: 2, draw: k => { toolHandle(k, 17); const t = 9.35, m = k.mow;   // a long curved blade off the snath's top (mowing: lying nearly flat)
-    k.tube(k.up.bright ? VIL_TOOL_COL.bright : VIL_TOOL_COL.steel, k.quadPts([0, t, 0], [5, t + (m ? 1.2 : 1.5), 0], [10, t + (m ? 0.8 : -3.5), 0], 6).map(([v, u]) => k.at(u, v)), 0.6, 'tool').d = k.d + 0.001; } },
-  knife: { top: 4, headR: 1, draw: k => { k.tube(VIL_TOOL_COL.handle, [k.at(-1.6, 0), k.at(1.4, 0)], 0.75, 'tool').d = k.d;                          // a short butcher's knife
-    toolPoly(k, [[-0.9, 1.4], [0.8, 1.4], [0.6, 5.2], [-0.1, 6.8], [-0.9, 5]], '#dde3ea'); } },
+    litTube(k, k.up.bright ? VIL_TOOL_COL.bright : VIL_TOOL_COL.steel, k.quadPts([0, t, 0], [5, t + (m ? 1.2 : 1.5), 0], [10, t + (m ? 0.8 : -3.5), 0], 6).map(([v, u]) => k.at(u, v)), 0.6, k.d + 0.001, 'tool'); } },
+  knife: { top: 4, headR: 1, draw: k => { litTube(k, VIL_TOOL_COL.handle, [k.at(-1.6, 0), k.at(1.4, 0)], 0.75, k.d, 'tool');                          // a short butcher's knife
+    toolPoly(k, [[-0.9, 1.4], [0.8, 1.4], [0.6, 5.2], [-0.1, 6.8], [-0.9, 5]], '#dde3ea'); bladeShade(k, [-0.1, 1.4], [-0.1, 6.8], g => g > 0 ? [[0.6, 5.2], [0.8, 1.4]] : [[-0.9, 5], [-0.9, 1.4]]); } },
 };
 // Bear body — same per-archetype seam as drawRamBody/drawTradeCartBody, which
 // drawUnit's dispatch already delegates to.
@@ -3457,97 +3451,7 @@ function drawBearBody(e){
     a.hd += Math.atan2(Math.sin(want - a.hd), Math.cos(want - a.hd)) * Math.min(1, dt * 4);
     a.P = bearAnim(e, a, dt, moved);
   }
-  const P = a.P, C = BEAR, K = DRAGON_K, Cc = DRAGON_C, RR = Cc * Math.SQRT2, cos = Math.cos, sin = Math.sin, TAU = Math.PI * 2;
-  X.save(); if (e.facing === -1) X.scale(-1, 1);                                      // (it draws its own heading: undo drawUnit's mirror)
-  const fx = cos(a.hd), fy = sin(a.hd), sx = -fy, sy = fx;
-  const Pf = [(fx - fy) * Cc, (fx + fy) * Cc / 2], Ps = [(sx - sy) * Cc, (sx + sy) * Cc / 2];
-  const pj = (x, y, z) => [x * Pf[0] + z * Ps[0], x * Pf[1] + z * Ps[1] - y * K];
-  const depth = (x, z) => x * (fx + fy) + z * (sx + sy);
-  // frames: the body pitched about the hind paws (rearing), lunged, rolled; the neck turned and nodded on it; the jaw
-  const hindX = -0.22, cp = cos(P.pitch), spp = sin(P.pitch), cr = cos(P.roll), sr = sin(P.roll);
-  const bm = (x, y, z = 0) => { const y1 = y * cr - z * sr, z1 = y * sr + z * cr;                      // roll about the body's long axis
-    const dx = x - hindX; return [hindX + dx * cp - y1 * spp + P.lunge, dx * spp + y1 * cp + P.bob, z1]; };
-  const ny = P.neckYaw, np = P.neckPitch + P.shake * 0.3;
-  const nk = (x, y, z = 0) => { const x1 = x * cos(np) - y * sin(np), y1 = x * sin(np) + y * cos(np);
-    return bm(0.32 + x1 * cos(ny) - z * sin(ny), 0.46 + y1, x1 * sin(ny) + z * cos(ny) + P.shake * 0.02); };
-  const jw = (x, y, z = 0) => { const j = -0.7 * P.jaw, x1 = x * cos(j) - y * sin(j), y1 = x * sin(j) + y * cos(j); return nk(0.24 + x1, snY - 0.015 + y1, z); };
-  let ccw = false;                                                                    // (the shade's cut-out: wound the other way, so overlapping parts stay one hole)
-  const ellP = (cx, cy, rx, ry, rot = 0) => { X.moveTo(cx + rx * cos(rot), cy + rx * sin(rot)); X.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), rot, 0, TAU, ccw); };
-  const ellOf = (f, x, y, z, rx, ry, rz) => { const o = pj(...f(x, y, z));
-    const ax = [f(x + rx, y, z), f(x, y + ry, z), f(x, y, z + rz)].map(m => { const q = pj(...m); return [q[0] - o[0], q[1] - o[1]]; });
-    let sxx = 0, sxy = 0, syy = 0; for (const [u, v] of ax) { sxx += u * u; sxy += u * v; syy += v * v; }
-    const tr = (sxx + syy) / 2, dd = Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy), rot = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-    return [o[0], o[1], Math.sqrt(tr + dd), Math.sqrt(Math.max(0, tr - dd)), rot, f(x, y, z)]; };
-  let grp = null; const parts = [], add = (col, d, path, outline = true) => parts.push({ col, d, path, outline, g: grp });
-  const blob = (col, f, x, y, z, rx, ry = rx, rz = rx, bias = 0, outline = true) => { const [cx, cy, a2, b2, rot, m] = ellOf(f, x, y, z, rx, ry, rz);
-    add(col, depth(m[0], m[2]) + bias, () => ellP(cx, cy, a2, b2, rot), outline); parts[parts.length - 1].bb = [cx - a2, cy - a2, cx + a2, cy + a2]; };
-  const tube = (col, m0, m1, r, bias = 0) => { const a0 = pj(...m0), a1 = pj(...m1), rr = r * RR, dx = a1[0] - a0[0], dy = a1[1] - a0[1], l = Math.hypot(dx, dy) || 1e-6, nx = -dy / l * rr, ny2 = dx / l * rr;
-    // (the side quad wound as the end circles are: opposite windings cancelled where they overlap — holes in the leg)
-    const q = [[a0[0] + nx, a0[1] + ny2], [a1[0] + nx, a1[1] + ny2], [a1[0] - nx, a1[1] - ny2], [a0[0] - nx, a0[1] - ny2]];
-    let ar = 0; for (let k = 0; k < 4; k++) { const u = q[k], v = q[(k + 1) % 4]; ar += u[0] * v[1] - v[0] * u[1]; }
-    const qq = (ar < 0) !== ccw ? q.slice().reverse() : q;
-    add(col, (depth(m0[0], m0[2]) + depth(m1[0], m1[2])) / 2 + bias, () => { ellP(a0[0], a0[1], rr, rr); ellP(a1[0], a1[1], rr, rr);
-      X.moveTo(qq[0][0], qq[0][1]); for (let k = 1; k < 4; k++) X.lineTo(qq[k][0], qq[k][1]); X.closePath(); }); };
-  const bodyD = depth(...(m => [m[0], m[2]])(bm(-0.01, 0.42, 0)));
-  // body: the boulder, the shoulder hump, a lighter belly, a stub tail (breathing swells it)
-  const br = 1 + P.breath;
-  grp = 'body';
-  blob(C.fur, bm, -0.01, 0.38, 0, 0.42 * br, 0.36 * br, 0.33 * br);                        // (a fat cartoon boulder on stubby legs)
-  blob(C.fur, bm, -0.1, 0.6, 0, 0.23, 0.2, 0.22, 0.02);
-  grp = null;
-  blob(C.fur, bm, -0.43, 0.4, 0, 0.065);
-  // legs: from each hip to its paw (the pose's angle and reach), a dark paw on the end
-  // (sorted behind the body, so only what hangs below it shows — sorted by its own depth, a near leg painted over the belly)
-  BEAR.hips.forEach(([hx, hz], i) => { const L = P.legs[i], ux = sin(L.ang), uy = -cos(L.ang), len = BEAR.leg * L.len;
-    const px = hx + ux * len, py = BEAR.hipY + uy * len, t0 = Math.min(0.06, len * 0.2), p = bm(px, py, hz);
-    const far = depth(p[0], p[2]) < bodyD;                                              // the far pair a shade darker: in the body's shadow
-    // (the leg ends inside its paw: its round cap below the paw showed as a brown rim under the foot)
-    tube(far ? C.legFar : C.legCol, bm(hx + ux * t0, BEAR.hipY + uy * t0, hz), bm(px - ux * 0.075, py - uy * 0.075, hz), BEAR.legR, 0); parts[parts.length - 1].d = bodyD - 0.02 + (depth(p[0], p[2]) - bodyD) * 0.01; // (just behind the body: its top tucks up inside; a head turned away stays behind them)
-    const legD = parts[parts.length - 1].d;
-        blob(far ? C.pawFar : C.paw, bm, px + 0.015, py - 0.01, hz, 0.1, 0.032, 0.088);   // (the 3D paw: centred under the leg, a hair forward)
-    // sorted just behind its own leg: the leg always stands over its paw (and by its own depth a far paw drew over a near leg)
-    parts[parts.length - 1].d = legD - 1e-4; });
-  // head: a big round head, tan muzzle, black nose, round ears (dark inside), the eyes; the jaw hinges under it
-  const hx = 0.13, hy = 0.02, R = 0.2;
-  const snY = -0.005;                                                                  // the snout's height on the face (as bearModel)
-  grp = 'head'; blob(C.fur, nk, hx, hy, 0, R, R, R, 0.03); parts[parts.length - 1].line = true; grp = null; // (its own line where it sits over the body)
-  // (only the part standing off the head shows: in 3D the rest sinks into it)
-  blob(C.muzzle, nk, hx + 0.21, hy + snY - 0.005, 0, 0.082, 0.06, 0.085, 0.05);
-  // the mouth: a tan lower jaw hinging down under the muzzle, dark inside as it gapes — always just behind the muzzle
-  // (the muzzle covers its top from every side; sorted by their own centres they poked through it as a red smear)
-  { const md = parts[parts.length - 1].d;
-    if (P.jaw > 0.05) { blob(C.mouthIn, nk, hx + 0.19, hy + snY - 0.04 - 0.03 * P.jaw, 0, 0.075, 0.035 + 0.035 * P.jaw, 0.06, 0, false); parts[parts.length - 1].d = md - 0.002; }
-    blob(C.muzzle, jw, 0.07, -0.01, 0, 0.075, 0.028, 0.058); parts[parts.length - 1].d = md - 0.001; }
-  blob(C.nose, nk, hx + 0.285, hy + snY + 0.03, 0, 0.04, 0.032, 0.045, 0.06, false);
-  // ears: lined, so they read against the fur-coloured body behind them (head-on they vanished)
-  // (on top of the head, a touch back — lower down they sat on its side as rings)
-  // round ears on the top corners of the head, cupped forward (thin front to back: as a flat side-facing disc they
-  // were slivers head-on and rings on the cheek from the side); the dark inside on the front face, seen only facing us.
-  // Sorted by their own depth, as the 3D model draws them: the near ear a round bump over the head, the far one peeking
-  // past it. The inside just over its ear when the ear faces us, else under it.
-  { const e0 = nk(hx, hy), e1 = nk(hx + 1, hy), facing = depth(e1[0] - e0[0], e1[2] - e0[2]) > 0;
-    for (const z of [-1, 1]) { blob(C.fur, nk, hx - 0.03, hy + 0.185, z * 0.13, 0.04, 0.066, 0.062); const ed = parts[parts.length - 1].d; parts[parts.length - 1].line = true;
-      blob(C.ear, nk, hx - 0.005, hy + 0.185, z * 0.13, 0.012, 0.038, 0.036, 0, false); parts[parts.length - 1].d = ed + (facing ? 0.0005 : -0.0005); } }
-  // paint: silhouette strokes far to near, fills far to near
-  parts.sort((p, q) => p.d - q.d);
-  X.lineJoin = 'round'; X.strokeStyle = '#000'; X.lineWidth = 2 / UNIT_SCALE;
-  for (const pt of parts) if (pt.outline) { X.beginPath(); pt.path(); X.stroke(); }
-  // fills far to near; each group (the body, the head) gets the dragon's light underside shade as its last part is
-  // painted — the shape less itself lifted — so nearer parts cover it
-  const last = new Map(); for (const pt of parts) if (pt.g) last.set(pt.g, pt);
-  const band = (ms, lift, col, alpha) => silhouetteBand(ms.map(p => p.path), ms.reduce((b, p) => [Math.min(b[0], p.bb[0]), Math.min(b[1], p.bb[1]), Math.max(b[2], p.bb[2]), Math.max(b[3], p.bb[3])], [Infinity, Infinity, -Infinity, -Infinity]), lift, col, alpha);
-  // the light from above: a lit band along the top, the underside in shade
-  const shade = g => { const ms = parts.filter(p => p.g === g && p.outline), k = g === 'head' ? 0.09 : 0.13;
-    band(ms, k * K, '#140a00', 0.22); band(ms, -k * 0.55 * K, '#ffe1b4', 0.16); };
-  for (const pt of parts) { X.fillStyle = pt.col; X.beginPath(); pt.path(); X.fill();
-    if (pt.line) { X.save(); X.lineWidth = 1 / UNIT_SCALE; X.strokeStyle = 'rgba(0,0,0,0.55)'; X.stroke(); X.restore(); }
-    if (pt.g && last.get(pt.g) === pt) shade(pt.g); }
-  // eyes: little black dots on the side of the head that faces us (both, head-on)
-  const o0 = nk(hx, hy, 0);
-  // (the 3D model's eyes: on the head's surface, toward the snout — eyes(), js/pov3d.js)
-  for (const zs of [-1, 1]) { const m = nk(hx + 0.15, hy + 0.09, zs * 0.096), toward = depth(m[0] - o0[0], m[2] - o0[2]);
-    if (toward < 0.02) continue; const [ex, ey] = pj(...m); X.fillStyle = '#000'; X.beginPath(); X.arc(ex, ey, 1.25, 0, TAU); X.fill(); } // (plain black dots, as the 3D model's)
-  X.restore();
+  return artBear2D(e, a);
 }
 
 // ---- The dragon's animation, shared by the 2D art (drawDragonBody) and the 3D model (js/pov3d.js) ----
@@ -3889,12 +3793,13 @@ function drawDragonBody(e){
   // the hide's colour — so the pale and the shading are the surface's own, unbroken along it, and hidden where the
   // underside is. A strip between two rings is one part, sorted with everything else by its depth.
   const pth = L => { for (const q of L) polyP(q); };
-  const skin = (st, R, dBias = 0) => { const strips = [];
+  const skin = (st, R, dBias = 0) => { const strips = [], lit3 = [-0.42 * fx + 0.42 * fy, 0.8, -0.42 * sx + 0.42 * sy], bands = [['#3f4a40', st.map(q => artBand(q, toView, lit3, -1, 0.3))], ['#616f5d', st.map(q => artBand(q, toView, lit3, 1, 0.8))]];
     const S = st.map(q => Array.from({ length: R }, (_, k) => { const a = k / R * TAU, co = cos(a) * q.ry, si = sin(a) * q.rz; return pj(q.c[0] + q.n[0] * co + q.z[0] * si, q.c[1] + q.n[1] * co + q.z[1] * si, q.c[2] + q.n[2] * co + q.z[2] * si); }));
     for (let i = 0; i < st.length - 1; i++) { const A = st[i], B = st[i + 1], fill = [[C.body, []], [C.dark, []], [C.belly, []]], arc = Math.min(A.arc, B.arc);
       for (let k = 0; k < R; k++) { const a = (k + 0.5) / R * TAU, co = cos(a), si = sin(a), k1 = (k + 1) % R, o = [0, 1, 2].map(c => ((A.n[c] + B.n[c]) * co + (A.z[c] + B.z[c]) * si) / 2);
         if (o[0] * toView[0] + o[1] * toView[1] + o[2] * toView[2] > -0.2) fill[arc > 0 && -co > cos(arc) ? 2 : o[1] < -0.45 ? 1 : 0][1].push([S[i][k], S[i][k1], S[i + 1][k1], S[i + 1][k]]); }
       const all = fill.flatMap(f => f[1]); if (!all.length) { strips.push(null); continue; }
+      if (bands.length) fill.splice(1, 1, ...bands.map(([col, bs]) => [col, [0, 1, 2, 3].map(k => [bs[i][k], bs[i][k + 1], bs[i + 1][k + 1], bs[i + 1][k]].map(q => pj(...q)))]));
       // (each colour's facets filled, and stroked in their own colour: else hairlines of the outline show between them)
       const pt = add(C.body, depth((A.c[0] + B.c[0]) / 2, (A.c[2] + B.c[2]) / 2) + dBias, () => pth(all)); pt.quads = all; strips.push(pt);
       pt.draw = () => { X.save(); X.lineWidth = 0.9 / UNIT_SCALE;
@@ -3917,7 +3822,7 @@ function drawDragonBody(e){
     add(C.plateDark, (depth(ap[0], ap[2]) + depth(bs[0], bs[2])) / 2 + 0.01, () => polyP(out)).draw = () => { X.fillStyle = C.plateDark; X.beginPath(); polyP(out); X.fill();
       if (lit.length > 2) { X.fillStyle = C.plateLit; X.beginPath(); polyP(lit); X.fill(); } }; };
   // tail: from the trunk's end, three joints (their swing turning it sideways, their lift bending it), the spade
-  const tailF = [];   // each tail joint's own plane (for its spikes): F(along it, up from it, across), its length and radii
+  let tailEnd = null; const tailF = [];   // each tail joint's own plane (for its spikes): F(along it, up from it, across), its length and radii
   { let x = -0.8, y = 0.74, z = 0, yaw = 0, pit = 0;
     DRAGON_TAIL.forEach(([dx, dy], k) => { const r0 = DRAGON_TAIL_R[k], r1 = DRAGON_TAIL_R[k + 1];
       yaw += P.tail[k]; pit += P.tailZ[k]; const L = Math.hypot(dx, dy), ang = Math.atan2(dy, dx) + pit;
@@ -3935,6 +3840,7 @@ function drawDragonBody(e){
     const upv = [sdv[1] * back[2] - sdv[2] * back[1], sdv[2] * back[0] - sdv[0] * back[2], sdv[0] * back[1] - sdv[1] * back[0]];
     const at = (d, a, b2) => bm(x + back[0] * d + sdv[0] * a + upv[0] * b2, y + back[1] * d + sdv[1] * a + upv[1] * b2, z + back[2] * d + sdv[2] * a + upv[2] * b2);
     const cone = [at(0.42, 0, 0)]; for (let n = 0; n < 8; n++) { const t = n / 8 * TAU; cone.push(at(-0.02, cos(t) * 0.05, sin(t) * 0.2)); }
+    tailEnd = [at(0.5, 0, 0), ...cone.slice(1).map((_, n) => { const t = n / 8 * TAU; return at(-0.03, cos(t) * 0.07, sin(t) * 0.24); })];
     const cp2 = hull2(cone.map(m => pj(...m)));
     add(C.plate, cone.reduce((a, m) => a + depth(m[0], m[2]), 0) / cone.length + 0.02, () => polyP(cp2)); }
   // neck and head: the neck swings by P.neck, turns by P.neckY (a yaw at its root), the head by P.head, the jaw by P.jaw
@@ -4032,6 +3938,7 @@ function drawDragonBody(e){
     tube(C.bone, Q.S, Q.E, 0.036, 0.03, 0.06 * sd); tube(C.bone, Q.E, Q.W, 0.03, 0.022, 0.06 * sd);
     for (const p of Q.F) tube(C.bone, Q.W, p, 0.02, 0.008, 0.06 * sd);                               // dark bones rim the wing (as 3D): its edge reads even folded
   }
+  const bodyN = parts.length;
   // The fire: a stream of puffs blown from the jaws along the head's line — the dragon's own (a.puffs), each in the
   // world: it flies on and slows, swells, cools from white-hot through orange and red to smoke. So the jet bends as the
   // head swings and hangs a moment after the blast. Each puff is a part like the rest, sorted by its own depth: one
@@ -4065,24 +3972,7 @@ function drawDragonBody(e){
       const r = p.size * (p.land ? 1.05 + 2.3 * sm2(Math.min(1, tl * 1.5)) : 0.6 + 0.45 * run) / UNIT_SCALE, al = Math.min(1, (1 - tl) * 3) * 0.9;
       const col = !p.land ? (run < 0.45 ? '#fff3a8' : '#ffdc6a') : tl < 0.18 ? '#ffd45a' : tl < 0.42 ? '#ffa02a' : tl < 0.66 ? '#f0641c' : tl < 0.86 ? '#b02a14' : '#4a3530';
       parts.push({ d: dx + dy, draw: () => { X.save(); X.fillStyle = col; X.globalAlpha *= al * 0.25; X.beginPath(); X.arc(cx, cy, r * 1.7, 0, TAU); X.fill(); X.globalAlpha *= 4; X.beginPath(); X.arc(cx, cy, r, 0, TAU); X.fill(); X.restore(); } }); } }
-  // --- paint: every outlined part stroked black (the silhouette), then all painted far to near ---
-  parts.sort((p, q) => p.d - q.d);
-  X.lineJoin = 'round'; X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE;
-  for (const pt of parts) if (pt.path) { X.beginPath(); pt.path(); X.stroke(); }
-  for (const pt of parts) { if (pt.draw) pt.draw(); else { X.fillStyle = pt.col; X.beginPath(); pt.path(); X.fill(); } }
-  // the eyes: each set in its side of the skull, looking out sideways and a little forward (turned with the head). An
-  // eye shows when it looks toward the viewer — and the far one only when the head faces the viewer nearly head-on
-  // (the eyes side by side in depth); otherwise the skull hides it. A narrow glowing slit on the skull's surface.
-  // shut (asleep, a blink) it squashes to a thin slit along the head, as the 3D eye's scale.y
-  { const o0 = hdp(0, 0, 0), dirD = v => { const m = hdp(...v); return depth(m[0] - o0[0], m[2] - o0[2]) + (m[1] - o0[1]) * 0.5; }; // (+ up: the view looks down)
-    const E = zs => hdp(0.21, 0.062, zs * 0.145), dE = zs => { const m = E(zs); return depth(m[0], m[2]); };
-    for (const zs of [-1, 1]) {
-      if (dirD([0.35, 0.1, zs * 0.93]) < 0.3) continue;                                             // looking away
-      if (dE(zs) < dE(-zs) && dE(-zs) - dE(zs) > 0.09) continue;                                     // the far eye, behind the skull
-      const [ex, ey] = pj(...E(zs)), [fx2, fy2] = pj(...hdp(0.34, 0.062, zs * 0.145)), rot = Math.atan2(fy2 - ey, fx2 - ex);
-      X.fillStyle = C.eye; X.beginPath(); X.ellipse(ex, ey, 1.3 + 0.2 * P.eyeShut, Math.max(0.35, 0.7 * (1 - 0.92 * P.eyeShut)), fx2 === ex ? 0 : rot, 0, TAU); X.fill();
-    } }
-  X.restore();
+  artDragon2D({ e, a, P, bm, nk, hdp, jwp, hd0, tailF, tailEnd, jaw2, puffs: parts.slice(bodyN).map(p => ({ d: p.d, draw: p.draw })) }); X.restore(); return;
 }
 
 // Sheep body — the last self-contained archetype block; see drawBearBody.
@@ -4126,7 +4016,7 @@ function drawUnit(e){
     // diagonal facings (SE/SW/NW/NE) a properly TILTED one. (The villager rig's corpse lies down: no standing shadow
     // once it goes over.)
     // (the sea dragon lays its own, under what stands out of the sea: drawSeaDragonBody)
-    if (!(e.__deathAge > DIE.buckle) && !ah && e.utype !== 'seadragon') { const f = unitFootScreen(e); drawUnitShadow(e, f.x, f.y); }
+    if (!(e.__deathAge > DIE.buckle) && !ah && e.utype !== 'seadragon' && !(e.utype === 'dragon')) { const f = unitFootScreen(e); drawUnitShadow(e, f.x, f.y); }
   }
 
   // Smart Face Direction: defaults to right, automatically flips based on movement or target location
@@ -4219,7 +4109,7 @@ function drawUnit(e){
   } else if(e.utype==='bear'){
     drawBearBody(e);
   } else if(e.utype==='dragon'){
-    drawDragonBody(e);
+    { const f = e.faceAng; e.faceAng = artFace(e); try { drawDragonBody(e); } finally { e.faceAng = f; } }
   } else if(e.utype==='seadragon'){
     drawSeaDragonBody(e);
   } else if(e.utype!=='sheep'){
@@ -4241,7 +4131,7 @@ function drawUnit(e){
   if(e.team===myTeam&&isWorkerUnit(e)&&!(isNavalUnit(e)&&!boatFishes(e))&&!e.task&&!e.target&&!layingTrap(e)&&e.__deathAge==null&&!window._povDraw&&!window.__cleanFrame){
     X.fillStyle='#ffd700';X.strokeStyle='#000';X.lineWidth=2;
     X.font='bold 16px sans-serif';X.textAlign='center';
-    const qy=sy-(isNavalUnit(e)?(boatLook(e).oars?30:BOAT_MAST[1]*BOAT_K+9):20)*UNIT_SCALE;   // (a boat: over its fisherman, or clear of its masthead — riding the swell — once it has one)
+    const qy=sy-(isNavalUnit(e)?(boatLook(e).oars?33:BOAT_MAST[1]*BOAT_K+9):24)*UNIT_SCALE;   // (clear of his hat; a boat: over its fisherman, or clear of its masthead — riding the swell — once it has one)
     X.strokeText('?',sx,qy);
     X.fillText('?',sx,qy);
   }

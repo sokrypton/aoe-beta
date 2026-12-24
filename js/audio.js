@@ -71,15 +71,17 @@ function hallImpulse(sec) {
 
 // Clock-accurate phrase scheduling: a coarse timer wakes often and books the
 // next phrase on the AUDIO clock slightly ahead, so phrases join sample-exact
-// however late the timer fires. play(at) returns seconds to the next phrase.
-const MUSIC_AHEAD = 0.3, MUSIC_WAKE_MS = 100;
+// however late the timer fires. play(at) returns seconds to the next phrase, or 0: nothing may play now (paused, a hidden
+// tab, the audio device not running) — asked again at the next wake, so the music is back the moment it may be.
+// (AHEAD: longer than the page's hitches and a background tab's one wake a second, or each left a hole)
+const MUSIC_AHEAD = 1.5, MUSIC_WAKE_MS = 100;
 function musicClock(play) {
   const c = { next: 0, timer: null };
   const wake = () => {
     if (!audioCtx) return;
     const t = audioCtx.currentTime;
     if (c.next < t) c.next = t + 0.05;                    // fell behind (suspended / throttled tab): restart on now
-    while (c.next - t <= MUSIC_AHEAD) c.next += play(c.next);
+    while (c.next - t <= MUSIC_AHEAD) { const d = play(c.next); if (!d) { c.next = Math.min(c.next, t + 0.05); break; } c.next += d; }
   };
   c.start = (delay) => { c.stop(); c.next = audioCtx ? audioCtx.currentTime + (delay || 0.05) : 0; wake(); c.timer = setInterval(wake, MUSIC_WAKE_MS); };
   c.stop = () => { if (c.timer) clearInterval(c.timer); c.timer = null; };
@@ -803,14 +805,17 @@ function droneTo(at, rootFreq, vol) {
       o.type = 'triangle'; o.detune.value = det; o.frequency.value = rootFreq * m;
       o.connect(fl); o.start(); oscs.push({ o, m });
     }));
-    _drone = { g, oscs, root: rootFreq };
+    _drone = { g, oscs, root: rootFreq, vol: 0 };
   }
+  if (vol <= 0 && _drone.vol <= 0) return;   // (silent already: a pause asks every wake)
+  _drone.vol = vol;
   const g = _drone.g.gain;
   const stepped = vol > 0 && rootFreq !== _drone.root;
+  g.cancelScheduledValues(at);   // (what a dropped phrase had booked past here)
   if (stepped) {
     const dip = Math.max(audioCtx.currentTime, at - 0.15);
     g.setTargetAtTime(0.0001, dip, 0.04);
-    _drone.oscs.forEach(({ o, m }) => o.frequency.setValueAtTime(rootFreq * m, at));
+    _drone.oscs.forEach(({ o, m }) => { o.frequency.cancelScheduledValues(at); o.frequency.setValueAtTime(rootFreq * m, at); });
     _drone.root = rootFreq;
   }
   g.setTargetAtTime(Math.max(0.0001, vol), at, stepped ? 0.35 : 1.2);   // level-only changes ease
@@ -959,7 +964,7 @@ function fluteNote(out, now, t0, freq, dur, vol) {
 }
 
 // Plays one phrase in the current mood starting at audio time `at`; returns
-// the phrase duration so the clock books the next one (tempo varies).
+// the phrase duration so the clock books the next one (tempo varies), 0 when nothing may play.
 let _phraseAt = 0, _phraseBeat = 0.7, _phraseDur = 5.6;
 let _orderPos = 0, _restLeft = 0, _playedKey = '';
 function playAmbientChord(at) {
@@ -969,9 +974,9 @@ function playAmbientChord(at) {
   let tune = AGE_TUNES[musicAge()];
   let beat = 60 / (peace ? tune.bpm : mood.bpm);
   let phraseDur = MUSIC_PHRASE_BEATS * beat;
-  if (!audioCtx) return phraseDur;
-  // A silent phrase also silences the held drone.
-  const rest = () => { droneTo(at, 0, 0); return phraseDur; };
+  if (!audioCtx) return 0;
+  // Nothing now: the held drone is silenced too.
+  const rest = () => { droneTo(at, 0, 0); return 0; };
   if (window.audioMuted || window.musicEnabled === false) return rest();
   if (gamePaused || gameOver || !gameStarted) return rest();
   // Hidden tab, SINGLE-PLAYER only: rAF halts the sim there, so music over a
@@ -982,7 +987,7 @@ function playAmbientChord(at) {
   // background stint would otherwise stay silent until the next click.
   if (audioCtx.state !== 'running') {
     tryResumeAudio();
-    if (audioCtx.state !== 'running') return phraseDur; // no gesture yet — inaudible anyway
+    if (audioCtx.state !== 'running') return 0; // no gesture yet
   }
 
   let key = musicKey(moodName);
@@ -1185,11 +1190,11 @@ function moodChangeAt(m, t) {
     at = t + AGE_UP_FANFARE_S;
   } else if (m === 'peace') {
     // Leaving a fight settles: the combat phrase plays out (a booked one is
-    // dropped), the drone eases to peace level, and a bar of air follows.
+    // dropped), the drone eases to peace level, and half a bar of air follows.
     const end = _phraseAt > t ? _phraseAt : _phraseAt + _phraseDur;
     fadeOutPhrase(0.5, end);
     if (_drone) droneTo(end, _drone.root, MUSIC_MOODS.peace.droneVol);
-    at = end + 4 * 60 / AGE_TUNES[musicAge()].bpm;
+    at = end + 2 * 60 / AGE_TUNES[musicAge()].bpm;
   } else {
     const bar = 4 * _phraseBeat;
     // (the dragon's theme cuts in at once: no waiting out the bar)
@@ -1261,22 +1266,18 @@ const GAMEOVER_TUNES = {
   }
 };
 let _goSeq = 0;
-let _goBus = null;
 let _goCfg = null;
 const _gameOverClock = musicClock(at => playGameOverPhrase(_goCfg, at));
 function playGameOverPhrase(cfg, at) {
   let beat = 60 / cfg.bpm;
   let phraseDur = MUSIC_PHRASE_BEATS * beat;
-  if (!audioCtx || window.audioMuted || window.musicEnabled === false) return phraseDur;
+  if (!audioCtx || window.audioMuted || window.musicEnabled === false) return 0;
   if (audioCtx.state !== 'running') {
     tryResumeAudio(); // self-heal like playSound
-    if (audioCtx.state !== 'running') return phraseDur;
+    if (audioCtx.state !== 'running') return 0;
   }
   let now = at;
-  let bus = audioCtx.createGain();
-  bus.gain.value = 1;
-  bus.connect(musicOut());
-  _goBus = bus;
+  let bus = newPhraseBus(at);
   let phrase = cfg.phrases[_goSeq % cfg.phrases.length];
   _goSeq++;
   // Drone: root + fifth under the whole phrase
@@ -1326,15 +1327,8 @@ function startGameOverMusic(wonFlag) {
 }
 function stopGameOverMusic() {
   _gameOverClock.stop();
-  if (_goBus && audioCtx) {
-    try {
-      let g = _goBus.gain, t = audioCtx.currentTime;
-      g.cancelScheduledValues(t);
-      g.setValueAtTime(g.value, t);
-      g.linearRampToValueAtTime(0.0001, t + 0.3);
-    } catch (_) {}
-    _goBus = null;
-  }
+  if (_goCfg) fadeOutPhrase(0.3);
+  _goCfg = null;
 }
 window.startGameOverMusic = startGameOverMusic;
 window.stopGameOverMusic = stopGameOverMusic;

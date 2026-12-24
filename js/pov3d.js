@@ -95,10 +95,13 @@
     // the art's right/left ratio (~0.84 sRGB = 0.69 linear). Lambert divides by
     // π: ambient 0.69π lights every face; the sun (no x, so +x stays at
     // ambient) adds 0.31 to +z and 0.36 to the top.
-    scene.add(new THREE.AmbientLight('#ffffff', 0.69 * Math.PI));
+    const amb = new THREE.AmbientLight('#ffffff', 0.69 * Math.PI);
+    scene.add(amb);
     const sun = new THREE.DirectionalLight('#ffffff', Math.hypot(0.31, 0.36) * Math.PI);
     sun.position.set(0, 0.36, 0.31);
     scene.add(sun);
+    // (lit for the shadow pass's camera too: a pass with other lights has three prepare every material again, twice a frame)
+    for (const l of [amb, sun]) l.layers.enable(1);
 
     initShared();
     initFeatures();
@@ -164,10 +167,13 @@ gl_Position = projectionMatrix * mvPosition;`;
   const SH_N = typeof isMobile !== 'undefined' && isMobile ? 2048 : 4096, SH_FAR = 140, SH_BACK = 60, SH_REACH = 38, SH_L = (() => { const l = Math.hypot(SHADOW_CAST[0], 1, SHADOW_CAST[1]); return [-SHADOW_CAST[0] / l, 1 / l, -SHADOW_CAST[1] / l]; })();
   const shTwins = new Map(); let shRT = null, shCam = null, shBlank = null, shMat = null, shLive = null, shPt = null; const shTex = [null];
   if (window.shadows3D === undefined) window.shadows3D = !/[?&]shadows=0/.test(location.search);
+  // A target drawn with the screen's own programs: three builds another program a material for a target in other colours.
+  const asScreen = rt => { rt.isXRRenderTarget = true; rt.texture.colorSpace = THREE.SRGBColorSpace; return rt; };
   function initShadows(){
     if (shRT) return;
     shMat = new THREE.Matrix4(); shMat.elements.fill(0); shLive = new THREE.Matrix4(); shPt = new THREE.Vector3();
     shRT = new THREE.WebGLRenderTarget(SH_N, SH_N, { depthTexture: new THREE.DepthTexture(SH_N, SH_N), stencilBuffer: false });
+    asScreen(shRT);
     // (what the shaders hold is a stand-in whose GL texture is swapped: the depth for the picture, a blank for the pass)
     shTex[0] = new THREE.Texture();
     shCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, SH_FAR); shCam.layers.set(1); shCam.up.set(0, 0, -1); shCam.position.set(SH_L[0], SH_L[1], SH_L[2]); shCam.lookAt(0, 0, 0); shCam.updateMatrixWorld();
@@ -202,7 +208,7 @@ if ( vShW.w > 0.5 ) {
     const on = !!window.shadows3D && !!shRT;
     if (feat.shadow) feat.shadow.mesh.material.visible = !on; if (bshadow) bshadow.material.visible = !on; if (seadragonShadowMat) seadragonShadowMat.visible = !on;
     if (!on) return;
-    const tag = o => { if (o === camera || o.userData.vm) return;
+    const tag = o => { if (!o.visible || o === camera || o.userData.vm) return;
       if (o.isMesh && o.userData.shc === undefined) { const m = Array.isArray(o.material) ? o.material[0] : o.material;
         o.userData.shc = !!(m && (m.isMeshLambertMaterial || m.isMeshPhongMaterial) && !m.transparent && m.depthWrite); if (o.userData.shc) o.layers.enable(1); }
       for (const c of o.children) tag(c); };
@@ -211,7 +217,10 @@ if ( vShW.w > 0.5 ) {
     const twin = m => { if (!m || !(m.isMeshLambertMaterial || m.isMeshPhongMaterial) || (m.defines && (m.defines.SHADOW_SLACK || 'NO_SHADOW' in m.defines))) return m;
       let c = shTwins.get(m); if (!c) { c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.onBeforeRender = m.onBeforeRender; c.userData = m.userData;
         c.defines = { ...(m.defines || {}), SHADOW_SLACK: '0.70' }; shTwins.set(m, c); } return c; };
-    for (const M of [villagers, animals, corpseModels]) for (const r of M.values()) if (r.obj) r.obj.traverse(o => { if (!o.isMesh || o.userData.vm) return;
+    // (every person's rig wherever they stand — on the map, in a yard, on a roof, aboard — and the models of the rest)
+    const bodies = new Set(scene.children.filter(o => o.userData.person)); for (const M of [villagers, animals, corpseModels]) for (const r of M.values()) if (r.obj) bodies.add(r.obj);
+    for (const r of solids.values()) if (r.horses) for (const h of r.horses) bodies.add(h.neck.parent);   // (a barracks' yard horse)
+    for (const b of bodies) b.traverse(o => { if (!o.isMesh || o.userData.vm) return;
       if (Array.isArray(o.material)) { for (let i = 0; i < o.material.length; i++) o.material[i] = twin(o.material[i]); } else o.material = twin(o.material); });
     const E = shCam.matrixWorld.elements, R = [E[0], E[1], E[2]], U = [E[4], E[5], E[6]], D = [-E[8], -E[9], -E[10]], dt = (a, x, y, z) => a[0] * x + a[1] * y + a[2] * z;
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, dm = 0; const cp = camera.position;
@@ -511,7 +520,7 @@ if ( vShW.w > 0.5 ) {
     if (typeof groundArt === 'function') { groundTex = new THREE.CanvasTexture(groundArt().c); groundTex.magFilter = THREE.NearestFilter; groundTex.anisotropy = 8; }   // (its pixels crisp up close, as the 2D's)
     else groundTex = new THREE.DataTexture(groundData, MAP, MAP);
     groundTex.colorSpace = THREE.SRGBColorSpace;
-    const AM = typeof ART_M !== 'undefined' && groundTex.isCanvasTexture ? ART_M : 0, GN = MAP + 2 * AM;   // (the picture: the map and its sea ring — render-terrain groundArt)
+    const AM = groundTex.isCanvasTexture ? ART_M : 0, GN = MAP + 2 * AM;   // (the picture: the map and its sea ring — render-terrain groundArt)
     const geo = new THREE.PlaneGeometry(GN, GN, GN, GN);   // (a vertex a tile corner: the hills lift them — initHills)
     geo.rotateX(-Math.PI / 2);
     // No depth writes, drawn first: sprite billboards may dip below y=0.
@@ -640,7 +649,9 @@ if ( vShW.w > 0.5 ) {
     ['#daa520', 2], ['#e8b90f', 2], ['#d1a017', 2], ['#c99815', 2]]);
   const DETAIL_K = 1.7;   // surface pattern contrast (the pattern's darkening, scaled up)
   // col is '#rrggbb', or '#rrggbb|detail' to add a surface texture (DETAIL).
+  const ART3_AS = { planks: 'boards', stone: 'ashlar', rough: 'bigstone', shingles: 'tiles', stakes: 'logs' };
   function mat(col, twoSided){
+    col = col.replace(/\|(\w+)$/, (m, d) => '|' + (ART3_AS[d] || d));
     const k = col + (twoSided ? '/2' : '');
     let m = mats.get(k);
     if (!m) {
@@ -654,6 +665,7 @@ if ( vShW.w > 0.5 ) {
       mats.set(k, m);
       // made in the cached poses' placeholder team colour (or its light tint): a clone swaps it for the real team's
       if (color === VIL_TC) tcSwaps.set(m, t => mat(t + col.slice(VIL_TC.length), twoSided));
+      else if (color === hemOf(VIL_TC)) tcSwaps.set(m, t => mat(hemOf(t) + col.slice(color.length), twoSided));
       else if (color === lightOf(VIL_TC)) tcSwaps.set(m, t => mat(lightOf(t) + col.slice(color.length), twoSided));
     }
     return m;
@@ -677,6 +689,16 @@ if ( vShW.w > 0.5 ) {
     thatch:  [0.3, (c, r) => { tone(c, 255); c.fillRect(0, 0, 64, 64);                      // straw strands down the slope, in courses
       for (let k = 0; k < 70; k++) { tone(c, 196 + r() * 50 | 0); c.fillRect(r() * 64, r() * 64 - 8, 1 + r() * 1.2, 8 + r() * 14); }
       for (let i = 0; i < 4; i++) { tone(c, 186); c.fillRect(0, i * 16 + 15, 64, 1.2); } }],
+    boards:  [0.84, (c, r) => { const n = 6, h = 64 / n; for (let i = 0; i < n; i++) { const k = r(); tone(c, k < 0.25 ? 240 : k > 0.75 ? 255 : 250); c.fillRect(0, i * h, 64, h + 1); tone(c, 212); c.fillRect(0, i * h, 64, 1.5); } }],
+    deck:    [0.93, (c, r) => { const n = 6, h = 64 / n; for (let i = 0; i < n; i++) { const k = r(); tone(c, k < 0.35 ? 240 : k > 0.65 ? 255 : 248); c.fillRect(i * h, 0, h + 1, 64); tone(c, 205); c.fillRect(i * h, 0, 1.1, 64); } }],
+    deckX:   [0.93, (c, r) => { const n = 6, h = 64 / n; for (let i = 0; i < n; i++) { const k = r(); tone(c, k < 0.35 ? 240 : k > 0.65 ? 255 : 248); c.fillRect(0, i * h, 64, h + 1); tone(c, 205); c.fillRect(0, i * h, 64, 1.1); } }],
+    ashlar:  [1.14, (c, r) => ashlar(c, r, 6, 4)],
+    bigstone:[2.18, (c, r) => ashlar(c, r, 8, 4)],   // (the Town Center's: five courses to its stone storey, four stones across a face, as the 2D's)
+    tiles:   [0.78, (c, r) => { const n = 6, h = 64 / n, w = 64 / 5; for (let i = 0; i < n; i++) for (let j = -1; j < 5; j++) { tone(c, 246 + r() * 9 | 0); c.fillRect((j + (i % 2) * 0.5) * w, i * h, w, h + 1); }
+      tone(c, 218); for (let i = 0; i < n; i++) { c.fillRect(0, i * h, 64, 1.3); for (let j = 0; j < 5; j++) c.fillRect((j + (i % 2) * 0.5) * w, i * h, 1, h); } }],
+    logs:    [1, (c, r) => { for (let i = 0; i < 4; i++) { const k = r(); tone(c, k < 0.3 ? 238 : k > 0.7 ? 255 : 248); c.fillRect(i * 16, 0, 17, 64); tone(c, 206); c.fillRect(i * 16, 0, 1.8, 64); } }],   // (a palisade: four timbers a tile)
+    straw:   [0.62, (c, r) => { tone(c, 255); c.fillRect(0, 0, 64, 64); tone(c, 206); for (let k = 0; k < 34; k++) { const x = (k * 13 + r() * 6) % 63, y = r() * 64, l = 5 + r() * 6; c.fillRect(x, y, 1, l); c.fillRect(x, y - 64, 1, l); } }],
+    strawR:  [0.62, (c, r) => { c.translate(64, 0); c.rotate(Math.PI / 2); DETAIL.straw[1](c, r); }],   // (a shallow slope running along x: mapped from above)
     soil:    [1, (c, r) => speckle(c, r, 205)],
     // rough-cut stone (the Castle Town Center) — big blocks of uneven length, a tone each, lit along the top, shaded along the bottom, dark mortar
     rough:   [0.95, (c, r) => { const n = 3, h = 64 / n; tone(c, 150); c.fillRect(0, 0, 64, 64);
@@ -701,6 +723,11 @@ if ( vShW.w > 0.5 ) {
       tone(c, 228 + r() * 27 | 0); c.fillRect(x, i * h, w, h);
       tone(c, 190); c.fillRect(x, i * h, 1.2, h); c.fillRect(x, i * h, w, 1.2);
     }
+  }
+  function ashlar(c, r, n, per){ // cut stone in running bond: a few stones a shade darker or lighter, joints as dark as the 2D's (faceStones)
+    const h = 64 / n, w = 64 / per; tone(c, 246); c.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < n; i++) for (let j = 0; j < per; j++) { const x = (j + (i % 2) * 0.5) * w, k = r(); if (k > 0.34) continue; tone(c, k < 0.17 ? 228 : 255); c.fillRect(x, i * h, w, h); if (x + w > 64) c.fillRect(x - 64, i * h, w, h); }
+    tone(c, 196); for (let i = 0; i < n; i++) { c.fillRect(0, i * h, 64, 1.2); for (let j = 0; j < per; j++) c.fillRect((j + (i % 2) * 0.5) * w, i * h, 1.2, h); }
   }
   function speckle(c, r, lo){
     tone(c, 255); c.fillRect(0, 0, 64, 64);
@@ -932,7 +959,7 @@ if ( vShW.w > 0.5 ) {
     const b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h, gate = isGateBtype(e.btype);
     const stone = e.btype === 'SWALL' || e.btype === 'SGATE', a = ageOf(e), tc = teamColor(e.team);
     const k = 1; // (full height: a site rises by its cut — constructionSite)
-    const g = new THREE.Group(), body = stone ? '#cfc8b6|wall' : WOOD.L + '|stakes';
+    const g = new THREE.Group(), body = stone ? '#cfc8b6|wall' : '#b89868|stakes';
     const pw = (stone ? 9 : 7) / 32, T = pw, linkH = 14 / HPX * k; // links as thick as the pillars (drawWallLink thick = pw/2 px each side)
     const inkBoxes = [], inkBox = (b, opt) => inkBoxes.push(Object.assign(b, opt));   // (boxInk: drawn once, the whole piece's)
     // Each stretch (wallArms): a slab with a team top. A lapped end has no end face: lying in the next piece's slab, its
@@ -950,6 +977,7 @@ if ( vShW.w > 0.5 ) {
         const pH = 22 / HPX * k, cx = fx + 0.5 + (arms.post ? arms.post[0] : 0), cz = fy + 0.5 + (arms.post ? arms.post[1] : 0);
         const post = boxAt(g, topped(body, tc), cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH, 'hull');
         // (the post and its walls one piece of masonry: its edges inked only where they stand clear of them — boxInk)
+        if (!stone && !arms.turned) softEdges(g, cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH);
         if (arms.turned) post.rotation.y = Math.PI / 4; else inkBox([cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH]);
       }
       boxInk(g, inkBoxes);
@@ -962,11 +990,12 @@ if ( vShW.w > 0.5 ) {
     const ends = dg === 1 ? [[e.x - 0.5, e.y + 1.5], [e.x + 1.5, e.y - 0.5]] : dg === 2 ? [[e.x - 0.5, e.y - 0.5], [e.x + 1.5, e.y + 1.5]]
       : [[e.x + 0.5, e.y + 0.5], alongZ ? [e.x + 0.5, e.y + n - 0.5] : [e.x + n - 0.5, e.y + 0.5]];
     for (const [cx, cz] of ends) {
+      if (!stone && !dg) { const b4 = [cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2], f = boxFaces(...b4, 0, pH); f.top.mat = 2; solid(g, ['#b89868|planks', WPOST, tc], posted(f, b4, 0.055, 1)); inkBox([...b4, 0, pH], { noInk: true }); continue; }
       if (stone && a >= 2 && !dg) {   // (Castle: the post rises into its merlons, one solid — the Castle's crenelFaces: no joint at their feet)
         const mW = 0.12, b4 = [cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2];
         const fc = crenelFaces(...b4, 0, pH, [[0, 0], [1, 0], [0, 1], [1, 1]].map(([mx, mz]) => [b4[0] + mW / 2 + mx * (P - mW), b4[1] + mW / 2 + mz * (P - mW)]), mW, 7 / HPX);
         solid(g, ['#cfc8b6|wall', '#e0d8c6'], [...FACES.map(n => fc[n]), fc.bottom, ...(fc.deck ? [fc.deck] : [])], { depth: mW, top: 1 }); inkBox([...b4, 0, pH], { noInk: true }); continue; }
-      const post = boxAt(g, topped(stone ? '#cfc8b6|wall' : WOOD.L + '|stakes', a >= 2 && stone ? '#b0b0a4' : tc), cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH, 'hull');
+      const post = boxAt(g, topped(stone ? '#cfc8b6|wall' : stone ? '#cfc8b6|wall' : WOOD.L + '|stakes', a >= 2 && stone ? '#b0b0a4' : tc), cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH, 'hull');
       if (dg) { post.rotation.y = Math.PI / 4; continue; }   // (square to its run)
       inkBox([cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH]);
       if (stone && a >= 2) for (const [mx, mz] of [[0, 0], [1, 0], [0, 1], [1, 1]])
@@ -977,7 +1006,7 @@ if ( vShW.w > 0.5 ) {
     const dx0 = alongZ ? a0[0] - dt : span0, dx1 = alongZ ? a0[0] + dt : span1, dz0 = alongZ ? span0 : a0[1] - dt, dz1 = alongZ ? span1 : a0[1] + dt;
     if (dg) { const len = 2 * Math.SQRT2 - P - 0.008, m = boxAt(door, topped('#8b5a2b|stakes', '#a5723a'), -len / 2, -dt, len / 2, dt, 0, doorH, 'hull');
       m.position.x = e.x + 0.5; m.position.z = e.y + 0.5; m.rotation.y = dg === 1 ? Math.PI / 4 : -Math.PI / 4; }
-    else { boxAt(door, topped('#8b5a2b|stakes', '#a5723a'), dx0, dz0, dx1, dz1, 0, doorH, 'hull'); softEdges(door, dx0, dz0, dx1, dz1, 0, doorH, alongZ ? 'z' : 'x'); }
+    else { boxAt(door, topped('#8b5a2b|deck', '#a5723a'), dx0, dz0, dx1, dz1, 0, doorH, 'hull'); softEdges(door, dx0, dz0, dx1, dz1, 0, doorH, alongZ ? 'z' : 'x'); }
     door.userData.keepWhole = true; g.add(door);
     boxInk(g, inkBoxes);
     addHulls(g, true); // union outlines: drawn first, the parts paint over them — a run's outline can't show through the pillar it butts into
@@ -1238,28 +1267,137 @@ if ( vShW.w > 0.5 ) {
       for (let j = 0; j < 6; j++) out.push(P.array[i * 3 + j]); }
     const g = own(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); return g;
   }
+  const STRAW3 = ['#e0be6c|straw', '#d2ac58|straw', '#c79e4a|straw', '#94702c', '#a5803a', '#7c5d22'], hash3 = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+  // Skin a run of cross-sections (rows of [x, y, z], each a closed loop of the same length) — seg[k]: the material from
+  // point k to k + 1 (−1 none); round: the run closes on itself; cap: the material of its two ends; smooth: round sides
+  function loft3(rows, seg, { round = false, cap = -1, smooth = 0, mats }){
+    const by = mats.map(() => []), K = rows[0].length, V = p => new THREE.Vector3(...p), tri = (m, a, b, c) => { if (new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).lengthSq() > 1e-14) by[m].push(a, b, c); };
+    for (let j = 0; j < rows.length - (round ? 0 : 1); j++) { const A = rows[j], B = rows[(j + 1) % rows.length];
+      for (let k = 0; k < K; k++) { if (seg[k] < 0) continue; const k1 = (k + 1) % K, a = V(A[k]), b = V(A[k1]), c = V(B[k1]), d = V(B[k]); tri(seg[k], a, b, c); tri(seg[k], a, c, d); } }
+    if (cap >= 0) for (const [row, flip] of [[rows[0], 1], [rows[rows.length - 1], 0]]) { const o = V(row[0]), ux = Math.abs(rows[1][0][0] - rows[0][0][0]) > 1e-6 ? 2 : 0, pts = row.map(p => new THREE.Vector2(p[ux], p[1]));
+      const s = (rows[1][0][ux ? 0 : 2] > rows[0][0][ux ? 0 : 2]) ? 1 : -1;
+      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(pts, [])) { const P = [V(row[a]), V(row[b]), V(row[c])], n = new THREE.Vector3().subVectors(P[1], P[0]).cross(new THREE.Vector3().subVectors(P[2], P[0])), want = (flip ? -1 : 1) * s; P.keep = true;
+        if ((ux ? n.x : n.z) * want < 0) P.reverse(); by[cap].push(...P); by[cap].capFrom = by[cap].capFrom ?? 0; } }
+    // the sides turned outward together (their volume's sign)
+    let vol = 0; const side = by.map((b, m) => m === cap ? [] : b); const o = side.flat()[0]; for (const b of side) for (let i = 0; i < b.length; i += 3) vol += b[i].clone().sub(o).dot(b[i + 1].clone().sub(o).cross(b[i + 2].clone().sub(o)));
+    if (vol < 0) for (const b of side) for (let i = 0; i < b.length; i += 3) { const q = b[i + 1]; b[i + 1] = b[i + 2]; b[i + 2] = q; }
+    const geo = own(new THREE.BufferGeometry()), P = [], N = []; let s0 = 0;
+    by.forEach((b, m) => { const ns = [], acc = new Map(), key = p => Math.round(p.x * 2e3) + ',' + Math.round(p.y * 2e3) + ',' + Math.round(p.z * 2e3);
+      for (let i = 0; i < b.length; i += 3) { const n = new THREE.Vector3().subVectors(b[i + 1], b[i]).cross(new THREE.Vector3().subVectors(b[i + 2], b[i])).normalize(); ns.push(n); if (smooth) for (let k = 0; k < 3; k++) { const q = key(b[i + k]); (acc.get(q) || acc.set(q, []).get(q)).push(n); } }
+      b.forEach((p, i) => { P.push(p.x, p.y, p.z); let n = ns[i / 3 | 0]; if (smooth && m !== cap) { const f = n; n = acc.get(key(p)).filter(q => q.dot(f) > smooth).reduce((a, q) => a.add(q), new THREE.Vector3()).normalize(); } N.push(n.x, n.y, n.z); });
+      geo.addGroup(s0, b.length, m); s0 += b.length; });
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); return geo; }
+  function thatchRoof3(g, tc, box, wallH, rise, alongX, F){
+    const [x0, z0, x1, z1] = box, T = 0.085, L = 0.026, half = (alongX ? z1 - z0 : x1 - x0) / 2, over = 0.13, rY = wallH + rise + 0.05, slope = (rY - wallH + 0.03) / (half + over), nl = Math.hypot(slope, 1), n = half > 0.6 ? 4 : 3;
+    const e0 = F[2] ? 0.03 : 0.13, e1 = F[3] ? 0.03 : 0.13, a0 = (alongX ? x0 : z0) - e0, a1 = (alongX ? x1 : z1) + e1, mid = alongX ? (z0 + z1) / 2 : (x0 + x1) / 2, cols = Math.max(6, Math.round((a1 - a0) / 0.055));
+    const at = (s, o, a) => { const q = Math.sign(s), y = rY - slope * Math.abs(s) + o / nl, c = mid + s + q * o * slope / nl; return alongX ? [a, y, c] : [c, y, a]; };
+    const build = lift => { const rows = []; let seg = null;
+      for (let j = 0; j <= cols; j++) { const a = a0 + (a1 - a0) * j / cols, S = [];
+        for (const q of [1, -1]) { const w = half + (F[q > 0 ? 1 : 0] ? 0.012 : over), P = [];
+          for (let i = 0; i < n; i++) { const hem = w * (i + 1) / n + (hash3(j, i * 7 + q) - 0.4) * 0.03 * (j % cols ? 1 : 0.2);
+            if (lift) { if (i) P.push([at(q * P.hem, 0, a), Math.min(2, i === n - 1 ? 2 : 1)]); P.push([at(q * hem, L, a), 3]); } else if (i === n - 1) P.push([at(q * hem, L, a), 3]); P.hem = hem; }
+          P.push([at(q * (P.hem - 0.004), -T * 0.45, a), 5]); P.push([at(q * (P.hem - T * 0.7), -T, a), 5]); S.push(P); }
+        // the loop: ridge, down the + side, under, back up the − side (a segment's stuff is its lower end's going back)
+        const ridge = at(1e-9, lift ? 0.006 : L, a), under = at(1e-9, -T * 1.2, a), A = S[0], B = S[1].slice().reverse(), row = [ridge, ...A.map(p => p[0]), under, ...B.map(p => p[0])]; rows.push(row);
+        if (!seg) { const sg = [0]; for (const p of A) sg.push(p[1]); sg.push(5); for (let k = 0; k < B.length; k++) sg.push(k + 1 < B.length ? B[k + 1][1] : 0); seg = sg; } }
+      return loft3(rows, seg, { cap: 4, mats: STRAW3 }); };
+    const m = new THREE.Mesh(build(true), STRAW3.map(c => mat(!alongX && 1 / nl > 0.85 ? c.replace('straw', 'strawR') : c))); const hull = build(true), ax_ = alongX ? 'x' : 'z';
+    m.userData.hullGeo = F[2] || F[3] ? openEnded(hull, ax_, F[2] ? a0 + 0.001 : null, F[3] ? a1 - 0.001 : null) : hull; g.add(m);
+    const top = rY + 0.025, rp = pole(g, tc, alongX ? [a0 - 0.012, top, mid] : [mid, top, a0 - 0.012], alongX ? [a1 + 0.012, top, mid] : [mid, top, a1 + 0.012], 0.042);
+    if (F[2] || F[3]) rp.userData.hullGeo = rodOpen || (rodOpen = new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, true)); }
+  // a hipped or round one: its courses run round it from the apex (sides: 4 a camp's, more a cone); tied off in the owner's colour
+  function thatchCone3(g, cx, cz, r, y0, rise, sides, tc){
+    const sq = sides === 4, h = r * Math.SQRT1_2, M = sq ? 44 : 40, n = 3, L = 0.026, T = 0.075, sl = Math.hypot(rise, r);
+    const E = j => { if (!sq) { const a = j / M * 2 * Math.PI; return [Math.cos(a) * r, Math.sin(a) * r]; } const u = j / M * 4, s = Math.floor(u) % 4, f = (u % 1) * 2 - 1, c = 1 - 0.07 * Math.pow(Math.abs(f), 5), p = [[1, f], [-f, 1], [-1, -f], [f, -1]][s]; return [p[0] * h * c, p[1] * h * c]; };
+    const build = lift => { const rows = []; let seg; for (let j = 0; j < M; j++) { const [ex, ez] = E(j), at = (v, o) => { const k = v + 0.07 * Math.sin(Math.PI * Math.min(1, v)); return [cx + ex * k * (1 + o * rise / sl / r), y0 + rise * (1 - v) + o * r / sl, cz + ez * k * (1 + o * rise / sl / r)]; };
+        const P = [[cx, y0 + rise + 0.01, cz]], sg = [0]; let hem = 0;
+        for (let i = 0; i < n; i++) { const steps = 3, from = hem; hem = (i + 1) / n + (hash3(j, i * 7 + 3) - 0.4) * 0.05; if (i && lift) { P.push(at(from, 0)); sg.push(i); } for (let s = 1; s <= steps; s++) { const v = from + (hem - from) * s / steps; P.push(at(v, lift ? L * s / steps : L)); sg.push(s === steps ? (lift || i === n - 1 ? 3 : i + 1) : i); } }
+        P.push(at(hem - 0.02, -T * 0.6)); sg.push(5); P.push(at(hem - T * 0.9 / r, -T)); sg.push(5); P.push([cx, y0 + rise * 0.3, cz]); sg.push(-1); rows.push(P); seg = sg; }
+      return loft3(rows, seg, { round: true, smooth: 0.86, mats: STRAW3 }); };
+    const m = new THREE.Mesh(build(true), STRAW3.map(c => mat(c))); m.userData.hullGeo = m.geometry; g.add(m);
+    round(g, tc, cx, cz, 0.052, 0.046, y0 + rise - 0.035, y0 + rise + 0.02, 12, 'hull'); ball(g, '#d2ac58', cx, y0 + rise + 0.045, cz, 0.042, 0.95); return m; }
+  // ---- walls: soft inner lines, a post at each corner ----
+  const softs = new Map(), soft3 = c => softs.get(c) || softs.set(c, new THREE.LineBasicMaterial({ color: c })).get(c);
+  const WPOST = '#7d5a38', soft = wood => soft3(wood ? '#6a4a2c' : '#a4977f');
+  // a box's or a gabled block's faces, each wall split into post, wall, post (mat: the posts' index)
+  function posted(f, [x0, z0, x1, z1], w, m){ const out = []; for (const k in f) { if (!FACES.includes(k)) { out.push(f[k]); continue; } const [a, b] = k[0] === 'x' ? [z0, z1] : [x0, x1]; out.push(...stripFace(f[k], [a + w, b - w], [m, null, m])); } return out; }
+  // …a gable end's wall and its gable apart (mat: the gable's)
+  function gabled(f, m){ const out = []; for (const k in f) { const q = f[k], L = q.loop; if (!FACES.includes(k) || L.length !== 5) { out.push(q); continue; } out.push({ ...q, loop: [L[0], L[1], L[2], L[4]] }, { ...q, loop: [L[2], L[3], L[4]], holes: [], mat: m }); } return out; }
+  function mill3(g, e){
+    const a = ageOf(e), c = centerOf(e), bw = (e.w || 2) * HALF_TW, tc = teamColor(e.team), r0 = (a === 0 ? bw * 0.5 : bw * 0.46) / PX, r1 = (a === 0 ? bw * 0.27 : bw * 0.34) / PX, H = 48 / HPX, seg = a === 0 ? 6 : 20;
+    const faces = frustumFaces(c.x, c.y, r0, r1, H, seg, Math.PI / 4, a > 0), mixp = (p, q, k) => p.map((v, i) => v + (q[i] - v) * k), sides = faces.slice(0, seg), ends = faces.slice(seg);
+    if (a === 0) { const w = 0.13, out = []; for (const f of sides) { const [p, q, s, u] = f.loop; for (const [k0, k1, m] of [[0, w, 1], [w, 1 - w, 0], [1 - w, 1, 1]]) out.push({ ...f, mat: m, loop: [mixp(p, q, k0), mixp(p, q, k1), mixp(u, s, k1), mixp(u, s, k0)] }); }
+      solid(g, [WOOD.plankL + '|planks', WPOST], [...out, ...ends], { T: 0.1, thresh: 70 }); }
+    else { const band = (f, t0, t1, u0, u1, m) => { const [p, q, s, u] = f.loop, P = (k, t) => mixp(mixp(p, q, k), mixp(u, s, k), t); return { ...f, mat: m, loop: [P(u0, t0), P(u1, t0), P(u1, t1), P(u0, t1)] }; }, out = [];
+      if (a === 1) { sides.forEach((f, i) => { const post = i % 4 === 2; for (const [t0, t1, m] of [[0, 0.42, 0], [0.42, 0.5, 1], [0.5, 1, 0]]) if (post && !m) out.push(band(f, t0, t1, 0, 0.32, 0), band(f, t0, t1, 0.32, 0.68, 1), band(f, t0, t1, 0.68, 1, 0)); else out.push(band(f, t0, t1, 0, 1, m)); });
+        solid(g, [AGE_WALLS[1].gl + '|plaster', WOOD.beam], [...out, ...ends], { thresh: 70 }); }
+      else { const n = 8, L = []; for (let i = 0; i < n; i++) sides.forEach((f, j) => { const k = hash3(i * 5 + 1, ((j + i % 2 + seg) % seg >> 1) + 9); out.push(band(f, i / n, (i + 1) / n, 0, 1, k < 0.16 ? 1 : k > 0.82 ? 2 : 0)); const [p, q, s, u] = f.loop, P = (k2, t) => mixp(mixp(p, q, k2), mixp(u, s, k2), t); if (i) L.push(P(0, i / n), P(1, i / n)); if ((j + i) % 2 === 0) L.push(P(0, i / n), P(0, (i + 1) / n)); });
+        solid(g, ['#d6cdb9', '#c9bfaa', '#e2dac8'], [...out, ...ends], { thresh: 70 });
+        g.add(new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(L.map(V3))), soft3('#b3a78f'))); } }
+    if (a === 0) thatchCone3(piece(g), c.x, c.y, r1 + 0.12, H - 0.08, 27 / HPX, 12, tc);
+    else { const col = a === 1 ? '#96683c' : tc, R = r1 + 0.075, h = 24 / HPX, cap = own(new THREE.ConeGeometry(R, h, 28, 1, true).translate(0, h / 2, 0)), pc = piece(g);
+      const m = new THREE.Mesh(cap, mat(col + '|shingles')); m.position.set(c.x, H, c.y); m.userData.hullGeo = own(new THREE.ConeGeometry(R, h, 28).translate(0, h / 2, 0)); pc.add(m);
+      round(pc, shadeHex(col, 0.62), c.x, c.y, R - 0.01, R, H - 0.04, H + 0.001, 28, 'hull'); ball(pc, a === 1 ? '#7a5634' : '#d9b23c', c.x, H + h + 0.02, c.y, 0.035); }
+    if (!e.complete) return;
+    const D = r1 + 0.2, hy = H + 0.02, s45 = Math.SQRT1_2, sh = pole(g, WOOD.beam, [c.x, hy, c.y], [c.x + D * s45, hy, c.y + D * s45], 0.035); sh.name = 'millShaft';
+    const hub = new THREE.Group(), spin = new THREE.Group(), LS = 0.98, R0 = LS * 0.27; hub.position.set(c.x + D * s45, hy, c.y + D * s45); hub.rotation.set(0, Math.PI / 4, 0); spin.name = 'sails';
+    // a sail: a cloth widening to its tip, its bands one stuff with it, bound to the stock along one edge
+    const wAt = q => LS * (0.19 + 0.11 * (q - R0) / (LS - R0)), cloth = (q0, q1) => { const s = new THREE.Shape([[0, q0], [wAt(q0), q0], [wAt(q1), q1], [0, q1]].map(p => new THREE.Vector2(...p))); return own(new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: false })); };
+    for (let i = 0; i < 4; i++) { const arm = new THREE.Group(); arm.rotation.z = i * Math.PI / 2 + 0.6; const T = [0, 0.27, 0.52, 0.77, 1].map(k => R0 + (LS - R0) * k);
+      for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(cloth(T[k], T[k + 1]), mat(k % 2 ? tc : '#f0ead8')); if (!k) m.userData.hullGeo = cloth(R0, LS); arm.add(m); }
+      pole(arm, '#8f6239', [0, 0, 0.006], [0, LS + 0.035, 0.006], 0.022).userData.hullW = HULL; spin.add(arm); }
+    const disc = (rad, d, col, z) => { const geo = own(new THREE.CylinderGeometry(rad, rad, d, 18).rotateX(Math.PI / 2)), m = new THREE.Mesh(geo, mat(col)); m.position.z = z; m.userData.hullGeo = geo; spin.add(m); };
+    disc(0.095, 0.05, '#7d5c40', 0.025); disc(0.03, 0.03, '#b9b2a4', 0.06); hub.add(spin); g.add(hub);
+  }
+  // ---- the objects round them, one set (the 2D's gear) ----
+  const lathe3 = (g, col, pr, x, y, z, n = 16) => { const geo = own(new THREE.LatheGeometry(pr.map(([q, h]) => new THREE.Vector2(Math.max(q, 1e-4), h)), n)); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, mat(col)); m.userData.hullGeo = geo; m.position.set(x, y, z); g.add(m); return m; };
+  const rod3 = (g, col, a, b, r) => { const m = pole(g, col, a, b, r); m.userData.hullW = HULL; return m; };
+  function cask3(g, x, y, z, w, h, col = '#a37748'){ lathe3(g, col, [[0, 0], [0.84, 0], [0.97, 0.25], [1, 0.5], [0.97, 0.75], [0.84, 1], [0, 1]].map(([q, v]) => [q * w, v * h]), x, y, z); for (const k of [0.22, 0.7]) round(g, '#4d4238', x, z, w * 1.015, w * 1.015, y + h * k, y + h * k + 0.022, 16, false); round(g, '#c69c68', x, z, w * 0.72, w * 0.72, y + h, y + h + 0.004, 16, false); }
+  function sack3(g, x, z, w, h, col){ lathe3(g, col, [[0, 0], [0.85, 0], [1, 0.12], [0.98, 0.3], [0.78, 0.6], [0.42, 0.88], [0.22, 1], [0.42, 1.18], [0, 1.12]].map(([q, v]) => [q * w, v * h]), x, 0, z); round(g, '#6e4c2c', x, z, w * 0.27, w * 0.27, h * 0.96, h * 1.03, 12, false); }
+  function crate3(g, x, z, a, h){ const F = [x - a, z - a, x + a, z + a], c = '#a87c48', b = a * 0.28 / 2 / a; boxAt(g, '#c0935a|planks', ...F, 0, h, 'hull'); for (const f of FACES) { for (const [u0, u1, v0, v1] of [[0, 1, 0, 0.16], [0, 1, 0.84, 1], [0, b, 0.16, 0.84], [1 - b, 1, 0.16, 0.84]]) onFace(g, c, f, ...F, u0, u1, v0 * h, v1 * h, 0.01); } }
+  function log3(g, x, y, z, len, r, col = TREE_BARK){ rod3(g, col, [x - len / 2, y, z], [x + len / 2, y, z], r); for (const s of [-1, 1]) for (const [q, c, d] of [[0.92, TREE_CUT, 0.002], [0.62, '#c69a68', 0.003], [0.5, TREE_CUT, 0.004], [0.2, '#c69a68', 0.005]]) { const m = new THREE.Mesh(own(new THREE.CircleGeometry(r * q, 18).rotateY(s * Math.PI / 2)), mat(c)); m.position.set(x + s * (len / 2 + d), y, z); g.add(m); } }
+  function stump3(g, x, z, r, h){ lathe3(g, TREE_BARK, [[0, 0], [1.25, 0], [1.02, 0.3], [0.96, 1], [0, 1]].map(([q, v]) => [q * r, v * h]), x, 0, z); for (const [q, c, d] of [[0.88, TREE_CUT, 0.002], [0.6, '#c69a68', 0.003], [0.48, TREE_CUT, 0.004], [0.2, '#c69a68', 0.005]]) round(g, c, x, z, r * q, r * q, h, h + d, 18, false); }
+  // a window's frame: four strips round its opening (u its middle along the face)
+  function frame3(g, col, f, box, u, y0, w, h){ const len = f[0] === 'x' ? box[3] - box[1] : box[2] - box[0], b = 0.034, a = u - w / 2 / len, c = u + w / 2 / len, q = b / len; for (const [u0, u1, v0, v1] of [[a - q, c + q, y0 - b, y0], [a - q, c + q, y0 + h, y0 + h + b], [a - q, a, y0, y0 + h], [c, c + q, y0, y0 + h]]) onFace(g, col, f, ...box, u0, u1, v0, v1, 0.02); }
+  function dummy3(g, x, z){ const Y = 0.41, tuft = (px, py, pz, ax_, s) => { const geo = own(new THREE.ConeGeometry(0.05, 0.1, 7)); if (ax_ === 'z') geo.rotateX(-s * Math.PI / 2); const m = new THREE.Mesh(geo, mat('#e3bd55')); m.userData.hullGeo = geo; m.position.set(px, py, pz); g.add(m); };
+    rod3(g, '#8a6440', [x, 0, z], [x, Y, z], 0.032); tuft(x, 0.12, z, 'y'); for (const s of [-1, 1]) tuft(x, Y, z + s * 0.215, 'z', -s);
+    lathe3(g, '#cbae7d', [[0, 0.13], [0.105, 0.13], [0.115, 0.22], [0.1, 0.36], [0.085, 0.45], [0.045, 0.49], [0, 0.49]], x, 0, z, 14).scale.x = 0.8; rod3(g, '#cbae7d', [x, Y, z - 0.2], [x, Y, z + 0.2], 0.05);
+    const hd = lathe3(g, '#e0c48f', [[0, 0], [0.035, 0], [0.095, 0.07], [0.1, 0.12], [0.07, 0.185], [0, 0.205]], x, 0.485, z, 16); round(g, '#7a4f2a', x, z, 0.045, 0.045, 0.478, 0.502, 12, false); return hd; }
+  function target3(g, x, z){ const y = 0.42, disc = (r, d0, d1, c, hull) => { const geo = own(new THREE.CylinderGeometry(r, r, d1 - d0, 24).rotateZ(-Math.PI / 2)), m = new THREE.Mesh(geo, mat(c)); if (hull) m.userData.hullGeo = geo; m.position.set(x + (d0 + d1) / 2, y, z); g.add(m); };
+    for (const s of [-1, 1]) rod3(g, '#8a6440', [x + 0.03, 0, z + s * 0.17], [x - 0.02, y + 0.1, z + s * 0.06], 0.026); rod3(g, '#7a5838', [x - 0.2, 0, z], [x - 0.04, y, z], 0.024);
+    disc(0.2, 0, 0.07, '#d9b14a', true); for (const [r, d, c] of [[0.15, 0.073, '#f5f0e2'], [0.1, 0.076, '#c8402f'], [0.048, 0.079, '#f5f0e2']]) disc(r, 0.06, d, c); }
+  function rack3(g, x, z){ for (const s of [-1, 1]) rod3(g, '#8a6440', [x, 0, z + s * 0.21], [x, 0.27, z + s * 0.21], 0.028); rod3(g, '#8a6440', [x + 0.02, 0.24, z - 0.21], [x + 0.02, 0.24, z + 0.21], 0.022);
+    for (const k of [-0.12, 0, 0.12]) { rod3(g, '#b07a42', [x + 0.05, 0, z + k], [x - 0.02, 0.54, z + k], 0.016); const geo = own(new THREE.ConeGeometry(0.036, 0.13, 4)), m = new THREE.Mesh(geo, mat('#c9cfd3')); m.scale.x = 0.5; m.userData.hullGeo = geo; m.position.set(x - 0.026, 0.6, z + k); g.add(m); } }
+  // a gold bar or a dressed block, its top drawn in a little
+  function block3(g, col, x, z, a, b, y0, h, taper = 0.05){ const k = 1 - taper, q = [[-1, -1], [1, -1], [1, 1], [-1, 1]], lo = q.map(([i, j]) => [x + i * a, y0, z + j * b]), hi = q.map(([i, j]) => [x + i * a * k, y0 + h, z + j * b * k]);
+    solid(g, col, [{ loop: hi, out: [0, 1, 0] }, { loop: lo, out: [0, -1, 0] }, ...q.map((_, i) => { const n = (i + 1) % 4; return { loop: [lo[i], lo[n], hi[n], hi[i]], out: [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]][i] }; })], { line: soft3(shadeHex(col, 0.66)) }); }
+  function dock3(g, e){
+    const F = dockFrame(e), L = DOCK_LAY, Y = L.y, T = 0.075, a = ageOf(e), tc = teamColor(e.team), at = (u, v) => { const [x, z] = F.T(u, v); return [e.x + x, e.y + z]; }, o = q0 => { const q = F.R(q0); return [e.x + q[0], e.y + q[1], e.x + q[2], e.y + q[3]]; };
+    const pile = (u, v, y1, w, rope) => { const [x, z] = at(u, v); round(g, '#7a5838', x, z, w, w, -0.04, y1, 14, 'hull', '#a8845a'); if (rope) round(g, '#dcc28c', x, z, w + 0.012, w + 0.012, y1 - 0.095, y1 - 0.045, 14, false);
+      const ring = new THREE.Mesh(own(new THREE.RingGeometry(w + 0.035, w + 0.055, 24).rotateX(-Math.PI / 2)), new THREE.MeshBasicMaterial({ color: '#a9c9e2' })); ring.position.set(x, 0.004, z); g.add(ring); };
+    const hd = L.decks[2].r; for (const [u, v] of L.piles) if (v < 2.3) pile(u, v, Y - T, 0.05);
+    for (const u of [hd[0] - 0.02, hd[2] + 0.02]) for (const v of [hd[1] - 0.02, hd[3] + 0.02]) pile(u, v, Y + 0.17, 0.052, true);
+    // the decks one platform: its planks run out to sea, a beam round its edge
+    const [A, B, C] = L.decks.map(d => d.r), P = [[A[0], A[1]], [B[2], B[1]], [B[2], C[1]], [C[2], C[1]], [C[2], C[3]], [C[0], C[3]], [C[0], C[1]], [B[0], C[1]], [B[0], A[3]], [A[0], A[3]]].map(p => at(...p)), up = y => P.map(([x, z]) => [x, y, z]);
+    const area = P.reduce((s, p, i) => { const q = P[(i + 1) % P.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0), sg = Math.sign(area);
+    const edge = P.map((p, i) => { const q = P[(i + 1) % P.length]; return { loop: [[p[0], Y - T, p[1]], [q[0], Y - T, q[1]], [q[0], Y, q[1]], [p[0], Y, p[1]]], out: [(q[1] - p[1]) * sg, 0, -(q[0] - p[0]) * sg], mat: 1 }; });
+    solid(g, ['#b48e5c|' + (F.ridgeX ? 'deckX' : 'deck'), '#8f6a43'], [{ loop: up(Y), out: [0, 1, 0] }, { loop: up(Y - T), out: [0, -1, 0], mat: 1 }, ...edge], { line: soft(true) });
+    // the hut
+    const hg = new THREE.Group(), hb = o(L.house), H = L.wallH, f = houseFaces(...hb, H, L.rise, F.ridgeX); hg.position.y = Y; g.add(hg);
+    if (a >= 2) { solid(hg, AGE_WALLS[2].gl + '|plaster', Object.values(f), { line: soft(false) }); for (const fc of FACES) timberFrame(hg, '#57432e', fc, hb, H, -1); }
+    else solid(hg, ['#b89868|planks', WPOST], posted(f, hb, 0.06, 1), { line: soft(true) });
+    if (a === 0) thatchRoof3(hg, tc, hb, H, L.rise, F.ridgeX, []); else roofOn(hg, tc + '|shingles', hb, H, L.rise, 0.035, F.ridgeX, 0.07, 0.07, 0.07);
+    for (const [u0, v, u1] of L.racks) { const [ax_, az] = at(u0, v), [bx, bz] = at(u1, v), top = Y + L.rackH;
+      for (const [x, z] of [[ax_, az], [bx, bz]]) pole(g, '#8a6440', [x, Y, z], [x, top, z], 0.032).userData.hullW = HULL;
+      pole(g, '#a07a4e', [ax_, top - 0.05, az], [bx, top - 0.05, bz], 0.022).userData.hullW = HULL;
+      for (const k of [0.23, 0.5, 0.77]) { const fish = fish3(); fish.rotation.y = -Math.atan2(bz - az, bx - ax_); fish.position.set(ax_ + (bx - ax_) * k, top - 0.06, az + (bz - az) * k); g.add(fish); } }
+    for (const [u, v, w] of [[1.12, 2.62, 0.09], [1.34, 2.52, 0.072]]) { const [x, z] = at(u, v); cask3(g, x, Y, z, w, w * 2.4); }
+  }
+  // a fish hung by its tail: one flat body, its back in shade
+  function fish3(){ const g = new THREE.Group(), body = (x0, x1) => { const s = new THREE.Shape(); s.moveTo(0, -0.03); if (x0 < 0) { s.lineTo(-0.045, 0); s.lineTo(-0.014, -0.06); s.bezierCurveTo(-0.075, -0.12, -0.07, -0.22, 0, -0.29); } if (x1 > 0) { if (x0 === 0) s.lineTo(0, -0.29); s.bezierCurveTo(0.07, -0.22, 0.075, -0.12, 0.014, -0.06); s.lineTo(0.045, 0); } s.closePath(); return own(new THREE.ExtrudeGeometry(s, { depth: 0.034, bevelEnabled: false, curveSegments: 6 }).translate(0, 0, -0.017)); };
+    const m = new THREE.Mesh(body(-1, 0), mat('#dfe7ea')); m.userData.hullGeo = body(-1, 1); g.add(m, new THREE.Mesh(body(0, 1), mat('#9db3be'))); for (const s of [-1, 1]) ball(g, '#111111', -0.02, -0.235, s * 0.017, 0.009).userData.hullGeo = null; return g; }
   function thatchRoof(g, tc, box, wallH, rise, alongX, flush = null){
-    const [x0, z0, x1, z1] = box, T = 0.085, over = 0.16, end = 0.14, F = flush || [];
-    const half = (alongX ? z1 - z0 : x1 - x0) / 2, hw = half + over, eY = wallH - 0.06, rY = wallH + rise + T * 0.6, slope = (rY - eY) / hw;
-    // (the shape's + side is the low-across side once turned along x; the slope the same either way, so a flush eave sits higher)
-    const lowAcross = alongX ? 1 : -1, hwP = half + (F[lowAcross > 0 ? 0 : 1] ? 0.012 : over), hwN = half + (F[lowAcross > 0 ? 1 : 0] ? 0.012 : over), eP = rY - slope * hwP, eN = rY - slope * hwN;
-    const e0 = F[2] ? 0.03 : end, e1 = F[3] ? 0.03 : end, open = F[2] || F[3];
-    // the cross-section (s across the ridge, y up): outer surface eave → crown → eave, a rounded nose at each eave,
-    // the underside a thickness T below
-    const sh = new THREE.Shape(), n = 0.35 * T;
-    sh.moveTo(-hwN, eN + n); sh.quadraticCurveTo(-hwN - n * 0.4, eN - n * 0.3, -hwN + n, eN - n * 0.2);    // the − nose, curled under
-    sh.lineTo(0, rY - T * 1.7);                                                                             // underside up to the apex
-    sh.lineTo(hwP - n, eP - n * 0.2); sh.quadraticCurveTo(hwP + n * 0.4, eP - n * 0.3, hwP, eP + n);       // the + nose
-    sh.lineTo(T * 1.1, rY - T * 1.1 * slope * 0.9); sh.quadraticCurveTo(0, rY + T * 0.15, -T * 1.1, rY - T * 1.1 * slope * 0.9);   // the rounded crown
-    sh.lineTo(-hwN, eN + n);
-    const len = (alongX ? x1 - x0 : z1 - z0) + e0 + e1 - 0.06;
-    const geo = own(new THREE.ExtrudeGeometry(sh, { depth: len, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.025, bevelSegments: 3, curveSegments: 6 }));
-    const hg = open ? openEnded(geo, 'z', F[2] ? 0.001 : null, F[3] ? len - 0.001 : null) : geo;   // (extruded along z: its start is the low end)
-    for (const q of open ? [geo, hg] : [geo]) { if (alongX) q.rotateY(Math.PI / 2).translate(x0 - e0 + 0.03, 0, (z0 + z1) / 2); else q.translate((x0 + x1) / 2, 0, z0 - e0 + 0.03); }
-    const m = new THREE.Mesh(geo, mat(THATCH)); m.userData.hullGeo = hg; g.add(m);
-    const top = rY + T * 0.05;
-    const rp = alongX ? pole(g, tc, [x0 - e0, top, (z0 + z1) / 2], [x1 + e1, top, (z0 + z1) / 2], 0.042) : pole(g, tc, [(x0 + x1) / 2, top, z0 - e0], [(x0 + x1) / 2, top, z1 + e1], 0.042);
-    if (open) rp.userData.hullGeo = rodOpen || (rodOpen = new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, true));   // (the ridge roll runs on too: no ring round its end)
+    return thatchRoof3(g, tc, box, wallH, rise, alongX, flush || []);   // (the ridge roll runs on too: no ring round its end)
   }
   // A turned thatch roof (the mill's cone: many sides; a camp's hipped pyramid: 4, turned to the walls): the straw
   // bulging out from the apex and curling under at the eave into a fat lip
@@ -1303,8 +1441,10 @@ if ( vShW.w > 0.5 ) {
   const V3 = (a) => new THREE.Vector3(...a);
   // What an opening looks into: its inside — the reveal's sides, its floor and its back — the wall's own colour darkened
   // (little light gets in), lit so each surface shades apart; not black.
+  const WINDOW_ROOM = '#33261d';   // (a window's: nearly dark, as the 2D's)
   const INTERIOR_MATS = new Set(), ROOM_SHADE = 0.5;
-  function interiorMat(col){
+  function interiorMat(col, room){   // (room: a colour of its own instead)
+    if (room) { const m = mat(room); INTERIOR_MATS.add(m); return m; }
     const [c, detail] = col.split('|'), n = parseInt(c.slice(1), 16), ch = v => Math.round(v * ROOM_SHADE).toString(16).padStart(2, '0');
     const m = mat('#' + ch(n >> 16) + ch((n >> 8) & 255) + ch(n & 255) + (detail ? '|' + detail : ''));
     INTERIOR_MATS.add(m); return m; }
@@ -1409,14 +1549,14 @@ if ( vShW.w > 0.5 ) {
   // depth: the walls' thickness (a site's cut shows it); top (a material index): the walls are built that thick here too
   // — their top and back drawn from it (wallBody; a wall's back in its f.lining), not as faces of their own; line: the
   // inner edges' ink
-  function solid(g, cols, faces, { T = 0.06, thresh, depth = T, top = null, line = ink } = {}){
+  function solid(g, cols, faces, { T = 0.06, thresh, depth = T, top = null, line = ink, room = null } = {}){
     cols = [].concat(cols);
     // Built near the origin and moved into place: at map coordinates float error left a wall's top unclipped at a corner
     // (a second crown face over the first, flickering, its diagonal inked). A whole-tile shift keeps the values exact.
     const ox = Math.floor(Math.min(...faces.flatMap(f => f.loop.map(p => p[0])))), oz = Math.floor(Math.min(...faces.flatMap(f => f.loop.map(p => p[2]))));
     faces = faces.map(f => ({ ...f, loop: f.loop.map(p => [p[0] - ox, p[1], p[2] - oz]), holes: (f.holes || []).map(h => ({ ...h, at: [h.at[0] - ox, h.at[1], h.at[2] - oz] })) }));
     const ws = top == null ? null : { D: depth, top };
-    const rims = [], m = new THREE.Mesh(solidGeo(faces, T, cols.length, true, rims, false, ws), cols.map(c => mat(c)).concat(interiorMat(cols[0])));
+    const rims = [], m = new THREE.Mesh(solidGeo(faces, T, cols.length, true, rims, false, ws), cols.map(c => mat(c)).concat(interiorMat(cols[0], room)));
     const plain = solidGeo(faces, T, cols.length, false, [], false, ws);
     m.add(new THREE.LineSegments(own(creaseEdges(plain, thresh)), line));
     if (rims.length) { const rl = new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(rims)), line); rl.userData.rims = true; m.add(rl); }
@@ -1474,7 +1614,6 @@ if ( vShW.w > 0.5 ) {
   const hole = (face, [x0, z0, x1, z1], u, y0, w, h) => ({
     at: face[0] === 'x' ? [face === 'x0' ? x0 : x1, y0, z0 + (z1 - z0) * u] : [x0 + (x1 - x0) * u, y0, face === 'z0' ? z0 : z1], w, h,
   });
-  const SILL = 0.012; // a door's threshold: a hole may not touch its face's edge
   // A one-piece gable roof shell of thickness t over [x0,x1]×[z0,z1] (top
   // surface from eaveTop at the edges to ridgeTop mid-span), ridge along x (or z).
   // roofOn: the shell resting on houseFaces walls — its underside IS the gable
@@ -1502,6 +1641,9 @@ if ( vShW.w > 0.5 ) {
     else roofShell(g, col, x0 - s0, z0 - e0, x1 + s1, z1 + e1, v0, ridgeTop, t, false, s0 + half, v1, [F[2], F[3]]);
   }
   // Pyramid (square base side 1 at y=0, apex y=1) scaled over a footprint.
+  function roof3(g, tc, x0, z0, x1, z1, y0, rise, lip = 0.046){ const A = [(x0 + x1) / 2, y0 + rise, (z0 + z1) / 2], q = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], up = q.map(([x, z]) => [x, y0, z]), lo = q.map(([x, z]) => [x, y0 - lip, z]), F = [];
+    [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]].forEach((n, i) => { const j = (i + 1) % 4; F.push({ loop: [up[i], up[j], A], out: [n[0], 1, n[2]] }); if (lip) F.push({ loop: [lo[i], lo[j], up[j], up[i]], out: n, mat: 1 }); }); F.push({ loop: lip ? lo : up, out: [0, -1, 0], mat: 1 });
+    solid(g, [tc + '|shingles', shadeHex(tc, 0.72)], F, { line: soft3(shadeHex(tc, 0.62)) }); }
   function pyramid(g, col, x0, z0, x1, z1, y0, rise){
     // (no base: it lies on what carries it — a damaged one's crumbling sides showed it fighting that top)
     if (!pyramidGeo) pyramidGeo = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1, true).rotateY(Math.PI / 4).translate(0, 0.5, 0);
@@ -1825,8 +1967,9 @@ if ( vShW.w > 0.5 ) {
       const wallH = 16 / HPX, roofH = 20 / HPX, tc = teamColor(e.team), L = houseLayout(e);
       const wall = a === 0 ? WOOD.plankL : AGE_WALLS[Math.min(a, 2)].gl, beam = a >= 2 ? '#57432e' : WOOD.beam;
       const thick = 0.035, rise = roofH - thick, f = houseFaces(x0, z0, x1, z1, wallH, rise, true, !e.complete || e.openTop);
-      solid(g, wall + (a === 0 ? '|planks' : '|plaster'), Object.values(f));
-      if (a > 0) for (const fc of FACES) timberFrame(g, beam, fc, box, wallH, L.braceBay(fc));   // (no door: the house reads cleaner without one)
+      if (a !== 1) { if (a === 0) solid(g, [wall + '|planks', WPOST], posted(f, box, 0.075, 1), { line: soft(true) }); else solid(g, ['#d8d0bd|stone', wall + '|plaster'], gabled(f, 1), { line: soft(false) }); }
+      else solid(g, wall + (a === 0 ? '|planks' : '|plaster'), Object.values(f), { line: soft(false) });
+      if (a > 0 && !(a >= 2)) for (const fc of FACES) timberFrame(g, beam, fc, box, wallH, L.braceBay(fc));   // (no door: the house reads cleaner without one)
       // the roof: Dark thatch (thick, deep eaves) under the owner's ridge roll; later the owner's shingles
       const rp = piece(g);
       const flush = houseFlush(e);   // (hard against another house: no overhang on that side)
@@ -1837,6 +1980,7 @@ if ( vShW.w > 0.5 ) {
       if (a >= 1) { // chimney: along the ridge (per house), 30% down the +z slope, 16px proud; a dark flue, smoke from it
         const cx = x0 + L.chimney, cz = z0 + 0.665, top = wallH + 0.67 * roofH + 16 / HPX, ch = piece(g), capT = top + 3 / HPX;
         boxAt(ch, '#9a4a34', cx - 0.08, cz - 0.08, cx + 0.08, cz + 0.08, wallH, top);
+        for (const k of [0.12, 0.24, 0.36]) boxAt(ch, '#7f3b29', cx - 0.082, cz - 0.082, cx + 0.082, cz + 0.082, top - k, top - k + 0.012, false);
         boxAt(ch, '#8d857a', cx - 0.11, cz - 0.11, cx + 0.11, cz + 0.11, top, capT);
         boxAt(ch, '#1c1208', cx - 0.045, cz - 0.045, cx + 0.045, cz + 0.045, capT - 0.004, capT + 0.002, false);
         (g.userData.smoke = g.userData.smoke || []).push([cx, capT + 0.01, cz]);
@@ -1849,17 +1993,17 @@ if ( vShW.w > 0.5 ) {
     TC(g, e){
       const a = ageOf(e), W = e.w || 4, k = W / 3, x = e.x, z = e.y, mid = W / 2, tc = teamColor(e.team);
       const keepH = 74 * k / HPX, hK = (a === 1 ? 40 : 36) * k / HPX, hO = 30 * k / HPX, fas = 3.5 * k / HPX, rimD = 5 * k / HPX;
-      const wood = a === 0, kL = wood ? WOOD.plankL + '|planks' : a === 1 ? '#f0e4c6|plaster' : '#c7bea9|rough', kT = shadeHex(tc, 0.85) + '|planks';   // (the roof deck: team-coloured planks)
+      const wood = a === 0, kL = wood ? WOOD.plankL + '|planks' : a === 1 ? AGE_WALLS[1].gl + '|plaster' : '#c7bea9|rough', kT = shadeHex(tc, 0.85) + '|planks';   // (the roof deck: team-coloured planks)
       const box = [x, z, x + mid, z + mid], rimW = mid * (1 - 38 / 48) / 2 * (a === 1 ? 0.6 : 1);
       // The keep, with a real parapet: walls rimW thick round a deck recessed rimD below their top (the art's inset roof).
       // The rim and the parapet's inner faces are those walls' top and back (solid's top/back): one body, a site's too.
       const F = keepH - rimD, [i0, j0, i1, j1] = [x + rimW, z + rimW, x + mid - rimW, z + mid - rimW];
-      const outer = boxFaces(...box, 0, keepH), deck = { ...boxFaces(i0, j0, i1, j1, F, keepH).bottom, out: [0, 1, 0], mat: 1 }, wH = 14 * k / HPX;
+      const outer = boxFaces(...box, 0, keepH), deck = { ...boxFaces(i0, j0, i1, j1, F, keepH).bottom, out: [0, 1, 0], mat: 1 }, wH = (12) * k / HPX, wU = wood0 => wood0 ? [0.5] : a >= 2 ? [0.27, 0.73] : [0.28, 0.72], wY = ([54, 57, 58][Math.min(2, a)] * k / HPX) - wH / 2;
       const cren = a >= 2 ? crenelFaces(...box, 0, keepH, [0, 1, 2, 3].flatMap(m => [0, 3].flatMap(n => [[m, n], [n, m]])).map(([mx, mz]) => [x + rimW / 2 + (mid - rimW) * mx / 3, z + rimW / 2 + (mid - rimW) * mz / 3]).filter((p, i, A) => A.findIndex(q => q[0] === p[0] && q[1] === p[1]) === i), rimW, 7 * k / HPX) : null;   // (Castle: the walls rise into the merlons, corners too: one piece)
       if (cren) for (const f of FACES) { outer[f] = cren[f]; outer[f].lining = 2; }   // (its parapet and merlons dressed inside, as their crowns)
       const corners = cren ? 3 : null;   // (Castle: the corner columns, one merlon wide, in a lighter stone: strips of the walls — see below)
-      if (!wood) { for (const f of FACES) for (const u of a >= 2 ? [0.24, 0.76] : [0.34, 0.66]) outer[f].holes.push(hole(f, box, u, keepH * (a === 1 ? 0.75 : 0.68) - wH / 2, 6 * k / 32, wH)); }   // (two windows a face; Dark one)
-      else for (const f of FACES) outer[f].holes.push(hole(f, box, 0.5, keepH * 0.7 - wH / 2, 8 * k / 32, wH));
+      if (!wood) { for (const f of FACES) for (const u of wU(false)) outer[f].holes.push(hole(f, box, u, wY, 6 * k / 32, wH)); }   // (two windows a face; Dark one)
+      else for (const f of FACES) outer[f].holes.push(hole(f, box, 0.5, wY, 8 * k / 32, wH));
       // Under the decks the keep's two front walls are in their shade (as the 2D): a dark sheet a hair off each, from the
       // ground to where the decks meet them. (Whole and standing only: a site or a ruin has no decks to shade it.)
       if (e.complete && !e.openTop) { const dH = hK - fas * 0.5, sm = tcShadeMat || (tcShadeMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: SHADOW, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
@@ -1869,9 +2013,11 @@ if ( vShW.w > 0.5 ) {
       if (a === 1) {   // Feudal: the walls one piece, stone up to the cloths, plaster above (no box inside)
         const sY = hK - 0.02, lo = boxFaces(...box, 0, sY), up = boxFaces(...box, sY, keepH - 6 * k / HPX);   // (up to the top plate's foot: the plate is the top)
         for (const f of FACES) { up[f].holes = outer[f].holes; up[f].cut = true; up[f].lining = 2; lo[f].mat = 3; }   // (plaster: cut, never pressed onto the stone; lined with the rim's planks)
-        solid(g, [kL, kT, kR, '#cfc6b3|rough'], [...FACES.map(f => lo[f]), ...FACES.map(f => up[f]), outer.bottom, deck], { T: 0.08, depth: rimW, top: 2 }); }
+        solid(g, [kL, kT, kR, '#e6dac4|rough'], [...FACES.map(f => lo[f]), ...FACES.map(f => up[f]), outer.bottom, deck], { T: 0.08, depth: rimW, top: 2, room: WINDOW_ROOM }); }
       else { const walls = FACES.flatMap(f => corners == null ? [outer[f]] : stripFace(outer[f], f[0] === 'z' ? [x + rimW, x + mid - rimW] : [z + rimW, z + mid - rimW], [corners, null, corners]));
-        solid(g, [kL, kT, kR, '#e4ddcc|stone'], [...walls, outer.bottom, deck], { T: 0.08, depth: rimW, top: 2 }); }   // (a crenelled one: its merlons' crowns, sides and backs the same top and back)
+        solid(g, [kL, kT, kR, '#e4ddcc'], [...walls, outer.bottom, deck], { T: 0.08, depth: rimW, top: 2, room: WINDOW_ROOM }); }   // (a crenelled one: its merlons' crowns, sides and backs the same top and back)
+      if (wood) for (const f of FACES) for (const u of [0, 1 - 0.065]) onFace(g, WPOST, f, ...box, u, u + 0.065, 0, keepH, 0.014);
+      for (const f of FACES) for (const u of wU(wood)) frame3(g, a >= 2 ? '#e4ddcc' : WPOST, f, box, u, wY, (wood ? 8 : 6) * k / 32, wH);
       const nAcc = g.children.length;   // (the parts laid over the keep's walls from here: siteCut)
       // a ring beam round the keep (its faces o thick: top and back the ring's; the underside, seen from below, its own) — a
       // piece, as the cloths: a site sets it in place whole once the walls reach it (a ruin's comes down with them)
@@ -1880,11 +2026,12 @@ if ( vShW.w > 0.5 ) {
         const under = [[[x - o, y0, z - o], [x + mid + o, y0, z - o], [x + mid, y0, z], [x, y0, z]], [[x + mid + o, y0, z - o], [x + mid + o, y0, z + mid + o], [x + mid, y0, z + mid], [x + mid, y0, z]],
           [[x + mid + o, y0, z + mid + o], [x - o, y0, z + mid + o], [x, y0, z + mid], [x + mid, y0, z + mid]], [[x - o, y0, z + mid + o], [x - o, y0, z - o], [x, y0, z], [x, y0, z + mid]]];
         solid(piece(g), topCol ? [col, topCol] : col, [...FACES.map(f => O[f]), ...under.map(loop => ({ loop, out: [0, -1, 0] }))], { depth: o + inner, top: topCol ? 1 : 0 }); };
+      if (a === 1) for (const f of FACES) for (const [u0, u1] of [[0, 0.05], [0.475, 0.525], [0.95, 1]]) onFace(g, WOOD.beam, f, ...box, u0, u1, hK, keepH - 5 * k / HPX, 0.016);   // (the plaster storey's posts: its corners, and one between the windows)
       const beamH = 6 * k / HPX, beamO = 0.1;   // (the ring the cloths hang from: below)
       if (a === 1) ringBeam('#5e4330', keepH - beamH, keepH, beamO, '#7a5a40|planks', rimW);   // Feudal: a plate round the plaster storey's top — one wooden ring, the rim and parapet round the deck
       if (a >= 2) {   // Castle: a team shield between the windows
         // a shield: the team's colour, a gold quarter — a piece (hung, not built): a site hangs it whole once the wall is up
-        const sh = (cx, cz, alongX, o) => { const w = 8 * k / HPX, h = 10 * k / HPX, y0 = keepH * 0.66 - h / 2, sp = piece(g);
+        const sh = (cx, cz, alongX, o) => { const w = 8 * k / HPX, h = 10 * k / HPX, y0 = (58 * k / HPX) - h / 2, sp = piece(g);
           const B = (u0, u1, y0b, y1b, col, d0, d1) => alongX ? boxAt(sp, col, cx + u0, Math.min(cz + d0, cz + d1), cx + u1, Math.max(cz + d0, cz + d1), y0b, y1b, false) : boxAt(sp, col, Math.min(cx + d0, cx + d1), cz + u0, Math.max(cx + d0, cx + d1), cz + u1, y0b, y1b, false);
           B(-w / 2, w / 2, y0, y0 + h, tc, 0, o); B(0.001, w / 2 - 0.001, y0 + h / 2, y0 + h - 0.001, '#e6c34a', o, o * 1.8); B(-w / 2 + 0.001, -0.001, y0 + 0.001, y0 + h / 2, '#e6c34a', o, o * 1.8); };   // (the gold quarters: plates on its face, a hair inside its edges)
         // (one shield a face, centred between the two windows)
@@ -1895,7 +2042,7 @@ if ( vShW.w > 0.5 ) {
       const cOut = a >= 1 ? 0.1 : 0;   // (the cloths hang from under the beam round the keep: from its outer face)
       canvasAwning(piece(g), [x + mid + cOut, z], [x + mid + cOut, z + mid], [x + W, z], [x + W, z + mid], hK, hO, tc, k);
       canvasAwning(piece(g), [x, z + mid + cOut], [x + mid, z + mid + cOut], [x, z + W], [x + mid, z + W], hK, hO, tc, k);
-      if (a >= 1) ringBeam(a === 1 ? '#5e4330' : '#d8d0bd|stone', hK, hK + beamH, beamO);   // the beam each cloth hangs from (Feudal a timber, Castle a stone ledge): one ring
+      if (a >= 1) ringBeam(a === 1 ? '#5e4330' : '#d8d0bd', hK, hK + beamH, beamO);   // the beam each cloth hangs from (Feudal a timber, Castle a stone ledge): one ring
       for (let i = nAcc; i < g.children.length; i++) if (!g.children[i].userData.piece) g.children[i].traverse(o => { if (o.isMesh) o.userData.siteCut = true; });
       // Posts under the outer corners, up to the cloth where it stands: its sag down the slope, its fold across it
       const run = W - mid - cOut, under = (d, a) => { const t = (d - cOut) / run, u = a / mid, c = (u * TC_CANVAS.n) % 1; const soft = 0.45; return hK + (hO - hK) * t - (TC_CANVAS.sag * soft * 4 * t * (1 - t) + TC_CANVAS.fold * t * (2 - t) * Math.sin(Math.PI * c) + TC_CANVAS.drape * soft * 4 * u * (1 - u) * t * t) * k / HPX - TC_CANVAS.thick * 0.6 * k / HPX; };   // (its top up inside the cloth, short of where its outline would show through)
@@ -1913,12 +2060,10 @@ if ( vShW.w > 0.5 ) {
         const crate = (cx, cz, h = 0.27) => boxAt(g, '#c9a26e', cx - h / 2, cz - h / 2, cx + h / 2, cz + h / 2, 0, h, 'hull');
         // lined along each awning's outer eave, between its posts (the ground under the cloth stays free to walk)
         const L = mid - 2 * pi - 0.5, A = t => [x + W - 0.32, z + pi + 0.25 + L * t], B = t => [x + pi + 0.25 + L * t, z + W - 0.32];
-        barrel(...A(0)); barrel(...A(0.3)); sack(...A(0.62), '#e3d3a8');
-        if (a >= 1) { const [ax2, az2] = A(1); round(g, '#7a5a3a', ax2, az2, 0.09, 0.09, 0, 0.14, 10, 'hull'); boxAt(g, '#4d5257', ax2 - 0.05, az2 - 0.11, ax2 + 0.05, az2 + 0.11, 0.14, 0.21, 'hull'); }
-        else barrel(...A(1));
-        if (a === 0) { const [cx, cz] = B(0.2); for (const [dy, dz] of [[0.06, -0.1], [0.06, 0.01], [0.06, 0.12], [0.15, -0.045], [0.15, 0.065]]) pole(g, '#9c7046', [cx - 0.24, dy, cz + dz], [cx + 0.24, dy, cz + dz], 0.055, 'rod'); }   // (the woodpile along the eave)
-        else { crate(...B(0)); crate(...B(0.3), 0.22); }
-        sack(...B(0.65), '#c9a46a'); sack(...B(1), '#e3d3a8');
+        { const R = v => [x + W - 0.4, z + v], S = v => [x + v, z + W - 0.4];   // (the 2D's: none behind a post, each clear of the next)
+          for (const v of [0.34, 0.76]) { const [cx, cz] = R(v); cask3(g, cx, 0, cz, 0.17, 0.4); } { const [cx, cz] = R(1.18); if (a) { round(g, '#8a6440', cx, cz, 0.14, 0.13, 0, 0.17, 14, 'hull'); block3(g, '#50565b', cx, cz, 0.08, 0.06, 0.17, 0.07, 0.1); block3(g, '#5b6268', cx, cz, 0.19, 0.075, 0.24, 0.085, 0); } else sack3(g, cx, cz, 0.17, 0.3, '#e3d3a8'); }
+          if (a) { crate3(g, ...S(0.38), 0.18, 0.31); crate3(g, ...S(0.82), 0.145, 0.25); } else { const [cx, cz] = S(0.44), r = 0.1; for (const [dz, y] of [[-r, r], [r, r], [0, r * (1 + Math.sqrt(3))]]) log3(g, cx, y, cz + dz, 0.54, r, '#8a5a3a'); }
+          sack3(g, ...S(1.19), 0.17, 0.3, '#c9a46a'); }
       }
       // the keep floor the garrisoned villagers stand on (roofArchers: where, render-units' roofCrew)
       g.userData.roof = ROOF_REST.map(() => ({ y: F }));
@@ -1938,8 +2083,8 @@ if ( vShW.w > 0.5 ) {
       const f = houseFaces(...hall, wallH, roofH, false, !e.complete || e.openTop);
       // (u on the yard wall x1 runs a = 30 → -30)
       const uA = A => (30 - A) / 60;
-      for (const A of BA.windows) f.x1.holes.push(hole('x1', hall, uA(A), BA.winV[0] * wallH, BA.winW * k, BA.winV[1] * wallH));
-      solid(g, wall, Object.values(f));
+      for (const A of BA.windows) f.x1.holes.push(hole('x1', hall, uA(A), (0.6) * wallH, BA.winW * k, (0.15) * wallH));
+      if (a === 0) solid(g, [wall, WPOST], posted(f, hall, 0.08, 1), { line: soft(true), room: WINDOW_ROOM }); else solid(g, wall, Object.values(f), { line: soft(false), room: WINDOW_ROOM });
       if (a >= 1) { // half-timbering (the 2D's): sill (Feudal), the storey rail, plate, corner posts, studs on the long walls;
         // at Castle the lower storey is stone, flush: laid on each face to the rail, its ends closing the corners
         const beam = a >= 2 ? '#57432e' : WOOD.beam, d = 0.016, stone = a >= 2, [r0, r1] = BA.railV, lo = stone ? r1 : 0.09;
@@ -1951,6 +2096,7 @@ if ( vShW.w > 0.5 ) {
           on(0, B, stone ? r0 : 0.09, 0.91); on(1 - B, 1, stone ? r0 : 0.09, 0.91);
           if (long) for (const A of BA.studs) on(uA(A) - B / 2, uA(A) + B / 2, lo, 0.91); }
       }
+      for (const A of BA.windows) frame3(g, a ? '#6e5138' : WPOST, 'x1', hall, uA(A), 0.6 * wallH, BA.winW * k, 0.15 * wallH);
       if (a >= 1 && e.complete) {
         // heater shields on the yard wall's studs (on the stone at Castle), in team colour; hung, as the yard's gear, once finished
         if (!shieldGeo) { const sh = new THREE.Shape(BARRACKS_SHIELD.map(([u, w]) => new THREE.Vector2(u, w)));
@@ -1971,14 +2117,14 @@ if ( vShW.w > 0.5 ) {
         const sH = BA.stakeH * s / HPX, tip = 2.2 * s / HPX, r = 0.03, ry = BA.stakeRail * s / HPX;
         if (!stakeTip) stakeTip = new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0);
         for (const [A, B] of BA.stakes) { const p = BP(A, B), px = B === 13 ? backX : p.x;
-          post(g, px, p.z, sH - tip, WOOD.post, r);
-          const tm = new THREE.Mesh(stakeTip, mat(WOOD.post)); tm.position.set(px, sH - tip, p.z); tm.scale.set(r, tip, r); tm.userData.hullGeo = stakeTip; g.add(tm); }   // (a plain point: the outline only, no edge ink)
+          rod3(g, '#94693f', [px, 0, p.z], [px, sH - tip, p.z], r);
+          const tm = new THREE.Mesh(stakeTip, mat('#cfa873')); tm.position.set(px, sH - tip, p.z); tm.scale.set(r, tip, r); tm.userData.hullGeo = stakeTip; g.add(tm); }   // (a plain point: the outline only, no edge ink)
         const back = r + 0.012;
         pole(g, WOOD.post, [backX, ry, nearZ - back], [frontX, ry, nearZ - back], 0.016);
         pole(g, WOOD.post, [frontX - back, ry, farZ], [frontX - back, ry, nearZ], 0.016);
         pole(g, WOOD.post, [backX, ry, farZ - back], [frontX, ry, farZ - back], 0.016);
       } else {
-        for (const [A, B] of posts) { const p = BP(A, B); post(g, B === 13 ? backX : p.x, p.z, fh, WOOD.post, 0.035); }
+        for (const [A, B] of posts) { const p = BP(A, B); { const px = B === 13 ? backX : p.x; rod3(g, '#8a6440', [px, 0, p.z], [px, fh * 1.05, p.z], 0.035); round(g, '#c9a172', px, p.z, 0.031, 0.031, fh * 1.05, fh * 1.05 + 0.003, 12, false); } }
         // Two rails along the near end (a=-30), the front (b=51) and the far end (a=+30).
         for (const hy of [3.5 * s / HPX, 7 * s / HPX]) { // rails at 3.5px and 7px
           pole(g, WOOD.post, [backX, hy, nearZ], [frontX, hy, nearZ], 0.018);
@@ -1988,6 +2134,7 @@ if ( vShW.w > 0.5 ) {
       }
       // The yard's gear (dummies, target, rack, hay, the horse) and the flags arrive with the finished building.
       if (e.complete) for (const [A, B] of barracksDummies(a)) { // straw dummy on a post: oval body, head, arm bar through the shoulders
+        { const q = BP(A, B); dummy3(g, q.x, q.z); continue; }
         const p = BP(A, B), bodyY = 0.37, bodyH = 0.126, headY = bodyY + bodyH + 0.06;
         pole(g, WOOD.beam, [p.x, 0, p.z], [p.x, headY, p.z], 0.02);
         pole(g, WOOD.beam, [p.x, bodyY + bodyH * 0.6, p.z - 0.17], [p.x, bodyY + bodyH * 0.6, p.z + 0.17], 0.02);
@@ -1997,18 +2144,10 @@ if ( vShW.w > 0.5 ) {
       if (a >= 1 && e.complete) {
         // Target: a straw butt, its rings painted on the face, leaning on a splayed A-frame.
         const tp = BP(-15, 40), ty = 0.36;
-        for (const dz of [-1, 1]) pole(g, WOOD.beam, [tp.x, 0, tp.z + dz * 0.14], [tp.x, ty + 0.02, tp.z + dz * 0.01], 0.015);
-        const butt = own(new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16).rotateZ(-Math.PI / 2)); // top cap faces +x
-        const tm = new THREE.Mesh(butt, [mat('#e2c046'), targetMat(), mat('#e2c046')]);
-        tm.position.set(tp.x + 0.03, ty + 0.1, tp.z); tm.userData.hullGeo = butt; g.add(tm);
-        // Spear rack: a low bench with spears standing in it.
-        const rp = BP(-15, 26), bh = 0.12;
-        boxAt(g, WOOD.beam, rp.x - 0.04, rp.z - 0.15, rp.x + 0.04, rp.z + 0.15, bh - 0.03, bh);
-        for (const dz of [-0.12, 0.12]) pole(g, WOOD.beam, [rp.x, 0, rp.z + dz], [rp.x, bh - 0.03, rp.z + dz], 0.02);
-        for (const dz of [-0.05, 0.05]) pole(g, '#8b5a2b', [rp.x + 0.033, 0, rp.z + dz], [rp.x - 0.033, 0.55, rp.z + dz], 0.01);
+        { target3(g, tp.x, tp.z); const q = BP(-15, 26); rack3(g, q.x, q.z); }
         // Haystack and a grazing horse (bay at Feudal, white charger at Castle).
         const hy = BP(20, 44);
-        ball(g, '#d9b44a', hy.x, 0, hy.z, 0.16, 1, true);
+        lathe3(g, '#dfb84e|straw', [[0, 0], [0.19, 0], [0.18, 0.06], [0.13, 0.16], [0.06, 0.225], [0, 0.24]], hy.x, 0, hy.z, 14);
         horse(g, BP(14, 33), a >= 2 ? '#e9e6de' : '#8b5a2b', a >= 2 ? '#9a948a' : '#3f2810', e.id * 0.37 % 1, tc);
       }
       const fp = BP(30, 0); // on the far gable's ridge end
@@ -2018,23 +2157,7 @@ if ( vShW.w > 0.5 ) {
     // the decks' corners, the plank decks (dockPlanks), the hut on its stilts with its door to the
     // sea, the drying racks with their fish, the barrels.
     DOCK(g, e){
-      const F = dockFrame(e), L = DOCK_LAY, Y = L.y, o = r => { const q = F.R(r); return [e.x + q[0], e.y + q[1], e.x + q[2], e.y + q[3]]; }, at = (u, v) => { const [x, z] = F.T(u, v); return [e.x + x, e.y + z]; };
-      for (const [u, v] of L.piles) { const [x, z] = at(u, v); round(g, DOCK_PILE, x, z, 0.045, 0.045, -0.04, Y - L.t, 10, 'hull', '#a8845a'); }   // (posts: their silhouette alone — no facet lines)
-      for (const d of L.decks) for (const p of dockPlanks(e, d)) boxAt(g, p.col + '|planksR', ...o(p.r), Y - L.t, Y, 'hull');
-      const hb = o(L.house), H = L.wallH, f = houseFaces(hb[0], hb[1], hb[2], hb[3], H, L.rise, F.ridgeX, !e.complete || e.openTop);
-      f[F.sea].holes.push(hole(F.sea, hb, 0.5, SILL, (F.sea[0] === 'x' ? hb[3] - hb[1] : hb[2] - hb[0]) * 0.4, H * 0.8));
-      for (const fc of Object.values(f)) { fc.loop = fc.loop.map(([px, py, pz]) => [px, py + Y, pz]); for (const h of fc.holes || []) h.at = [h.at[0], h.at[1] + Y, h.at[2]]; }
-      solid(g, '#b89868|planks', Object.values(f));
-      if (ageOf(e) === 0) thatchRoof(piece(g), teamColor(e.team), hb, Y + H, L.rise, F.ridgeX);   // (Dark Age: thatch, as every first-age roof; later the team's shingles)
-      else roofOn(piece(g), teamColor(e.team) + '|shingles', hb, Y + H, L.rise, 0.035, F.ridgeX, 0.07, 0.07, 0.07);
-      if (!e.complete) return;   // (a site: the decks and the hut rise; the racks and barrels come with it finished)
-      for (const [u0, v, u1] of L.racks) { const [ax_, az] = at(u0, v), [bx, bz] = at(u1, v), top = Y + L.rackH;
-        for (const [x, z] of [[ax_, az], [bx, bz]]) pole(g, DOCK_PILE, [x, Y, z], [x, top, z], 0.016);
-        pole(g, DOCK_PILE, [ax_, top - 0.02, az], [bx, top - 0.02, bz], 0.012);
-        for (let i = 0; i < L.fish; i++) { const k = (i + 0.5) / L.fish, x = ax_ + (bx - ax_) * k, z = az + (bz - az) * k, fy = top - 0.06 - L.fishLen / 2;
-          const fish = fishModel(L.fishLen); fish.rotation.set(0, -Math.atan2(bz - az, bx - ax_), -Math.PI / 2 + (i % 2 ? 0.08 : -0.06)); fish.position.set(x, fy, z); g.add(fish);   // (hung head down)
-          pole(g, DOCK_ROPE, [x, top - 0.02, z], [x, fy + L.fishLen * 0.45, z], 0.004); } }
-      for (const [u, v, r] of L.barrels) { const [x, z] = at(u, v); round(g, '#8a6440', x, z, r * 0.9, r, Y, Y + r * 2.2, 12, 'hull', '#a8845a'); round(g, '#4a3a2a', x, z, r * 1.02, r * 1.02, Y + r * 0.6, Y + r * 0.75, 12, false); }
+      return dock3(g, e);
     },
     // Hut with a door in its right face and a team pennant; in front, a log
     // pile (three logs along SE) and a chopping stump (drawBuilding LCAMP).
@@ -2044,11 +2167,11 @@ if ( vShW.w > 0.5 ) {
       // log on its rope; sawn planks stacked beside it (Castle: on a stone plinth). drawBuilding LCAMP draws the same.
       if (ageOf(e) >= 1) {
         const a = ageOf(e), x = e.x, z = e.y, b0 = a >= 2 ? 0.12 : 0, box = [x + 0.36, z + 0.1, x + 0.94, z + 0.6], wallH = 0.58, rise = 0.28, ov = 0.08;
-        if (a >= 2) boxAt(g, '#bdb5a3|stone', box[0] - 0.02, box[1] - 0.02, box[2] + 0.02, box[3] + 0.02, 0, b0);
+        if (a >= 2) boxAt(g, '#d8d0bd', box[0] - 0.02, box[1] - 0.02, box[2] + 0.02, box[3] + 0.02, 0, b0);
         const f = houseFaces(...box, wallH, rise, false, !e.complete || e.openTop);
-        f.z1.holes.push(hole('z1', box, 0.5, 0.42, 0.12, 0.14)); f.x1.holes.push(hole('x1', box, 0.5, 0.26, 0.09, 0.09));
+         f.x1.holes.push(hole('x1', box, 0.5, 0.26, 0.09, 0.09));
         for (const fc of Object.values(f)) { fc.loop = fc.loop.map(([px, py, pz]) => [px, py + b0, pz]); for (const h of fc.holes || []) h.at = [h.at[0], h.at[1] + b0, h.at[2]]; }
-        solid(g, '#b89868|planks', Object.values(f));
+        solid(g, ['#b89868|planks', WPOST], posted(f, box, 0.06, 1), { line: soft(true) });
         roofOn(piece(g), teamColor(e.team) + '|shingles', box, b0 + wallH, rise, 0.035, false, 0.05, ov, ov);   // (as much over the back as the front)
         if (!e.complete) return;
         const cx = (box[0] + box[2]) / 2, top = b0 + wallH + rise - 0.05, bz = box[3] + 0.17, lr = 0.07;
@@ -2066,10 +2189,11 @@ if ( vShW.w > 0.5 ) {
       // Everything inside the tile, in front of the hut (z > 0.625), the pile lower than its walls. (Feudal on: no pile — the
       // hoisted log is the camp's wood)
       const rr = 0.075, lz = e.y + 0.81;
-      if (ageOf(e) === 0) { for (const dz of [-rr, rr]) log(g, TREE_BARK, e.x + 0.29, lz + dz, 0.5, rr, true, rr, TREE_CUT);
+      if (ageOf(e) === 0) { for (const [dz, y] of [[-rr, rr], [rr, rr], [0, rr * (1 + Math.sqrt(3))]]) log3(g, e.x + 0.29, y, lz + dz, 0.5, rr); }
+      else if (ageOf(e) === 0) { for (const dz of [-rr, rr]) log(g, TREE_BARK, e.x + 0.29, lz + dz, 0.5, rr, true, rr, TREE_CUT);
         log(g, TREE_BARK, e.x + 0.29, lz, 0.5, rr, true, rr * (1 + Math.sqrt(3)), TREE_CUT); } // resting in the two's groove
       const st = ageOf(e) === 0 ? [0.8, 0.82] : [0.22, 0.8];   // (Feudal on: clear of the hoisted log's run)
-      round(g, TREE_BARK, e.x + st[0], e.y + st[1], 0.1, 0.1, 0, 9 / HPX, 12, true, TREE_CUT); // stump with a pale cut top
+      stump3(g, e.x + st[0], e.y + st[1], 0.1, 9 / HPX); // stump with a pale cut top
       return hut;
     },
     // Dark Age: the hut in dark timber. Later a shaft house: an open shed on four posts round a fire pit, the hipped
@@ -2088,55 +2212,21 @@ if ( vShW.w > 0.5 ) {
     // Tapered tower (8-sided plank in the Dark Age, round masonry after) with
     // a door, a wooden cone cap and turning canvas sails (drawBuilding MILL).
     MILL(g, e){
-      const a = ageOf(e), W = e.w || 2, c = centerOf(e), bw = W * HALF_TW;
-      const r0 = (a === 0 ? bw * 0.52 : bw * 0.46) / PX, r1 = (a === 0 ? bw * 0.27 : bw * 0.36) / PX, H = 48 / HPX;
-      // Octagonal planks, or round masonry (12 smooth facets: the front one is
-      // flat and wide enough for the 9×13px door, facing the iso front).
-      const seg = a === 0 ? 8 : 12, faces = frustumFaces(c.x, c.y, r0, r1, H, seg, Math.PI / 4, a > 0);
-      const d = r0 * Math.cos(Math.PI / seg) * Math.SQRT1_2;
-      faces[0].holes.push({ at: [c.x + d, SILL, c.y + d], w: 9 / 32, h: 13 / HPX });
-      solid(g, a === 0 ? WOOD.plankL + '|planks' : '#cfc8b6|plaster', faces, { T: 0.1, thresh: 31 });
-      // the cap: Dark thatch (a fat, low-hanging straw cone), later shingles; corners over the octagon's
-      if (a === 0) thatchCone(piece(g), c.x, c.y, r1 + 0.1, H - 0.06, 28 / HPX, 12);
-      else { const cap = own(new THREE.ConeGeometry(r1 + 0.03, 22 / HPX, 16).rotateY(Math.PI / 8).translate(0, 11 / HPX, 0));
-        piece(g).add(inked(cap, mat(WOOD.L + '|shingles'), c.x, H, c.y, 1, 1, 1, 30)); }
-      if (!e.complete) return;
-      // Sails face the iso front (+x,+z); the 'sails' group turns in loop().
-      // The hub stands out on a windshaft far enough that a sail pointing
-      // straight down clears the tapered wall; moving it out along the view
-      // diagonal is matched by a rise (tan 30°), so it holds the art's spot.
-      const ap = Math.cos(Math.PI / seg), A = r0 * ap, B = (r0 - r1) / H * ap, K = Math.tan(Math.PI / 6);
-      const D0 = r1 + 0.1, y0 = H + 0.06, D = Math.max(D0, (A - B * (y0 - D0 * K - 1) + 0.05) / (1 + B * K)), hy = y0 + (D - D0) * K;
-      const shaft = own(new THREE.CylinderGeometry(0.04, 0.04, D - r1 * 0.5, 8).rotateX(Math.PI / 2).rotateY(Math.PI / 4));
-      const sh = inked(shaft, mat(WOOD.beam), c.x + (D + r1 * 0.5) / 2 * Math.SQRT1_2, hy, c.y + (D + r1 * 0.5) / 2 * Math.SQRT1_2, 1, 1, 1, 30);
-      sh.name = 'millShaft'; g.add(sh);                                          // (goes with the sails when it's damaged)
-      const hub = new THREE.Group(), spin = new THREE.Group();
-      hub.position.set(c.x + D * Math.SQRT1_2, hy, c.y + D * Math.SQRT1_2);
-      hub.rotation.y = Math.PI / 4;
-      spin.name = 'sails';
-      for (let i = 0; i < 4; i++) { // drawWindmillSails: canvas blades with team bands
-        const arm = new THREE.Group(); arm.rotation.z = i * Math.PI / 2 + Math.PI / 4;
-        arm.add(inked(unitBox, mat(WOOD.beam), 0, 0.5, 0, 0.04, 1.0, 0.04));
-        arm.add(inked(unitBox, sailMat(teamColor(e.team)), 0.17, 0.6, 0, 0.3, 0.76, 0.015)); // beside the arm, not through it
-        spin.add(arm);
-      }
-      const hubDisc = own(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 16).rotateX(Math.PI / 2));
-      spin.add(inked(hubDisc, mat('#6e5138'), 0, 0, 0.02, 1, 1, 1, 30));
-      hub.add(spin); g.add(hub);
+      return mill3(g, e);
     },
     // Slim shaft (timber / pale stone) with an arrow slit in each face, a
     // narrower 4px cap slab under an 8px team pyramid (bastion merlons on a
     // Castle-age stone tower) and a flag (drawBuilding tower branch).
     TOWER(g, e){
       const a = ageOf(e), isP = e.btype === 'PTOWER', x = e.x, z = e.y;
-      const col = isP ? WOOD.L + '|planks' : '#cfc8b6|stone', H = (isP ? 32 : 40) / HPX, tc = teamColor(e.team);
+      const col = isP ? '#b89868|planks' : '#cfc8b6|wall', H = (isP ? 32 : 40) / HPX, tc = teamColor(e.team);
       const box = [x + 0.28, z + 0.28, x + 0.72, z + 0.72];
       const f = boxFaces(...box, 0, H), sY = H - (isP ? 18 : 20) / HPX, sH = (isP ? 8 : 10) / HPX;
       const fuse = !isP && a >= 2, mW = 0.12;   // (Castle: the shaft rises into its merlons, one solid — the Castle's crenelFaces)
       const fc = fuse ? crenelFaces(...box, 0, H, [[0, 0], [1, 0], [0, 1], [1, 1]].map(([mx, mz]) => [box[0] + mW / 2 + mx * 0.32, box[1] + mW / 2 + mz * 0.32]), mW, 7 / HPX) : f;
-      for (const n of FACES) fc[n].holes.push(hole(n, box, 0.5, sY, 0.03, sH)); // arrow slits
-      if (fuse) solid(g, [col, '#e0d8c6'], [...FACES.map(n => fc[n]), fc.bottom, ...(fc.deck ? [fc.deck] : [])], { depth: mW, top: 1 });
-      else solid(g, col, Object.values(f));
+       // arrow slits
+      if (fuse) solid(g, [col, '#e4dcca'], [...FACES.map(n => fc[n]), fc.bottom, ...(fc.deck ? [fc.deck] : [])], { depth: mW, top: 1 });
+      else { solid(g, [col, WPOST], isP ? posted(f, box, 0.055, 1) : Object.values(f)); const o = 3 / 64, y = H - 1.5 / HPX, rise = (isP ? 16 : 18) / HPX; roof3(piece(g), tc, box[0] - o, box[1] - o, box[2] + o, box[3] + o, y, rise); if (e.complete) flag(g, x + 0.5, z + 0.5, y + rise, null, tc); return; }
       if (fuse) {
         if (e.complete) flag(g, x + 0.5, z + 0.5, H, null, tc);
       } else {
@@ -2150,7 +2240,7 @@ if ( vShW.w > 0.5 ) {
     // Paved plaza; on three corner tiles a stall — a little striped tent on four posts (stallTent) — over its goods (grain sacks, gold, stone); a crate and a log
     // on the front tile (drawBuilding MARKET, drawMarketPlaza).
     MARKET(g, e){
-      const x = e.x, z = e.y, W = e.w || 3, tc = teamColor(e.team), H = 20 / HPX;
+      const x = e.x, z = e.y, W = e.w || 3, tc = teamColor(e.team), H = (24) / HPX;
       patch(g, '#b7b2a6|slabs', x, z, x + W, z + W);
       const r = 21 / 32 / 2, gd = new THREE.Group(); gd.name = 'goods'; g.add(gd); // (the goods: gone with the awnings when it's damaged)
       for (const [tx, tz, good] of [[0, 0, 'sacks'], [0, W - 1, 'gold'], [W - 1, 0, 'stone']]) {
@@ -2160,6 +2250,10 @@ if ( vShW.w > 0.5 ) {
         stallTent(piece(g), cx, cz, r + 0.045, H, tc);   // (its corners clear of the posts: they stand wholly under it)
         if (!e.complete) continue;                                                            // (the goods come with the finished market)
         // drawGood: plump grain sacks / a pyramid of gold bars / squared stone blocks
+        if (good === 'sacks') for (const [dx, dz, c] of [[-0.12, -0.14, '#bfa36c'], [-0.13, 0.15, '#d9c08c'], [0.15, -0.02, '#cdb27a']]) sack3(gd, cx + dx, cz + dz, 0.145, 0.27, c);
+          if (good === 'gold') for (const [dx, dz, y] of [[-0.02, -0.11, 0], [-0.02, 0.11, 0], [-0.02, 0, 0.115]]) block3(gd, '#f0b830', cx + dx, cz + dz, 0.2, 0.095, y, 0.115, 0.18);
+          if (good === 'stone') for (const [dx, dz, y, s] of [[-0.13, 0.05, 0, 0.12], [0.13, -0.04, 0, 0.115], [0, 0, 0.21, 0.105]]) block3(gd, '#a9aeac', cx + dx, cz + dz, s, s, y, 0.21, 0.04);
+          continue;
         if (good === 'sacks') for (const [dx, dz] of [[-0.14, 0.03], [0.14, -0.03]]) ball(gd, '#c9a86a', cx + dx, 0.12, cz + dz, 0.13, 0.92);
         if (good === 'gold') for (const [i, layer] of [[0, 0], [1, 0], [2, 0], [0.5, 1], [1.5, 1], [1, 2]]) {
           const bx = cx - 0.2 + i * 0.14, y = layer * 0.075;
@@ -2170,8 +2264,7 @@ if ( vShW.w > 0.5 ) {
       }
       if (!e.complete) return;
       const cr = { x: x + 2.47, z: z + 2.22 }, lg = { x: x + 2.52, z: z + 2.64 }; // on the front tile, clear of each other
-      boxAt(gd, WOOD.plankL + '|planks', cr.x - 0.2, cr.z - 0.2, cr.x + 0.2, cr.z + 0.2, 0, 0.36);
-      for (const [dz, y] of [[-0.1, 0.09], [0.1, 0.09], [0, 0.09 + Math.sqrt(0.18 * 0.18 - 0.1 * 0.1)]]) log(gd, TREE_BARK, lg.x, lg.z + dz, 0.55, 0.09, true, y, TREE_CUT);
+      crate3(gd, cr.x, cr.z, 0.2, 0.36); for (const [dz, y] of [[-0.1, 0.1], [0.1, 0.1], [0, 0.273]]) log3(gd, lg.x, y, lg.z + dz + 0.03, 0.55, 0.1); return;
     },
   };
   MODELS.PTOWER = MODELS.TOWER;
@@ -2210,7 +2303,7 @@ if ( vShW.w > 0.5 ) {
     const along = (sel, a0, a1) => foot.filter(sel).map(f => [f[a0], f[a1]]).sort((p, q) => p[0] - q[0]);
     const iv = { z0: along(f => f[1] <= Z0 + e, 0, 2), z1: along(f => f[3] >= Z1 - e, 0, 2), x0: along(f => f[0] <= X0 + e, 1, 3), x1: along(f => f[2] >= X1 - e, 1, 3) };
     const prof = (I, A0, A1) => { const pts = [[A0, I.length && I[0][0] <= A0 + e ? H : y1]];   // the top line, A0 → A1: up over each merlon
-      for (const [a, b] of I) { if (a > A0 + e) pts.push([a, y1], [a, H]); pts.push([b, H]); if (b < A1 - e) pts.push([b, y1]); }
+      for (const [a, b] of I) { if (a > A0 + e) pts.push([a, y1], [a, H]); pts.push([b > A1 - e ? A1 : b, H]); if (b < A1 - e) pts.push([b, y1]); }
       if (pts[pts.length - 1][0] < A1 - e) pts.push([A1, y1]); return pts; };
     const side = (n, A0, A1, P, out) => ({ loop: [P(A0, y0), P(A1, y0), ...prof(iv[n], A0, A1).reverse().map(([a, y]) => P(a, y))], out, holes: [] });
     const F = { z0: side('z0', X0, X1, (a, y) => [a, y, Z0], [0, 0, -1]), z1: side('z1', X0, X1, (a, y) => [a, y, Z1], [0, 0, 1]),
@@ -2234,13 +2327,15 @@ if ( vShW.w > 0.5 ) {
       if (q.kind === 'wall') { const k = q.edge[0] === 'u' ? 1 : 0; box[k] -= 0.05; box[k + 2] += 0.05; }
       if (q.kind === 'roof') {   // (its base the crown's parapet inner face: the roof meets the merlons, neither through nor short of them)
         const cr = CASTLE_PARTS.flat().find(p => p.kind === 'crown' && p.y1 === q.y0), rb = cr ? [x + cr.b[0] + mW, z + cr.b[1] + mW, x + cr.b[2] - mW, z + cr.b[3] - mW] : box;
-        pyramid(piece(g), tc + '|shingles', ...rb, y0, q.rise / HPX); continue; }
+        roof3(piece(g), tc, ...rb, y0, q.rise / HPX, 0); continue; }
       const y1 = q.y1 / HPX, cren = q.kind === 'wall' || q.kind === 'crown';
       const f = cren ? crenelFaces(...box, y0, y1, castleMerlonSpots(q).map(([u, v]) => [x + u, z + v]), mW, mH) : boxFaces(...box, y0, y1);
       if (q.kind === 'shaft') for (const n of q.out) f[n].holes.push(hole(n, box, 0.5, 20 / HPX, 0.08, 10 / HPX));
       if (q.kind === 'keep') for (const n of FACES) f[n].holes.push(hole(n, box, 0.5, 36 / HPX, 0.16, 11 / HPX));
-      if (!cren) { solid(g, col, Object.values(f), { depth: mW / 2 }); continue; }
-      solid(g, col, [...FACES.map(n => f[n]), f.bottom, ...(f.deck ? [f.deck] : [])], { depth: mW, top: 1 });   // (walls a merlon thick: their top the walk and the merlons)
+      if (q.kind === 'keep') for (const n of FACES) frame3(g, '#efe8d8', n, box, 0.5, 36 / HPX, 0.16, 11 / HPX);
+      const line = soft3('#8f8573');
+      if (!cren) { solid(g, col, Object.values(f), { depth: mW / 2, line }); continue; }
+      solid(g, col, [...FACES.map(n => f[n]), f.bottom, ...(f.deck ? [f.deck] : [])], { depth: mW, top: 1, line });   // (walls a merlon thick: their top the walk and the merlons)
     }
     const roof = CASTLE_PARTS.flat().find(q => q.kind === 'roof');
     if (e.complete) flag(g, x + 2, z + 2, (roof.y0 + roof.rise) / HPX, null, tc);
@@ -2304,6 +2399,37 @@ if ( vShW.w > 0.5 ) {
     m.customProgramCacheKey = () => crown ? 'sway-crown' : 'sway';
     return m;
   }
+  // A crown's light, in the world (a tree lying down is lit from above too): from its shade through its green to its lit
+  // top, rolling round the crown as ONE solid with each puff's own turn in it, darker in the folds between puffs
+  // (crownFold). Puffs each lit round on their own read as clouds, flat tones as a cut-out.
+  function crownLight(m){
+    const prev = m.onBeforeCompile, k0 = m.customProgramCacheKey(), l = Math.hypot(SHADOW_CAST[0] * 1.6, 1, SHADOW_CAST[1] * 1.6);
+    const L = `vec3(${[-SHADOW_CAST[0] * 1.6 / l, 1 / l, -SHADOW_CAST[1] * 1.6 / l].map(v => v.toFixed(4)).join(', ')})`;   // (the shadows' light, a little lower: its lit side shows)
+    m.onBeforeCompile = function(sh, r){ prev.call(this, sh, r);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 crownFold; varying vec4 vCrown;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vCrown = vec4(normalize(crownFold.xyz) * 0.7 + normal * 0.3, crownFold.w);
+          #ifdef USE_INSTANCING
+            vCrown.xyz = mat3(instanceMatrix) * vCrown.xyz;
+          #endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vCrown;')
+        .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\nnormal = normalize((viewMatrix * vec4(${L}, 0.0)).xyz);`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float cL = dot(normalize(vCrown.xyz), ${L});
+          diffuseColor.rgb *= mix(vec3(0.4, 0.48, 0.58), vec3(1.0), smoothstep(-0.55, 0.4, cL)) * mix(vec3(1.0), vec3(2.2, 1.8, 1.4), smoothstep(0.35, 0.95, cL)) * mix(vec3(0.68, 0.74, 0.8), vec3(1.0), vCrown.w);`); };
+    m.customProgramCacheKey = () => k0 + '|crown-light';
+    return m;
+  }
+  // A crown's outline lies this far behind it (tiles): only its rim shows, not every fold between two puffs.
+  function inkBehind(m, back){
+    const prev = m.onBeforeCompile, k0 = m.customProgramCacheKey();
+    m.onBeforeCompile = function(sh, r){ prev.call(this, sh, r);
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+          { vec4 bk = projectionMatrix * (mvPosition - vec4(0.0, 0.0, ${back.toFixed(2)}, 0.0)); gl_Position.z = bk.z / bk.w * gl_Position.w; }`); };
+    m.customProgramCacheKey = () => k0 + '|behind' + back;
+    return m;
+  }
+  const treeGreen = shade => { const [h, l] = TREE_GREENS[shade]; return _c2.setHSL(h / 360, 0.54, l * 0.86, THREE.SRGBColorSpace).getHex(); };
   // A part: its mesh, and a hull (built at scale s, width w) sharing its instances.
   // An instanced mesh's own copy of a material (one a kind): shared with plain meshes, three re-chose its program —
   // instanced, not, instanced… — at every switch, every frame (the ink and the wood colours: on trees and on buildings).
@@ -2347,31 +2473,28 @@ if ( vShW.w > 0.5 ) {
     _m = new THREE.Matrix4(); _q = new THREE.Quaternion(); _p = new THREE.Vector3(); _s = new THREE.Vector3(); _c = new THREE.Color(); _c2 = new THREE.Color(); _e = new THREE.Euler();
     FALL_AXIS = new THREE.Vector3(Math.SQRT1_2, 0, Math.SQRT1_2);
     const one = new THREE.Vector3(1, 1, 1), sway = swaying(new THREE.MeshLambertMaterial({ color: '#ffffff' })); // colored per tree
-    const leaf = shadowSlack(swaying(new THREE.MeshLambertMaterial({ color: '#ffffff' }), true), 1.6), hullSway = screenHull(swaying(hullWorldMat.clone()), HULL, 1.5), hullCrown = screenHull(swaying(hullWorldMat.clone(), true), HULL, 1.5);
+    const leaf = crownLight(shadowSlack(swaying(new THREE.MeshLambertMaterial({ color: '#ffffff' }), true), 1.6)), leafF = crownLight(shadowSlack(new THREE.MeshLambertMaterial({ color: '#ffffff' }), 1.6)), hullSway = screenHull(swaying(hullWorldMat.clone()), HULL, 1.5), hullCrown = inkBehind(screenHull(swaying(hullWorldMat.clone(), true), HULL, 1.5), 0.22), hullFell = inkBehind(screenHull(hullWorldMat.clone(), HULL, 1.5), 0.22);
     // the crowns (and their outlines) mark CROWN_BIT where they're drawn: a building's rim behind them shows there alone
     for (const mtl of [leaf, hullCrown]) Object.assign(mtl, { stencilWrite: true, stencilRef: CROWN_BIT, stencilWriteMask: CROWN_BIT, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
-    HULL_MATS.add(hullSway).add(hullCrown);
-    // drawFullTreeBody: a round trunk 24px tall into a cloud of puffs (12px
-    // centre, 9px cheeks round it, two 9px caps across the screen).
-    const trunk = new THREE.CylinderGeometry(TRUNK_R * 0.9, TRUNK_R, TREE_H, 10).translate(0, TREE_H / 2, 0);
-    // Three crown shapes so a forest isn't stamped: the art's round cloud, a
-    // taller one (caps stacked higher), a wide spreading one — authored at art
-    // size about the art's trunk top, then grown onto the taller trunk.
-    const puff = (r, x, y, z) => new THREE.SphereGeometry(r, 7, 5).translate(x, y, z), sm = 9 / PX;   // (7×5: a crown is seven of them, most of each inside the others — at 9×6 a forest in view was 200 000 triangles)
-    const ring = (n, rad, y, r, rot = Math.PI / 4) => Array.from({ length: n }, (_, i) => { const a = rot + i * 2 * Math.PI / n; return puff(r, Math.cos(a) * rad, y, Math.sin(a) * rad); });
-    const caps = (y, d) => [-1, 1].map(s => puff(sm, s * SCREEN_X[0] * d, y, s * SCREEN_X[1] * d));
-    const cr = 12 / PX, H = ART_TREE_H;
-    const crowns = [
-      merged([puff(cr, 0, H, 0), ...ring(4, cr * 0.8, H - 0.04, sm), ...caps(30 / HPX, 5 / PX)]),
-      merged([puff(cr * 0.9, 0, H + 0.05, 0), ...ring(3, cr * 0.65, H - 0.02, sm * 0.95, 0.3), ...caps(H + 0.2, 3 / PX), puff(sm * 0.8, 0, H + 0.3, 0)]),
-      merged([puff(cr, 0, H - 0.02, 0), ...ring(5, cr * 1.0, H - 0.06, sm, 0.2), puff(sm, 0, H + 0.13, 0)]),
-    ].map(c => c.translate(0, -H, 0).scale(CROWN_K, CROWN_K, CROWN_K).translate(0, TREE_H, 0));
-    const crown = crowns[0];
+    HULL_MATS.add(hullSway).add(hullCrown).add(hullFell);
+    const spun = (pts, n) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), n);
+    const trunk = spun([[TRUNK_R * 1.55, 0], [TRUNK_R * 1.12, 0.05], [TRUNK_R * 0.95, 0.14], [TRUNK_R * 0.88, TREE_H]], 10);   // (its foot spread, as the 2D's)
+    // Three crown shapes so a forest isn't stamped: the 2D's own puffs (TREE_CROWNS). A face wholly inside another puff
+    // is left out: that is about half of them, and a forest is hundreds of crowns.
+    const crowns = TREE_CROWNS.map(c => { const g = merged(c.map(([r, x, y, z], i) => new THREE.SphereGeometry(r, i ? 7 : 8, i ? 5 : 6).translate(x, y, z)));
+      const P = g.attributes.position.array, N = g.attributes.normal.array, pos = [], nrm = [];
+      for (let t = 0; t < P.length; t += 9) if (!c.some(([r, x, y, z]) => [0, 3, 6].every(k => Math.hypot(P[t + k] - x, P[t + k + 1] - y, P[t + k + 2] - z) < r * 0.95))) for (let k = t; k < t + 9; k++) { pos.push(P[k]); nrm.push(N[k]); }
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+      // crownFold: the way out from the crown's middle; how clear of the other puffs it stands (0 in a fold … 1)
+      const mid = [1, 2, 3].map(a => c.reduce((n, q) => n + q[a] * q[0], 0) / c.reduce((n, q) => n + q[0], 0)), fold = [];
+      for (let k = 0; k < pos.length; k += 3) { const near = c.map(([r, x, y, z]) => (Math.hypot(pos[k] - x, pos[k + 1] - y, pos[k + 2] - z) - r) / r).sort((a, b) => a - b)[1];   // ([0]: its own puff's)
+        fold.push(pos[k] - mid[0], pos[k + 1] - mid[1], pos[k + 2] - mid[2], Math.max(0, Math.min(1, near / 0.45))); }
+      g.setAttribute('crownFold', new THREE.Float32BufferAttribute(fold, 4)); return g; });
     part('trunk', trunk, sway, one, HULL, hullSway);
     crowns.forEach((c, i) => part('crown' + i, c, leaf, one, HULL, hullCrown));
     part('trunkF', trunk, new THREE.MeshLambertMaterial({ color: TREE_BARK }), one, HULL); // felled: no sway
-    part('crownF', crown, shadowSlack(new THREE.MeshLambertMaterial({ color: '#4db536' }), 1.6), one, HULL);
-    part('stump', new THREE.CylinderGeometry(TRUNK_R * 1.1, TRUNK_R * 1.5, STUMP_H, 12).translate(0, STUMP_H / 2, 0),
+    crowns.forEach((c, i) => part('crownF' + i, c, leafF, one, HULL, hullFell));
+    part('stump', new THREE.CylinderGeometry(TRUNK_R * 1.15, TRUNK_R * 1.7, STUMP_H, 12).translate(0, STUMP_H / 2, 0),
       [mat(TREE_BARK), mat(TREE_CUT), mat(TREE_BARK)], one, HULL); // drawStump: a pale cut top
     // Ore boulders: a low-poly spun profile, flat-shaded; colored per instance.
     const rock = new THREE.LatheGeometry([[0, 0], [0.95, 0], [1.02, 0.35], [0.82, 0.74], [0.4, 0.98], [0, 1]].map(([a, b]) => new THREE.Vector2(a, b)), 7).toNonIndexed();
@@ -2453,7 +2576,7 @@ if ( vShW.w > 0.5 ) {
           const tx = wx + (h(1) - 0.5) * 0.2, tz = wz + (h(2) - 0.5) * 0.2, rot = h(3) * 6.283, kw = k * (0.9 + h(4) * 0.2), kh = k * (0.9 + h(5) * 0.22);
           shade(0.36 * CROWN_K * kw, tx, tz);
           put('trunk', tx, 0, tz, kw, kh, kw, rot, _c2.set(TREE_BARK).multiplyScalar(0.9 + h(6) * 0.2).getHex());
-          put('crown' + Math.floor(h(7) * 3), tx, 0, tz, kw, kh, kw, rot, _c2.setHSL(0.31 + (h(8) - 0.5) * 0.05, 0.54, 0.46 + (h(9) - 0.5) * 0.1, THREE.SRGBColorSpace).getHex());
+          put('crown' + Math.floor(h(7) * 3), tx, 0, tz, kw, kh, kw, rot, treeGreen(treeShade(x, y)));
           continue;
         }
         // drawTreeEntity: at 60 the tree is cut (its fall clock lives in
@@ -2463,7 +2586,7 @@ if ( vShW.w > 0.5 ) {
         if (!treeFellTicks.has(key)) treeFellTicks.set(key, fog[y][x] === 2 ? tick : tick - T30(40));   // (first met in the fog already cut: it lies there)
         put('stump', wx, 0, wz, k, k, k); shade(0.14 * k);
         const falling = tick - treeFellTicks.get(key) < T30(40);
-        if (falling || t.res > 20) fallers.push({ wx, wz, k, key });
+        if (falling || t.res > 20) fallers.push({ wx, wz, k, key, crown: Math.floor(tileHash(x, y, 7) * 3), col: treeGreen(treeShade(x, y)) });
       } else if (t.t === TERRAIN.GOLD || t.t === TERRAIN.STONE) {
         // A main boulder with two smaller ones tucked in behind it (the art's
         // cluster), all worn lower together as it is mined. Per tile: the whole
@@ -2550,7 +2673,7 @@ if ( vShW.w > 0.5 ) {
     const mesh = new THREE.InstancedMesh(geo, m, cap); mesh.setColorAt(0, new THREE.Color()); mesh.count = 0; mesh.frustumCulled = false; scene.add(mesh);
     return mesh;
   }
-  let chipMesh = null, hazeMesh = null, _bitQ = null, _bitE, _bitM, _bitS;   // (three.js loads lazily: made on first use)
+  let chipMesh = null, hazeMesh = null, _bitQ = null, _bitE, _bitM, _bitS;   // (made at the first frame, before there is a bit to draw: their shaders ready)
   // Send the live part of an instance pool to the GPU: its first n items, nothing when empty. Flagged whole, every pool
   // (FEAT_CAP slots: arrows, felled trees, chips, shadows…) went up every frame — ~2.8MB a frame for a few live ones.
   // (one range, reset each time: a pool not drawn for a while must not pile up ranges)
@@ -2581,7 +2704,7 @@ if ( vShW.w > 0.5 ) {
       if (c.p.y < 0.007) { c.p.y = 0.007; c.v.set(0, 0, 0); }
       if (c.age > 1.5) chips.splice(i, 1);
     }
-    if (chips.length || chipMesh) bitsDraw(chipMesh = chipMesh || bitsMesh(unitBox, new THREE.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), 400), chips);
+    bitsDraw(chipMesh = chipMesh || bitsMesh(unitBox, new THREE.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), 400), chips);
   }
   // Score popups for the villager you steer: "+1 wood" off each stroke that lands, "+10 wood" off the camp when the load
   // is banked — rising and fading, read from its load as the sim counts it. Viewer-only.
@@ -2635,22 +2758,22 @@ if ( vShW.w > 0.5 ) {
     // A cut tree pivots on its stump's top toward screen-right, coming to rest where its crown meets the ground.
     // As 2D, it lies mostly on its own square: a little smaller, and slid back off the stump as it goes down so the
     // crown ends near the square's edge rather than across the next tile.
-    const T = feat.trunkF, C = feat.crownF, SF = feat.shadowF, FIT = 0.85;
+    const T = feat.trunkF, CF = [feat.crownF0, feat.crownF1, feat.crownF2], SF = feat.shadowF, FIT = 0.85;
     // (all lying still and the list as last sent: nothing to redo — chopped trees lie for minutes, were rebuilt every frame)
     if (fallers !== fallSent) { let moving = false; SF.n = 0;
     const dir = _e2 = _e2 || new THREE.Vector3(0, 1, 0).applyAxisAngle(FALL_AXIS, -Math.PI / 2); // the way it falls, on the ground
-    T.n = C.n = 0;
-    for (const f of fallers) { if (!room(T, C)) break;
+    T.n = 0; for (const C of CF) C.n = 0;
+    for (const f of fallers) { const C = CF[f.crown]; if (!room(T, C)) break;
       const u = Math.min(1, (tick - treeFellTicks.get(f.key)) / T30(40)), sc = f.k * (1 + (FIT - 1) * u); if (!(u >= 1)) moving = true;
       const rest = Math.acos(Math.min(1, Math.max(0, (CROWN_R * sc - STUMP_H * f.k) / (TREE_H * sc))));
       const back = Math.max(0, (TREE_H + CROWN_R) * f.k * FIT - 1.05) * u * u;                  // slides with the fall
       _m.compose(_p.set(f.wx - dir.x * back, STUMP_H * f.k, f.wz - dir.z * back), _q.setFromAxisAngle(FALL_AXIS, -rest * u * u), _s.set(sc, sc, sc)); // accelerating, like a real fall
-      T.mesh.setMatrixAt(T.n++, _m); C.mesh.setMatrixAt(C.n++, _m);
+      T.mesh.setMatrixAt(T.n++, _m); C.mesh.setColorAt(C.n, _c.set(f.col)); C.mesh.setMatrixAt(C.n++, _m);
       // its shadow, as the 2D's (felledTreeShadow: along the fall, from the stump)
       for (const [a, along, across] of felledTreeShadow(f.k, u)) { if (!room(SF)) break;
         _m.compose(_p.set(f.wx + dir.x * a, 0.006, f.wz + dir.z * a), _q.setFromAxisAngle(_s.set(0, 1, 0), Math.atan2(-dir.z, dir.x)), _s.set(2 * along, 1, 2 * across)); SF.mesh.setMatrixAt(SF.n++, _m); }
     }
-    for (const f of [T, C]) { f.mesh.count = f.n; f.hull.count = f.n; sendInst(f.mesh, f.n); }
+    for (const f of [T, ...CF]) { f.mesh.count = f.n; f.hull.count = f.n; sendInst(f.mesh, f.n); }
     SF.mesh.count = SF.n; sendInst(SF.mesh, SF.n); fallSent = moving ? null : fallers; }
     // Glints face the camera and twinkle: each swells and fades on its own phase.
     const G = feat.glint, face = _q.setFromAxisAngle(_p.set(0, 1, 0), Math.atan2(-Math.cos(yaw), -Math.sin(yaw)));
@@ -2783,7 +2906,7 @@ if ( vShW.w > 0.5 ) {
     for (const z of [-1, 1]) { const ear = blob(neck, '#4d4940', hx - 0.025, hy + 0.04, z * 0.105, 0.033, 0.015, 0.06); ear.rotation.x = z * -0.35; }
     // the fringe of wool on its head, in its owner's colour (white: gaia, nobody's yet) — 'band' (sheepBones plucks it with the fleece)
     blob(neck, tc === teamColor(GAIA_TEAM) ? wool : tc, hx - 0.01, hy + 0.11, 0, 0.058).name = 'band';
-    return g;
+    return artSheep3D(g, tc);
   }
   // The 2D bear's cartoon mass in the round: a boulder body with a shoulder
   // hump and a lighter belly, chunky stub legs on dark paws (under the body,
@@ -2811,7 +2934,7 @@ if ( vShW.w > 0.5 ) {
     }
     const jaw = pivot(neck, hx + 0.11, hy - 0.04, 0, 'jaw');
     blob(jaw, '#c9a578', 0.08, -0.01, 0, 0.085, 0.028, 0.065);               // tan lower jaw (as 2D)
-    return g;
+    return artBear3D(g);
   }
   // The dragon, from the same kit and as simple as the others (drawDragonBody, render-units, is its 2D twin): a
   // chest and haunch on four legs, a tapering neck up to a horned head with a hinged jaw, a long tail to a spade,
@@ -2825,7 +2948,10 @@ if ( vShW.w > 0.5 ) {
   // how far round from its underside the second colour reaches), round-capped at both ends. The rings are laid again
   // from the pivots every frame (pose), so the skin bends at a joint instead of two pieces meeting there. Two meshes
   // over the same vertices, never two shells — nothing overlaps to flicker — and one outline round the whole.
-  function liveSkin(root, col, colUnder, runs){
+  // soft { at, by, reach }: round the joint of pivot `at`, each ring is the mean of those about it (a bell `by` wide, nothing
+  // at `reach`) — where the body turns and narrows in less than its own thickness its rings would cross, a crease with the outline through it.
+  // (soft.after(rings): laid on the skin once it is posed; each ring's centre C, upright N, across Z and top T)
+  function liveSkin(root, col, colUnder, runs, soft){
     const R = Math.max(8, segs(14) & ~1), H = 3, rings = [];
     const ring = (pv, c, t, ry, rz, arc) => rings.push({ pv, c, n: new THREE.Vector3(-t.y, t.x, 0), ry, rz, arc });
     const flat = runs.flatMap(r => r.st.map(q => ({ pv: r.pivot, ...q })));
@@ -2860,26 +2986,63 @@ if ( vShW.w > 0.5 ) {
       for (const r of rings) { const d = Math.abs(r.s - sj) / zone; if (d >= 1 || (r.pv !== kid && r.pv !== par) || (r.w && d > r.wd)) continue;
         const u = r.pv === kid ? (1 + d) / 2 : (1 - d) / 2;                                              // 0 the parent's turn … ½ at the joint … 1 the child's
         r.a = par; r.b = kid; r.w = Math.max(1e-6, u * u * (3 - 2 * u)); r.wd = d; r.swing = r.pv === kid; r.J0 = J0; r.d0 = r.c0.clone().sub(J0); } });
+    if (soft) { const j = rings.findIndex((q, i) => i && q.pv === soft.at && rings[i - 1].pv !== q.pv), sj = (rings[j - 1].s + rings[j].s) / 2;
+      for (const q of rings) { const e = 1 - Math.min(1, Math.abs(q.s - sj) / soft.reach), by = soft.by * e * e * (3 - 2 * e); if (by < 0.01) continue;
+        const near = rings.map((o, i) => [i, Math.exp(-(((o.s - q.s) / by) ** 2) / 2) * ((rings[i + 1] || o).s - (rings[i - 1] || o).s)]).filter(o => o[1] > 1e-5), sum = near.reduce((a, o) => a + o[1], 0);
+        q.near = near.map(o => [o[0], o[1] / sum]); }
+      for (const q of rings) if (q.near) { q.ry1 = q.near.reduce((a, [i, m]) => a + rings[i].ry * m, 0); q.rz1 = q.near.reduce((a, [i, m]) => a + rings[i].rz * m, 0); }
+      for (const q of rings) if (q.near) { q.ry = q.ry1; q.rz = q.rz1; } }
+    for (const q of rings) { q.C = new THREE.Vector3(); q.N = new THREE.Vector3(); q.Z = new THREE.Vector3(); q.T = new THREE.Vector3(); }
     const D = new Map(), turn = pv => { let m = D.get(pv); if (!m) { const M = rel(pv).clone().multiply(rest.get(pv)); D.set(pv, m = { M, q: new THREE.Quaternion().setFromRotationMatrix(M) }); } return m; };
-    const c = new THREE.Vector3(), n = new THREE.Vector3(), z = new THREE.Vector3(), qt = new THREE.Quaternion();
+    const v = new THREE.Vector3(), c1 = new THREE.Vector3(), n1 = new THREE.Vector3(), z1 = new THREE.Vector3(), qt = new THREE.Quaternion();
     return () => { mats.clear(); D.clear();
-      rings.forEach((q, i) => {
+      for (const q of rings) { const c = q.C, n = q.N, z = q.Z;
         if (q.w) { const A = turn(q.a); qt.copy(A.q).slerp(turn(q.b).q, q.w);
-          if (q.swing) c.copy(q.d0).applyQuaternion(qt).add(n.copy(q.J0).applyMatrix4(A.M)); else c.copy(q.c0).applyMatrix4(A.M);
+          if (q.swing) c.copy(q.d0).applyQuaternion(qt).add(v.copy(q.J0).applyMatrix4(A.M)); else c.copy(q.c0).applyMatrix4(A.M);
           n.copy(q.n0).applyQuaternion(qt); z.copy(q.z0).applyQuaternion(qt); }
-        else { const A = turn(q.pv); c.copy(q.c0).applyMatrix4(A.M); n.copy(q.n0).applyQuaternion(A.q); z.copy(q.z0).applyQuaternion(A.q); }
+        else { const A = turn(q.pv); c.copy(q.c0).applyMatrix4(A.M); n.copy(q.n0).applyQuaternion(A.q); z.copy(q.z0).applyQuaternion(A.q); } }
+      rings.forEach((q, i) => { let c = q.C, n = q.N, z = q.Z;
+        if (q.near) { c = c1.set(0, 0, 0); n = n1.set(0, 0, 0); z = z1.set(0, 0, 0);
+          for (const [k, m] of q.near) { const o = rings[k]; c.addScaledVector(o.C, m); n.addScaledVector(o.N, m); z.addScaledVector(o.Z, m); }
+          n.normalize(); z.normalize(); }
+        q.T.copy(c).addScaledVector(n, q.ry);
         for (let k = 0; k < R; k++) { const a = k / R * Math.PI * 2, u = q.ry * Math.cos(a), w = q.rz * Math.sin(a), o = (i * R + k) * 3;
           P[o] = c.x + n.x * u + z.x * w; P[o + 1] = c.y + n.y * u + z.y * w; P[o + 2] = c.z + n.z * u + z.z * w; } });
-      pos.needsUpdate = true; geo.computeVertexNormals(); };
+      pos.needsUpdate = true; geo.computeVertexNormals(); if (soft && soft.after) soft.after(rings); };
+  }
+  // The spikes down the spine, one row on the posed skin (the 2D art's rule, artDragon2D): evenly spaced along its top line
+  // from behind the head to the tail's end, tallest over the shoulders, each a blade in line with the back, its foot flat on the hide and its tip swept toward the tail —
+  // eased along the line, so they turn together as the body bends. Returns what lays them (liveSkin's `after`).
+  const SPIKES = 12;
+  function dragonSpikes(body, head, col){
+    // one blade: a diamond foot (long down the spine, narrow across it) rising to a point
+    const F = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]], S = F.flatMap((p, k) => [...p, ...F[(k + 3) % 4], 0, 1, 0]), n = 12;
+    const live = m => { const g = own(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPIKES * n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(SPIKES * n * 3), 3));
+      const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.userData.live = true; body.add(o); return g; };
+    const g = live(mat(col)), gh = live(hullMat); gh.setAttribute('position', g.attributes.position);   // (the outline: the same spikes, pushed out — the foot sideways, the tip on up)
+    const P = g.attributes.position.array, H = gh.attributes.normal.array, v = new THREE.Vector3(), up = new THREE.Vector3(), tg = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), at = new THREE.Vector3();
+    let line = null;
+    return rings => { line = line || rings.filter(q => q.pv !== head).reverse();
+      const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + line[i].T.distanceTo(line[i - 1].T));
+      const x0 = 0.16, x1 = cum[cum.length - 1] - 0.2; let o = 0;
+      for (let k = 0, i = 1; k < SPIKES; k++) { const u = k / (SPIKES - 1), w = x0 + (x1 - x0) * u, h = 0.28 * (u < 0.3 ? 0.62 + 0.38 * u / 0.3 : 1 - 0.55 * (u - 0.3) / 0.7);
+        while (i < cum.length - 1 && cum[i] < w) i++;
+        at.lerpVectors(line[i - 1].T, line[i].T, (w - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]));
+        up.set(0, 0, 0); tg.set(0, 0, 0); Z.set(0, 0, 0);
+        for (let j = 1; j < line.length; j++) { const d = ((cum[j] + cum[j - 1]) / 2 - w) / 0.2; if (d > 3 || d < -3) continue; const e = Math.exp(-d * d / 2), l = cum[j] - cum[j - 1];
+          up.addScaledVector(line[j].N, e * l); Z.addScaledVector(line[j].Z, e * l); tg.addScaledVector(v.subVectors(line[j].T, line[j - 1].T), e); }
+        tg.normalize(); up.addScaledVector(tg, -up.dot(tg)).normalize(); X.copy(tg).negate(); Z.crossVectors(X, up);
+        at.addScaledVector(up, -0.04); Y.copy(up).multiplyScalar(h + 0.04).addScaledVector(tg, 0.55 * h);
+        for (let q = 0; q < n; q++) { const x = S[q * 3], y = S[q * 3 + 1], z = S[q * 3 + 2];
+          v.copy(at).addScaledVector(X, x * h * 0.55).addScaledVector(Y, y).addScaledVector(Z, z * h * 0.2).toArray(P, o);
+          v.set(0, 0, 0).addScaledVector(X, x).addScaledVector(Y, y).addScaledVector(Z, z).normalize().toArray(H, o); o += 3; } }
+      g.attributes.position.needsUpdate = gh.attributes.normal.needsUpdate = true; g.computeVertexNormals(); };
   }
   const poseDragonSkins = model => { for (const pose of model.getObjectByName('body').userData.skins) pose(); };
   function dragonModel(){
     const C = DRAGON3D, g = new THREE.Group(), body = pivot(g, 0, 0, 0, 'body');
     if (!dragonClawGeo) { dragonClawGeo = new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0); dragonClawGeo.userData.kept = true; } // a claw: base at its root, tip +y
     if (!dragonPlateGeo) { dragonPlateGeo = new THREE.ConeGeometry(1, 1, 3).translate(0, 0.5, 0).scale(1, 1, 0.35); dragonPlateGeo.userData.kept = true; }
-    const plate = (par, x, y, z, h, lean = -0.35) => { const m = new THREE.Mesh(dragonPlateGeo, mat(C.dark)); m.position.set(x, y, z); m.scale.set(h * 0.55, h, h * 0.55); m.rotation.z = lean; m.userData.hullGeo = dragonPlateGeo; par.add(m); };
-    // a spike standing on a surface point with normal (nx, ny), swept back toward the tail
-    const spike = (par, x, y, nx, ny, h, sweep = DRAGON_SWEEP) => plate(par, x - nx * 0.03, y - ny * 0.03, 0, h, Math.atan2(-nx, ny) + sweep);
     // The skin's stations. along: n+1 of them on the smooth line through pts (in a pivot's plane), radii by rAt(u) →
     // [ry, rz], headed the way the line runs (dir 1) or back along it (−1: a tail joint, listed tip-first).
     const V = (x, y) => new THREE.Vector3(x, y, 0), ease = u => u * u * (3 - 2 * u), UNDER = 1.25;
@@ -2927,17 +3090,12 @@ if ( vShW.w > 0.5 ) {
       { pivot: body, st: trunkSt(segs(30), 0.04, 0.97) },
       { pivot: neck, st: along(line(DRAGON_NECK), segs(12), 0.1, 1, round(0.23, 0.12), UNDER) },
       { pivot: head, st: along(line(HEAD), segs(10), 0, 1, headR, 0, 1, false) }];
-    body.userData.skins = [liveSkin(body, C.body, C.belly, spine), ...legRuns.map(r => liveSkin(body, C.body, C.belly, r))];
-    // the spikes down the spine (dragonSpikeRow: one evenly spaced row), each stood on the skin's top line in its own
-    // part's pivot: down the back of the neck, along the back, out the tail
-    { const top = (k, st, up) => st.map(q => ({ k, x: q.c.x - q.t.y * q.ry * up, y: q.c.y + q.t.x * q.ry * up, nx: -q.t.y * up, ny: q.t.x * up }));
-      const par = { neck, body, tail0: tail, tail1: tail2, tail2: tail3 };
-      for (const q of dragonSpikeRow([...top('neck', along(line(DRAGON_NECK), 60, 1, DRAGON_NECK_FROM, round(0.23, 0.12), 0), 1), ...top('body', trunkSt(100, DRAGON_BACK_TO, 0), 1),
-        ...tails.flatMap((pv, k) => top('tail' + k, along(line(TAIL[k]), 50, 0, 1, round(TAIL_R[k], TAIL_R[k + 1]), 0), -1))])) spike(par[q.k], q.x, q.y, q.nx, q.ny, q.h, q.k === 'neck' ? DRAGON_NECK_SWEEP : DRAGON_SWEEP); }
+    body.userData.skins = [liveSkin(body, C.body, C.belly, spine, { at: neck, by: 0.16, reach: 0.6, after: dragonSpikes(body, head, C.dark) }), ...legRuns.map(r => liveSkin(body, C.body, C.belly, r))];
     for (const z of [-1, 1]) {
       blob(head, C.dark, 0.17, 0.105, z * 0.115, 0.085, 0.02, 0.035);                       // brow ridge
       const eye = blob(head, C.eye, 0.21, 0.062, z * 0.13, 0.045, 0.024, 0.018); eye.name = 'eye';
-      tube(head, C.horn, [-0.05, 0.11, z * 0.09], [-0.22, 0.24, z * 0.13], [-0.36, 0.42, z * 0.16], 0.03);   // horn swept back and up
+      { const pu = artDab(head, '#12160f', 0.216, 0.062, z * 0.142, 0.007, 0.021, 0.01); pu.name = 'eye'; artDab(head, '#1b211c', 0.55, -0.045, z * 0.05, 0.014, 0.011, 0.012);
+        const Q = v => [(1 - v) ** 2 * -0.03 + 2 * (1 - v) * v * -0.21 + v * v * -0.36, (1 - v) ** 2 * 0.09 + 2 * (1 - v) * v * 0.23 + v * v * 0.42, z * (0.085 + 0.075 * v)]; artLimb(head, C.horn, [0, 0.33, 0.66, 1].map(Q), [0.046, 0.04, 0.029, 0.008]); }   // horn swept back and up
     }
     const jaw = pivot(head, 0.08, -0.12, 0, 'jaw');
     blob(jaw, C.glow, 0.16, 0.02, 0, 0.14, 0.03, 0.05);                                    // the furnace in its throat
@@ -2962,44 +3120,65 @@ if ( vShW.w > 0.5 ) {
     // then the hand's panels between the fingers)
     WING_TRIS = [...['W', FL, ...WEB, 'B', 'S'].map((k, i, a) => i ? ['E', a[i - 1], k] : null).filter(Boolean), ...Array.from({ length: WING_PANELS - 1 }, (_, k) => { const a = 'F' + k, m = 'M' + k, b = 'F' + (k + 1), c = 'C' + k;
     return [['W', a, c], [a, m, c], [m, b, c], [b, 'W', c]]; }).flat()];
-  let dragonBoneGeo = null;
+  // Each triangle is laid as WING_SUB × WING_SUB small ones, each bone in BONE_ST lengths: at rest the wing is wrapped round
+  // the body (DRAGON_WING_REST, the 2D's), and a flat facet or a straight bone would cut through the hide.
+  const WING_SUB = 3, BONE_ST = 5, BONE_R = 6,
+    WING_GRID = (() => { const v = [], ix = [], at = {}; for (let a = 0; a <= WING_SUB; a++) for (let b = 0; a + b <= WING_SUB; b++) { at[a + ',' + b] = v.length; v.push([1 - (a + b) / WING_SUB, a / WING_SUB, b / WING_SUB]); }
+      for (let a = 0; a < WING_SUB; a++) for (let b = 0; a + b < WING_SUB; b++) { ix.push(at[a + ',' + b], at[(a + 1) + ',' + b], at[a + ',' + (b + 1)]); if (a + b < WING_SUB - 1) ix.push(at[(a + 1) + ',' + b], at[(a + 1) + ',' + (b + 1)], at[a + ',' + (b + 1)]); }
+      return { v, ix }; })(),
+    WING_BONES = [['S', 'E', 0.04, 0.034], ['E', 'W', 0.036, 0.026], ...DRAGON_WING.LK.map((_, k) => ['W', 'F' + k, 0.026 - k * 0.002, 0.009])],
+    // each joint's place at rest: [x along the body, degrees round it, off the hide] — the web's edge straight to the flank, a panel's middle the mean of its corners
+    WING_REST = (() => { const L = DRAGON_WING_REST, o = { S: L.S, E: L.E, W: L.W, B: L.B }, n = DRAGON_WING.WEB + 1; L.F.forEach((q, k) => { o['F' + k] = q; }); L.M.forEach((q, k) => { o['M' + k] = q; });
+      WEB.forEach((k, i) => { o[k] = L.F[WING_PANELS - 1].map((c, m) => c + (L.B[m] - c) * (i + 1) / n); });
+      for (let k = 0; k < WING_PANELS - 1; k++) o['C' + k] = [0, 1, 2].map(c => (o['F' + k][c] + o['M' + k][c] + o['F' + (k + 1)][c] + L.W[c]) / 4);
+      return o; })();   // (their lift off the hide is the drawing's: a solid needs about half)
   function dragonWing(body, side){
     const C = DRAGON3D, w = pivot(body, 0.1, 1.04, 0.25 * side, side > 0 ? 'wingL' : 'wingR');
     const fold = pivot(w, 0, 0, 0, 'fold'); fold.rotation.x = side * Math.PI / 2;
-    const n = WING_TRIS.length * 3, pos = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
-    const gm = new THREE.BufferGeometry(); gm.setAttribute('position', pos); gm.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    const gh = new THREE.BufferGeometry(); gh.setAttribute('position', pos); gh.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); // the outline's push directions
-    const mem = new THREE.Mesh(gm, mat(C.membrane, true)); mem.frustumCulled = false; mem.renderOrder = 2; fold.add(mem);
+    const live = (n, ix, m) => { const g = own(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setIndex(ix);
+      const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.userData.live = true; fold.add(o); return o; };   // (re-laid every frame: bakeRigid leaves them be)
     dragonHullDS = dragonHullDS || (HULL_MATS.add(dragonHullDS = screenHull(new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, depthWrite: false }), HULL, 1.5)), dragonHullDS);
-    const hull = new THREE.Mesh(gh, dragonHullDS); hull.frustumCulled = false; fold.add(hull);
-    // bones that taper to their far ends (arm, forearm, a finger each)
-    if (!dragonBoneGeo) { dragonBoneGeo = new THREE.CylinderGeometry(0.22, 0.5, 1, 8); dragonBoneGeo.userData.kept = true; }
-    const stick = (geo, col, r) => { const b = new THREE.Mesh(geo, mat(col)); b.userData.hullGeo = geo; b.userData.hullW = Math.min(HULL, r * 0.6); b.userData.r = r; fold.add(b); return b; };
-    const bones = [0.04, 0.034, ...DRAGON_WING.LK.map((_, k) => 0.024 - k * 0.002)].map(r => stick(dragonBoneGeo, C.dark, r));
-    const knob = blob(fold, C.dark, 0, 0, 0, 0.042);                                        // the wrist knuckle
-    w.userData.wing = { pos, gm, gh, bones, knob, side, hull, mem, lag: 0, ang: null };
-    for (const o of [hull, mem, knob, ...bones]) o.userData.live = true;              // (re-laid every frame: bakeRigid leaves them be)
+    const gn = WING_GRID.v.length, ix = WING_TRIS.flatMap((_, q) => WING_GRID.ix.map(i => i + q * gn)), mem = live(WING_TRIS.length * gn, ix, mat(C.membrane, true));
+    const hull = live(WING_TRIS.length * gn, ix, dragonHullDS); hull.geometry.setAttribute('position', mem.geometry.attributes.position);   // (its normals: which way the outline is pushed)
+    dragonHull = dragonHull || (HULL_MATS.add(dragonHull = screenHull(new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide }), HULL * 0.6, 1)), dragonHull);
+    // the bones, one skin: tapering tubes, shoulder to elbow to wrist and a finger each
+    const bx = []; WING_BONES.forEach((_, b) => { for (let s = 0; s < BONE_ST; s++) for (let k = 0; k < BONE_R; k++) { const o = b * (BONE_ST + 1) * BONE_R, A = o + s * BONE_R + k, B = o + s * BONE_R + (k + 1) % BONE_R; bx.push(A, B, A + BONE_R, B, B + BONE_R, A + BONE_R); } });
+    const bones = live(WING_BONES.length * (BONE_ST + 1) * BONE_R, bx, mat(C.dark, true)), rim = live(WING_BONES.length * (BONE_ST + 1) * BONE_R, bx, dragonHull); rim.geometry.setAttribute('normal', bones.geometry.attributes.normal);   // (and their outline: the same skin, pushed out — its own places: shut, it sinks from under them)
+    const knob = blob(fold, C.dark, 0, 0, 0, 0.042); knob.userData.live = true; knob.userData.s0 = knob.scale.x;                                        // the wrist knuckle
+    w.userData.wing = { mem, hull, bones, rim, knob, side, lag: 0, ang: null };
   }
-  let dragonHullDS = null; const _wv = {};
-  // Lay the wing out for fold fd (0 spread … 1 folded): joints from the blended angles, then the membrane's facets
-  // between them, the outline pushed out from the wing's middle, the bones set end to end. lag: the wing's tips
-  // trailing behind its swing (out of its plane, more the farther from the wrist).
-  function poseDragonWing(w, fd, tuck = 0, lag = 0){
-    const d = w.userData.wing, J = dragonWingJoints(fd, tuck, d.side), { S, E, W } = J, pt = { S, E, W, B: J.B }, nF = J.F.length; // (render-units: shared with the 2D art)
+  let dragonHullDS = null, dragonHull = null, _wv = null;
+  // Lay the wing out for fold fd (0 spread … 1 folded): joints from the blended angles, then the membrane between them, its
+  // outline pushed out from its middle, the bones joint to joint. Shut (open 0) every point lies at its place on the
+  // hide; opening lifts it off, over to the spread wing's (as the 2D's: artDragon2D). w's turn is set first: the hide's
+  // places are the body's, brought into the wing's own plane. lag: the wing's tips trailing behind its swing (out of its
+  // plane, more the farther from the wrist).
+  function poseDragonWing(w, fd, tuck, lag, open){
+    const d = w.userData.wing, J = dragonWingJoints(fd, tuck, d.side), { S, E, W } = J, pt = { S, E, W, B: J.B }, nF = J.F.length, fo = artEase(open, 0.04, 0.42); // (render-units: shared with the 2D art)
     const trail = p => [p[0], p[1], p[2] + d.side * lag * Math.hypot(p[0] - W[0], p[1] - W[1])];
     J.F.forEach((p, k) => { pt['F' + k] = trail(p); }); J.M.forEach((p, k) => { pt['M' + k] = trail(p); }); J.R.forEach((p, k) => { pt['R' + k] = trail(p); });
     for (let k = 0; k < nF - 1; k++) { const q = [pt['F' + k], pt['M' + k], pt['F' + (k + 1)], W];   // each panel's middle, billowed (flat when folded)
       pt['C' + k] = [0, 1, 2].map(c => q.reduce((a, p) => a + p[c], 0) / 4 - (c === 2 ? d.side * 0.07 * (1 - J.e) : 0)); }
-    let cx = 0, cy = 0, m = 0; for (const k in pt) if (k[0] !== 'C' && k[0] !== 'M') { cx += pt[k][0]; cy += pt[k][1]; m++; } cx /= m; cy /= m;
-    const P3 = d.pos.array, N = d.gh.attributes.normal.array; let i = 0;
-    for (const tri of WING_TRIS) for (const k of tri) { const p = pt[k]; P3[i] = p[0]; P3[i + 1] = p[1]; P3[i + 2] = p[2];
-      const nx = p[0] - cx, ny = p[1] - cy, nl = Math.hypot(nx, ny) || 1; N[i] = nx / nl; N[i + 1] = ny / nl; N[i + 2] = 0; i += 3; }
-    d.pos.needsUpdate = true; d.gh.attributes.normal.needsUpdate = true; d.gm.computeVertexNormals();
-    d.hull.renderOrder = 1; d.mem.renderOrder = 2;                                                // (addHulls' union pass levels every mesh: the outline must go first)
-    const set = (b, a, c) => { _wv.a = _wv.a || new THREE.Vector3(); _wv.d = _wv.d || new THREE.Vector3(); _wv.a.set(a[0], a[1], a[2]); _wv.d.set(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
-      const L = _wv.d.length() || 1e-4; b.scale.set(2 * b.userData.r, L, 2 * b.userData.r); b.position.copy(_wv.a).addScaledVector(_wv.d, 0.5); b.quaternion.setFromUnitVectors(_wv.y = _wv.y || new THREE.Vector3(0, 1, 0), _wv.d.normalize()); };
-    set(d.bones[0], S, E); set(d.bones[1], E, W); for (let k = 0; k < nF; k++) set(d.bones[2 + k], W, pt['F' + k]);
-    d.knob.position.set(W[0], W[1], W[2]);
+    _wv = _wv || { M: new THREE.Matrix4(), v: new THREE.Vector3(), a: new THREE.Vector3(), u: new THREE.Vector3(), n: new THREE.Vector3(), c: new THREE.Vector3() };
+    const { M, v } = _wv, fold = d.mem.parent; w.updateMatrix(); fold.updateMatrix(); M.multiplyMatrices(w.matrix, fold.matrix).invert();
+    // a point the shares s of joints ks: spread, their mean; at rest, the mean of their places, on the hide (lift: that much farther off)
+    const at = (ks, s, lift = 0) => { let x = 0, y = 0, z = 0, a = 0, b = 0, c = 0; for (let i = 0; i < ks.length; i++) { const p = pt[ks[i]], r = WING_REST[ks[i]], q = s[i]; x += p[0] * q; y += p[1] * q; z += p[2] * q; a += r[0] * q; b += r[1] * q; c += r[2] * q; }
+      if (fo >= 1) return v.set(x, y, z);
+      const h = dragonWingRest(a, b, c * 0.55 + lift); v.set(h[0], h[1], h[2] * d.side).applyMatrix4(M); return v.set(v.x + (x - v.x) * fo, v.y + (y - v.y) * fo, v.z + (z - v.z) * fo); };
+    const P3 = d.mem.geometry.attributes.position.array, N = d.hull.geometry.attributes.normal.array; let i = 0;
+    const mid = _wv.c.copy(at(['S', 'E', 'W', 'B', 'F0', 'F' + (nF - 1)], [1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6]));
+    for (const tri of WING_TRIS) for (const s of WING_GRID.v) { at(tri, s); P3[i] = v.x; P3[i + 1] = v.y; P3[i + 2] = v.z; v.sub(mid).normalize(); N[i] = v.x; N[i + 1] = v.y; N[i + 2] = v.z; i += 3; }
+    d.mem.geometry.attributes.position.needsUpdate = true; d.hull.geometry.attributes.normal.needsUpdate = true; d.mem.geometry.computeVertexNormals();
+    d.hull.renderOrder = 3; d.mem.renderOrder = 4; d.rim.renderOrder = 4;                                                // (over the body: a wing lying on the hide keeps its line; the outline before the skin it rings)
+    const B3 = d.bones.geometry.attributes.position.array; i = 0; const { a, u, n } = _wv, slim = 0.62 + 0.38 * fo, sunk = 0.14 * (1 - fo), R3 = d.rim.geometry.attributes.position.array;   // (shut, only its leading finger is inked — side by side the inked bones ran together, a bundle of sticks: the others are soft ridges, the arm lies under the fold)
+    for (const [k0, k1, r0, r1] of WING_BONES) { const ks = [k0, k1], pts = [], lead = k1 === 'F0', arm = k0 !== 'W', ink = []; for (let s = 0; s <= BONE_ST; s++) { const q = [1 - s / BONE_ST, s / BONE_ST]; pts.push(at(ks, q, arm ? 0.012 - 2 * sunk : 0.012).toArray()); ink.push(lead || arm ? pts[s] : at(ks, q, 0.012 - sunk).toArray()); }
+      for (let s = 0; s <= BONE_ST; s++) { const p = pts[s], p2 = ink[s], q0 = pts[Math.max(0, s - 1)], q1 = pts[Math.min(BONE_ST, s + 1)], r = (r0 + (r1 - r0) * s / BONE_ST) * slim;
+        a.set(q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]).normalize(); u.set(0, 0, 1).addScaledVector(a, -a.z); if (u.lengthSq() < 1e-4) u.set(1, 0, 0).addScaledVector(a, -a.x); u.normalize(); n.crossVectors(a, u);
+        for (let k = 0; k < BONE_R; k++) { const g = k / BONE_R * Math.PI * 2, c = r * Math.cos(g), e = r * Math.sin(g); const x = u.x * c + n.x * e, y = u.y * c + n.y * e, z = u.z * c + n.z * e;
+          B3[i] = p[0] + x; B3[i + 1] = p[1] + y; B3[i + 2] = p[2] + z; R3[i] = p2[0] + x; R3[i + 1] = p2[1] + y; R3[i + 2] = p2[2] + z; i += 3; } } }
+    d.rim.geometry.attributes.position.needsUpdate = true;
+    d.bones.geometry.attributes.position.needsUpdate = true; d.bones.geometry.computeVertexNormals();
+    d.knob.position.copy(at(['W'], [1], 0.012)); d.knob.scale.setScalar(d.knob.userData.s0 * slim);
   }
   // Pose an animal from its state (viewer-only). A four-beat walk — hind,
   // fore, other hind, other fore — with each leg lifting on its forward
@@ -3049,8 +3228,7 @@ if ( vShW.w > 0.5 ) {
       for (const [nm, sd] of [['wingL', 1], ['wingR', -1]]) { const w = namedPart(model, nm), d = w.userData.wing;
         // the tips trail behind the wing's swing: its turn rate, eased
         const v = d.ang === null || !dt ? 0 : (carry.ang - d.ang) / dt; d.ang = carry.ang; d.lag += (Math.max(-0.35, Math.min(0.35, v * 0.12)) - d.lag) * Math.min(1, dt * 7);
-        poseDragonWing(w, carry.fd, P.sl, d.lag);
-        w.rotation.set(-sd * carry.ang, 0, carry.pitch); }
+        w.rotation.set(-sd * carry.ang, 0, carry.pitch); poseDragonWing(w, carry.fd, P.sl, d.lag, P.open); }
       const fl = namedPart(model, 'flame');   // (the mouth: where the fire leaves it)
       dragonFire(model, fl, P.flame, fxDt, P.fly || 0, typeof dragonFireAim === 'function' ? dragonFireAim(e) : null);
       if (!a.lab) {
@@ -3182,8 +3360,7 @@ if ( vShW.w > 0.5 ) {
     model.getObjectByName('tail2').rotation.set(0, 0.15 * limp, -0.1 * limp);
     model.getObjectByName('tail3').rotation.set(0, 0.2 * limp, 0.1 * limp);
     for (const [nm, sd] of [['wingL', 1], ['wingR', -1]]) { const w = model.getObjectByName(nm);
-      poseDragonWing(w, 1 - 0.35 * limp, 0);
-      w.rotation.set(-sd * (1.35 - 1.6 * limp), 0, 0.15 * limp); }                                   // folded upright → sagging open onto the ground
+      w.rotation.set(-sd * (1.35 - 1.6 * limp), 0, 0.15 * limp); poseDragonWing(w, 1 - 0.35 * limp, 0, 0, 0.35 * limp); }                                   // folded upright → sagging open onto the ground
     dragonFire(model, null, 0, 0.016);   // (its last breath's puffs burn out)
     poseDragonSkins(model);
   }
@@ -3193,7 +3370,7 @@ if ( vShW.w > 0.5 ) {
   // point, z lateral — the same ax/ah/ar mapping as the animals.
   // Characters are drawn upright in the art (billboard-true), so heights use PX, not the iso HPX.
   const chh = (y, k = 1) => (5 - y) * UNIT_SCALE * k / PX;
-  const SKIN = HUMAN_COL.skin, HAIR = HUMAN_COL.hair, LEG = HUMAN_COL.leg, BOOT = HUMAN_COL.boot, STEEL = '#a7abb0', GOLD = '#daa520'; // (HUMAN_COL: render-units, both views)
+  let SKIN = HUMAN_COL.skin, HAIR = HUMAN_COL.hair; const LEG = HUMAN_COL.leg, BOOT = HUMAN_COL.boot, STEEL = '#a7abb0', GOLD = '#daa520'; // (HUMAN_COL: render-units, both views)
   const at = (x, y, z = 0) => [ax(x), chh(y), ar(z)];
   // A cartoon limb: one bendy tube along a quadratic curve a → (bent through c) → b,
   // capped round at both ends; t0..t1 draws just a stretch of it (a sleeve).
@@ -3389,6 +3566,11 @@ if ( vShW.w > 0.5 ) {
       const cur = new THREE.Mesh(own(new THREE.CylinderGeometry(R * Math.sin(1.2), ar(4.4), top - bot, 20, 1, true, Math.PI / 2 + gap, 2 * Math.PI - 2 * gap)), hm);
       cur.position.set(ax(-0.2), (top + bot) / 2, 0); cur.userData.hullGeo = cur.geometry; H.add(cur);
     }
+    if (hat === 'hair' || hat === 'long') { // every villager's straw hat (STRAW_HAT: render-units), tipped back about the head's middle
+      const S = o.laden ? STRAW_HAT_LADEN : STRAW_HAT, T = pivotAt(H, [0, -14], [0, S.tip]), [bR, bY, droop] = S.brim, [cR, cY] = S.crown[0], n = farRig() ? 10 : 24;
+      const turn = (prof, col) => { const geo = own(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(ar(r), chh(y) - chh(cY))), n)), m = new THREE.Mesh(geo, mat(col, true)); m.position.set(0, chh(cY) + Y, 0); T.add(m); return m; };
+      const top = S.crown[S.crown.length - 1], straw = turn([[cR - 0.6, cY + 0.35], [bR - 0.1, bY + droop + 0.15], [bR, bY + droop - 0.1], [bR - 0.4, bY + droop - 0.4], [cR + 0.5, cY - 0.05], ...S.crown, [0, top[1] - 0.15]], S.col); straw.userData.hullGeo = straw.geometry;
+      turn([[cR + 0.12, cY], [cR + 0.05, cY - S.bandH]], S.band); }
     if (hat === 'hood') blob(H, tc, ...P(-0.8, -16), ar(4.4), ar(3), ar(4.4), HEAD_RES); // a cap over the crown and back, the face left clear
     if (hat === 'spiked') { blob(H, '#b9bec6', ...P(-0.3, -15.8), ar(4.4), ar(3.6), ar(4.4), HEAD_RES); const sp = new THREE.Mesh(own(new THREE.ConeGeometry(ar(0.9), ar(3.4), 8)), mat('#b9bec6')); sp.position.set(...P(-0.3, -20.6)); sp.userData.hullGeo = sp.geometry; H.add(sp); }
     if (o.feather) { // Fletching's tell: a tall light-team plume pinned upright in the cap's crown, leaning back, a quill up the middle
@@ -3483,33 +3665,75 @@ if ( vShW.w > 0.5 ) {
   // a thick tube neck arching up to a long head with a lighter muzzle, leaf
   // ears, the mane along the crest, a hanging tail, a small team saddle cloth.
   // pose: legs [[hoof dx, lift] ×4] (hind −z, hind +z, fore −z, fore +z), bob (body up, art px), nod (head), tail (swing).
-  function horseKit(g, coat, mane, legC, tc, muzzle = legC, pose = {}){
-    const k = 1.35, B = pose.bob || 0, H = (x, y, z = 0) => [ax(x, k), chh(y - B, k), ar(z, k)], G = (x, y, z = 0) => [ax(x, k), chh(y, k), ar(z, k)], r = v => ar(v, k);
-    blob(g, coat, ...H(-0.4, -6.2), r(8.2), r(4.4), r(4.7)).userData.body = 'horse'; // barrel
-    // Saddle cloth: a shell draped over the back and down both flanks (a
-    // cylinder arc along the body, hugging the barrel's cross-section).
-    const cloth = own(new THREE.CylinderGeometry(1, 1, r(7), 20, 1, true, Math.PI / 2 - 1.15, 2.3).rotateZ(Math.PI / 2));
-    const cm = new THREE.Mesh(cloth, mat(tc, true));
-    cm.position.set(...H(-0.6, -6.2)); cm.scale.set(1, r(4.45), r(4.8)); cm.userData.hullGeo = cloth; cm.userData.fpHide = true; g.add(cm);   // (not seen from the saddle: a blue slab under the view)
-    [[-5.4, -2.7, -1.2], [-4.6, 2.7, -1.2], [4.6, -2.7, 1], [5.4, 2.7, 1]].forEach(([x, z, bend], i) => { // hind (hocks back), fore (knees forward): from the body to a planted or lifted hoof
+  // --- the character pass in 3D: the 2D prototype's shapes in the round (inserted into pov3d.js by build.py) ---
+  // A limb: one smooth tapering skin along a line (pts and radii in the parent's units), round at both ends. flat: its
+  // width across the plane it bends in, × its height.
+  function artLimb(g, col, pts, rs, flat = 1){
+    const curve = new THREE.CatmullRomCurve3(pts.map(p => V3(p))), N = Math.max(6, segs(4 * (pts.length - 1))), M = Math.max(8, segs(12)), CAP = 3, n0 = pts.length - 1;
+    const rAt = u => { const f = u * n0, i = Math.min(n0 - 1, Math.floor(f)), t = f - i; return rs[i] + (rs[i + 1] - rs[i]) * t; };
+    const st = []; for (let i = 0; i <= N; i++) { const u = i / N; st.push([curve.getPoint(u), curve.getTangent(u), rAt(u)]); }
+    const cap = (q, dir) => Array.from({ length: CAP }, (_, j) => { const a = (dir < 0 ? CAP - j : j + 1) / CAP * Math.PI / 2; return [q[0].clone().addScaledVector(q[1], dir * q[2] * Math.sin(a)), q[1], Math.max(1e-4, q[2] * Math.cos(a))]; });
+    const rings = [...cap(st[0], -1), ...st, ...cap(st[N], 1)], P = [], I = [], side = new THREE.Vector3(0, 0, 1), up = new THREE.Vector3(), z = new THREE.Vector3();
+    for (const [c, t, r] of rings) { up.crossVectors(side, t); if (up.lengthSq() < 1e-6) up.set(0, 1, 0); up.normalize(); z.crossVectors(t, up).normalize();
+      for (let k = 0; k < M; k++) { const a = k / M * Math.PI * 2, u = r * Math.cos(a), w = r * flat * Math.sin(a); P.push(c.x + up.x * u + z.x * w, c.y + up.y * u + z.y * w, c.z + up.z * u + z.z * w); } }
+    for (let i = 0; i + 1 < rings.length; i++) for (let k = 0; k < M; k++) { const a = i * M + k, b = i * M + (k + 1) % M, c = a + M, d = b + M; I.push(a, b, c, b, d, c); }
+    const geo = own(new THREE.BufferGeometry()); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setIndex(I); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat(col)); m.userData.hullGeo = geo; g.add(m); return m;
+  }
+  // paint on a surface: no outline of its own
+  const artDab = (...a) => { const m = blob(...a); delete m.userData.hullGeo; return m; };
+  const artQuad = (a, c, b, n) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, u = 1 - t; return [0, 1].map(k => u * u * a[k] + 2 * u * t * c[k] + t * t * b[k]); });
+  // horseKit's horse, by the 2D prototype's own numbers (artHorseRig2D): rump, barrel and chest, legs, neck and tail that
+  // taper, a long wedge of a head; a cloth on its back (no saddle: leather on it reads as the horse showing through)
+  const hemOf = tc => '#' + new THREE.Color(tc).multiplyScalar(0.55).getHexString();   // a team cloth's darker border (the rigs': tcw 5)
+  function artHorseKit(g, coat, mane, legC, tc, muzzle = legC, pose = {}){
+    const k = 1.35, B = pose.bob || 0, H = (x, y, z = 0) => [ax(x, k), chh(y - B, k), ar(z, k)], G = (x, y, z = 0) => [ax(x, k), chh(y, k), ar(z, k)], r = v => ar(v, k), R = vs => vs.map(r);
+    blob(g, coat, ...H(-0.4, -6.3), r(8), r(4.45), r(4.7)).userData.body = 'horse';
+    blob(g, coat, ...H(-4.4, -6.5), r(4.3), r(4.6), r(4.65)); blob(g, coat, ...H(3.9, -6.3), r(4.3), r(4.6), r(4.5));   // rump, chest
+    const shell = (col, x0, x1, deg, up) => { const a = deg * Math.PI / 180, geo = own(new THREE.CylinderGeometry(1, 1, r(x1 - x0), 24, 1, true, Math.PI / 2 - a, 2 * a).rotateZ(Math.PI / 2)), m = new THREE.Mesh(geo, mat(col, true));
+      m.position.set(...H((x0 + x1) / 2, -6.5)); m.scale.set(1, r(4.62 + up), r(4.78 + up)); m.userData.hullGeo = geo; m.userData.fpHide = true; g.add(m); return m; };
+    shell(hemOf(tc), -5.4, 2, 70, 0.12); delete shell(tc, -4.9, 1.5, 63, 0.24).userData.hullGeo;
+    [[-5.4, -2.7, -1.2], [-4.6, 2.7, -1.2], [4.6, -2.7, 1], [5.4, 2.7, 1]].forEach(([x, z, bend], i) => {
       const [dx, lift] = (pose.legs && pose.legs[i]) || [0, 0], hy = 3.9 - lift;
-      tube(g, legC, H(x, -5, z), G(x + bend * (1 + lift * 0.35) + dx * 0.5, (-5 - B + hy) / 2, z), G(x + dx, hy, z), r(0.95));
-      blob(g, '#241408', ...G(x + dx + 0.3, hy + 0.4, z), r(1.3), r(0.75), r(1.1));
-    });
-    // Neck (with head and mane) and tail hang from named pivots — the shoulder, the poll, the tail root — so a
-    // grazing animator (animateModels' horses) can lower and turn them.
-    const pivot = (parent, at3, name) => { const q = new THREE.Group(), inner = new THREE.Group(); q.position.set(...at3); q.name = name; inner.position.set(...at3.map(v => -v)); q.add(inner); parent.add(q); return inner; };
-    const N = pivot(g, H(4.5, -7.5), 'horseNeck');
-    tube(N, coat, H(4.5, -7.5), H(8.5, -10.5), H(9.6, -14.2), r(2.3));              // neck, arched
-    const poll = pivot(N, H(10, -14), 'horseHead');
-    const head = new THREE.Group(); head.position.set(...H(10, -14)); head.rotation.z = -0.55 - (pose.nod || 0); poll.add(head); // the long head, nose down (nodding with the gait)
-    blob(head, coat, r(2.8), 0, 0, r(4), r(2.3), r(2.2)).userData.body = 'horsehead'; // a big cartoon head
-    blob(head, muzzle, r(5.9), -r(0.2), 0, r(1.8), r(1.9), r(1.9));                // lighter muzzle
-    if (pose.bridle) { const nb = own(new THREE.TorusGeometry(r(1.95), r(0.32), 6, 18).rotateY(Math.PI / 2)), m = new THREE.Mesh(nb, mat(REIN)); m.position.set(r(5.3), -r(0.2), 0); m.userData.hullGeo = nb; head.add(m); } // the noseband the reins hang from
-    eyes(head, r(1.9), r(0.7), 0, r(1.6), r(1.6), r(2.2), 0.2, 0.4, 0.9, r(0.5));
-    for (const s of [-1, 1]) { const e = blob(head, coat, -r(0.4), r(2.1), s * r(0.9), r(0.55), r(1.4), r(0.4)); e.rotation.z = -0.3; } // leaf ears
-    tube(N, mane, H(3.6, -9.5), H(7.6, -13.6), H(9.4, -15.8), r(0.95));               // mane along the crest
-    const tl = pose.tail || 0; tube(pivot(g, H(-8.2, -7.6), 'horseTail'), mane, H(-8.2, -7.6), H(-10.4 - 2 * tl, -4.5 - 2 * tl), H(-9.6 - 4 * tl, -0.8 - 4.5 * tl), r(1.05)); // tail, hanging (streaming at a gallop)
+      artLimb(g, legC, [H(x, -5, z), G(x + bend * (0.25 + lift * 0.45) + dx * 0.5, (-5 - B + hy) / 2, z), G(x + dx, hy, z)], R([1.35, 0.98, 0.78]));
+      blob(g, '#241408', ...G(x + dx + 0.3, hy + 0.4, z), r(1.3), r(0.75), r(1.1)); });
+    const pv = (parent, at3, name) => { const q = new THREE.Group(), inner = new THREE.Group(); q.position.set(...at3); q.name = name; inner.position.set(...at3.map(v => -v)); q.add(inner); parent.add(q); return inner; };
+    const N = pv(g, H(4.5, -7.5), 'horseNeck'), on = ps => ps.map(([x, y]) => H(x, y));
+    artLimb(N, coat, on(artQuad([4.2, -7.4], [8.6, -9.6], [9.5, -14], 6)), R([3.5, 3.2, 2.9, 2.65, 2.4, 2.2, 2.05]), 0.86);
+    artLimb(N, mane, on(artQuad([3.4, -10.2], [6.7, -12.2], [8.7, -16], 6)), R([0.4, 1, 1.35, 1.5, 1.5, 1.35, 1]), 0.75);
+    const poll = pv(N, H(10, -14), 'horseHead'), head = new THREE.Group(); head.position.set(...H(10, -14)); head.rotation.z = -0.58 - (pose.nod || 0); poll.add(head);
+    const p = (x, y, z = 0) => [r(x), r(y), r(z)];
+    artLimb(head, coat, [p(1, 0.1), p(3.4, 0.05), p(5.7, -0.2)], R([2.55, 2.3, 1.85]), 0.9).userData.body = 'horsehead';
+    blob(head, muzzle, ...p(6.1, -0.25), r(2), r(2), r(1.9));
+    for (const s of [-1, 1]) artDab(head, '#2a1a10', ...p(7.55, 0.35, s * 0.95), r(0.3), r(0.4), r(0.3));             // nostrils
+    if (pose.bridle) { const nb = own(new THREE.TorusGeometry(r(2.1), r(0.3), 6, 20).rotateY(Math.PI / 2)), m = new THREE.Mesh(nb, mat(REIN)); m.position.set(r(4.6), -r(0.1), 0); m.scale.z = 0.93; m.userData.hullGeo = nb; head.add(m); }
+    eyes(head, r(1.9), r(0.5), 0, r(2.4), r(2.35), r(2.2), 0.15, 0.4, 0.9, r(0.55));
+    for (const s of [-1, 1]) artLimb(head, coat, [p(0, 1.7, s * 1.15), p(-0.5, 3.3, s * 1.35), p(-1.1, 4.7, s * 1.25)], R([0.75, 0.8, 0.12]), 0.7);   // pricked ears
+    artLimb(head, mane, [p(-0.6, 2.15), p(1, 2.4), p(2.4, 1.9)], R([0.9, 0.8, 0.3]));                                     // forelock
+    const tl = pose.tail || 0; artLimb(pv(g, H(-8.2, -7.6), 'horseTail'), mane, on(artQuad([-8.2, -8.2], [-11.6 - 2 * tl, -6.4 - 2.5 * tl], [-10 - 4.6 * tl, 0.4 - 5 * tl], 6)), R([0.8, 1.15, 1.4, 1.5, 1.35, 0.95, 0.3]));
+  }
+  const SHEEP_WHITE = '#fbf7ea';
+  // The sheep's new face on sheepModel's body: a plain round head with one short line for a mouth, a curly fringe, a tail; whiter wool
+  function artSheep3D(g, tc){
+    const body = g.getObjectByName('body'), neck = g.getObjectByName('neck'), hx = 0.12, hy = 0.035, wool = SHEEP_WHITE, gaia = tc === teamColor(GAIA_TEAM);
+    g.traverse(o => { if (o.name === 'puff' || o.name === 'core') o.material = mat(wool); });
+    blob(body, wool, -0.27, 0.31, 0, 0.055, 0.075, 0.055).name = 'puff';
+    const face = neck.children[0]; face.position.set(hx, hy, 0); face.scale.set(0.106, 0.108, 0.102);
+    const hs = Array.from({ length: 9 }, (_, i) => -0.36 + 0.09 * i), mouth = artLimb(neck, '#1b1815', hs.map(h => { const v = -0.45 + 0.5 * h * h; return [hx + 0.106 * Math.cos(h) * Math.cos(v), hy + 0.108 * Math.sin(v), 0.102 * Math.sin(h) * Math.cos(v)]; }), hs.map(() => 0.0045)); delete mouth.userData.hullGeo;
+    const band = g.getObjectByName('band'), [[tx, ty, tz, tr], ...curls] = SHEEP_TUFT; band.material = mat(gaia ? wool : tc); band.position.set(hx + tx, hy + ty, tz); band.scale.setScalar(tr);
+    for (const [x, y, z, r] of curls) blob(band, gaia ? wool : tc, (x - tx) / tr, (y - ty) / tr, (z - tz) / tr, r / tr).name = 'curl';
+    return g;
+  }
+  // The bear's: ears with a warm hollow, a clearer muzzle, a light on its nose, eyes a little bigger
+  function artBear3D(g){
+    const neck = g.getObjectByName('neck'), hx = 0.13, hy = 0.02;
+    for (const o of neck.children) if (o.isMesh && Math.abs(Math.abs(o.position.z) - 0.13) < 0.002 && o.position.y > hy + 0.15) { if (o.scale.x < 0.02) { o.material = mat('#a8794c'); o.position.x = hx + 0.008; o.scale.set(0.008, 0.04, 0.038); } else o.scale.set(0.042, 0.07, 0.066); }
+    neck.traverse(o => { if (o.name === 'eye') o.scale.multiplyScalar(1.3); });
+    artDab(neck, '#6a6a70', hx + 0.297, hy + 0.045, -0.012, 0.018, 0.01, 0.016);
+    artDab(neck, '#dcb98c', hx + 0.2, hy + 0.02, 0, 0.082, 0.048, 0.075);
+    return g;
+  }
+  function horseKit(g, coat, mane, legC, tc, muzzle = legC, pose = {}){ return artHorseKit(g, coat, mane, legC, tc, muzzle, pose); // tail, hanging (streaming at a gallop)
   }
 
   // A rider (legs astride — the 2D sprite had none) seated 2px back, on the horse's back (drawMountLayer: origin y −11).
@@ -3991,9 +4215,9 @@ if ( vShW.w > 0.5 ) {
   }
   // Loads carried overhead in both hands (the 2D CARRY_UP ~20px): logs, stone,
   // gold, and the three foods — a wheat sheaf, a wool bundle, a heap of berries.
-  function load(g, kind, at3, sc = 1.5){
+  function load(g, kind, at3, sc = 1.5, logs = LOAD_LOGS){
     const L = new THREE.Group(), K = v => ar(v * sc); L.position.set(...at3); g.add(L); // loads exaggerated, cartoon-big
-    if (kind === 'wood') for (const z of [-1.7, 1.7]) log(L, TREE_BARK, 0, K(z), K(13), K(1.9), true, 0, TREE_CUT);
+    if (kind === 'wood') for (const [y, z] of logs) log(L, TREE_BARK, 0, K(z), K(13), K(1.9), true, K(y), TREE_CUT);
     if (kind === 'stone') for (const [x, y, z] of [[-2, 0, 0], [2, 0.2, 0.6], [0, 3, 0.2]]) boxAt(L, '#9d9d9d', K(x - 2.1), K(z - 2.1), K(x + 2.1), K(z + 2.1), K(y - 1.6), K(y + 1.6));
     if (kind === 'gold') for (const [x, y, z] of [[-2, 0, 0], [2, 0, 0.6], [0, 0, -2], [0, 2.1, 0.2], [1.1, 1.6, 1.8]]) blob(L, '#e8b90f', K(x), K(y), K(z), K(1.9));
     if (kind === 'food') { // a wheat sheaf: nine stalks pinched at the tie, fanning to grain heads at one end and stubble at the other
@@ -4059,10 +4283,10 @@ if ( vShW.w > 0.5 ) {
       ], { T: 0.02 });
       for (let i = 0; i < 4; i++) tube(b, WOOD.beam, T[i], [(T[i][0] + T[(i + 1) % 4][0]) / 2, (T[i][1] + T[(i + 1) % 4][1]) / 2, (T[i][2] + T[(i + 1) % 4][2]) / 2], T[(i + 1) % 4], K(0.55)); // a rounded rim
       for (const z of [-1, 1]) pole(b, WOOD.beam, [K(9.5), K(2.7), z * K(2.4)], [K(9.5), 0, z * K(2.4)], K(0.5)); // two legs to rest on
+      // its inside: a boarded floor over the shell's own outline, which fills the open tray black (no hull of its own)
+      { const f = new THREE.Mesh(own(new THREE.PlaneGeometry(K(10.8), K(6.6)).rotateX(-Math.PI / 2)), mat(RIG_WOOD.inside)); f.position.set(K(13.6), K(6.1), 0); b.add(f); }
       // Each load sized to sit inside the tray walls and heap over the rim.
-      // [height, scale, x, tilt]: long loads (logs, the sheaf) go big and lean front-up against the raked front wall.
-      const FIT = { wood: [7.6, 0.88, 14, 0.32], stone: [7.2, 0.95], gold: [7.4, 0.95], food: [7.8, 0.9, 12.8, 0.36], wool: [7.4, 0.95], berries: [7.8, 1.35] };
-      if (what) { const [y, sc, x = 13.5, tilt = 0] = FIT[what] || [7, 1.15]; load(b, what, [K(x), K(y), 0], sc).rotation.z = tilt; }
+      if (what) { const [y, sc, x = 13.5, tilt = 0] = BARROW_FIT[what]; load(b, what, [K(x), K(y), 0], sc, BARROW_LOGS).rotation.z = tilt; }
     } else {
       // A crossbar between the two handles (where they pass x 12.5), the share's standard hung from its middle.
       const u = (12.5 - 1.8) / (22 - 1.8), cy = 9.2 - 5.6 * u, cz = 3.1 - 1.5 * u;
@@ -4140,7 +4364,7 @@ if ( vShW.w > 0.5 ) {
     else { const u = Math.min(1, (t - REL) / (LAND - REL)), x0 = 6.7, y0 = -19.3 - LOAD_SIT[k], y1 = 5 - LOAD_SIT[k]; // lands on the ground, at the end of the row
       ld = { x: x0 + (DROP_X - x0) * (1 - (1 - u) ** 2), y: y0 + (y1 - y0) * u - 28 * u * (1 - u), pitch: 0.3 * Math.sin(Math.PI * u) * (1 - u) }; }  // an arc: up, over, down, the front end dipping
     const drive = t < REL ? push : t < 0.5 ? 1 : 1 - back;                                     // leaning into the throw, up onto the lead foot
-    return { hands: [hand(-1), hand(1)], load: ld, landed: t >= LAND, torso: { yaw: 0, lean: 0.3 * drive - 0.08 * dip, dip: 1.4 * dip },
+    return { hands: [hand(-1), hand(1)], load: ld, laden: t < REL, landed: t >= LAND, torso: { yaw: 0, lean: 0.3 * drive - 0.08 * dip, dip: 1.4 * dip },
       feet: [[1.4 * drive + 0.2, 0], [-0.8, 0.9 * drive]] };
   }
   // idle: breathing, the weight shifting, a slow look round.
@@ -4440,6 +4664,7 @@ if ( vShW.w > 0.5 ) {
     return out.join('\n');
   };
   function animFrame(kind, t, female, opt = {}){
+    { const k = opt.id != null ? artLook(opt.id) : HUMAN_COL; SKIN = k.skin; HAIR = k.hair; }   // (in the game a pose is everyone's: each one's own are tinted on — rigTint)
     const LD = opt.load || 'wood', HELD = opt.tool, UP = opt.up || {};   // options: the load carried, the tool in hand, tool upgrades (double, bright)
     const g = new THREE.Group(), body = new THREE.Group(), tc = opt.tc || '#2d6bd1', who = female ? { hat: 'long', dress: 'tunic' } : { hat: 'hair' }; g.add(body);
     if (opt.unit === 'tradecart') { const cl = v => Math.max(0, Math.min(1, v)); let pose = { load: opt.load !== false };
@@ -4473,7 +4698,7 @@ if ( vShW.w > 0.5 ) {
       addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
     if (opt.unit && SOLDIER_POSE[opt.unit]) { const eq = opt.eq || soldierEquip(opt.unit, 0, 0, 0, false); soldierFrame(g, body, opt.unit, kind, t, eq, tc, opt, who);
       addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
-    const person = (p, holds) => human(body, tc, { ...who, hands: p.hands, elbows: p.elbows, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds });
+    const person = (p, holds) => human(body, tc, { ...who, hands: p.hands, elbows: p.elbows, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds, laden: p.laden });
     if (kind === 'walk' || kind === 'barrow' || kind === 'plow') { const p = walkPose(kind === 'plow' ? t : t); body.position.y = p.bob * UNIT_SCALE / PX;
       const push = kind !== 'walk', grips = [[6.5, -6.5, -3.9], [6.5, -6.5, 3.9]];
       // Walking with a tool: it rests on the right shoulder, held near the butt, the head behind; the other arm swings.
@@ -4498,7 +4723,7 @@ if ( vShW.w > 0.5 ) {
       const ah = at(...p.hands[0]), bh = at(...p.hands[1]), toB = along.clone().multiplyScalar(Math.sign(along.dot(V3(bh).sub(V3(ah)))) || 1);   // (thumbs toward each other along the bar)
       person(p, [{ atM: top.toArray(), dir: toB.toArray(), hand: 0 }, { atM: top.toArray(), dir: toB.clone().negate().toArray(), hand: 1 }]); }
     if (kind === 'carry') { const p = walkPose(t), lift = p.bob * UNIT_SCALE / PX; body.position.y = lift;
-      human(body, tc, { ...who, feet: p.feet, hands: CARRY_HANDS, holds: CARRY_HOLDS });
+      human(body, tc, { ...who, feet: p.feet, hands: CARRY_HANDS, holds: CARRY_HOLDS, laden: true });
       load(body, LD, at(0.3, -18.1 - LOAD_SIT[LD])).rotation.x = 0.08 * Math.sin(4 * Math.PI * t); }
     if (kind === 'row') { const p = rowPose(t, true, !!opt.aft); person(p, p.grips); }   // (a rowed boat's oarsman, render-units rowPose: his fists round the oars' handles)
     if (kind === 'haul') { person(haulPose(t, !!opt.eye)); }   // (a fishing ship's fisherman at his net: render-units haulPose)
@@ -4592,8 +4817,8 @@ if ( vShW.w > 0.5 ) {
       const k = 1.05, root = new THREE.Group(), sway = new THREE.Group(); root.add(sway);
       pole(sway, TREE_BARK, [0, 0, 0], [0, TREE_H * k, 0], TRUNK_R * k, 'post');
       const crown = new THREE.Group(); crown.position.y = TREE_H * k; sway.add(crown);
-      ball(crown, '#4db536', 0, 0, 0, CROWN_R * k);
-      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; ball(crown, '#4db536', Math.cos(a) * CROWN_R * 0.8 * k, -0.04 * CROWN_K, Math.sin(a) * CROWN_R * 0.8 * k, 9 / PX * CROWN_K * k); }
+      ball(crown, '#3f9c34', 0, 0, 0, CROWN_R * k);
+      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; ball(crown, '#3f9c34', Math.cos(a) * CROWN_R * 0.8 * k, -0.04 * CROWN_K, Math.sin(a) * CROWN_R * 0.8 * k, 9 / PX * CROWN_K * k); }
       addHulls(root, true);
       return { root, sway, crown, trunkR: TRUNK_R * k };
     },
@@ -4884,7 +5109,7 @@ if ( vShW.w > 0.5 ) {
     let r = vilCorpses.get(c.id);
     if (!r) {
       const blood = new THREE.Mesh(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#6b0f0f' })); scene.add(blood);
-      const v = RIG_DIRV[c.dir] || [1, 0]; vilCorpses.set(c.id, r = { obj: null, key: '', blood, yaw: -Math.atan2(v[1], v[0]) });
+      const v = RIG_DIRV[c.dir] || [1, 0]; vilCorpses.set(c.id, r = { lookId: c.id, obj: null, key: '', blood, yaw: -Math.atan2(v[1], v[0]) });
     }
     // the lab's death on the corpse's age: the fall (≤1.8s, 50ms steps), then the bones (or the weathered wreck)
     const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' || ut === 'fishingship' || ut === 'ferry' || ut === 'barge' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
@@ -4932,27 +5157,9 @@ if ( vShW.w > 0.5 ) {
 
   // Marks painted onto a face (a small canvas texture), cached by key.
   const painted = new Map();
-  function paintedMat(key, w, h, draw){
-    let m = painted.get(key);
-    if (!m) {
-      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-      draw(cv.getContext('2d'));
-      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = tex.minFilter = THREE.NearestFilter;
-      m = new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-      painted.set(key, m);
-    }
-    return m;
-  }
   // Sail canvas with its bold team bands (drawWindmillSails: bands at 34/60/86%
   // of the arm, 12% tall, on the canvas spanning 22–98%).
-  const sailMat = tc => paintedMat('sail' + tc, 4, 76, c => {
-    c.fillStyle = '#f0ead8'; c.fillRect(0, 0, 4, 76); c.fillStyle = tc;
-    for (const v of [0.34, 0.6, 0.86]) c.fillRect(0, 76 - (v - 0.22 + 0.06) * 100, 4, 12);
-  });
   // The target's face: yellow, white and red rings (drawTarget).
-  const targetMat = () => paintedMat('target', 64, 64, c => {
-    for (const [r, col] of [[32, '#e2c046'], [19, '#f2ead8'], [9, '#c0392b']]) { c.fillStyle = col; c.beginPath(); c.arc(32, 32, r, 0, 2 * Math.PI); c.fill(); }
-  });
   // A sheaf just cut: it tips over from its stubble, falls flat, and fades.
   const sheaves = [];
   // A cut sheaf's shape, made once and shared (its own materials only: each fades on its own)
@@ -5130,13 +5337,14 @@ if ( vShW.w > 0.5 ) {
     if (offMap(e)) patch(g, '#8a7252|soil', e.x, e.y, e.x + 1, e.y + 1); // drawCampClearing: packed dirt over the whole tile (in the world: the ground's own)
     const f = boxFaces(...box, 0, wallH);
     if (!e.complete || e.openTop) delete f.top;                       // (a site: open till its roof goes on; a damaged one, open under it)
-    f.x1.holes.push(hole('x1', box, 0.5, SILL, s / 4, 8 / HPX));
-    solid(g, wallCol, Object.values(f));
+    
+    solid(g, [wallCol, shadeHex(wallCol.split('|')[0], 0.7)], posted(f, box, 0.06, 1), { line: soft(true) });
     // 'peaked' block roof: in the art's projection its apex sits roofH + bhh
     // (8 + 10px) above the wall top — a pyramid on the block's own corners.
     // (Dark: a thatched hip, the turned straw roof on four sides over the block's corners)
     const dark = ageOf(e) === 0, rise = (dark ? 24 : 18) / HPX;
-    if (dark) thatchCone(piece(g), (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) * Math.SQRT1_2 + 0.07, wallH - 0.05, rise + 0.05, 4, Math.PI / 4);
+    if (dark) thatchCone3(piece(g), (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) * Math.SQRT1_2 + 0.12, wallH - 0.05, rise + 0.05, 4, teamColor(e.team));
+    else if (dark) thatchCone(piece(g), (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) * Math.SQRT1_2 + 0.07, wallH - 0.05, rise + 0.05, 4, Math.PI / 4);
     else pyramid(piece(g), roofCol, ...box, wallH, rise);
     if (e.complete) pennant(g, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, wallH + rise, teamColor(e.team));   // (the apex: eave + rise + wallH − eave)
   }
@@ -5832,7 +6040,7 @@ if ( vShW.w > 0.5 ) {
   function yardCrews3D(){
     yardCrewsStep(); const live = new Set();
     for (const c of yardCrews.values()) { const opt = { unit: 'spearman', eq: soldierEquip('spearman', c.age, 0, 0, false) }, tc = teamColor(c.team);
-      for (const f of c.figs) { if (f.out) continue; live.add(f); let r = crewRigs.get(f); if (!r) crewRigs.set(f, r = { obj: null, key: '' });
+      for (const f of c.figs) { if (f.out) continue; live.add(f); let r = crewRigs.get(f); if (!r) crewRigs.set(f, r = { lookId: -3e7 - c.e.id * 4 - f.i, obj: null, key: '' });
         if (f.kind === 'die') rigPose(r, 'die', Math.min(f.t, 1800) / DIE_LAB.life, false, { ...opt, noBlood: true }, tc, DIE_LAB.life / 50, false, null, true);
         else rigPose(r, f.kind, f.t, false, opt, tc);
         if (r.obj) { const fy = fog[Math.floor(f.z)]; r.obj.position.set(f.x, 0, f.z); r.obj.rotation.y = -f.hd; r.obj.visible = !!window.fogDisabled || !!(fy && fy[Math.floor(f.x)] === 2); } } }
@@ -5849,7 +6057,7 @@ if ( vShW.w > 0.5 ) {
       if (!f) { if (r.rig || r.obj) { dropVillager(r); r.rig = null; r.obj = null; r.key = ''; } return; }
       const v = entitiesById.get(e.garrison[i]), kind = f.moving ? 'walk' : R.firing ? 'attack' : 'idle';
       const t = f.moving ? (f.walk / 0.6) % 1 : R.firing ? (ph + i * 0.04) % 1 : (aTick * 0.004 + i * 0.37) % 1;
-      rigPose(r, kind, t, !!(v && v.female), opt, tc);
+      r.lookId = v ? v.id : i; rigPose(r, kind, t, !!(v && v.female), opt, tc);
       if (r.obj) { r.obj.position.set(f.x + 0.5, R.down ? 0 : r.y, f.y + 0.5);   // (down: on the ground inside the broken keep)
         r.obj.rotation.y = -f.hd; r.obj.visible = rec.obj.visible; }
     });
@@ -5863,6 +6071,7 @@ if ( vShW.w > 0.5 ) {
     rec.yard.forEach((r, i) => {
       const f = Y.list[i];
       if (!f) { if (r.rig || r.obj) { dropVillager(r); r.rig = null; r.obj = null; r.key = ''; } return; }
+      r.lookId = f.id;
       if (f.top) rigPose(r, Y.firing ? 'attack' : 'idle', Y.firing ? (ph + i * 0.04) % 1 : (aTick * 0.004 + i * 0.37) % 1, f.female, bow, tc);
       else rigPose(r, f.moving ? 'walk' : 'idle', f.moving ? (f.walk / WALK_TILES.walk) % 1 : (aTick * 0.004 + i * 0.37) % 1, f.female, plain, tc);
       if (r.obj) { r.obj.position.set(Y.ox + f.u + 0.5, f.top ? CASTLE_TOP / HPX : 0, Y.oy + f.v + 0.5); r.obj.rotation.y = -f.hd; r.obj.visible = rec.obj.visible; }
@@ -5928,6 +6137,9 @@ if ( vShW.w > 0.5 ) {
     // a farm: its wheat's shaders, as a site and standing (each its own program) — the first is sown mid-game
     const fk = ((teamAge && teamAge[myTeam]) || 0) + ':FARM';
     if (!warmedKinds.has(fk)) { warmedKinds.add(fk); for (const whole of [false, true]) warmQueue.push({ btype: 'FARM', hurt: false, whole, team: myTeam, age: (teamAge && teamAge[myTeam]) || 0 }); }
+    // walls: standing on the slope (not levelled), their site and damage have programs of their own, the stone its own pattern
+    const wk = ((teamAge && teamAge[myTeam]) || 0) + ':WALL';
+    if (!warmedKinds.has(wk)) { warmedKinds.add(wk); for (const btype of ['WALL', 'SWALL']) for (const hurt of [false, true]) warmQueue.push({ btype, hurt, team: myTeam, age: (teamAge && teamAge[myTeam]) || 0 }); }
   }
   // Compile what g will draw with, off the frame (parallel where the GPU can): its materials fog-patched first, as they
   // will be at their first draw (fowPatch, on render) — compiled unpatched, the warm-up made programs nothing uses.
@@ -5936,7 +6148,7 @@ if ( vShW.w > 0.5 ) {
   // state (a site's cut ink: its clipping plane) — compiled ahead, the first real site still stalled on them.
   let warmRT = null;
   function warmRender(g){
-    warmRT = warmRT || new THREE.WebGLRenderTarget(1, 1); const cull = [];
+    warmRT = warmRT || asScreen(new THREE.WebGLRenderTarget(1, 1)); const cull = [];
     g.traverse(o => { if (o.frustumCulled) { cull.push(o); o.frustumCulled = false; } });
     scene.add(g); const rt = renderer.getRenderTarget();
     try { renderer.setRenderTarget(warmRT); renderer.render(scene, camera); } finally { renderer.setRenderTarget(rt); scene.remove(g); for (const o of cull) o.frustumCulled = true; }
@@ -5951,7 +6163,11 @@ if ( vShW.w > 0.5 ) {
     let wtp = null;
     const e = { id: -9, warm: true, type: 'building', btype, x: 2, y: 2, w: b.w, h: b.h, team: q.team, complete: hurt || !!q.whole, hp: b.hp * 0.4, maxHp: b.hp, buildProgress: 0, buildTime: 200, gateProgress: 0, queue: [], garrison: [] };
     try { let g, rec;
-      if (!q.whole) { wtp = siteTemplate(e, modelKey(e, hurt), hurt, SITE_STEP_MS); if (!wtp || wtp.madeAt === frame) { warmQueue.unshift(q); return; }   // (a few ms a frame: back at the head of the queue till it is ready)
+      if (isWallBtype(btype)) { const n = { ...e, id: -10, x: e.x + 1 };
+        g = wallModel(e, wallArms(e, (x, y) => y !== e.y ? null : x === e.x ? e : x === n.x ? n : null, () => false)).obj; g.userData.levelAs = e; rec = { obj: g };
+        if (hurt) rec.dmg = buildingDamage(g, e.x, e.y, 1, 1); else rec.site = constructionSite(g, e.x, e.y, 1, 1, false);
+        fowAll(g); }
+      else if (!q.whole) { wtp = siteTemplate(e, modelKey(e, hurt), hurt, SITE_STEP_MS); if (!wtp || wtp.madeAt === frame) { warmQueue.unshift(q); return; }   // (a few ms a frame: back at the head of the queue till it is ready)
         const cp = siteCopy(wtp, e); g = cp.obj; fowAll(g); rec = { obj: g };   // (the template made ahead: a first site is a copy)
         if (hurt) rec.dmg = buildingDamage(g, e.x, e.y, b.w, b.h, cp.drive, cp.look); else rec.site = cp.drive; }
       else { g = new THREE.Group(); g.userData.levelAs = e; gameModel(btype, g, e); addHulls(g); fowAll(g); rec = { obj: g }; }
@@ -6249,7 +6465,7 @@ if ( vShW.w > 0.5 ) {
       if (p.age > 2.6) smokes.splice(i, 1); }
     for (let i = puffs.length - 1; i >= 0; i--) { const p = puffs[i]; p.age += dt; p.s = 0.03 * (1 + p.age * 3); p.p.y += dt * 0.08; p.a = Math.max(0, 0.7 - p.age);
       if (p.age > 0.8) puffs.splice(i, 1); }
-    if (smokes.length || puffs.length || hazeMesh) bitsDraw(hazeMesh = hazeMesh || bitsMesh(unitSphere(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 400, true), smokes.length && puffs.length ? smokes.concat(puffs) : smokes.length ? smokes : puffs);
+    bitsDraw(hazeMesh = hazeMesh || bitsMesh(unitSphere(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 400, true), smokes.length && puffs.length ? smokes.concat(puffs) : smokes.length ? smokes : puffs);
     for (let i = flying.length - 1; i >= 0; i--) { // a thrown load: an arc from the hands into the drop-off, a puff where it lands
       const f = flying[i]; f.age += dt; const u = Math.min(1, f.age / f.dur);
       f.obj.position.set(f.a[0] + (f.b[0] - f.a[0]) * u, f.a[1] + (f.b[1] - f.a[1]) * u + f.h * 4 * u * (1 - u), f.a[2] + (f.b[2] - f.a[2]) * u);
@@ -6263,7 +6479,7 @@ if ( vShW.w > 0.5 ) {
     let [tx, tz] = posOf(e), ty = -worldFacing(e);
     const rx = tx, rz = tz;                                                         // (its true spot, before any work step-in)
     let v = villagers.get(e.id);
-    if (!v) villagers.set(e.id, v = { obj: null, key: '', x: tx, z: tz, yaw: ty, stride: 0, lastT: 0 });
+    if (!v) villagers.set(e.id, v = { lookId: e.id, obj: null, key: '', x: tx, z: tz, yaw: ty, stride: 0, lastT: 0 });
     const gdt = simDt(v, 'st');   // game seconds: the walk-in keeps the sim's pace
     // At a drop-off the sim holds the villager for its throw (dropThrowPhase, js/logic.js): the throw plays on that clock.
     const tp = e.utype === 'villager' ? dropThrowPhase(e) : null;
@@ -6464,6 +6680,7 @@ if ( vShW.w > 0.5 ) {
         if (r.obj) { r.obj.position.set(...W(ax(s.at[0] * K), ar(s.at[1] * K + bob), ar(s.at[2] * K))); r.obj.rotation.y = v.yaw + (ramp && onR.inb ? Math.PI : 0); r.obj.visible = v.obj.visible; }
         continue; }
       const u = s.u, rider = u.utype !== 'villager', h = hop.find(x => x.id === u.id) || null, ferry = isTransportBoat(e), rw = L.rows && (!i || ferry), ra = rider && !h && !rw && !ramp ? boatRiderAct(u, idleT) : null;   // (a soldier aboard: idle, or an archer shooting)
+      r.lookId = u.id;
       rigPose(r, h || ramp ? 'walk' : rw ? 'row' : ra ? ra.kind : L.laying ? 'build' : L.fishing ? 'haul' : 'idle', h ? (h.k * 2) % 1 : ramp ? (onR.p * 6) % 1 : rw ? boatRowT(e, tt, boatUnderWay(e)) : ra ? ra.t : L.laying ? boatLayT(e) : L.fishing ? boatHaulT(e, tt) : idleT, !!u.female, { ...(rider ? { unit: u.utype, eq: soldierGear(u) } : fp && i === 0 && L.fishing ? { eye: true } : {}), ...(rw && ferry ? { aft: true } : {}) }, teamColor(e.team), VIL_STEPS * 4, fp && i === 0);   // (the haul on the catch's clock: render-units boatHaulT)
       const o = r.obj; if (!o) continue;
       const p = W(ax(s.at[0] * K), ar(s.at[1] * K + bob), ar(s.at[2] * K)); o.position.set(...p);
@@ -6648,21 +6865,23 @@ if ( vShW.w > 0.5 ) {
   const rigPlainMats = new Map();
   const rigPlainMat = side => { let m = rigPlainMats.get(side);
     if (!m) rigPlainMats.set(side, m = new THREE.MeshLambertMaterial({ vertexColors: true, side, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); return m; };
-  // The same with a team's colour: vertices marked tcw (1 team colour, 2 its light tint) take it from the material, so
+  // The same with a team's colour: vertices marked tcw (1 team colour, 2 its light tint, 5 its hem) take it from the material, so
   // one template's geometry serves every team and a unit's cloth, skin and team colour are one draw.
   const rigTeamMats = new Map(), HULL_BACK = 0.05;
-  const rigTeamMat = (side, tc) => { const k = side + tc; let m = rigTeamMats.get(k);
+  // …and its wearer's own skin and hair (artLook, as the 2D's: tcw 3, 4). A rig's tint: the team's colour, then those two.
+  const rigTint = (tc, id) => { if (id == null) return tc; const l = artLook(id); return tc + '~' + l.skin + '~' + l.hair; };
+  const rigTeamMat = (side, tint) => { const [tc, skin = HUMAN_COL.skin, hair = HUMAN_COL.hair] = tint.split('~'); const k = side + tint; let m = rigTeamMats.get(k);
     if (!m) { m = new THREE.MeshLambertMaterial({ vertexColors: true, side, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
       // The outline shell rides in the same mesh (vertices marked hullV, drawn first): black back faces pushed out on
       // screen as hullUnionMat's, and set back in depth by HULL_BACK so the unit's own near parts paint over them —
       // one draw a person. (Small: a deeper set-back sinks the outline into the ground at the feet.)
       // And its surface patterns and armour, as a building's body (bodyMat): `det` picks the layer.
       const scales = DETAIL_IDS.map(k => 1 / DETAIL[k][0]), ND = DETAIL_IDS.length;
-      const U = { detailArr: { value: detailLayers() }, detailScales: { value: scales }, detailK: { value: DETAIL_K }, tcA: { value: new THREE.Color(tc) }, tcB: { value: new THREE.Color(lightOf(tc)) }, uHullRes: { value: new THREE.Vector2(1000, 700) }, uHullPx: { value: 2 }, uHullW: { value: HULL } };
+      const U = { detailArr: { value: detailLayers() }, detailScales: { value: scales }, detailK: { value: DETAIL_K }, tcA: { value: new THREE.Color(tc) }, tcB: { value: new THREE.Color(lightOf(tc)) }, skinC: { value: new THREE.Color(skin) }, hairC: { value: new THREE.Color(hair) }, uHullRes: { value: new THREE.Vector2(1000, 700) }, uHullPx: { value: 2 }, uHullW: { value: HULL } };
       m.onBeforeRender = r => { r.getDrawingBufferSize(U.uHullRes.value); U.uHullPx.value = 1.5 * r.getPixelRatio(); };
       m.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float tcw; attribute float hullV; attribute float det; uniform vec3 tcA; uniform vec3 tcB; uniform vec2 uHullRes; uniform float uHullPx, uHullW; varying float vHull; varying float vDet; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vDUv;')
-          .replace('#include <color_vertex>', '#include <color_vertex>\nif (tcw > 0.5) vColor.rgb = tcw > 1.5 ? tcB : tcA;')
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float tcw; attribute float hullV; attribute float det; uniform vec3 tcA; uniform vec3 tcB; uniform vec3 skinC; uniform vec3 hairC; uniform vec2 uHullRes; uniform float uHullPx, uHullW; varying float vHull; varying float vDet; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vDUv;')
+          .replace('#include <color_vertex>', '#include <color_vertex>\nif (tcw > 0.5) vColor.rgb = tcw > 4.5 ? tcA * 0.55 : tcw > 3.5 ? hairC : tcw > 2.5 ? skinC : tcw > 1.5 ? tcB : tcA;')
           .replace('#include <project_vertex>', `#include <project_vertex>
             vHull = hullV; vDet = det; vDUv = uv; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNrm = mat3(modelMatrix) * objectNormal;
             if (hullV > 0.5) {
@@ -6684,7 +6903,7 @@ if ( vShW.w > 0.5 ) {
             vec3 worn = max(vec3(0.0), 1.0 - detailK * (1.0 - dl.rgb));
             diffuseColor.rgb = mix(diffuseColor.rgb * mix(vec3(1.0), worn, step(-0.5, vDet)), mix(diffuseColor.rgb, tcA, dl.a) * dl.rgb, arm);`); };
       m.customProgramCacheKey = () => 'rig-team';
-      m.userData.tc = tc; tcSwaps.set(m, t => rigTeamMat(side, t)); rigTeamMats.set(k, m); }
+      m.userData.tc = tint; m.userData.worn = true; tcSwaps.set(m, t => rigTeamMat(side, t)); rigTeamMats.set(k, m); }
     return m; };
   function rigAdd(B, mat, order, geo, bone, M){
     const k = mat.uuid + '|' + order; let b = B.get(k);
@@ -6748,7 +6967,7 @@ if ( vShW.w > 0.5 ) {
     // (low: steel and gold join them too — their sheen is a pixel or two at that distance, and it saves a draw a unit)
     // (a mat() colour — plain or patterned, the owner's or not — or a soldier's armour: all one body)
     const hexOf = m => '#' + m.color.getHexString(), arm = m => m.userData.armor;
-    const tcw = m => arm(m) || !tcSwaps.has(m) ? 0 : hexOf(m) === VIL_TC ? 1 : hexOf(m) === lightOf(VIL_TC) ? 2 : 0;
+    const tcw = m => arm(m) ? 0 : hexOf(m) === HUMAN_COL.skin ? 3 : hexOf(m) === HUMAN_COL.hair ? 4 : !tcSwaps.has(m) ? 0 : hexOf(m) === VIL_TC ? 1 : hexOf(m) === lightOf(VIL_TC) ? 2 : hexOf(m) === hemOf(VIL_TC) ? 5 : 0;
     const detOf = m => arm(m) ? DETAIL_IDS.length + ARMOR_IDS.indexOf(arm(m).kind) : m.userData.detail ? DETAIL_IDS.indexOf(m.userData.detail) : -1;
     const plain = m => arm(m) ? true : (m.isMeshLambertMaterial || (low && m.isMeshPhongMaterial)) && !m.map && !m.transparent && (!tcSwaps.has(m) || tcw(m)) && !HULL_MATS.has(m) && (m.userData.plain || m.userData.detail); // (a mat() colour: fog is patched on at draw, on the merged one too)
     // (one-sided and two-sided parts together, drawn two-sided: a closed part's back faces are hidden behind its front)
@@ -6819,7 +7038,8 @@ if ( vShW.w > 0.5 ) {
     let SB = rigBones.get(T.bones); if (!SB) { const bones = Array.from({ length: T.bones }, () => new THREE.Bone()); rigBones.set(T.bones, SB = { bones, inv: bones.map(() => new THREE.Matrix4()) }); }
     const sk = new THREE.Skeleton(SB.bones, SB.inv);
     sk.update = function(){ if (this.boneTexture) this.boneTexture.needsUpdate = true; }; // the bone array is written directly (rigPose)
-    const root = new THREE.Group(), sw = m => tcSwaps.has(m) ? tcSwaps.get(m)(tc) : m, id = new THREE.Matrix4();
+    const root = new THREE.Group(), sw = m => tcSwaps.has(m) ? tcSwaps.get(m)(m.userData.worn ? tc : tc.split('~')[0]) : m, id = new THREE.Matrix4();
+    root.userData.person = true;
     for (const m of T.meshes) { if (m.lines) continue; const sm = new THREE.SkinnedMesh(m.geo, tc !== VIL_TC ? sw(m.mat) : m.mat); sm.bindMode = 'detached'; sm.bind(sk, id); sm.renderOrder = m.order; sm.frustumCulled = false; if (m.geo.userData.views) sm.userData.viewKeys = [{}, {}]; root.add(sm); }
     return { root, sk, T };
   }
@@ -6843,6 +7063,7 @@ if ( vShW.w > 0.5 ) {
     legMaps.set(key, m); return m;
   }
   function rigPose(v, kind, t, female, opt, tc, steps = VIL_STEPS, fp = false, legs = null, lod = false){ // fp: seen through its own eyes — the head parts collapse; legs: {kind, t} the lower body plays instead; lod: may wear the light template far off
+    tc = rigTint(tc, v.lookId);
     const base = vilKey(kind, 'x', female, opt), u = ((t % 1) + 1) % 1 * steps, s0 = Math.floor(u) % steps, s1 = (s0 + 1) % steps, f = u - Math.floor(u);
     // a fall plays once: its own step, always (a stand-in step from the frame's budget could hold it standing for good);
     // the looping poses share the frame's sampling time
@@ -6931,11 +7152,14 @@ if ( vShW.w > 0.5 ) {
   const rigPool = new Map(), RIG_POOL_PER = 8;
   function freeRig(r){ scene.remove(r.root);
     let faded = false; r.root.traverse(o => { if (o.userData.fadeOwn) faded = true; });
-    let m = rigPool.get(r.T); if (!m) rigPool.set(r.T, m = new Map()); let L = m.get(r.tc); if (!L) m.set(r.tc, L = []);
+    let m = rigPool.get(r.T); if (!m) rigPool.set(r.T, m = new Map()); const own = r.tc.split('~')[0]; let L = m.get(own); if (!L) m.set(own, L = []);
     if (!faded && L.length < RIG_POOL_PER) { L.push(r); return; }
     disposeRig(r); }
   function disposeRig(r){ disposeFaded(r.root); if (r.sk.boneTexture) r.sk.boneTexture.dispose(); }
-  function takeRig(T, tc){ const m = rigPool.get(T), L = m && m.get(tc), r = L && L.length ? L.pop() : null; if (r) r.root.visible = true; return r; }
+  // (kept by team colour: the next wearer's skin and hair are put on as it's taken)
+  function takeRig(T, tc){ const m = rigPool.get(T), L = m && m.get(tc.split('~')[0]), r = L && L.length ? L.pop() : null; if (!r) return null; r.root.visible = true;
+    if (r.tc !== tc) for (const o of r.root.children) if (o.material && o.material.userData.worn) o.material = rigTeamMat(o.material.side, tc);   // (not by tcSwaps: castShadows wears a twin of it)
+    return r; }
   function dropRig(v){ if (!v.rig) return; if (v.rigs) { for (const r of v.rigs.values()) freeRig(r); v.rigs = null; } else freeRig(v.rig); v.rig = null; v.obj = null; }
   const dropVillager = v => { if (v.crews) { v.crews.forEach(dropVillager); v.crews = null; } if (v.net) { scene.remove(v.net); v.net.traverse(o => { if (o.geometry && o.geometry.userData.own) o.geometry.dispose(); }); v.net = null; }   // (only its own: the fish's shapes are shared)   // (a fishing ship's: boatCrew)
     if (v.rig) { dropRig(v); return; } if (v.obj) { scene.remove(v.obj); disposeFaded(v.obj); vilRefs.set(v.key, (vilRefs.get(v.key) || 1) - 1); } };
@@ -7007,7 +7231,8 @@ if ( vShW.w > 0.5 ) {
   const keptModels = new Map(), KEPT_PER_KEY = 24;
   function animalTint(model, utype, tc){
     if (utype !== 'sheep') return; const b = namedPart(model, 'band'); if (!b) return;
-    const m = mat(tc === teamColor(GAIA_TEAM) ? '#f2eddd' : tc); if (b.material !== m) b.material = m; }
+    const m = mat(tc === teamColor(GAIA_TEAM) ? SHEEP_WHITE : tc); if (b.material === m) return;
+    b.material = m; for (const c of b.children) if (c.name === 'curl') c.material = m; }
   const keptTake = key => { const L = keptModels.get(key); return L && L.length ? L.pop() : null; };
   function animalBuild(utype, tc){ const g = animalModel(utype, tc); addHulls(g, true); bakeRigid(g, utype === 'sheep' ? SHEEP_LOOSE : null); scene.add(g); return g; }
   function dropAnimal(a){
@@ -7621,8 +7846,9 @@ if ( vShW.w > 0.5 ) {
     // (drawn from the camera raised over the hills — camLift; back to the flat frame for everything else)
     castShadows(); mark('shadow');
     // (the lookup is live for this picture only: a model's portrait, drawn by another renderer, has no shadow texture)
+    // (nothing moves between the two passes: the shadows' has worked out where everything stands)
     if (window.shadows3D) shMat.copy(shLive);
-    camera.position.y += camLift; camera.updateMatrixWorld(); renderer.render(scene, camera); camera.position.y -= camLift; camera.updateMatrixWorld(); shMat.elements.fill(0); mark('render');
+    camera.position.y += camLift; camera.updateMatrixWorld(); scene.matrixWorldAutoUpdate = !window.shadows3D; renderer.render(scene, camera); scene.matrixWorldAutoUpdate = true; camera.position.y -= camLift; camera.updateMatrixWorld(); shMat.elements.fill(0); mark('render');
     if (unrevealed) { unrevealed = false; pip.style.visibility = ''; window.world3D = world;
       if (fadeIn) { fadeIn = false;                                               // a match opening: its first frame (and the minimap) fade up from black
         for (const el of [renderer.domElement, document.getElementById('minimap-wrap')]) { if (!el) continue;
@@ -7963,7 +8189,7 @@ if ( vShW.w > 0.5 ) {
       if (u.hp < u.maxHp) { const sx = top.sx, y = top.sy - 8;
         ovx.fillStyle = '#000000'; ovx.fillRect(sx - 9, y, 18, 5); ovx.fillStyle = '#300'; ovx.fillRect(sx - 8, y + 1, 16, 3);
         ovx.fillStyle = u.hp / u.maxHp > 0.5 ? '#0c0' : '#c00'; ovx.fillRect(sx - 8, y + 1, 16 * u.hp / u.maxHp, 3); }
-      if (idle) marks.q.push([x, isNavalUnit(u) && !boatLook(u).oars ? ar(boatSpec(u).mast[1] * BOAT_K) + 0.2 : (PICK_H[u.utype] || 0.32) * 2 + 0.1, z, 0.24, u.id]);   // (a sailing boat's: over its masthead)
+      if (idle) marks.q.push([x, isNavalUnit(u) && !boatLook(u).oars ? ar(boatSpec(u).mast[1] * BOAT_K) + 0.2 : (PICK_H[u.utype] || 0.32) * 2 + 0.17, z, 0.24, u.id]);   // (a sailing boat's: over its masthead)
     }
     // buildings: HP/construction bar, train or research progress, garrison count — above the roof
     _hb = _hb || new THREE.Box3();

@@ -1,3 +1,177 @@
+// crisp shades in one warm dark (a cool one turned pale plaster and stone lavender), lit from the upper left; points: [x, y] or {x, y}
+const bsh = a => `rgba(38,22,20,${a})`, blt = a => `rgba(255,250,235,${a})`;
+// (a silhouette pass reads coverage alone: a see-through shade over a solid face adds none)
+const shapeOnly = () => window._maskDraw && !window._povDraw;
+function bpath(pts){ X.beginPath(); for (let i = 0; i < pts.length; i++) { const p = pts[i], a = Array.isArray(p), x = a ? p[0] : p.x, y = a ? p[1] : p.y; if (i) X.lineTo(x, y); else X.moveTo(x, y); } X.closePath(); }
+function bpoly(pts, col, clip = null){ if (typeof col === 'string' && col.startsWith('rgba') && shapeOnly()) return; X.save(); if (clip) { bpath(clip); X.clip(); } bpath(pts); X.fillStyle = col; X.fill(); X.restore(); }
+const bmix = (p, q, t) => { const a = Array.isArray(p) ? p : [p.x, p.y], b = Array.isArray(q) ? q : [q.x, q.y]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+const boff = (p, x, y) => bmix(p, p, 0).map((v, i) => v + (i ? y : x));
+// a roof face (a→b its ridge, c below b, d below a): a lighter top course, the lowest ones a step darker
+function broof(a, b, c, d, n = 5){  const band = (t0, t1, col) => bpoly([bmix(a, d, t0), bmix(b, c, t0), bmix(b, c, t1), bmix(a, d, t1)], col);
+  band(0, 1 / n, blt(0.08)); band(1 - 2 / n, 1, bsh(0.1)); band(1 - 1 / n, 1, bsh(0.1)); }
+// a round thing's shaded side: the part of its ellipse outside the same ellipse moved up toward the light
+// A straw roof face: ridge a→b, eave d→c. Courses of straw laid one over the next, each with an uneven hem
+// and its shade on the one below. o: lit (the face
+// toward the light), eave(u): a curved eave, open: no ink down b→c (a cone's two halves meet there), cut: 'a' or 'b', the end whose cut edge (thatchVerge) joins on: a soft line there, no ink, far: the slope turned away — its tufts hang on along it, up the screen
+function thatchArt(a, b, c, d, seed, tc, darken, ridge, o = {}){
+  const P = q => Array.isArray(q) ? q : [q.x, q.y], L = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; a = P(a); b = P(b); c = P(c); d = P(d);
+  const lit = o.lit !== false, dk = k => darken ? darkenColor(k) : k, E = o.eave || (u => L(d, c, u)), S = (u, v) => L(L(a, b, u), E(u), v), rnd = (i, j) => tileHash(seed, i, 60 + j);
+  const drop = Math.hypot(d[0] - a[0], d[1] - a[1]), COL = (lit ? ['#e0be6c', '#d2ac58', '#c79e4a'] : ['#b8964a', '#a8873e', '#9b7a35']).map(dk), LINE = dk(lit ? '#a47a30' : '#7c5d22');
+  const dir = o.far ? [(d[0] - a[0]) / drop, (d[1] - a[1]) / drop] : [0, 1], hang = (q, w) => boff(q, dir[0] * w, dir[1] * w);
+  const low = 1 + 0.6 / drop, corner = thatchCorner;
+  // a hem along v: shallow tufts of uneven widths, each hanging a little lower off its middle, no two alike → screen points
+  const hem = (v, row) => { const p = S(0, v), q = S(1, v), n = Math.max(2, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]) / 6)), pts = [], cut = i => i <= 0 ? 0 : i >= n ? 1 : (i + (rnd(i, row) - 0.5) * 0.4) / n;
+    for (let i = 0; i < n; i++) { const w = 0.7 + rnd(i, row + 20) * 1.3, u0 = cut(i), u1 = cut(i + 1), m = 0.3 + rnd(i, row + 30) * 0.4; pts.push(hang(S(u0, v), i ? 0.55 : 0), hang(S(u0 + (u1 - u0) * m * 0.5, v), w * 0.8), hang(S(u0 + (u1 - u0) * m, v), w), hang(S(u0 + (u1 - u0) * (0.5 + m / 2), v), w * 0.8)); }
+    pts.push(S(1, v)); if (v === low && !o.far) { if (o.cut === 'a') pts[0] = corner(a, d); if (o.cut === 'b') pts[pts.length - 1] = corner(b, c); } return { pts, n, cut }; };
+  // loose straws, n of them scattered over v0..v1, all in one stroke
+  const straws = (n, v0, v1, row, col) => { X.strokeStyle = col; X.lineWidth = 0.7; X.beginPath(); for (let j = 0; j < n; j++) { const u = (j + 0.2 + rnd(j, row) * 0.6) / n, h = (v1 - v0) * (0.3 + rnd(j, row + 1) * 0.35), s = v0 + (v1 - v0 - h) * rnd(j, row + 2); X.moveTo(...S(u, s)); X.lineTo(...S(u, s + h)); } X.stroke(); };
+  const course = (v0, v1, row, col) => { const h = hem(v1, row); bpoly([S(0, v0), S(1, v0), ...h.pts.slice().reverse()], col); return h; };
+  const shade = h => bpoly([...h.pts, ...h.pts.map(q => boff(q, 0, 2)).reverse()], bsh(0.26));
+  const n = Math.max(o.far ? 1 : 3, Math.round(drop / 9.5)); let eave;
+  X.save(); X.lineCap = 'round'; X.lineJoin = 'round';
+  for (let i = n - 1; i >= 0; i--) { const v0 = i / n, v1 = i === n - 1 ? low : (i + 1) / n, h = hem(v1, i);
+      if (i < n - 1) shade(h); course(v0, v1, i, COL[i === 0 ? 0 : i === n - 1 ? 2 : 1]); if (i === n - 1) eave = h;
+      straws(h.n * 2, v0 + (v1 - v0) * 0.12, v1, i * 3 + 40, LINE); }
+  const e = eave.pts;   // (the soft line stops short of the corner: the ink closes round it)
+  if (o.cut) { const top = o.cut === 'a' ? a : b, foot = o.cut === 'a' ? e[0] : e[e.length - 1], l = Math.hypot(foot[0] - top[0], foot[1] - top[1]); X.strokeStyle = LINE; X.lineWidth = 0.8; X.beginPath(); X.moveTo(...top); X.lineTo(...bmix(top, foot, 1 - 1.3 / l)); X.stroke(); }
+  X.strokeStyle = '#000'; X.lineWidth = 1.3; X.beginPath(); if (o.open || o.cut === 'b') { X.moveTo(...e[e.length - 1]); } else { X.moveTo(...b); X.lineTo(...e[e.length - 1]); }
+  for (let i = e.length - 2; i >= 0; i--) X.lineTo(...e[i]); if (o.cut !== 'a') X.lineTo(...a); X.stroke();
+  if (ridge) { X.strokeStyle = '#000'; X.lineWidth = 5; X.beginPath(); X.moveTo(...a); X.lineTo(...b); X.stroke(); X.strokeStyle = dk(tc); X.lineWidth = 2.8; X.stroke();
+    X.strokeStyle = blt(0.28); X.lineWidth = 0.9; X.beginPath(); X.moveTo(a[0], a[1] - 0.7); X.lineTo(b[0], b[1] - 0.7); X.stroke(); }
+  X.restore();
+}
+// where a near eave and its cut edge meet: a little past the slope's own corner, down the rake p→q
+function thatchCorner(p, q){ const l = Math.hypot(q[0] - p[0], q[1] - p[1]); return bmix(p, q, 1 + 1.7 / l); }
+// the roof's cut end over a gable, one piece: from the near eave f up to the ridge r and down to the far eave b, as thick as
+// the straw is laid, uneven below, its shade on the wall under it (x0..x1 on screen). seen: the far slope shows above it
+function thatchVerge(f, r, b, seed, darken, x0, x1, seen){ const P = o => Array.isArray(o) ? o : [o.x, o.y], rnd = (i, j) => tileHash(seed, i, 90 + j), dk = c => darken ? darkenColor(c) : c, T = 2.7; r = P(r); f = thatchCorner(r, P(f)); b = P(b);
+  const nrm = (p, q) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]), s = q[0] > p[0] ? 1 : -1; return [-(q[1] - p[1]) / l * s, (q[0] - p[0]) / l * s, l]; };   // (the normal pointing down the screen)
+  const n1 = nrm(f, r), n2 = nrm(r, b), m = T / (1 + n1[0] * n2[0] + n1[1] * n2[1]), mid = boff(r, (n1[0] + n2[0]) * m, (n1[1] + n2[1]) * m), low = [], ticks = [];
+  const side = (p, q, n, k) => { const c = Math.max(3, Math.round(n[2] / 6)); for (let i = 0; i < c; i++) { const w = 0.5 + rnd(i, k) * 0.9; for (const [g, h] of [[0, i ? 0.3 : 0], [0.25, 0.8], [0.55, 1], [0.85, 0.75]]) low.push(boff(bmix(p, q, (i + g) / c), n[0] * w * h, n[1] * w * h)); }
+    for (let i = 1; i < c * 2; i++) { const s = bmix(p, q, (i + rnd(i, k + 1) * 0.4) / (c * 2)), l = 1 + rnd(i, k + 2) * 0.7; ticks.push([boff(s, -n[0] * l, -n[1] * l), s]); } };
+  side(boff(f, n1[0] * T, n1[1] * T), mid, n1, 1); side(mid, boff(b, n2[0] * T, n2[1] * T), n2, 5); low.push(boff(b, n2[0] * T, n2[1] * T));
+  X.save(); X.beginPath(); X.rect(x0, -1e4, x1 - x0, 2e4); X.clip(); bpoly([...low, ...low.map(s => boff(s, 0, 2.8)).reverse()], bsh(0.26)); X.restore();
+  X.save(); X.lineJoin = X.lineCap = 'round'; bpath([f, r, b, ...low.slice().reverse()]); X.fillStyle = dk('#a5803a'); X.fill();
+  X.strokeStyle = dk('#7c5d22'); X.lineWidth = 0.7; X.beginPath(); for (const [p, q] of ticks) { X.moveTo(...p); X.lineTo(...q); } if (seen) { X.moveTo(...r); X.lineTo(...bmix(r, b, 0.93)); } X.stroke();
+  X.strokeStyle = '#000'; X.lineWidth = 1.3; X.beginPath(); X.moveTo(...f); for (const q of low) X.lineTo(...q); X.lineTo(...b); if (!seen) X.lineTo(...r); X.stroke(); X.restore(); }
+// A roof drawn as one skin round its building (a camp's hipped straw, the mill's caps): the apex, and its eave E(u) from
+// the left corner (0) round the front to the right (1); bulge: how far its sides swell. → the skin's point at (u, v)
+const skin = (ap, E, bulge) => (u, v) => { const e = E(u), k = v + bulge * Math.sin(Math.PI * v); return [ap[0] + (e[0] - ap[0]) * k, ap[1] + (e[1] - ap[1]) * v]; };
+const skinEdge = (S, u, v0, v1) => Array.from({ length: 7 }, (_, i) => S(u, v0 + (v1 - v0) * i / 6)), skinRow = (S, u0, u1, v, n = 16) => Array.from({ length: n + 1 }, (_, i) => S(u0 + (u1 - u0) * i / n, v));
+const skinPatch = (S, u0, u1, v0, v1) => [...skinRow(S, u0, u1, v0), ...skinRow(S, u0, u1, v1).reverse()];
+// …of straw: courses with uneven hems laid one over the next, shaded round it (bands: [u0, u1, fill]), tied at the top in
+// the owner's colour; wall: the walls under it, for its shade
+function thatchSkin(ap, E, seed, tc, darken, o){
+  const dk = c => darken ? darkenColor(c) : c, rnd = (i, j) => tileHash(seed, i, 120 + j), S = skin(ap, E, o.bulge), row = skinRow(S, 0, 1, 1), LINE = dk('#98702b'), n = o.courses;
+  let len = 0; for (let i = 1; i < row.length; i++) len += Math.hypot(row[i][0] - row[i - 1][0], row[i][1] - row[i - 1][1]);
+  const hem = (v, k) => { const c = Math.max(4, Math.round(len * v / 6)), pts = [], cut = i => i <= 0 ? 0 : i >= c ? 1 : (i + (rnd(i, k) - 0.5) * 0.4) / c;
+    for (let i = 0; i < c; i++) { const w = 0.7 + rnd(i, k + 20) * 1.2, u0 = cut(i), u1 = cut(i + 1), m = 0.3 + rnd(i, k + 30) * 0.4; for (const [f, h] of [[0, i ? 0.35 : 0], [m * 0.5, 0.8], [m, 1], [0.5 + m / 2, 0.8]]) pts.push(boff(S(u0 + (u1 - u0) * f, v), 0, w * h)); }
+    pts.push(S(1, v)); return { pts, c }; };
+  X.save(); X.lineCap = X.lineJoin = 'round'; let eave;
+  for (let i = n - 1; i >= 0; i--) { const v0 = i / n, v1 = (i + 1) / n, h = hem(v1, i); if (i === n - 1) { eave = h.pts; if (o.wall) bpoly([...eave, ...eave.map(q => boff(q, 0, 4)).reverse()], bsh(0.3), o.wall); } else bpoly([...h.pts, ...h.pts.map(q => boff(q, 0, 2)).reverse()], bsh(0.26));
+    bpoly([...skinEdge(S, 0, v0, v1), ...h.pts, ...skinEdge(S, 1, v1, v0)], dk(i === 0 ? '#e0be6c' : i === n - 1 ? '#c79e4a' : '#d2ac58'));
+    X.strokeStyle = LINE; X.lineWidth = 0.7; X.beginPath(); const m = Math.round(h.c * 1.7); for (let j = 0; j < m; j++) { const u = (j + 0.2 + rnd(j, i + 40) * 0.6) / m, l = (v1 - v0) * (0.28 + rnd(j, i + 50) * 0.3), s = v0 + (v1 - v0) * 0.15 + ((v1 - v0) * 0.85 - l) * rnd(j, i + 60); if (s < 0.2) continue; X.moveTo(...S(u, s)); X.lineTo(...S(u, s + l)); } X.stroke(); }
+  const body = [...skinEdge(S, 0, 0, 1), ...eave, ...skinEdge(S, 1, 1, 0)];
+  for (const [u0, u1, col] of o.bands) bpoly(skinPatch(S, u0, u1, 0, 1.12), col, body);
+  X.strokeStyle = '#000'; X.lineWidth = 1.3; bpath(body); X.stroke();
+  // the knot: the straw's ends in a tuft over their tie
+  const kn = o.knot; if (kn) { const [x, y] = ap; X.beginPath(); X.moveTo(x - kn * 0.6, y); X.quadraticCurveTo(x - kn * 1.15, y - kn * 1.25, x - kn * 0.15, y - kn * 1.6); X.quadraticCurveTo(x + kn * 1.25, y - kn * 1.35, x + kn * 0.6, y); X.closePath(); X.fillStyle = dk('#d2ac58'); X.fill(); X.lineWidth = 1.1; X.stroke();
+    X.beginPath(); X.roundRect(x - kn, y - kn * 0.3, kn * 2, kn * 1.2, kn * 0.4); X.fillStyle = dk(tc); X.fill(); X.stroke(); }
+  X.restore();
+}
+// …of shingles or tiles: courses round it, their joints staggered, its thick eave
+function tileSkin(ap, E, col, darken, o){
+  const dk = c => darken ? darkenColor(c) : c, S = skin(ap, E, 0), rows = [0, 0.3, 0.49, 0.67, 0.84, 1], drop = (q, i) => boff(q, 0, 2.4 * Math.sqrt(Math.max(0, 1 - (i / 8 - 1) ** 2)));
+  X.save(); X.lineCap = X.lineJoin = 'round'; const eave = skinRow(S, 0, 1, 1), body = [ap, ...eave];
+  bpath([...eave, ...eave.map(drop).reverse()]); X.fillStyle = dk(shadeHex(col, 0.62)); X.fill();
+  bpoly(body, dk(col)); bpoly(skinPatch(S, 0, 1, 0, rows[1]), blt(0.1)); bpoly(skinPatch(S, 0, 1, rows[4], 1), bsh(0.12));
+  for (const [u0, u1, c] of o.bands) bpoly([ap, ...skinRow(S, u0, u1, 1)], c);
+  X.strokeStyle = 'rgba(0,0,0,0.2)'; X.lineWidth = 0.9; X.beginPath(); for (let i = 1; i < 5; i++) skinRow(S, 0, 1, rows[i]).forEach((q, j) => j ? X.lineTo(...q) : X.moveTo(...q));
+  for (let i = 1; i < 5; i++) { const m = 5 + i; for (let j = 0; j < m; j++) { const u = (j + (i % 2 ? 0.5 : 0.95)) / m; if (u < 0.97) { X.moveTo(...S(u, rows[i])); X.lineTo(...S(u, rows[i + 1])); } } } X.stroke();
+  X.strokeStyle = 'rgba(0,0,0,0.45)'; X.lineWidth = 0.8; X.beginPath(); eave.forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q)); X.stroke();
+  X.strokeStyle = '#000'; X.lineWidth = 1.3; bpath([ap, ...eave.map(drop)]); X.stroke(); X.restore();
+}
+// The mill's sails: each a striped cloth on its stock, their shade on the mill behind (over: what they may shade)
+function millSails(hx, hy, id, L, tc, over){
+  const rot = animTick * 0.012 + id * 0.5, arms = [0, 1, 2, 3].map(i => { const a = rot + i * Math.PI / 2, d = [Math.cos(a), Math.sin(a) * 0.95], p = [-Math.sin(a), Math.cos(a) * 0.95]; return (r, w) => [hx + d[0] * r + p[0] * w, hy + d[1] * r + p[1] * w]; });
+  const W0 = L * 0.19, W1 = L * 0.3, R0 = L * 0.27, wAt = r => W0 + (W1 - W0) * (r - R0) / (L - R0), sheet = P => [P(R0, 0), P(L, 0), P(L, W1), P(R0, W0)];
+  X.save(); X.lineJoin = X.lineCap = 'round';
+  if (over) { X.save(); X.beginPath(); for (const q of over) { q.forEach((s, i) => i ? X.lineTo(...s) : X.moveTo(...s)); X.closePath(); } X.clip(); X.beginPath(); for (const P of arms) { sheet(P).forEach((q, i) => i ? X.lineTo(q[0] + 3, q[1] + 4.5) : X.moveTo(q[0] + 3, q[1] + 4.5)); X.closePath(); } X.fillStyle = bsh(0.2); X.fill(); X.restore(); }
+  for (const P of arms) { const T = [R0, R0 + (L - R0) * 0.27, R0 + (L - R0) * 0.52, R0 + (L - R0) * 0.77, L];
+    for (let k = 0; k < 4; k++) bpoly([P(T[k], 0), P(T[k + 1], 0), P(T[k + 1], wAt(T[k + 1])), P(T[k], wAt(T[k]))], k % 2 ? tc : '#f0ead8');
+    bpoly([P(R0, 0), P(L, 0), P(L, W1 * 0.3), P(R0, W0 * 0.34)], bsh(0.15));   // (the cloth dips behind its stock)
+    X.strokeStyle = '#000'; X.lineWidth = 1.2; bpath(sheet(P)); X.stroke();
+    X.lineWidth = 3.4; X.beginPath(); X.moveTo(hx, hy); X.lineTo(...P(L + 1.6, 0)); X.stroke(); X.strokeStyle = '#8f6239'; X.lineWidth = 1.5; X.stroke(); }
+  // the hub: an iron-bound boss on the shaft's end
+  const disc = (rad, col, x = hx, y = hy) => { X.beginPath(); X.arc(x, y, rad, 0, 7); X.fillStyle = col; X.fill(); };
+  disc(5.6, '#000'); disc(4.5, '#6e5138'); X.save(); X.beginPath(); X.arc(hx, hy, 4.5, 0, 7); X.clip(); disc(4.6, '#8f6b4a', hx - 1.1, hy - 1.2); X.restore(); disc(2.1, '#000'); disc(1.2, '#b9b2a4'); X.restore();
+}
+// The mill's body (at(u, t): a point round its front, u −1..1, t up it 0..1), by age: Dark — a six-sided timber smock,
+// boarded, posts at its corners; Feudal — plaster and timber, as the House; Castle — all
+// dressed stone. Black only round the outside; inside, soft lines.
+function millBody(at, age, seed, darken){
+  const dk = c => darken ? darkenColor(c) : c, rnd = (i, j) => tileHash(seed, i, 160 + j), hex = age === 0;
+  const row = (u0, u1, t) => { const us = hex ? [-1, -0.4, 0.4, 1].filter(u => u > u0 && u < u1) : Array.from({ length: Math.max(0, Math.round((u1 - u0) * 8) - 1) }, (_, i, n = Math.round((u1 - u0) * 8)) => u0 + (u1 - u0) * (i + 1) / n); return [u0, ...us, u1].map(u => at(u, t)); };
+  const patch = (u0, u1, t0, t1) => [...row(u0, u1, t0), ...row(u0, u1, t1).reverse()], all = patch(-1, 1, 0, 1);
+  const line = pts => pts.forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q)), rows = (ts, col, w) => { X.strokeStyle = col; X.lineWidth = w; X.beginPath(); for (const t of ts) line(row(-1, 1, t)); X.stroke(); };
+  const post = (u, w, t0, t1, col) => bpoly([at(u - w, t0), at(u, t0), at(u + w, t0), at(u + w, t1), at(u, t1), at(u - w, t1)], dk(col));
+  const round = () => { for (const [u0, u1, c] of [[-1, -0.55, blt(0.22)], [-0.55, -0.15, blt(0.1)], [0.2, 0.5, bsh(0.09)], [0.5, 0.78, bsh(0.17)], [0.78, 1, bsh(0.27)]]) bpoly(patch(u0, u1, 0, 1), c); };
+  // stones in courses ts, their joints staggered, a few a shade off
+  const stones = ts => { for (let i = 0; i + 1 < ts.length; i++) for (let j = 0; j < 7; j++) { const k = rnd(i * 7 + j, 1); if (k < 0.3) { const u = (j + (i % 2) * 0.5) / 7 * 2 - 1; bpoly(patch(Math.max(-1, u), Math.min(1, u + 2 / 7), ts[i], ts[i + 1]), k < 0.15 ? bsh(0.08) : blt(0.16)); } }
+    rows(ts.slice(1, -1), 'rgba(60,45,30,0.2)', 0.9); X.beginPath(); for (let i = 0; i + 1 < ts.length; i++) for (let j = 0; j < 8; j++) { const u = (j + (i % 2) * 0.5) / 7 * 2 - 1; if (u > -0.97 && u < 0.97) line([at(u, ts[i]), at(u, ts[i + 1])]); } X.stroke(); };
+  X.save(); X.lineJoin = X.lineCap = 'round';
+  if (hex) { const T = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1];
+    for (const [u0, u1, c] of [[-1, -0.4, '#bf9d6c'], [-0.4, 0.4, '#ab875b'], [0.4, 1, '#937246']]) bpoly(patch(u0, u1, 0, 1), dk(c));
+    for (let i = 0; i + 1 < T.length; i++) for (const [u0, u1] of [[-1, -0.4], [-0.4, 0.4], [0.4, 1]]) { const k = rnd(i * 3 + Math.round(u0 * 5), 2); if (k < 0.34) bpoly(patch(u0, u1, T[i], T[i + 1]), k < 0.17 ? bsh(0.07) : blt(0.1)); }
+    for (const q of T.slice(1, -1)) bpoly(patch(-1, 1, q, q + 0.028), bsh(0.2));   // (each board laps the one below)
+    for (const u of [-0.4, 0.4]) post(u, 0.055, 0, 1, '#7d5a38'); }
+  else if (age === 1) { const M = 0.42; bpoly(all, dk('#e2c8a4')); round();
+    for (const u of [-0.86, -0.36, 0.36, 0.86]) post(u, 0.05, 0, 1, WOOD.beam);
+    bpoly(patch(-1, 1, M, M + 0.075), dk(WOOD.beam)); bpoly(patch(0.5, 1, M, M + 0.075), bsh(0.18)); bpoly(patch(-1, 1, M - 0.05, M), bsh(0.2)); }
+  else { bpoly(all, dk('#d6cdb9')); stones([0, 0.12, 0.24, 0.36, 0.48, 0.6, 0.72, 0.84, 1]); round(); }
+  X.strokeStyle = '#000'; X.lineWidth = 1.3; bpath(all); X.stroke(); X.restore();
+}
+// The mill above its body, by age: Dark — a straw cap; Feudal — wooden shingles; Castle — the owner's
+// tiles and a finial
+function millTop(e, sx, by, ty, at, age, W1, dip1, tc, darken, live){
+  const dk = c => darken ? darkenColor(c) : c, ow = age === 0 ? 5 : 3.4, capW = W1 + ow, sag = dip1 + 2, rise = age === 0 ? 27 : 24, ap = [sx, ty - rise], E = u => { const x = u * 2 - 1; return [sx + x * capW, ty + 1 + sag * (1 - x * x)]; };
+  X.save(); X.lineJoin = X.lineCap = 'round'; X.strokeStyle = '#000';
+  const bands = [[0, 0.26, blt(0.12)], [0.55, 0.8, bsh(0.13)], [0.8, 1, bsh(0.25)]];
+  if (age === 0) thatchSkin(ap, E, e.id, tc, darken, { bulge: 0.09, courses: 4, bands, knot: 3 });
+  else { tileSkin(ap, E, age >= 2 ? tc : '#a8744a', darken, { bands });
+    X.strokeStyle = '#000'; X.lineWidth = 1.1; if (age >= 2) { bpath([[sx - 0.9, ap[1] - 8.5], [sx + 0.9, ap[1] - 8.5], [sx + 1.3, ap[1] + 1], [sx - 1.3, ap[1] + 1]]); X.fillStyle = dk('#d9b04a'); X.fill(); X.stroke(); X.beginPath(); X.arc(sx, ap[1] - 3, 2.2, 0, 7); X.fill(); X.stroke(); }
+    else { X.beginPath(); X.arc(sx, ap[1], 1.9, 0, 7); X.fillStyle = dk('#8a5c38'); X.fill(); X.stroke(); } }
+  X.restore(); if (!live) return;
+  const S = skin(ap, E, 0), side = Array.from({ length: 13 }, (_, i) => at(i / 6 - 1, 0, 1)); millSails(sx, ty + W1 * 0.55, e.id, 47, dk(tc), [[at(-1, 0.98, 1), ...side, at(1, 0.98, 1)], [ap, ...skinRow(S, 0, 1, 1)]]);
+}
+// A flat wall face in the mill's look. P(u, v): a point on it, u 0..1 across, v 0..1 up; W, H: its size, px. Soft lines
+// only: the black goes round the building's outside.
+const facePatch = (P, u0, u1, v0, v1) => [P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)];
+// overlapping boards, a few a shade off, a post at each end (post: its colour; ends: which, 0 and 1)
+function faceBoards(P, W, H, col, seed, darken, post, ends = [0, 1]){
+  const dk = c => darken ? darkenColor(c) : c, n = Math.max(2, Math.round(H / 5.6)), lap = 1.3 / H;
+  bpoly(facePatch(P, 0, 1, 0, 1), dk(col));
+  for (let i = 0; i < n; i++) { const k = tileHash(seed, i, 201), m = 0.3 + tileHash(seed, i, 202) * 0.4; if (k < 0.55) bpoly(k < 0.28 ? facePatch(P, 0, m, i / n, (i + 1) / n) : facePatch(P, m, 1, i / n, (i + 1) / n), k < 0.14 || k > 0.42 ? bsh(0.07) : blt(0.12)); }
+  for (let i = 1; i < n; i++) bpoly(facePatch(P, 0, 1, i / n, i / n + lap), bsh(0.2));
+  const w = 1.8 / W; if (post) for (const u of ends) bpoly(facePatch(P, u ? 1 - w : 0, u ? 1 : w, 0, 1), dk(post));
+}
+// dressed stone in courses, the joints staggered, some stones a shade off
+function faceStones(P, W, H, col, seed, darken, ch = 6.2, cw = 9){
+  if (shapeOnly()) { if (col) bpoly(facePatch(P, 0, 1, 0, 1), col); return; }
+  // (a pillar, too narrow for joints: big plain blocks, one on another)
+  if (W < 14) { if (col) bpoly(facePatch(P, 0, 1, 0, 1), darken ? darkenColor(col) : col); const n = Math.round(H / 15); X.save(); X.strokeStyle = 'rgba(60,45,30,0.2)'; X.lineWidth = 0.9; X.beginPath(); for (let i = 1; i < n; i++) { X.moveTo(...P(0, i / n)); X.lineTo(...P(1, i / n)); } X.stroke(); X.restore(); return; }
+  const n = Math.max(1, Math.round(H / ch)), m = Math.max(2, Math.round(W / cw)); if (col) bpoly(facePatch(P, 0, 1, 0, 1), darken ? darkenColor(col) : col);
+  for (let i = 0; i < n; i++) for (let j = -1; j < m; j++) { const k = tileHash(seed, i * 31 + j, 203); if (k > 0.34) continue; const u = (j + (i % 2 ? 0.5 : 0)) / m, a = Math.max(0, u), b = Math.min(1, u + 1 / m); if (b > a) bpoly(facePatch(P, a, b, i / n, (i + 1) / n), k < 0.17 ? bsh(0.08) : blt(0.18)); }
+  X.save(); X.strokeStyle = 'rgba(60,45,30,0.2)'; X.lineWidth = 0.9; X.beginPath();
+  for (let i = 0; i < n; i++) { if (i) { X.moveTo(...P(0, i / n)); X.lineTo(...P(1, i / n)); } for (let j = 0; j < m; j++) { const u = (j + (i % 2 ? 0.5 : 0)) / m; if (u > 0.01) { X.moveTo(...P(u, i / n)); X.lineTo(...P(u, (i + 1) / n)); } } } X.stroke(); X.restore();
+}
+// limewashed plaster, brighter to the light; its timbers go on after
+function facePlaster(P, col, darken){ bpoly(facePatch(P, 0, 1, 0, 1), darken ? darkenColor(col) : col); bpoly([P(0, 0), P(0.4, 0), P(0.22, 1), P(0, 1)], blt(0.14)); bpoly([P(0.78, 0), P(1, 0), P(1, 1), P(0.66, 1)], bsh(0.05)); }
+const BPOST = ['#7d5a38', '#6a4a2e'];   // (a post on the lit face, on the shaded one)
+function softEdge(a, b){ X.save(); X.strokeStyle = 'rgba(38,22,20,0.38)'; X.lineWidth = 1.1; X.beginPath(); X.moveTo(...a); X.lineTo(...b); X.stroke(); X.restore(); }
+function bink(pts, w = 1.3){ X.save(); X.strokeStyle = '#000'; X.lineWidth = w; X.lineJoin = X.lineCap = 'round'; X.beginPath(); pts.forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q)); X.stroke(); X.restore(); }
+function bround(x, y, rx, ry, a = 0.18, k = 0.38){ if (shapeOnly()) return; X.save(); X.beginPath(); X.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); X.clip();
+  X.beginPath(); X.rect(x - 3 * rx, y - 3 * ry, 6 * rx, 6 * ry); X.ellipse(x - rx * k, y - ry * k, rx, ry, 0, 0, Math.PI * 2, true); X.fillStyle = bsh(a); X.fill('evenodd'); X.restore(); }
 // Shared wood palette — one brown per ROLE, used by every building so
 // timber reads as the same material everywhere:
 //   L/R/top:      structural timber (palisade walls/gates, dark-age tower)
@@ -61,6 +235,7 @@ function drawBuildingBlock(sx,sy,bw,bhh,bh,wallL,wallR,roofType,roofH,roofL,roof
     X.stroke();
   }
 
+  if (roofType === 'peaked' && bh > 8) bpoly([[sx-bw,sy+bhh-bh],[sx,sy+bhh*2-bh],[sx+bw,sy+bhh-bh],[sx+bw,sy+bhh-bh+4],[sx,sy+bhh*2-bh+4],[sx-bw,sy+bhh-bh+4]], bsh(0.3));
   // 3. Roof (Flat top face or Peaked gable slopes)
   if(roofType==='flat'){
     // Fill left half facet
@@ -90,24 +265,25 @@ function drawBuildingBlock(sx,sy,bw,bhh,bh,wallL,wallR,roofType,roofH,roofL,roof
     // Left roof slope
     X.fillStyle=roofL;X.beginPath();
     X.moveTo(sx,sy-bh-roofH);X.lineTo(sx,sy+bhh*2-bh-roofH);
-    X.lineTo(sx,sy+bhh*2-bh);X.lineTo(sx-bw,sy+bhh-bh);X.closePath();X.fill();X.stroke();
+    X.lineTo(sx,sy+bhh*2-bh);X.lineTo(sx-bw,sy+bhh-bh);X.closePath();X.fill();{const q=[[sx,sy-bh-roofH],[sx,sy-bh-roofH],[sx,sy+bhh*2-bh],[sx-bw,sy+bhh-bh]];broof(...q,4);bpath(q);}X.stroke();
     // Right roof slope
     X.fillStyle=roofR;X.beginPath();
     X.moveTo(sx,sy-bh-roofH);X.lineTo(sx,sy+bhh*2-bh-roofH);
-    X.lineTo(sx,sy+bhh*2-bh);X.lineTo(sx+bw,sy+bhh-bh);X.closePath();X.fill();X.stroke();
+    X.lineTo(sx,sy+bhh*2-bh);X.lineTo(sx+bw,sy+bhh-bh);X.closePath();X.fill();{const q=[[sx,sy-bh-roofH],[sx,sy-bh-roofH],[sx,sy+bhh*2-bh],[sx+bw,sy+bhh-bh]];broof(...q,4);bpath(q);}X.stroke();
     if(!plain) for(const E of [[sx-bw,sy+bhh-bh],[sx+bw,sy+bhh-bh]]) drawShingles2D([sx,sy-bh-roofH],[sx,sy-bh-roofH],[sx,sy+bhh*2-bh],E,4);   // (a face: the apex down to its two eave corners; a thatch is laid over them)
   } else if(roofType==='conical'){
     // Left conical slope
     X.fillStyle=roofL;X.beginPath();
     X.moveTo(sx,sy-bh-roofH);X.lineTo(sx-bw,sy+bhh-bh);
-    X.lineTo(sx,sy+bhh*2-bh);X.closePath();X.fill();X.stroke();
+    X.lineTo(sx,sy+bhh*2-bh);X.closePath();X.fill();{const q=[[sx,sy-bh-roofH],[sx,sy-bh-roofH],[sx,sy+bhh*2-bh],[sx-bw,sy+bhh-bh]];broof(...q);bpath(q);}X.stroke();
     // Right conical slope
     X.fillStyle=roofR;X.beginPath();
     X.moveTo(sx,sy-bh-roofH);X.lineTo(sx+bw,sy+bhh-bh);
-    X.lineTo(sx,sy+bhh*2-bh);X.closePath();X.fill();X.stroke();
+    X.lineTo(sx,sy+bhh*2-bh);X.closePath();X.fill();{const q=[[sx,sy-bh-roofH],[sx,sy-bh-roofH],[sx,sy+bhh*2-bh],[sx+bw,sy+bhh-bh]];broof(...q);bpath(q);}X.stroke();
     if(!plain) for(const E of [[sx-bw,sy+bhh-bh],[sx+bw,sy+bhh-bh]]) drawShingles2D([sx,sy-bh-roofH],[sx,sy-bh-roofH],[sx,sy+bhh*2-bh],E,5);
   }
 
+  if (plain && bh > 8 && roofType === 'flat') bpoly([[sx-bw,sy+bhh-2.6],[sx,sy+bhh*2-2.6],[sx+bw,sy+bhh-2.6],[sx+bw,sy+bhh],[sx,sy+bhh*2],[sx-bw,sy+bhh]], bsh(0.12));
   if (plain) return;
   // Material pass: translucent overlays that work with any wall/roof color —
   // horizontal course lines (stone courses / plank rows), a shadow band at
@@ -130,7 +306,7 @@ function drawBuildingBlock(sx,sy,bw,bhh,bh,wallL,wallR,roofType,roofH,roofL,roof
   X.beginPath();
   X.moveTo(sx, sy + bhh * 2 - bh + bh * 0.8); X.lineTo(sx + bw, sy + bhh - bh + bh * 0.8);
   X.lineTo(sx + bw, sy + bhh); X.lineTo(sx, sy + bhh * 2); X.closePath(); X.fill();
-  X.strokeStyle = 'rgba(255,255,255,0.18)';
+  X.strokeStyle = roofType === 'peaked' ? 'rgba(0,0,0,0)' : 'rgba(255,255,255,0.18)';
   X.beginPath();
   X.moveTo(sx - bw, sy + bhh - bh + 1.5); X.lineTo(sx, sy + bhh * 2 - bh + 1.5);
   X.lineTo(sx + bw, sy + bhh - bh + 1.5);
@@ -143,11 +319,14 @@ function drawBuildingBlock(sx,sy,bw,bhh,bh,wallL,wallR,roofType,roofH,roofL,roof
 
 // A camp's shed (drawBuildingBlock's pyramid roof), as the 3D's: plank walls, rows of shingles across both roof faces;
 // thatch (the Dark Age): a straw pyramid, taller, strands down both faces
-function drawCampShed(sx,sy,bw,bhh,bh,roofH,wallL,wallR,roofL,roofR,darken,thatch=false,seed=0){
+function drawCampShed(sx,sy,bw,bhh,bh,roofH,wallL,wallR,roofL,roofR,darken,thatch=false,seed=0,tc=null){
+  if(thatch){ { const pl=wallL==='#b89868', len=Math.hypot(bw,bhh); faceBoards((u,v)=>[sx-bw+bw*u,sy+bhh+bhh*u-bh*v],len,bh,wallL,seed+1,darken,pl?BPOST[0]:'#574a3b'); faceBoards((u,v)=>[sx+bw*u,sy+bhh*2-bhh*u-bh*v],len,bh,wallR,seed+2,darken,pl?BPOST[1]:'#483d30'); bink([[sx-bw,sy+bhh-bh],[sx-bw,sy+bhh],[sx,sy+bhh*2],[sx+bw,sy+bhh],[sx+bw,sy+bhh-bh]]); }
+    const L=[sx-bw-3,sy+bhh-bh+0.5], C=[sx,sy+bhh*2-bh+2.5], R=[sx+bw+3,sy+bhh-bh+0.5], E=u=>{ const x=Math.abs(u*2-1), k=x<0.24?(x*x/0.48+0.12):x; return bmix(C,u<0.5?L:R,k); };
+    thatchSkin([sx,sy-bh-roofH-5],E,seed,tc,darken,{bulge:0.08,courses:3,bands:[[0,0.2,blt(0.1)],[0.5,1,bsh(0.17)]],knot:2.4,wall:[[sx-bw,sy+bhh-bh-3],[sx,sy+bhh*2-bh-3],[sx+bw,sy+bhh-bh-3],[sx+bw,sy+bhh],[sx,sy+bhh*2],[sx-bw,sy+bhh]]}); return; }
   if(thatch){ roofH+=4; roofL=darken?darkenColor(THATCH_2D):THATCH_2D; roofR=darken?darkenColor(THATCH_2D_DARK):THATCH_2D_DARK; }
   drawBuildingBlock(sx,sy,bw,bhh,bh,wallL,wallR,'peaked',roofH,roofL,roofR,darken);
   const apex=[sx,sy-bh-roofH], C=[sx,sy+bhh*2-bh], L=[sx-bw,sy+bhh-bh], R=[sx+bw,sy+bhh-bh], at=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
-  if(thatch){ const pt=q=>({x:q[0],y:q[1]}); for(const E of [L,R]) drawThatch2D(pt(apex),pt(apex),pt(C),pt(E),seed+(E===L?0:7),null,darken,false); return; }
+  if(thatch){ const pt=q=>({x:q[0],y:q[1]}); for(const E of [L,R]) drawThatch2D(pt(apex),pt(apex),pt(C),pt(E),seed+(E===L?0:7),null,darken,false,{lit:E===L}); return; }
 }
 
 // Worn dirt clearing a camp's footprint sits on, so an open-sided shelter
@@ -321,45 +500,13 @@ function drawDoorLeft(sx,sy,bw,bhh,color,darken=false){
 // Post-and-rail fence for the barracks yard: round-capped posts plus two
 // rails strung along each polyline (drawn in two passes so props can
 // stand in front of the back edge but behind the front edges).
-function drawBarracksFence(posts, railPaths, darken, k = 1){   // k: the art's scale (posts, rails, their bodies' widths)
-  let postC = darken ? darkenColor(WOOD.post) : WOOD.post;
-  posts.forEach(p=>{
-    X.strokeStyle='#000';X.lineWidth=1.4*k+1.6;X.lineCap='round';
-    X.beginPath();X.moveTo(p.x,p.y);X.lineTo(p.x,p.y-9*k);X.stroke();
-    X.strokeStyle=postC;X.lineWidth=1.4*k;
-    X.beginPath();X.moveTo(p.x,p.y);X.lineTo(p.x,p.y-9*k);X.stroke();
-    X.lineCap='butt';
-  });
-  [3.5*k,7*k].forEach(h=>{
-    railPaths.forEach(path=>{
-      X.strokeStyle='#000';X.lineWidth=0.9*k+1.3;
-      X.beginPath();path.forEach((p,i)=>i?X.lineTo(p.x,p.y-h):X.moveTo(p.x,p.y-h));X.stroke();
-      X.strokeStyle=postC;X.lineWidth=0.9*k;
-      X.beginPath();path.forEach((p,i)=>i?X.lineTo(p.x,p.y-h):X.moveTo(p.x,p.y-h));X.stroke();
-    });
-  });
+function drawBarracksFence(posts, railPaths, darken, k = 1){ return gFence(posts, railPaths, [3.4 * k, 7 * k], 9.6 * k, 1.15 * k, k, darken);
 }
 
 // The Dark barracks' stockade: sharpened stakes (back to front), one lashing rail across them.
-function drawBarracksStakes(pts, railPaths, h, railH, darken, k = 1){   // k: the art's scale (h, railH come scaled)
-  const postC = darken ? darkenColor(WOOD.post) : WOOD.post, w = 1.3 * k;
-  X.strokeStyle = '#000'; X.lineWidth = 0.9 * k + 1.3;
-  railPaths.forEach(path => { X.beginPath(); path.forEach((p, i) => i ? X.lineTo(p.x, p.y - railH) : X.moveTo(p.x, p.y - railH)); X.stroke(); });
-  X.strokeStyle = postC; X.lineWidth = 0.9 * k;
-  railPaths.forEach(path => { X.beginPath(); path.forEach((p, i) => i ? X.lineTo(p.x, p.y - railH) : X.moveTo(p.x, p.y - railH)); X.stroke(); });
-  X.fillStyle = postC; X.strokeStyle = '#000'; X.lineWidth = 1; X.lineJoin = 'round';
-  for (const p of pts) { X.beginPath(); X.moveTo(p.x - w, p.y + 0.5 * k); X.lineTo(p.x - w, p.y - h + 2.2 * k); X.lineTo(p.x, p.y - h); X.lineTo(p.x + w, p.y - h + 2.2 * k); X.lineTo(p.x + w, p.y + 0.5 * k); X.closePath(); X.fill(); X.stroke(); }
+function drawBarracksStakes(pts, railPaths, h, railH, darken, k = 1){ return gFence(pts, railPaths, [railH], h, 1.35 * k, k, darken, true);
 }
 
-// Mirror of drawDoorLeft: skewed door flat against the Right Wall
-function drawDoorRight(sx,sy,bw,bhh,color,darken=false){
-  let c = darken ? darkenColor(color) : color;
-  X.fillStyle=c;X.beginPath();
-  X.moveTo(sx+bw*0.625,sy+bhh*1.375);X.lineTo(sx+bw*0.375,sy+bhh*1.625);
-  X.lineTo(sx+bw*0.375,sy+bhh*1.625-8);X.lineTo(sx+bw*0.625,sy+bhh*1.375-8);X.closePath();
-  X.fill();
-  X.strokeStyle='#000000';X.lineWidth=1;X.stroke();
-}
 
 // Draws a flagpole and team-colored waving flag on top of a keep
 function drawWavingFlag(sx,sy,bh,color,colorDark,poleLen=22){
@@ -446,6 +593,10 @@ function drawTCAnnexRoof(sx, sy, side, tc, tcD, darken, { hK = 28, hO = 18, soft
     X.fillStyle = cols[i % 2]; X.beginPath(); const p0 = at(u0, 0); X.moveTo(p0.x, p0.y); run(u0, 0, 1); run(u1, 1, 0); X.closePath(); X.fill();
     if (h === (lit ? 1 : 0)) { X.fillStyle = 'rgba(0,0,0,0.1)'; X.fill(); }
   }
+  // the beam's shade across the cloth, and its hem as it turns down: each edge the cloth's own sag, not its folds (scallops read as blots)
+  { const m = n * 8, flat = (u, t) => { const p = L(L(K1r, K2r, u), L(O1r, O2r, u), t); return { x: p.x, y: p.y + C.sag * soft * 4 * t * (1 - t) + C.fold * 0.6 * t * (2 - t) + C.drape * soft * 4 * u * (1 - u) * t * t - clothWind(u, t, s + sx * 0.01) }; };
+    for (const [t0, t1, col] of [[0, 0.14, bsh(0.26)], [0.82, 1, bsh(0.13)]]) { X.fillStyle = col; X.beginPath();
+      for (let j = 0; j <= m; j++) { const q = (t0 ? flat : at)(j / m, t0); j ? X.lineTo(q.x, q.y) : X.moveTo(q.x, q.y); } for (let j = m; j >= 0; j--) { const q = (t1 < 1 ? flat : at)(j / m, t1); X.lineTo(q.x, q.y); } X.closePath(); X.fill(); } }
   X.strokeStyle = '#000'; X.lineWidth = 1.3; X.beginPath();
   for (let j = 0; j <= 12; j++) { const q = at(j / 12, 0); j ? X.lineTo(q.x, q.y) : X.moveTo(q.x, q.y); }
   for (let j = 0; j <= M; j++) { const q = at(0, j / M); X.lineTo(q.x, q.y); }
@@ -461,7 +612,7 @@ function drawTCAnnexRoof(sx, sy, side, tc, tcD, darken, { hK = 28, hO = 18, soft
 // phase, so neighbours don't move as one. Viewer-only (animTick).
 function clothWind(u, t, ph){ const C = TC_CANVAS, a = animTick * C.windRate + ph; return C.wind * t * t * Math.sin(Math.PI * u) * Math.sin(a - 1.2 * u); }
 const MARKET_TENT = { n: 3, rise: 9, sag: 1.5, fold: 1, drape: 3, thick: 2 };
-function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC, darken, afterWalls, noBackEave){
+function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC, darken, afterWalls, noBackEave, seed = 0){
   let wl=darken?darkenColor(wallL):wallL;
   let wr=darken?darkenColor(wallR):wallR;
   let rl=darken?darkenColor(roofC):roofC;
@@ -473,12 +624,16 @@ function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC
   X.fillStyle=wr;X.beginPath();
   X.moveTo(sx,sy0+hh*2-wallH);X.lineTo(sx+W,sy0+hh-wallH);X.lineTo(sx+W,sy0+hh);X.lineTo(sx,sy0+hh*2);X.closePath();X.fill();X.stroke();
   // Corner post
-  X.strokeStyle=beam;X.lineWidth=1.6;
-  X.beginPath();X.moveTo(sx,sy0+hh*2-wallH);X.lineTo(sx,sy0+hh*2);X.stroke();
+  X.strokeStyle=beam;X.lineWidth=1.6;X.moveTo(sx,sy0+hh*2-wallH);X.lineTo(sx,sy0+hh*2);X.stroke();
   // Caller-specific wall detailing (e.g. the house's half-timber studs),
   // painted between the walls and the roof so the eave overhang still
   // covers the stud tops exactly as before the refactor.
   if(afterWalls) afterWalls();
+  const body = afterWalls;
+  if (body) bink([[sx-W,sy0+hh-wallH],[sx-W,sy0+hh],[sx,sy0+hh*2],[sx+W,sy0+hh],[sx+W,sy0+hh-wallH]]);
+  { const TL=[sx-W,sy0+hh-wallH], TB=[sx,sy0+hh*2-wallH], TR=[sx+W,sy0+hh-wallH], GL=[sx-W,sy0+hh], GB=[sx,sy0+hh*2], GR=[sx+W,sy0+hh];
+    bpoly([boff(GL,0,-3),boff(GB,0,-3),GB,GL],bsh(0.12)); bpoly([boff(GB,0,-3),boff(GR,0,-3),GR,GB],bsh(0.12));
+    bpoly([TL,TB,boff(TB,0,6.6),boff(TL,0,6.6)],bsh(0.3)); }   // (the long eave's shade down the lit wall)
   // Roof anchor geometry (needed before the back panel below)
   let Rp={x:sx+W,y:sy0+hh-wallH}, Bp={x:sx,y:sy0+hh*2-wallH}, Lp={x:sx-W,y:sy0+hh-wallH};
   let M1={x:sx+W*0.5,y:sy0+hh*1.5-wallH-roofH};
@@ -492,13 +647,16 @@ function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC
   let EB={x:Bp.x+vF.x+vS.x, y:Bp.y+vF.y+vS.y};
   // Gable-end triangle above the front-right wall, with a center stud
   X.fillStyle=wr;X.strokeStyle='#000';X.lineWidth=1.3;
-  X.beginPath();X.moveTo(Bp.x,Bp.y);X.lineTo(Rp.x,Rp.y);X.lineTo(M1.x,M1.y);X.closePath();X.fill();X.stroke();
+  X.beginPath();X.moveTo(Bp.x,Bp.y);X.lineTo(Rp.x,Rp.y);X.lineTo(M1.x,M1.y);X.closePath();X.fill();if(body){X.save();X.clip();afterWalls(true);X.restore();}else X.stroke();
   X.strokeStyle=beam;X.lineWidth=1.6;
   X.beginPath();X.moveTo((Bp.x+Rp.x)/2,(Bp.y+Rp.y)/2);X.lineTo(M1.x,M1.y);X.stroke();
+  // the gable under its overhanging roof edges: a band down each
+  { const F=[[sx,sy0+hh*2],[sx+W,sy0+hh],Rp,M1,Bp]; bpath(F); X.save(); X.clip(); bpath([M1e,EB,boff(EB,2.8,1.2),boff(M1e,2.6,3.6),boff(Rp,0,2.6),Rp,M1]); X.fillStyle=bsh(0.26); X.fill(); X.restore(); }
   // BACK slope's overhanging eave: the strip of the far roof panel that
   // projects past the gable face, running down the gable's right edge
   // from the peak — darker team color (it faces away from the light).
-  if(!noBackEave){
+  if(roofC===THATCH_2D) thatchVerge(EB, M1e, {x:Rp.x+(Rp.x-M1.x)*0.10+vF.x, y:Rp.y+(Rp.y-M1.y)*0.10+vF.y}, seed, darken, sx, sx+W);
+  else if(!noBackEave){
     let dn={x:(Rp.x-M1.x)*0.10, y:(Rp.y-M1.y)*0.10}; // down-slope overhang
     X.fillStyle=rl;X.strokeStyle='#000';X.lineWidth=1.3;
     X.beginPath();
@@ -510,9 +668,9 @@ function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC
     X.fill();
   }
   // Front roof slope with iso-parallel overhangs
-  X.fillStyle=rl;X.strokeStyle='#000';X.lineWidth=1.3;
-  X.beginPath();X.moveTo(M2e.x,M2e.y);X.lineTo(M1e.x,M1e.y);X.lineTo(EB.x,EB.y);X.lineTo(EL.x,EL.y);X.closePath();X.fill();X.stroke();
-  drawShingles2D(M2e, M1e, EB, EL);   // (a thatch is laid over them)
+  if(!(roofC===THATCH_2D)){ X.fillStyle=rl;X.strokeStyle='#000';X.lineWidth=1.3;
+  X.beginPath();X.moveTo(M2e.x,M2e.y);X.lineTo(M1e.x,M1e.y);X.lineTo(EB.x,EB.y);X.lineTo(EL.x,EL.y);X.closePath();X.fill();broof(M2e,M1e,EB,EL);bpath([M2e,M1e,EB,EL]);X.strokeStyle='#000';X.stroke();
+  drawShingles2D(M2e, M1e, EB, EL); }   // (a thatch is laid over them)
   return {M1,M2,Rp,Bp,Lp,M1e,M2e,EL,EB};
 }
 
@@ -527,16 +685,8 @@ function houseLayout(e){
 // Dark Age thatch (every first-age roof, as the 3D's THATCH): the straw colours, then strands down a slope (ridge
 // a→b, eaves c→d, clipped to it) and the owner's ridge roll along a→b (ridge: false for a cone or a pyramid's faces)
 const THATCH_2D = '#d2ac58', THATCH_2D_DARK = '#a8873e';
-function drawThatch2D(a, b, c, d, seed, tc, darken, ridge = true){
-  X.save(); X.beginPath(); X.moveTo(a.x,a.y); X.lineTo(b.x,b.y); X.lineTo(c.x,c.y); X.lineTo(d.x,d.y); X.closePath(); X.clip();
-  X.strokeStyle = 'rgba(120,85,25,0.35)'; X.lineWidth = 1;
-  const n = Math.max(8, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 1.3));
-  for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, r = tileHash(seed, i, 40), p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, q = { x: d.x + (c.x - d.x) * t, y: d.y + (c.y - d.y) * t }, s0 = r * 0.5, s1 = s0 + 0.35 + r * 0.3;
-    X.beginPath(); X.moveTo(p.x + (q.x - p.x) * s0, p.y + (q.y - p.y) * s0); X.lineTo(p.x + (q.x - p.x) * s1, p.y + (q.y - p.y) * s1); X.stroke(); }
-  X.restore();
-  if (!ridge) return;
-  X.lineCap = 'round'; X.strokeStyle = '#000'; X.lineWidth = 4.2; X.beginPath(); X.moveTo(a.x, a.y); X.lineTo(b.x, b.y); X.stroke();
-  X.strokeStyle = darken ? darkenColor(tc) : tc; X.lineWidth = 2.6; X.stroke(); X.lineCap = 'butt';
+function drawThatch2D(a, b, c, d, seed, tc, darken, ridge = true, o){
+  return thatchArt(a, b, c, d, seed, tc, darken, ridge, o);
 }
 
 // Small team pennant on a short pole (for houses/small buildings)
@@ -558,12 +708,7 @@ const DOCK_LAY = { y: 0.15, t: 0.035,
   house: [0.2, 0.08, 1.05, 0.85], wallH: 0.34, rise: 0.24,
   piles: [[0.15, 0.05], [1.22, 0.05], [1.78, 0.05], [0.15, 0.9], [1.22, 0.9], [1.22, 1.6], [1.78, 1.6], [0.25, 2.35], [2.75, 2.35], [0.25, 2.88], [2.75, 2.88]],
   racks: [[0.45, 2.62, 0.95], [2.0, 2.62, 2.5]], rackH: 0.55, fish: 4, fishLen: 0.32, barrels: [[1.0, 2.5, 0.07], [1.9, 2.75, 0.06]] };
-const DOCK_WOODS = ['#b8925f', '#a98455', '#bf9a66', '#9f7b4e'], DOCK_PILE = '#5c4330', DOCK_ROPE = '#c9ad78';
-// a deck's planks: [u0, v0, u1, v1] each — gapped, every third set in a little, their seaward ends uneven by the dock's spot
-function dockPlanks(e, d){ const [u0, v0, u1, v1] = d.r, out = []; let i = 0;
-  for (let u = u0; u < u1 - 0.02; u += d.w, i++) { const h = ((e.x * 7 + e.y * 3 + i * 5) % 7) / 7;
-    out.push({ r: [u + 0.012, v0 + (i % 3 === 1 ? 0.02 : 0), Math.min(u1, u + d.w) - 0.012, v1 - d.rag * h], col: DOCK_WOODS[i % DOCK_WOODS.length] }); }
-  return out; }
+const DOCK_PILE = '#5c4330', DOCK_ROPE = '#c9ad78';
 // What a walker stands on over a finished Dock's deck (pathfinding lets it walk there): the deck's top, in tiles; 0 off
 // it (a berth, the sea, the land). Sim coords (integer = tile centre); viewer-only.
 function dockDeckH(x, y){
@@ -594,39 +739,51 @@ function drawDock2D(e, sx, sy, darken, tc, age = 1){
   // back to front: the pilings under the decks, the planks, the hut, the racks, the barrels
   const depth = (u, v) => { const [x, z] = F.T(u, v); return x + z; };
   const piles = L.piles.slice().sort((a, b) => depth(...a) - depth(...b));
-  for (const [u, v] of piles) post(u, v, -0.04, Y - L.t, 0.045, DOCK_PILE, false);
-  const planks = L.decks.flatMap(d => dockPlanks(e, d)).map(p => ({ ...p, b: F.R(p.r) })).sort((a, b) => (a.b[0] + a.b[1]) - (b.b[0] + b.b[1]));
-  // (the planks' seams light and thin: a full outline round each read as a dark fill)
-  X.save(); X.strokeStyle = 'rgba(40,24,10,0.45)'; X.lineWidth = 0.6;
-  for (const p of planks) box(p.b, Y - L.t, Y, p.col, shadeHex(p.col, 0.85), shadeHex(p.col, 0.72));
-  X.restore();
+  const pile = (u, v, y1, r, rope) => { const [x, z] = F.T(u, v), a = W(x, 0, z), w = r * HALF_TW * 1.2; X.save(); X.strokeStyle = 'rgba(225,240,250,0.5)'; X.lineWidth = 1; X.beginPath(); X.ellipse(a[0], a[1] + 0.6, w + 2.6, w * 0.5 + 1.5, 0, 0, Math.PI * 2); X.stroke(); X.restore();
+    post(u, v, -0.02, y1, r, '#7a5838', false); bpoly([[a[0] + w * 0.2, a[1] + w * 0.4], [a[0] + w * 0.8, a[1] + w * 0.2], [a[0] + w * 0.8, W(x, y1, z)[1] + w * 0.45], [a[0] + w * 0.2, W(x, y1, z)[1] + w * 0.6]], bsh(0.25));
+    if (rope) { const q = W(x, y1 - 0.075, z); bpoly([[q[0] - w, q[1] - 1.2], [q[0], q[1] - 0.6], [q[0] + w, q[1] - 1.2], [q[0] + w, q[1] + 1.4], [q[0], q[1] + 2.1], [q[0] - w, q[1] + 1.4]], dk('#dcc28c')); } };
+  // the head's corner piles stand up past the deck to moor at: the far one behind it, the others in front
+  const head = L.decks[2].r, moor = [[head[0], head[1]], [head[2], head[1]], [head[0], head[3]], [head[2], head[3]]].map(([u, v]) => [u + (u < 1.5 ? -0.02 : 0.02), v + (v < 2.6 ? -0.02 : 0.02)]).sort((a, b) => depth(...a) - depth(...b)), MH = Y + 0.17;
+  { const T = 0.075, D = L.decks.map(d => ({ d, b: F.R(d.r) }));
+    for (const [u, v] of piles) if (v < 2.3) pile(u, v, Y - T, 0.05); if (e.complete) pile(...moor[0], MH, 0.052, true);
+    const hull = ([a, b, c, g]) => [W(a, Y, b), W(c, Y, b), W(c, Y - T, b), W(c, Y - T, g), W(a, Y - T, g), W(a, Y, g)];
+    X.save(); X.lineWidth = 2.6; X.strokeStyle = '#000'; for (const q of D) { bpath(hull(q.b)); X.stroke(); } X.restore();
+    for (const { b: [a, b, c, g] } of D) { bpoly([W(a, Y, g), W(c, Y, g), W(c, Y - T, g), W(a, Y - T, g)], dk('#8f6a43')); bpoly([W(c, Y, b), W(c, Y, g), W(c, Y - T, g), W(c, Y - T, b)], dk('#73522f')); }
+    for (const { d, b } of D) { const [u0, v0, u1, v1] = d.r, n = Math.round((u1 - u0) / d.w), P = (u, v) => { const [x, z] = F.T(u, v); return W(x, Y, z); };
+      bpoly([P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)], dk('#b48e5c'));
+      for (let i = 0; i < n; i++) { const k = tileHash(e.id, i, 210 + n), a = u0 + (u1 - u0) * i / n, c = u0 + (u1 - u0) * (i + 1) / n; if (k < 0.6) bpoly([P(a, v0), P(c, v0), P(c, v1), P(a, v1)], k < 0.3 ? bsh(0.09) : blt(0.13)); }
+      X.save(); X.strokeStyle = 'rgba(60,35,15,0.34)'; X.lineWidth = 0.9; X.beginPath(); for (let i = 1; i < n; i++) { const a = u0 + (u1 - u0) * i / n; X.moveTo(...P(a, v0)); X.lineTo(...P(a, v1)); } X.stroke(); X.restore(); } }
   // the hut on its stilts: walls, the roof (far slope, the gable the view sees, the near slope), the door to the sea
   const hb = F.R(L.house), H = L.wallH, [hx0, hz0, hx1, hz1] = hb, top = Y + H, R = top + L.rise, ov = 0.06;
   // its walls (no top face or top edge: ink there showed under the gable), horizontal boards as the 3D's '|planks', in light seams
+  X.save(); X.beginPath(); for (const d of L.decks) { const [a, b, c, g] = F.R(d.r); [W(a, Y, b), W(c, Y, b), W(c, Y, g), W(a, Y, g)].forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q)); X.closePath(); }
+    X.clip(); bpoly([W(hx1, Y, hz1), W(hx1 + 0.2, Y, hz1 - 0.05), W(hx1 + 0.2, Y, hz0 - 0.05), W(hx1, Y, hz0)], bsh(0.26)); X.restore();
   const faceL = [W(hx0, Y, hz1), W(hx1, Y, hz1), W(hx1, top, hz1), W(hx0, top, hz1)], faceR = [W(hx1, Y, hz0), W(hx1, Y, hz1), W(hx1, top, hz1), W(hx1, top, hz0)];
-  for (const [f, col] of [[faceL, WOOD.plankL], [faceR, WOOD.plankR]]) { poly(f, col, false); X.beginPath(); X.moveTo(...f[3]); X.lineTo(...f[0]); X.lineTo(...f[1]); X.lineTo(...f[2]); X.stroke();   // (its top unlined: the eaves or the gable sit on it)
-    X.save(); X.strokeStyle = 'rgba(0,0,0,0.2)'; X.lineWidth = 0.8; X.beginPath();
-    for (let i = 1; i < 5; i++) { const k = i / 5, a = [f[0][0], f[0][1] + (f[3][1] - f[0][1]) * k], b = [f[1][0], f[1][1] + (f[2][1] - f[1][1]) * k]; X.moveTo(...a); X.lineTo(...b); }
-    X.stroke(); X.restore(); }
+  if (age >= 2) { const beam = '#57432e', PL = (u, v) => W(hx0 + (hx1 - hx0) * u, Y + H * v, hz1), PR = (u, v) => W(hx1, Y + H * v, hz1 - (hz1 - hz0) * u);
+    for (const [P, col] of [[PL, AGE_WALLS[2].gl], [PR, AGE_WALLS[2].gr]]) { facePlaster(P, col, darken); for (const u of [0, 0.31, 0.62, 0.93]) bpoly(facePatch(P, u, u + 0.07, 0, 1), dk(beam)); bpoly(facePatch(P, 0, 1, 0, 0.1), dk(beam)); bpoly(facePatch(P, 0, 1, 0.9, 1), dk(beam)); }
+    bink([faceL[3], faceL[0], faceL[1], faceR[0], faceR[3]], 1.1); }
+  else { faceBoards((u, v) => W(hx0 + (hx1 - hx0) * u, Y + H * v, hz1), (hx1 - hx0) * HALF_TW * 1.12, H * HP, WOOD.plankL, e.id + 1, darken, BPOST[0]); faceBoards((u, v) => W(hx1, Y + H * v, hz1 - (hz1 - hz0) * u), (hz1 - hz0) * HALF_TW * 1.12, H * HP, WOOD.plankR, e.id + 2, darken, BPOST[1]); bink([faceL[3], faceL[0], faceL[1], faceR[0], faceR[3]], 1.1); }
+  for (const f of [faceL, faceR]) bpoly([f[0], f[1], boff(f[1], 0, -2.6), boff(f[0], 0, -2.6)], bsh(0.12));
+  { const f = F.ridgeX ? faceL : faceR; bpoly([f[3], f[2], boff(f[2], 0, 5), boff(f[3], 0, 5)], bsh(0.3)); }
   // a gable end: the boards run on up it; inked only along its slopes (its foot is the wall's top, no seam there)
-  const bh = H / 5 * HP, gable = ([p, q, r], col) => { poly([p, q, r], col, false);
+  const bh = H / 5 * HP, gable = ([p, q, r], col) => { if (age >= 2) { bpoly([p, q, r], dk(AGE_WALLS[2][col === WOOD.plankL ? 'gl' : 'gr'])); const m = bmix(p, r, 0.5); bpoly([boff(m, -1.2, 0), boff(m, 1.2, 0), boff(q, 1.2, 0), boff(q, -1.2, 0)], dk('#57432e')); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], bsh(0.28)); return; }
+    poly([p, q, r], col, false);
+    { const k = L.rise * HP, n = Math.max(2, Math.round(k * 1.3 / 5.6)); X.save(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.closePath(); X.clip(); faceBoards((u, v) => [p[0] + (r[0] - p[0]) * u, p[1] + (r[1] - p[1]) * u - v * n * 5.6], Math.abs(r[0] - p[0]) * 1.12, n * 5.6, col, e.id + 4, darken, null); X.restore(); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], bsh(0.28)); return; }
     X.save(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.closePath(); X.clip(); X.strokeStyle = 'rgba(0,0,0,0.2)'; X.lineWidth = 0.8; X.beginPath();
     for (let y = p[1] - bh; y > q[1] - 2 * bh; y -= bh) { X.moveTo(p[0], y); X.lineTo(r[0], y + (r[1] - p[1])); }
-    X.stroke(); X.restore(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.stroke(); };
+    X.stroke(); X.restore(); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], bsh(0.28)); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.stroke(); };
   const thatch = age === 0, far = thatch ? THATCH_2D_DARK : shadeHex(tc, 0.72), pt = q => ({ x: q[0], y: q[1] });
-  const near = (r0, r1, e1, e0, col) => { poly([e0, e1, r1, r0], thatch ? THATCH_2D : col);
-    if (thatch) { drawThatch2D(pt(r0), pt(r1), pt(e1), pt(e0), e.id, tc, darken); X.strokeStyle = '#000'; X.lineWidth = 1.1; } else drawShingles2D(r0, r1, e1, e0); };   // (the ridge roll leaves its colour on the pen)
+  const near = (r0, r1, e1, e0, col) => { if (!(thatch)) poly([e0, e1, r1, r0], thatch ? THATCH_2D : col); if (!(thatch)) { broof(r0, r1, e1, e0); bpath([e0, e1, r1, r0]); X.stroke(); }
+    if (thatch) { drawThatch2D(pt(r0), pt(r1), pt(e1), pt(e0), e.id, tc, darken, true, {cut:'b'}); X.strokeStyle = '#000'; X.lineWidth = 1.1; } else drawShingles2D(r0, r1, e1, e0); };   // (the ridge roll leaves its colour on the pen)
+  const door = () => { };
   if (F.ridgeX) { const zm = (hz0 + hz1) / 2, a = hx0 - ov, b = hx1 + ov;
-    poly([W(a, top, hz0 - ov), W(b, top, hz0 - ov), W(b, R, zm), W(a, R, zm)], far);
-    gable([W(hx1, top, hz0), W(hx1, R, zm), W(hx1, top, hz1)], WOOD.plankR);
+    const back  = thatch; if (!back) poly([W(a, top, hz0 - ov), W(b, top, hz0 - ov), W(b, R, zm), W(a, R, zm)], far);
+    X.strokeStyle = '#000'; X.lineWidth = 1.1; gable([W(hx1, top, hz0), W(hx1, R, zm), W(hx1, top, hz1)], WOOD.plankR); door(); if (back) thatchArt(W(a, R, zm), W(b, R, zm), W(b, top, hz0 - ov), W(a, top, hz0 - ov), e.id + 5, tc, darken, false, { lit: false, far: true, cut: 'b' }); if (back) thatchVerge(W(b, top, hz1 + ov), W(b, R, zm), W(b, top, hz0 - ov), e.id + 6, darken, W(hx1, Y, hz1)[0], W(hx1, Y, hz0)[0], true);
     near(W(a, R, zm), W(b, R, zm), W(b, top, hz1 + ov), W(a, top, hz1 + ov), tc);
   } else { const xm = (hx0 + hx1) / 2, a = hz0 - ov, b = hz1 + ov;
-    poly([W(hx0 - ov, top, a), W(hx0 - ov, top, b), W(xm, R, b), W(xm, R, a)], far);
-    gable([W(hx0, top, hz1), W(xm, R, hz1), W(hx1, top, hz1)], WOOD.plankL);
+    const back  = thatch; if (!back) poly([W(hx0 - ov, top, a), W(hx0 - ov, top, b), W(xm, R, b), W(xm, R, a)], far);
+    X.strokeStyle = '#000'; X.lineWidth = 1.1; gable([W(hx0, top, hz1), W(xm, R, hz1), W(hx1, top, hz1)], WOOD.plankL); door(); if (back) thatchArt(W(xm, R, a), W(xm, R, b), W(hx0 - ov, top, b), W(hx0 - ov, top, a), e.id + 5, tc, darken, false, { lit: false, far: true, cut: 'b' }); if (back) thatchVerge(W(hx1 + ov, top, b), W(xm, R, b), W(hx0 - ov, top, b), e.id + 6, darken, W(hx0, Y, hz1)[0], W(hx1, Y, hz1)[0], true);
     near(W(xm, R, a), W(xm, R, b), W(hx1 + ov, top, b), W(hx1 + ov, top, a), shadeHex(tc, 0.85)); }
-  if (F.sea === 'z1' || F.sea === 'x1') { const u0 = 0.32, u1 = 0.68, dh = H * 0.8;
-    const at = (f, y) => F.sea === 'z1' ? W(hx0 + (hx1 - hx0) * f, y, hz1) : W(hx1, y, hz0 + (hz1 - hz0) * f);
-    poly([at(u0, Y), at(u1, Y), at(u1, Y + dh), at(u0, Y + dh)], '#3a2a1c'); }
   if (!e.complete) return;
   // the drying racks: two posts and a bar, the fish hung from it head down, each on its string
   const rack = ([u0, v, u1]) => {
@@ -640,9 +797,21 @@ function drawDock2D(e, sx, sy, darken, tc, age = 1){
       X.translate(fp[0], fp[1]); X.rotate(Math.PI / 2 + (i % 2 ? 0.08 : -0.06)); if (darken) X.globalAlpha *= 0.7; drawFishSide(L.fishLen * HP * 1.15); X.restore(); }
     post(nearU, v, Y, Y + L.rackH, 0.02, DOCK_PILE, false); };
   const barrel = ([u, v, r]) => { const [x, z] = F.T(u, v), c = W(x, Y, z), w = r * HALF_TW * 1.3, hh = r * HP * 2.2;
-    X.fillStyle = dk('#8a6440'); X.beginPath(); X.moveTo(c[0] - w, c[1] - hh); X.lineTo(c[0] - w * 0.9, c[1]); X.ellipse(c[0], c[1], w * 0.9, w * 0.45, 0, Math.PI, 0, true); X.lineTo(c[0] + w, c[1] - hh); X.closePath(); X.fill(); X.stroke();
+    X.fillStyle = dk('#8a6440'); X.beginPath(); X.moveTo(c[0] - w, c[1] - hh); X.lineTo(c[0] - w * 0.9, c[1]); X.ellipse(c[0], c[1], w * 0.9, w * 0.45, 0, Math.PI, 0, true); X.lineTo(c[0] + w, c[1] - hh); X.closePath(); X.fill(); X.save(); X.clip(); X.fillStyle = bsh(0.2); X.fillRect(c[0] + w * 0.25, c[1] - hh - w, w * 2, hh + 2 * w); X.restore(); X.beginPath(); X.moveTo(c[0] - w, c[1] - hh); X.lineTo(c[0] - w * 0.9, c[1]); X.ellipse(c[0], c[1], w * 0.9, w * 0.45, 0, Math.PI, 0, true); X.lineTo(c[0] + w, c[1] - hh); X.closePath(); X.stroke();
     X.beginPath(); X.ellipse(c[0], c[1] - hh, w, w * 0.5, 0, 0, Math.PI * 2); X.fillStyle = dk('#a8845a'); X.fill(); X.stroke(); };
   // the racks and barrels in one back-to-front order (a rack by its middle)
+  // a fish hung by its tail, its back in shade
+  const hung = (x, y) => { const s = 1.05, B = () => { X.beginPath(); X.moveTo(x - 0.7 * s, y + 3.2 * s); X.bezierCurveTo(x - 3.4 * s, y + 6 * s, x - 3.2 * s, y + 10.5 * s, x, y + 13 * s); X.bezierCurveTo(x + 3.2 * s, y + 10.5 * s, x + 3.4 * s, y + 6 * s, x + 0.7 * s, y + 3.2 * s); X.lineTo(x + 2.4 * s, y + 0.4 * s); X.lineTo(x, y + 1.4 * s); X.lineTo(x - 2.4 * s, y + 0.4 * s); X.closePath(); };
+    X.save(); X.lineJoin = 'round'; B(); X.fillStyle = dk('#dfe7ea'); X.fill(); X.save(); X.clip(); X.fillStyle = dk('#9db3be'); X.fillRect(x + 0.5 * s, y - 1, 5, 16); X.restore(); X.strokeStyle = '#000'; X.lineWidth = 0.9; B(); X.stroke(); X.fillStyle = '#000'; X.beginPath(); X.arc(x - 0.9 * s, y + 10.2 * s, 0.6, 0, 7); X.fill(); X.restore(); };
+  const rack2 = ([u0, v, u1]) => { const nearU1 = depth(u1, v) > depth(u0, v), [f, n] = nearU1 ? [u0, u1] : [u1, u0], h = Y + L.rackH, tip = u => { const [x, z] = F.T(u, v); return W(x, h - 0.05, z); }, A = tip(f), B = tip(n);
+    { const q = (u, k) => { const [x, z] = F.T(u, v); return W(x + 0.1 * k, Y, z - 0.025 * k); }; bpoly([q(f, 0), q(n, 0), q(n, 1.4), q(f, 1.4)], bsh(0.16)); }   // (its shade on the deck)
+    post(f, v, Y, h, 0.036, '#8a6440', false); X.save(); X.lineCap = 'round'; X.strokeStyle = '#000'; X.lineWidth = 3.6; X.beginPath(); X.moveTo(...A); X.lineTo(...B); X.stroke(); X.strokeStyle = dk('#a07a4e'); X.lineWidth = 1.6; X.stroke(); X.restore();
+    for (const k of [0.23, 0.5, 0.77]) { const q = bmix(A, B, k); hung(q[0], q[1] + 0.8); } post(n, v, Y, h, 0.036, '#8a6440', false); };
+  const cask = ([u, v, r]) => { const [x, z] = F.T(u, v), c = W(x, Y, z), w = r * HALF_TW * 1.6, h = r * HP * 2.5, B = () => { X.beginPath(); X.moveTo(c[0] - w * 0.86, c[1] - h); X.quadraticCurveTo(c[0] - w * 1.16, c[1] - h * 0.5, c[0] - w * 0.86, c[1]); X.ellipse(c[0], c[1], w * 0.86, w * 0.43, 0, Math.PI, 0, true); X.quadraticCurveTo(c[0] + w * 1.16, c[1] - h * 0.5, c[0] + w * 0.86, c[1] - h); X.closePath(); };
+    X.save(); X.fillStyle = bsh(0.2); X.beginPath(); X.ellipse(c[0] + w * 0.8, c[1] + 0.3, w * 1.1, w * 0.5, 0, 0, 7); X.fill(); B(); X.fillStyle = dk('#9a7045'); X.fill(); X.save(); X.clip(); X.fillStyle = bsh(0.22); X.fillRect(c[0] + w * 0.3, c[1] - h - w, w * 2, h + 2 * w); X.strokeStyle = dk('#4d4238'); X.lineWidth = 1.2; for (const k of [0.26, 0.74]) { X.beginPath(); X.ellipse(c[0], c[1] - h * k, w * 1.02, w * 0.48, 0, 0, Math.PI); X.stroke(); } X.restore();
+    X.strokeStyle = '#000'; X.lineWidth = 1.1; B(); X.stroke(); X.beginPath(); X.ellipse(c[0], c[1] - h, w * 0.86, w * 0.43, 0, 0, Math.PI * 2); X.fillStyle = dk('#bd9562'); X.fill(); X.stroke(); X.restore(); };
+  { X.strokeStyle = '#000'; X.lineWidth = 1.1; const q = L.racks.map(r => ({ d: depth((r[0] + r[2]) / 2, r[1]), draw: () => rack2(r) })).concat([[1.12, 2.62, 0.075], [1.34, 2.52, 0.06]].map(b => ({ d: depth(b[0], b[1]), draw: () => cask(b) })), moor.slice(1).map(m => ({ d: depth(...m), draw: () => pile(...m, MH, 0.052, true) })));
+    for (const s of q.sort((a, b) => a.d - b.d)) s.draw(); return; }
   const props = L.racks.map(r => ({ d: depth((r[0] + r[2]) / 2, r[1]), draw: () => rack(r) })).concat(L.barrels.map(b => ({ d: depth(b[0], b[1]), draw: () => barrel(b) })));
   for (const q of props.sort((a, b) => a.d - b.d)) q.draw();
 }
@@ -659,80 +828,6 @@ function drawChimneySmoke(cx,cy){
   X.beginPath();X.arc(sxx,syy,2.5+smokeOffset*4,0,Math.PI*2);X.fill();
 }
 
-// Draws animated rotating windmill sails
-function drawWindmillSails(hx,hy,id,scale=1,canvasCol='#f0ead8',canvasCol2=null){
-  let rot = animTick * 0.012 + id*0.5; // slow, ponderous turn — mills are heavy
-
-  // Front-facing rotor: the fan spins in a (slightly flattened)
-  // screen-plane circle, sails alternating canvas colors around the hub.
-  const ux=1, uy=0, vx=0, vy=0.95;
-
-  for(let i=0; i<4; i++){
-    let a = rot + i * Math.PI / 2;
-
-    let dx = Math.cos(a)*ux + Math.sin(a)*vx;
-    let dy = Math.cos(a)*uy + Math.sin(a)*vy;
-    let px = -Math.sin(a)*ux + Math.cos(a)*vx;
-    let py = -Math.sin(a)*uy + Math.cos(a)*vy;
-
-    let L = 27*scale; // spar length
-    let tx = hx + dx * L;
-    let ty = hy + dy * L;
-
-    // 1. Spar (whole arm): black underlay + wood core
-    X.strokeStyle = '#000000';
-    X.lineWidth = 3;
-    X.beginPath(); X.moveTo(hx, hy); X.lineTo(tx, ty); X.stroke();
-    X.strokeStyle = '#8B4513';
-    X.lineWidth = 1.5;
-    X.beginPath(); X.moveTo(hx, hy); X.lineTo(tx, ty); X.stroke();
-
-    // 2. Canvas sail sheet on the trailing side of the spar, slightly
-    // wider at the tip than at the root (real sails flare outward)
-    let r0 = 7*scale;               // sheet starts clear of the hub
-    let x1 = hx + dx * r0,        y1 = hy + dy * r0;
-    let x2 = tx,                  y2 = ty;
-    let x3 = tx + px * 8*scale,   y3 = ty + py * 8*scale;
-    let x4 = x1 + px * 5*scale,   y4 = y1 + py * 5*scale;
-    // Striped canvas: the batten boundaries split each sail into panels
-    // that alternate white / team color along its length
-    const TS=[0, 0.3, 0.55, 0.8, 1];
-    let onSpar=t=>({x:x1+(x2-x1)*t, y:y1+(y2-y1)*t});
-    let onEdge=t=>({x:x4+(x3-x4)*t, y:y4+(y3-y4)*t});
-    for(let k=0;k<TS.length-1;k++){
-      let a1=onSpar(TS[k]), a2=onSpar(TS[k+1]);
-      let b1=onEdge(TS[k]), b2=onEdge(TS[k+1]);
-      X.fillStyle = (canvasCol2 && k%2) ? canvasCol2 : canvasCol;
-      X.beginPath();
-      X.moveTo(a1.x,a1.y);X.lineTo(a2.x,a2.y);X.lineTo(b2.x,b2.y);X.lineTo(b1.x,b1.y);
-      X.closePath();X.fill();
-    }
-    X.strokeStyle = '#000000';
-    X.lineWidth = 1.3;
-    X.beginPath();
-    X.moveTo(x1, y1); X.lineTo(x2, y2); X.lineTo(x3, y3); X.lineTo(x4, y4);
-    X.closePath(); X.stroke();
-
-    // 3. Sail battens: crossbars at the panel boundaries
-    X.save();
-    X.strokeStyle='rgba(0,0,0,0.28)';X.lineWidth=0.9;
-    for(let t of [0.3, 0.55, 0.8]){
-      let a=onSpar(t), b=onEdge(t);
-      X.beginPath();X.moveTo(a.x,a.y);X.lineTo(b.x,b.y);X.stroke();
-    }
-    // leading-edge board along the spar side of the canvas
-    X.strokeStyle='rgba(0,0,0,0.2)';
-    X.beginPath();X.moveTo(x1,y1);X.lineTo(x2,y2);X.stroke();
-    X.restore();
-  }
-
-  // Hub: wooden boss with a shadowed rim and a bright center pin
-  X.fillStyle='#6d5138';
-  X.beginPath();X.arc(hx,hy,3.8*scale,0,Math.PI*2);X.fill();
-  X.strokeStyle='#000000';X.lineWidth=1.1;X.stroke();
-  X.fillStyle='#a08050';
-  X.beginPath();X.arc(hx-0.5,hy-0.5,1.6*scale,0,Math.PI*2);X.fill();
-}
 // Main function to draw building entities
 // Shared by TOWER/WALL/GATE for locating an adjacent building to link to.
 function getConnectedBuilding(tx, ty){
@@ -962,6 +1057,34 @@ function drawPadlock(c, mx, my){
 // the post, and one joint to a brick on each face, a course about — the bond turns the corner with the wall. (sx, cy):
 // the post's centre on the ground; hw: half its width on screen; lift: on a hill, as drawWallPost.
 const WALL_COURSE = 14 / 3;
+const FORT = { stone: ['#cfc8b6', '#aca392', '#e0d8c6'], logs: ['#b89868', '#987848'], boards: ['#b89868', '#987848'] };
+// a palisade's upright timbers across a face, n of them, the towers' boards stood on end: a soft seam between, a few a shade off
+function faceStakes(P, n, seed){ for (let k = 0; k < n; k++) { const z = tileHash(seed, k, 213); if (z < 0.5) bpoly(facePatch(P, k / n, (k + 1) / n, 0, 1), z < 0.25 ? bsh(0.08) : blt(0.13)); bpoly(facePatch(P, k / n, (k + 0.14) / n, 0, 1), bsh(0.24)); } }
+// a post or a tower, square on its tile: (sx, cy) the middle of its foot, hw half its width; mat: stone, boards or logs
+function fortBlock(sx, cy, hw, ph, mat, cap, darken, seed, lift = null, crown = false){
+  const P = (ox, oy, h) => [sx + ox, cy + oy - h - (lift ? lift(ox, oy) : 0)], hd = hw / 2, dk = c => darken ? darkenColor(c) : c;
+  const F = [(u, v) => P(-hw + hw * u, hd * u, ph * v), (u, v) => P(hw * u, hd - hd * u, ph * v)], C = FORT[mat];
+  F.forEach((f, i) => {
+    if (mat === 'boards') faceBoards(f, hw * 1.12, ph, C[i], seed + i, darken, BPOST[i]);
+    else if (mat === 'logs') bpoly(facePatch(f, 0, 1, 0, 1), dk(C[i]));   // (a palisade's post: one squared timber, the wall's own wood)
+    else bpoly(facePatch(f, 0, 1, 0, 1), dk(C[i]));
+    bpoly(facePatch(f, 0, 1, 0, 2.6 / ph), bsh(0.12)); });
+  if (mat === 'stone') drawPostMasonry(sx, cy, hw, ph, lift);
+  const l = P(-hw, 0, ph), b = P(0, hd, ph), r = P(hw, 0, ph), k = P(0, -hd, ph);
+  bpoly([k, r, b, l], dk(cap));
+  bink([P(-hw, 0, 0), P(0, hd, 0), P(hw, 0, 0), r, k, l, P(-hw, 0, 0)]); bink([l, b, r]); bink([b, P(0, hd, 0)]);
+}
+// …its battlements: a merlon on each corner, cut from the same wall
+function fortCrown(sx, cy, hw, ph, darken){ const w = 4.4, d = hw - w; for (const [ox, oy] of [[0, -d / 2], [-d, 0], [d, 0], [0, d / 2]]) drawMerlonBlock(sx + ox, cy + oy - ph - w / 2, w, w / 2, 6, FORT.stone[0], FORT.stone[1], FORT.stone[2], FORT.stone[2], darken, true); }
+// …or its roof: four tiled slopes out over the walls, a lip along the eave, their shade on the walls
+function fortRoof(sx, cy, hw, ph, rise, tc, tcD, darken){ const dk = c => darken ? darkenColor(c) : c, o = hw + 3, y = cy - ph + 1.5, A = [sx, y - rise], L = [sx - o, y], B = [sx, y + o / 2], R = [sx + o, y], lip = q => [q[0], q[1] + 1.8], hd = hw / 2;
+  bpoly([[sx - hw, cy - ph], [sx, cy + hd - ph], [sx + hw, cy - ph], [sx + hw, cy - ph + 7], [sx, cy + hd - ph + 7], [sx - hw, cy - ph + 7]], bsh(0.28));
+  bpoly([L, B, lip(B), lip(L)], dk(shadeHex2(tc, 0.72))); bpoly([B, R, lip(R), lip(B)], dk(shadeHex2(tcD, 0.72)));
+  for (const [c, E] of [[tc, L], [tcD, R]]) { bpoly([A, B, E], dk(c)); broof(A, A, B, E, 4); drawShingles2D(A, A, B, E, 4); }
+  softEdge(A, B); bink([A, L, lip(L), lip(B), lip(R), R, A]); }
+const shadeHex2 = (c, k) => { const n = parseInt(c.slice(1), 16); return '#' + [16, 8, 0].map(s => Math.round((n >> s & 255) * k).toString(16).padStart(2, '0')).join(''); };
+// an arrow slit on a face: m its slope; the wall's thickness shows down its right side
+function fortSlit(x, y, m, w, h, darken){ X.save(); X.translate(x, y); X.transform(1, m, 0, 1, 0, 0); X.fillStyle = darken ? '#0c0c0c' : '#2a211c'; X.fillRect(-w / 2, -h / 2, w, h); X.fillStyle = blt(darken ? 0.12 : 0.45); X.fillRect(w / 2, -h / 2, 0.9, h + 0.8); X.fillRect(-w / 2, h / 2, w, 0.8); X.restore(); }
 function drawPostMasonry(sx, cy, hw, ph, lift){
   const P = (ox, oy, h) => [sx + ox, cy + oy - h - (lift ? lift(ox, oy) : 0)];
   X.save(); X.strokeStyle = 'rgba(0,0,0,0.13)'; X.lineWidth = 1;
@@ -972,14 +1095,6 @@ function drawPostMasonry(sx, cy, hw, ph, lift){
     X.beginPath(); X.moveTo(j0[0], j0[1]); X.lineTo(j1[0], j1[1]); X.stroke();
   }
   X.restore();
-}
-function drawWallPost(sx, cy, pw, ph, wallL, wallR, cap, darken, lift){
-  if (darken) { wallL = darkenColor(wallL); wallR = darkenColor(wallR); cap = darkenColor(cap); }
-  const P = (ox, oy, h) => [sx + ox, cy + oy - h - lift(ox, oy)];
-  const l = P(-pw, 0, 0), b = P(0, pw / 2, 0), r = P(pw, 0, 0), L = P(-pw, 0, ph), B = P(0, pw / 2, ph), R = P(pw, 0, ph), T = P(0, -pw / 2, ph);
-  const quad = (fill, a, b2, c, d) => { X.fillStyle = fill; X.beginPath(); X.moveTo(a[0], a[1]); X.lineTo(b2[0], b2[1]); X.lineTo(c[0], c[1]); X.lineTo(d[0], d[1]); X.closePath(); X.fill(); X.stroke(); };
-  X.strokeStyle = '#000000'; X.lineWidth = 1.3; X.lineJoin = 'round';
-  quad(wallL, L, B, b, l); quad(wallR, B, R, r, b); quad(cap, T, R, B, L);
 }
 // A turned post (wallTurned): square to the screen — its front face and its cap. hw, hd: half its width, half its depth (px).
 function drawWallPostTurned(sx, cy, hw, hd, ph, front, cap, darken, lift){
@@ -1018,9 +1133,9 @@ function wallPiece(x, y, mat){
   const end1 = (dx, dy) => sh && dx === sh.dx && dy === sh.dy ? 0 : end(dx, dy);
   const N = end1(0, -1), S = end1(0, 1), W = end1(-1, 0), E = end1(1, 0), bare = _wlBare(x, y), plain = !bare;
   const tN = trim(0, -1, N), tS = trim(0, 1, S), tW = trim(-1, 0, W), tE = trim(1, 0, E);
-  const art = (sx, sy, tc, darken, lift, pillar = true, links = true) => {
+  const art = (sx, sy, tc, darken, lift, pillar = true, links = true) => { FORT.at = [x, y];
     if (sh) { const ox = (sh.dx - sh.dy) * 32 * sh.o, oy = (sh.dx + sh.dy) * 16 * sh.o, L = lift; sx += ox; sy += oy; if (L) lift = (px, py) => L(px + ox, py + oy); }
-    const pcy = sy + 20 - pw / 2, ly = sy + 15.5;   // the post's centre on the ground; the stretches' line
+    const pcy = sy + 20 - pw / 2, ly = sy + (19.5 - lthick * 2 / Math.sqrt(5));   // the post's centre on the ground; the stretches' line
     // A stretch along the tile step (vx, vy), from s0 to s1 tiles off the piece's centre (drawn toward the viewer:
     // drawWallLink's near end is its last).
     // (its near end closed where it stops at a tower's or a gate's post: that post hides it — but not one being placed,
@@ -1036,9 +1151,7 @@ function wallPiece(x, y, mat){
     if (links && N) run(-32, 16, -far(N, 0, -1), 0, tN, dPost);
     if (links && W) run(32, 16, -far(W, -1, 0), 0, tW, dPost);
     if (pillar) {
-      if (lift) drawWallPost(sx, pcy, pw, pillarH, pf[0], pf[1], tc, darken, lift);
-      else drawBuildingBlock(sx, sy + 20 - pw, pw, pw / 2, pillarH, pf[0], pf[1], 'flat', 0, tc, tc, darken, false, !isWood);
-      if (!isWood) drawPostMasonry(sx, pcy, pw, pillarH, lift);
+      fortBlock(sx, pcy, pw, pillarH, isWood ? 'logs' : 'stone', tc, darken, x * 7 + y * 13, lift);
     }
     // Stone: a stretch's face and the post's are one wall — the stretch arriving from behind is drawn again over the
     // join (clipped to it, below the walkway), run on a hair, with no line there…
@@ -1068,16 +1181,16 @@ function drawIsoBox(at, u0, v0, u1, v1, y0, y1, cL, cR, cT, darken, under = 0){
   const poly = (pts, fill) => { X.fillStyle = fill; X.beginPath(); X.moveTo(...pts[0]); for (const q of pts.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); };
   poly([W1, S1, S0, W0], cL); poly([S1, E1, E0, S0], cR); poly([N1, E1, S1, W1], cT);
   X.save(); X.lineWidth = 1; X.strokeStyle = 'rgba(0,0,0,0.13)';   // (the courses, and the top's front rim: light seams)
-  for (let y = y0 + 7; y < y1 - 2; y += 7) { const a = P(u0, v1, y), b = P(u1, v1, y), c = P(u1, v0, y); X.beginPath(); X.moveTo(...a); X.lineTo(...b); X.lineTo(...c); X.stroke(); }
+  { const sd = Math.round(u0 * 13 + v0 * 29 + y0); if (h > 5) { faceStones((u, v) => P(u0 + (u1 - u0) * u, v1, y0 + h * v), (u1 - u0) * HALF_TW * 1.12, h, null, sd + 1, darken, 7, 11); faceStones((u, v) => P(u1, v1 - (v1 - v0) * u, y0 + h * v), (v1 - v0) * HALF_TW * 1.12, h, null, sd + 2, darken, 7, 11); } }
   X.beginPath(); X.moveTo(...W1); X.lineTo(...S1); X.lineTo(...E1); X.stroke();
   const band = (ya, yb, fill) => { X.fillStyle = fill; X.beginPath(); X.moveTo(...P(u0, v1, yb)); X.lineTo(...P(u1, v1, yb)); X.lineTo(...P(u1, v0, yb)); X.lineTo(...P(u1, v0, ya)); X.lineTo(...P(u1, v1, ya)); X.lineTo(...P(u0, v1, ya)); X.closePath(); X.fill(); };
   if (h > 10) band(y0, y0 + h * 0.2, 'rgba(0,0,0,0.10)');   // (drawBuildingBlock's: the foot of the wall a little darker)
-  if (under) band(y1 - under, y1, SHADOW_FILL);
+  if (under) band(y1 - under, y1, bsh(0.3));
   else { X.strokeStyle = 'rgba(255,255,255,0.18)'; X.beginPath(); X.moveTo(...P(u0, v1, y1 - 1.5)); X.lineTo(...P(u1, v1, y1 - 1.5)); X.lineTo(...P(u1, v0, y1 - 1.5)); X.stroke(); }
   X.restore();
   X.strokeStyle = '#000'; X.lineWidth = 1.3; X.lineJoin = 'round';   // (the hard outline: the silhouette and the near corner)
   X.beginPath(); X.moveTo(...W1); X.lineTo(...N1); X.lineTo(...E1); X.lineTo(...E0); X.lineTo(...S0); X.lineTo(...W0); X.closePath();
-  X.moveTo(...S0); X.lineTo(...S1); X.stroke();
+   X.stroke(); softEdge(S0, S1);
 }
 // A crenellated top (the Castle's parts): merlons the TC's size (0.2 tile, 7px), one every ~half tile along each edge,
 // flush with it, corners shared; drawn back to front. Shared with pov3d (castleMerlonSpots).
@@ -1102,8 +1215,12 @@ function castleMerlons(q, at, cL, cR, cT, darken, near = null, crew = []){
 // (matching the material pass) so the merlon reads as continuous with the
 // masonry it stands on rather than a loose block. Shared by the TC's big
 // merlons and every bastion cap (tower, gate posts, barracks).
-function drawMerlonBlock(mx, my, bw, bhh, bh, wl, wr, cl, cr, darken){
+function drawMerlonBlock(mx, my, bw, bhh, bh, wl, wr, cl, cr, darken, hard = false){
   if (darken) { wl=darkenColor(wl); wr=darkenColor(wr); cl=darkenColor(cl); cr=darkenColor(cr); }
+  { const l = my + bhh, b = my + bhh * 2, p = 0.9; bpoly([[mx - bw, l - bh], [mx, b - bh], [mx, b + p], [mx - bw, l + p]], wl); bpoly([[mx, b - bh], [mx + bw, l - bh], [mx + bw, l + p], [mx, b + p]], wr);
+    bpoly([[mx, my - bh], [mx + bw, l - bh], [mx, b - bh], [mx - bw, l - bh]], cl); softEdge([mx, b], [mx, b - bh]); X.save(); X.strokeStyle = 'rgba(60,45,30,0.3)'; X.lineWidth = 0.9; X.beginPath(); X.moveTo(mx - bw, l - bh); X.lineTo(mx, b - bh); X.lineTo(mx + bw, l - bh); X.stroke(); X.restore();
+    if (hard) { bink([[mx - bw, l - bh], [mx, b - bh], [mx + bw, l - bh]], 1.1); bink([[mx, b - bh], [mx, b]], 1.1); }
+    bink([[mx - bw, l + p], [mx - bw, l - bh], [mx, my - bh], [mx + bw, l - bh], [mx + bw, l + p]], 1.2); return; }
   X.strokeStyle = '#000000'; X.lineWidth = 1.3; X.lineJoin = 'round';
   let bL=[mx-bw,my+bhh], bB=[mx,my+bhh*2], bR=[mx+bw,my+bhh];           // base corners
   let tL=[mx-bw,my+bhh-bh], tB=[mx,my+bhh*2-bh], tR=[mx+bw,my+bhh-bh];  // wall tops
@@ -1132,16 +1249,6 @@ function drawMerlonBlock(mx, my, bw, bhh, bh, wl, wr, cl, cr, darken){
   X.restore();
 }
 
-// GATE's 4-merlon battlement cap, shared between its back and front posts.
-function drawBastionMerlons(cx, cy, colorL, colorR, darken){
-  let m = [
-    { x: cx,      y: cy - 35 }, // Top
-    { x: cx - 10, y: cy - 30 }, // Left
-    { x: cx + 10, y: cy - 30 }, // Right
-    { x: cx,      y: cy - 25 }  // Bottom
-  ];
-  m.forEach(p => drawMerlonBlock(p.x, p.y, 4, 2, 5, '#c8c0ae', '#a89f8d', colorL, colorR, darken));
-}
 
 // Per-age look tables (owner's teamAge). Restraint by design: only the
 // NON-team wood/plaster fills shift — team-color roofs/trim stay untouched
@@ -1314,7 +1421,7 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
   const path = (pts, closed = true) => { X.beginPath(); pts.forEach((p, i) => i ? X.lineTo(p[0], p[1]) : X.moveTo(p[0], p[1])); if (closed) X.closePath(); };
   const fill = (pts, c) => { path(pts); X.fillStyle = c; X.fill(); };
   const ink = (pts, closed = true, c = '#000', w = 1.3) => { path(pts, closed); X.strokeStyle = c; X.lineWidth = w; X.lineJoin = 'round'; X.stroke(); };
-  const SEAM = 'rgba(0,0,0,0.13)';
+  const SEAM = 'rgba(0,0,0,0.13)', WIN_H = [54, 57, 58];   // (each age's windows: the middle of the wall that shows)
   // the two front faces: 'L' (z = mid, u along x; lit) and 'R' (x = mid, u along z); o: proud of the face (tiles)
   const onF = (f, u, h, o = 0) => f === 'L' ? Q(u, h, mid + o) : Q(mid + o, h, u);
   const quad = (f, u0, u1, h0, h1, o = 0) => [onF(f, u0, h0, o), onF(f, u1, h0, o), onF(f, u1, h1, o), onF(f, u0, h1, o)];
@@ -1372,13 +1479,7 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
     if (o.cap) { const P = p1[0] + p1[2] > p0[0] + p0[2] ? B : A; X.beginPath(); ell(P, 0.8); X.fillStyle = dk(o.cap); X.fill(); }
   };
   // a window in a front face: a dark opening, its sill and the jamb turned to the light seen inside, an inked frame
-  const win = (f, uc, hc, w, h) => {
-    const O = quad(f, uc - w / 2, uc + w / 2, hc - h / 2, hc + h / 2), T = 0.08, I = quad(f, uc - w / 2, uc + w / 2, hc - h / 2, hc + h / 2, -T);
-    X.save(); path(O); X.clip();
-    fill(O, dk('#1c1a17'));
-    fill([O[0], O[1], I[1], I[0]], dk(a >= 1 ? '#8f877a' : '#5a4029'));   // the sill
-    fill([O[0], I[0], I[3], O[3]], dk(a >= 1 ? '#6e675c' : '#4a3626'));   // the jamb
-    X.restore(); ink(O, true, '#000', 1.1);
+  const win = (f, uc, hc, w, h) => { return gWin((i, j) => onF(f, uc + (f === 'L' ? i : -i) / s, WIN_H[a] + j), w * s, 12, a >= 2 ? '#e4ddcc' : '#7d5a38', f === 'L' ? -1 : 1, darken);
   };
   // the keep's flat top: the rim round a recessed team deck (F), the far inner walls of the recess; rimC its colour
   const deckTop = (rimC, wallL, wallR) => {
@@ -1396,11 +1497,9 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
     X.restore();
     ink([O[3], O[0], O[1]], false, SEAM, 1);   // (the far edges, where the rim drops to the walls: the near ones show no step)
   };
-  const shadeUnder = () => {   // under the decks the keep's two front walls are in their shade, up to where the cloths meet them
-    const dH = hK - 1.75; fill([Q(0, 0, mid), Q(mid, 0, mid), Q(mid, 0, 0), Q(mid, dH, 0), Q(mid, dH, mid), Q(0, dH, mid)], SHADOW_FILL);
-  };
   // stone courses on a front face: light mortar seams, the joints staggered course to course
   const stone = (f, u0, u1, h0, h1, ch = 7, bw = 0.42, o = 0) => {
+    { const L = f === 'L'; faceStones((u, v) => onF(f, L ? u0 + (u1 - u0) * u : u1 - (u1 - u0) * u, h0 + (h1 - h0) * v, o), (u1 - u0) * s * 1.12, h1 - h0, null, e.id + (L ? 1 : 2) + h0, darken, 8, 13); return; }
     X.save(); path(quad(f, u0, u1, h0, h1, o)); X.clip(); X.strokeStyle = SEAM; X.lineWidth = 1; X.beginPath();
     for (let h = h0, j = 0; h < h1; h += ch, j++) { const p = onF(f, u0, h, o), q = onF(f, u1, h, o); if (h > h0) { X.moveTo(p[0], p[1]); X.lineTo(q[0], q[1]); }
       for (let u = u0 + (j % 2 ? bw / 2 : 0) + bw * 0.5; u < u1; u += bw) { const m = onF(f, u, h, o), m2 = onF(f, u, Math.min(h + ch, h1), o); X.moveTo(m[0], m[1]); X.lineTo(m2[0], m2[1]); } }
@@ -1416,24 +1515,29 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
       const sY = hK - 0.02 * U, stoneAge = a >= 2;
       const wL = wood ? WOOD.plankL : stoneAge ? '#c7bea9' : '#f0e4c6', wR = wood ? WOOD.plankR : stoneAge ? '#a9a18f' : '#d6c9a8';
       fill(quad('L', 0, mid, 0, keepH), dk(wL)); fill(quad('R', 0, mid, 0, keepH), dk(wR));
-      if (wood) for (const f of ['L', 'R']) {   // Dark: plank walls — the board seams, two studs flanking the window (the old keep's)
-        X.strokeStyle = SEAM; X.lineWidth = 1; X.beginPath(); for (let h = 8; h < keepH; h += 8) { const p = onF(f, 0, h), q = onF(f, mid, h); X.moveTo(p[0], p[1]); X.lineTo(q[0], q[1]); } X.stroke();
-        for (const u of [0.22, 0.78]) fill(quad(f, mid * u - 0.03, mid * u + 0.03, 0, keepH, 0.004), dk(f === 'L' ? '#6e5138' : '#5e452f')); }
+      if (!stoneAge) for (const f of ['L', 'R']) { const L = f === 'L', P = (u, v) => onF(f, L ? mid * u : mid - mid * u, keepH * v);
+        if (wood) {   // (a big wall, kept plain: a few wide even boards, a post at each end)
+          for (let i = 1; i < 7; i++) bpoly(facePatch(P, 0, 1, i / 7, i / 7 + 1.2 / keepH), bsh(0.13));
+          for (const u of [0, 0.96]) bpoly(facePatch(P, u, u + 0.04, 0, 1), dk(BPOST[L ? 0 : 1])); }
+        else { facePlaster(P, L ? AGE_WALLS[1].gl : AGE_WALLS[1].gr, darken); const y0 = sY, y1 = keepH - 5; for (const [u0, u1] of [[0, 0.05], [0.475, 0.525], [0.95, 1]]) fill(quad(f, mid * u0, mid * u1, y0, y1), dk(L ? WOOD.beam : shadeHex(WOOD.beam, 0.88))); } }
       if (stoneAge) { stone('L', 0, mid, 0, keepH); stone('R', 0, mid, 0, keepH); }
-      shadeUnder();
+      
+      { const s0 = bsh(0.26), pq = rimW;
+        if (a === 1) for (const f of ['L', 'R']) fill(quad(f, 0, mid, keepH - 11.5, keepH - 6), s0);   // (under the top plate)
+        if (a >= 2) { fill(quad('L', pq, pq + 0.1, hK + 6, keepH), s0); fill(quad('R', mid - pq - 0.1, mid - pq, hK + 6, keepH), s0); } }
       if (a === 1) {   // the stone ground storey, a hair proud, up to where the cloths meet the keep
         const d = 0.012; fill(quad('L', -d, mid + d, 0, sY, d), dk('#cfc6b3')); fill(quad('R', -d, mid + d, 0, sY, d), dk('#b2aa98'));   // (its top: a hair's lip under the storey above)
         ink([Q(-d, sY, mid + d), Q(-d, 0, mid + d), Q(mid + d, 0, mid + d), Q(mid + d, 0, -d), Q(mid + d, sY, -d)], false); ink([Q(-d, sY, mid + d), Q(mid + d, sY, mid + d), Q(mid + d, sY, -d)], false);   // (its back edges hide behind the storey above)
         stone('L', -d, mid + d, 0, sY, 7, 0.42, d); stone('R', -d, mid + d, 0, sY, 7, 0.42, d);
       }
       // the windows: two a face (Dark: one, between its studs)
-      for (const f of ['L', 'R']) for (const u of wood ? [0.5] : stoneAge ? [0.24, 0.76] : [0.34, 0.66]) win(f, mid * u, keepH * (a === 1 ? 0.75 : 0.68), (wood ? 8 : 6) / 32 * W / 3, 14);
+      for (const f of ['L', 'R']) for (const u of wood ? [0.5] : stoneAge ? [0.27, 0.73] : [0.28, 0.72]) win(f, mid * u, keepH * (a === 1 ? 0.75 : 0.68), (wood ? 8 : 6) / 32 * W / 3, 14);
       // the outline of the walls (the box's silhouette and its front corner)
       ink([Q(0, 0, mid), Q(mid, 0, mid), Q(mid, 0, 0), Q(mid, keepH, 0), Q(0, keepH, 0), Q(0, keepH, mid)]);
-      ink([Q(mid, 0, mid), Q(mid, keepH, mid)], false);
+      softEdge(Q(mid, 0, mid), Q(mid, keepH, mid));
       if (a === 1) ringBand(keepH - 6, keepH, ['#5e4330', '#4d3727', '#7a5a40'], true);   // (its top the rim's planks: one band round the deck)   // Feudal: the storey framed by a plate round its top (the 3D's)
       if (stoneAge) {   // a team shield centred on each face: the team's colour, gold quarters
-        const w = 8 / U, h = 10, y0 = keepH * 0.66 - h / 2;
+        const w = 8 / U, h = 10, y0 = (WIN_H[2]) - h / 2;
         for (const f of ['L', 'R']) { const c = mid / 2, o = 0.012;
           fill(quad(f, c - w / 2, c + w / 2, y0, y0 + h, o), dk(f === 'L' ? tc : tcD));
           fill(quad(f, c, c + w / 2, y0 + h / 2, y0 + h, o), dk(f === 'L' ? '#e6c34a' : '#c9a838')); fill(quad(f, c - w / 2, c, y0, y0 + h / 2, o), dk(f === 'L' ? '#e6c34a' : '#c9a838')); }
@@ -1472,6 +1576,8 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
         for (const [cx, cz] of [[mid, 0], [0, mid], [mid, mid]]) all.push(pier(cx, cz));
         all.sort((p, q2) => p.k - q2.k).forEach(p => p.f());
       }
+      { const d = a >= 2 ? 0.025 : a === 1 ? 0.012 : 0, front = h => [Q(-d, 0, mid + d), Q(mid + d, 0, mid + d), Q(mid + d, 0, -d), Q(mid + d, h, -d), Q(mid + d, h, mid + d), Q(-d, h, mid + d)];
+        fill(front(hK - 1.75), bsh(0.24)); fill(front(6), bsh(0.12)); }
       // the beam each cloth hangs from, along the wall (Feudal a timber, Castle a stone ledge)
       if (!wood) {
       ringBand(hK, hK + 6, a === 1 ? ['#5e4330', '#4d3727', '#6e5040'] : ['#d8d0bd', '#bab29f', '#e2dbca'], false);
@@ -1493,6 +1599,12 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
       const barrel = t => { const [x, z] = G(t); add([x, z], () => round(x, z, 0.13, 0.13, 0, 0.31 * U, '#a9804e', '#c9a273')); };
       const sack = (t, col) => { const [x, z] = G(t); add([x, z], () => round(x, z, 0.14, 0.075, 0, 0.24 * U, col, shadeHex(col, 1.05))); };
       const crate = (t, h = 0.27) => { const [x, z] = G(t); add([x, z], () => box(x - h / 2, z - h / 2, x + h / 2, z + h / 2, 0, h * U, '#c9a26e', '#a8834f', '#dbb987', 'hull')); };
+      { const put = (v, f) => { const [x, z] = P(v, W - 0.4); add([x, z], () => f(...Q(x, 0, z), x, z)); };
+        if (!side) { put(0.34, (x, y) => gCask(x, y, 7, 14.5, darken)); put(0.76, (x, y) => gCask(x, y, 7, 14.5, darken)); put(1.18, (x, y) => wood ? gSack(x, y, 7, 11, '#e3d3a8', darken) : gAnvil(x, y, darken)); }
+        else { if (wood) put(0.44, (X0, Y0, x, z) => { const r = 4.2, R = r / U; for (const [dz, h] of [[-R, r], [R, r], [0, r * (1 + Math.sqrt(3))]]) gLog(Q(x - 0.27, h, z + dz), Q(x + 0.27, h, z + dz), r, darken, '#8a5a3a'); });
+          else { put(0.38, (x, y) => gCrate(x, y, 5.8, 5.8, 11, darken)); put(0.82, (x, y) => gCrate(x, y, 4.6, 4.6, 8.6, darken)); }
+          put(1.19, (x, y) => gSack(x, y, 7, 11, '#c9a46a', darken)); }
+        continue; }
       if (!side) { barrel(0); barrel(0.3); sack(0.62, '#e3d3a8');
         if (a >= 1) { const [x, z] = G(1); add([x, z], () => { round(x, z, 0.09, 0.09, 0, 0.14 * U, '#7a5a3a', '#94714c'); box(x - 0.05, z - 0.11, x + 0.05, z + 0.11, 0.14 * U, 0.21 * U, '#4d5257', '#3b3f43', '#61676d', 'hull'); }); }
         else barrel(1); }
@@ -1527,7 +1639,7 @@ function drawRoofArchers2D(e, sx, sy, tcS, deck = { top: 60, inset: 38 / 48, dep
   for (const i of order) {
     const c = R.figs[i], vil = entitiesById.get(e.garrison[i]);
     let f = figs[i]; if (!f) figs[i] = f = { id: -1e6 - e.id * 16 - i, type: 'unit', utype: 'archer', __civ: true, path: [], facing: 1, hp: 1 };
-    Object.assign(f, { team: e.team, female: !!(vil && vil.female), x: c.x, y: c.y, dir: c.hd / (Math.PI / 4), atkCooldown: R.firing && !c.moving ? cd : 0, target: R.firing && !c.moving ? e.id : null });
+    Object.assign(f, { lookId: vil ? vil.id : f.id, team: e.team, female: !!(vil && vil.female), x: c.x, y: c.y, dir: c.hd / (Math.PI / 4), atkCooldown: R.firing && !c.moving ? cd : 0, target: R.firing && !c.moving ? e.id : null });
     f.path = c.moving ? [{ x: c.x, y: c.y }] : [];   // (walking along the parapet)
     const [px, py] = at(c.u, c.v);
     X.save(); X.translate(px, py); X.scale(UNIT_SCALE / tcS, UNIT_SCALE / tcS); drawPerson2D(f); X.restore();
@@ -1544,14 +1656,15 @@ function drawYardSpear2D(c, f){
   let o = yardSpear2D.get(f); if (!o) yardSpear2D.set(f, o = { id: -3e7 - c.e.id * 4 - f.i, type: 'unit', utype: 'spearman', path: [], facing: 1, hp: 1, carrying: 0 });
   Object.assign(o, { team: c.team, x: f.x - 0.5, y: f.z - 0.5, dir: f.hd / (Math.PI / 4), __deathAge: f.kind === 'die' ? f.t : undefined, path: [] });
   o.__act = f.kind === 'die' ? null : { kind: f.kind, t: f.t, opt: { unit: 'spearman', eq: soldierGear(o) } };
-  if (f.kind !== 'die') { const ft = unitFootScreen(o); drawUnitShadow(o, ft.x, ft.y); }   // (a unit's own shadow under him)
-  const p = mapToScreen(o.x, o.y); X.save(); X.translate(Math.round(p.sx), Math.round(p.sy + HALF_TH)); X.scale(UNIT_SCALE, UNIT_SCALE); drawPerson2D(o); X.restore();   // (a unit's size, where he stands)
+  const p = mapToScreen(o.x, o.y), px = Math.round(p.sx), py = Math.round(p.sy + HALF_TH);
+  if (f.kind !== 'die') drawUnitShadow(o, px, py);   // (a unit's own shadow, where he is drawn: no group spread, unitFootScreen's)
+  X.save(); X.translate(px, py); X.scale(UNIT_SCALE, UNIT_SCALE); drawPerson2D(o); X.restore();   // (a unit's size, where he stands)
 }
 function castleYardFig2D(e, f, Y){
   let figs = yardFigs2D.get(e); if (!figs) yardFigs2D.set(e, figs = new Map());
   let o = figs.get(f.id); if (!o) figs.set(f.id, o = { id: -1e7 - f.id, type: 'unit', path: [], facing: 1, hp: 1, carrying: 0 });   // (its own drawn state: not the parked villager's)
   const shoot = f.top && Y.firing;
-  Object.assign(o, { utype: f.top ? 'archer' : 'villager', __civ: f.top, team: e.team, female: f.female, x: e.x - 0.5 + f.u, y: e.y - 0.5 + f.v, dir: f.hd / (Math.PI / 4),
+  Object.assign(o, { lookId: f.id, utype: f.top ? 'archer' : 'villager', __civ: f.top, team: e.team, female: f.female, x: e.x - 0.5 + f.u, y: e.y - 0.5 + f.v, dir: f.hd / (Math.PI / 4),
     atkCooldown: shoot ? e.atkCooldown || 0 : 0, target: shoot ? e.id : null });
   o.path = f.moving ? [{ x: o.x, y: o.y }] : [];
   return o;
@@ -1640,6 +1753,7 @@ function drawShaftHouse2D(sx, sy, e, tc, darken){
   const seam=dk('#2e2216'), up=shaftLift(animTick), by=S.lo+up*(S.hi-S.lo);
   X.strokeStyle='#000';X.lineWidth=1.2;X.lineJoin='round';
   box(X0-0.03,Z0-0.03,X1+0.03,Z1+0.03,0,b0,dk('#b3ab9b'),dk('#a39a89'),dk('#8f8778'));                        // the stone floor
+  bpoly([W(X0-0.03,b0,Z0-0.03),W(X1+0.03,b0,Z0-0.03),W(X1+0.03,b0,Z1+0.03),W(X0-0.03,b0,Z1+0.03)],bsh(0.24));
   if(done){ poly([W(cx-po,b0,cz-po),W(cx+po,b0,cz-po),W(cx+po,b0,cz+po),W(cx-po,b0,cz+po)],'#14110e',false);            // the pit, its glow and flames
     const k=0.6+0.4*Math.sin(animTick*0.08)*Math.sin(animTick*0.031), g=po*0.6;
     poly([W(cx-g,b0,cz-g),W(cx+g,b0,cz-g),W(cx+g,b0,cz+g),W(cx-g,b0,cz+g)],dk(`rgb(255,${Math.round(77+77*k)},${Math.round(15*k)})`),false); }
@@ -1647,7 +1761,7 @@ function drawShaftHouse2D(sx, sy, e, tc, darken){
     for(const [dx,dz,fh,col,ph] of [[-0.05,-0.03,0.09,'#ff7a1a',0],[0.05,0.04,0.11,'#ffb02e',2],[0,0,0.15,'#ffd44a',4],[-0.03,0.05,0.08,'#ff7a1a',1],[0.05,-0.05,0.08,'#ff7a1a',3]]){
       const h=fh*(0.75+0.25*Math.sin(animTick*0.21+ph)+0.12*Math.sin(animTick*0.47+ph*2)), [fx,fy]=W(cx+dx,b0,cz+dz), [,ty]=W(cx+dx,b0+h,cz+dz);
       X.fillStyle=dk(col);X.beginPath();X.moveTo(fx-2.6,fy);X.lineTo(fx+2.6,fy);X.lineTo(fx,ty);X.closePath();X.fill(); } };
-  const pr=0.022, post=(px,pz)=>box(px-pr,pz-pr,px+pr,pz+pr,b0,wH-0.04,TL,TW,TD,0.9);
+  const pr=0.022, post=(px,pz)=>{ box(px-pr,pz-pr,px+pr,pz+pr,b0,wH-0.04,TL,TW,TD,0.9); bpoly([W(px-pr,wH-0.12,pz+pr),W(px+pr,wH-0.12,pz+pr),W(px+pr,wH-0.12,pz-pr),W(px+pr,wH-0.04,pz-pr),W(px+pr,wH-0.04,pz+pr),W(px-pr,wH-0.04,pz+pr)],bsh(0.3)); };
   const bucket=()=>{ const [rx,ry]=W(cx,by+0.1,cz), [,ty]=W(cx,wy-wr,cz); X.strokeStyle=dk('#3a3027');X.lineWidth=1;X.beginPath();X.moveTo(rx,ry);X.lineTo(rx,ty);X.stroke();
     const r0=0.055, r1=0.062, [bx,b1]=W(cx,by,cz), [,b2]=W(cx,by+0.1,cz), e0=r0*HALF_TW*Math.SQRT2, e1=r1*HALF_TW*Math.SQRT2;
     X.strokeStyle='#000';X.lineWidth=1.2;X.fillStyle=dk('#5c4430');X.beginPath();X.moveTo(bx-e1,b2);X.lineTo(bx-e0,b1);X.ellipse(bx,b1,e0,e0/2,0,Math.PI,0,true);X.lineTo(bx+e1,b2);X.closePath();X.fill();X.stroke();
@@ -1667,7 +1781,7 @@ function drawShaftHouse2D(sx, sy, e, tc, darken){
   const R=hw+S.ov, base=[[cx-R,cz-R],[cx+R,cz-R],[cx+R,cz+R],[cx-R,cz+R]], tip=[[cx-rc,cz-rc],[cx+rc,cz-rc],[cx+rc,cz+rc],[cx-rc,cz+rc]], rl=dk(tc);
   for(const [i,shade] of [[0,0.1],[3,0],[1,0.28],[2,0.14]]){ const j=(i+1)%4, q=[W(base[i][0],wH,base[i][1]),W(base[j][0],wH,base[j][1]),W(tip[j][0],Yr,tip[j][1]),W(tip[i][0],Yr,tip[i][1])];
     poly(q,rl); if(shade){X.fillStyle=`rgba(0,0,0,${shade})`;X.beginPath();X.moveTo(...q[0]);for(const p of q.slice(1))X.lineTo(...p);X.closePath();X.fill();}
-    drawShingles2D(q[3],q[2],q[1],q[0],3); X.strokeStyle='#000';X.lineWidth=1.2;X.beginPath();X.moveTo(...q[0]);for(const p of q.slice(1))X.lineTo(...p);X.closePath();X.stroke(); }
+    broof(q[3],q[2],q[1],q[0],3); drawShingles2D(q[3],q[2],q[1],q[0],3); X.strokeStyle='#000';X.lineWidth=1.2;X.beginPath();X.moveTo(...q[0]);for(const p of q.slice(1))X.lineTo(...p);X.closePath();X.stroke(); }
   // the collar: a box round the shaft, open on top
   box(cx-rc,cz-rc,cx+rc,cz+rc,Yr-0.03,Yc,TL,TW,TD,0.9);
   const hole=[W(cx-ho,Yc,cz-ho),W(cx+ho,Yc,cz-ho),W(cx+ho,Yc,cz+ho),W(cx-ho,Yc,cz+ho)], dp=0.08;   // the opening: dark, its far inner walls
@@ -1698,6 +1812,7 @@ function drawShaftHouse2D(sx, sy, e, tc, darken){
   X.fillStyle=dk('#3a3027');X.beginPath();X.arc(...W(cx,wy,cz+0.065),1,0,Math.PI*2);X.fill();                 // the axle's end
   if(done){ const [mx,my]=W(cx-0.1,wy+wr,cz+0.1); drawChimneySmoke(mx,my-4); }                              // smoke risen through the tower, clear of the wheel
 }
+const yardHorseCache = new Map();
 function drawBuilding(e, part = null){
   let b=BLDGS[e.btype];
   if(!b)return; // unknown btype: skip this entity instead of crashing the whole frame on b.w
@@ -1791,7 +1906,15 @@ function drawBuilding(e, part = null){
     const FP = { z1: (u, v) => [sx - W + W * u, sy0 + hh + hh * u - wallH * v], x1: (u, v) => [sx + W * (1 - u), sy0 + hh * 2 - hh * (1 - u) - wallH * v] };
     const quad = (f, u0, u1, v0, v1, col) => { const P = FP[f]; X.fillStyle = col; X.beginPath(); X.moveTo(...P(u0, v0)); X.lineTo(...P(u1, v0)); X.lineTo(...P(u1, v1)); X.lineTo(...P(u0, v1)); X.closePath(); X.fill(); };
     let {M1,M2,M1e,M2e,EL,EB} = drawGableBlock(sx, sy0, W, hh, wallH, roofH,
-      hwL, hwR, thatch ? THATCH_2D : tc, beamCol, darken, ()=>{
+      hwL, hwR, thatch ? THATCH_2D : tc, beamCol, darken, gable=>{
+        { const L = Math.hypot(W, hh), G = (u, v) => FP.x1(u, 1 + v * roofH / wallH);
+          if (gable) { if (thatch) faceBoards(G, L, roofH, hwR, e.id + 3, darken, null); else { bpoly(facePatch(G, 0, 1, 0, 0.07), beam); bpoly(facePatch(G, 0, 1, -0.06, 0), bsh(0.2)); } return; }
+          for (const f of ['z1', 'x1']) { const s = e.id + (f === 'z1' ? 1 : 2), z = f === 'z1' ? 0 : 1;
+            if (thatch) faceBoards(FP[f], L, wallH, z ? hwR : hwL, s, darken, BPOST[z]);
+            else if (ownerAge >= 2) faceStones(z ? (u, v) => FP.x1(1 - u, v) : FP.z1, L, wallH, z ? '#bdb49f' : '#d9d1be', s, darken, 5.4, 8);
+            else facePlaster(z ? (u, v) => FP.x1(1 - u, v) : FP.z1, z ? hwR : hwL, darken); }
+          if (ownerAge >= 2) softEdge([sx, sy0 + hh * 2 - wallH], [sx, sy0 + hh * 2 - 0.6]);
+          if (ownerAge !== 1) return; }
         for (const f of ['z1', 'x1']) {
           if (ownerAge === 0) { // plank seams: vertical board joints
             X.strokeStyle='rgba(0,0,0,0.22)';X.lineWidth=1;
@@ -1803,8 +1926,8 @@ function drawBuilding(e, part = null){
             X.beginPath(); X.moveTo(...FP[f](ua, 0.09)); X.lineTo(...FP[f](ub, 0.91)); X.stroke();
           }
         }
-      });
-    if (thatch) drawThatch2D(M2e, M1e, EB, EL, e.id, tc, darken);
+      }, false, e.id);
+    if (thatch) drawThatch2D(M2e, M1e, EB, EL, e.id, tc, darken, true, {cut:'b'});
     if (!window._maskDraw && !window._ghostDraw) houseRoof2D.set(e, [M2e, M1e, EB, EL]);   // (a wall run into it redraws this over its end)
     // (no pennant — the house stays clean)
     // Big 3D brick chimney poking through the roof slope: an iso block
@@ -1821,17 +1944,13 @@ function drawBuilding(e, part = null){
       let capL=darken?darkenColor('#8d857a'):'#8d857a';
       let capR=darken?darkenColor('#6f675c'):'#6f675c';
       X.strokeStyle='#000';X.lineWidth=1.2;X.lineJoin='round';
-      // Shaft: left (lit) and right (shaded) faces, sinking into the roof
-      X.fillStyle=brickL;X.beginPath();
-      X.moveTo(bx-w,topY+hh2);X.lineTo(bx,topY+hh2*2);X.lineTo(bx,by+hh2*2);X.lineTo(bx-w,by+hh2);X.closePath();X.fill();X.stroke();
-      X.fillStyle=brickR;X.beginPath();
-      X.moveTo(bx,topY+hh2*2);X.lineTo(bx+w,topY+hh2);X.lineTo(bx+w,by+hh2);X.lineTo(bx,by+hh2*2);X.closePath();X.fill();X.stroke();
-      // Mortar course lines on the lit face
-      X.strokeStyle='rgba(0,0,0,0.2)';X.lineWidth=1;
-      for(let t of [0.35,0.7]){
-        let yy=topY+(by-topY)*t;
-        X.beginPath();X.moveTo(bx-w,yy+hh2);X.lineTo(bx,yy+hh2*2);X.stroke();
-      }
+      { const up = (M1e.y - EB.y) / (M1e.x - EB.x) * w, A = [bx - w, by + hh2], B = [bx, by + hh2 * 2], C = [bx + w, B[1] + up], v = [(EB.x - EL.x) * 0.17, (EB.y - EL.y) * 0.17];   // (up: how far the slope climbs across its side)
+        bpoly([B, C, boff(C, ...v), boff(B, ...v)], bsh(0.3), [M2e, M1e, EB, EL]);
+        const Lf = [A, B, [bx, topY + hh2 * 2], [bx - w, topY + hh2]], Rf = [B, C, [bx + w, topY + hh2], [bx, topY + hh2 * 2]]; bpoly(Lf, brickL); bpoly(Rf, brickR);
+        X.save(); bpath([A, B, C, Rf[2], Rf[3], Lf[3]]); X.clip(); X.strokeStyle = 'rgba(30,10,5,0.3)'; X.lineWidth = 0.8; X.beginPath();
+        for (let i = 1; i < 4; i++) { const y = topY + 1 + i * 5; X.moveTo(bx - w, y + hh2); X.lineTo(bx, y + hh2 * 2); X.lineTo(bx + w, y + hh2); }
+        X.stroke(); X.restore(); bpoly([boff(A, 0, -1.6), boff(B, 0, -1.6), B, A], bsh(0.22)); softEdge(B, [bx, topY + hh2 * 2]); bink([Lf[3], A, B, C, Rf[2]], 1.2); }
+      bpoly([[bx-w,topY+hh2],[bx,topY+hh2*2],[bx+w,topY+hh2],[bx+w,topY+hh2+4],[bx,topY+hh2*2+4],[bx-w,topY+hh2+4]],bsh(0.3));
       // Cap slab: a wider stone diamond with visible thickness
       let cw=w+2, chh=hh2+1, capY=topY-3;
       X.strokeStyle='#000';X.lineWidth=1.2;
@@ -1859,7 +1978,11 @@ function drawBuilding(e, part = null){
     let drawYardHorse=(hx,hy,knight,graze=false)=>{
       const P0=HORSE_PAL[knight?'knight':'scout'], C=darken?Object.fromEntries(Object.entries(P0).map(([k,v])=>[k,darkenColor(v)])):P0;
       const gp=graze&&visible?horseGrazePose(animTick/30,e.id*0.37%1):{neck:0,head:0,tail:0};
-      const rig=horseRig2D(0,{legs:[[0,0],[0,0],[0,0],[0,0]],bob:0,nod:0,tail:gp.tail*0.5},C,darken?darkenColor(tc):tc,gp,1.25/k);   // (its ink at its own width)
+      // (kept by pose, in steps too small to see, as horse2D's)
+      const q=(v,s)=>Math.round(v/s)*s, neck=q(gp.neck,0.02), head=q(gp.head,0.04), tail=q(gp.tail*0.5,0.025), key=[knight?1:0,darken?1:0,tc,k,neck.toFixed(2),head.toFixed(2),tail.toFixed(3)].join('|');
+      let rig=yardHorseCache.get(key);
+      if(!rig){ rig=horseRig2D(0,{legs:[[0,0],[0,0],[0,0],[0,0]],bob:0,nod:0,tail},C,darken?darkenColor(tc):tc,{neck,head},1.25/k);   // (its ink at its own width)
+        if(yardHorseCache.size>=600) yardHorseCache.delete(yardHorseCache.keys().next().value); yardHorseCache.set(key,rig); }
       X.save();X.translate(hx,hy);X.scale(k*1.05/1.35,k*1.05/1.35);rig.back();if(rig.front)rig.front();X.restore();
     };
     // Shared compound geometry: everything (hall, yard, fence, props)
@@ -1926,7 +2049,7 @@ function drawBuilding(e, part = null){
         X.fillStyle=rd;X.beginPath();
         X.moveTo(R1e.x,R1e.y);X.lineTo(R2e.x,R2e.y);
         X.lineTo(R2e.x+bo.x,R2e.y+bo.y);X.lineTo(R1e.x+bo.x,R1e.y+bo.y);
-        X.closePath();X.fill();X.stroke();
+        X.closePath();if(thatchB){X.fillStyle=dk('#b8964a');X.fill();X.beginPath();X.moveTo(R1e.x+bo.x,R1e.y+bo.y);X.lineTo(R2e.x+bo.x,R2e.y+bo.y);X.lineTo(R2e.x,R2e.y);X.stroke();}else{X.fill();X.stroke();}
       }
       // the two faces, each with its wall's own texture clipped to it
       const gablePath=()=>{X.beginPath();X.moveTo(Wc.x,Wc.y);X.lineTo(Sc.x,Sc.y);X.lineTo(Sc.x,Sc.y-wallH);X.lineTo(R1.x,R1.y);X.lineTo(Wc.x,Wc.y-wallH);X.closePath();};
@@ -1935,6 +2058,9 @@ function drawBuilding(e, part = null){
       const [rv0,rv1]=BA.railV;
       const faceTex=(path,F,u0,u1,studs,stoneCol)=>{
         X.save();path();X.clip();
+        const g=F===GF, PF=vh=>(u,v)=>{const q=F(u0+(u1-u0)*u,v*vh);return [q.x,q.y];}, len=Math.hypot(F(u1,0).x-F(u0,0).x,F(u1,0).y-F(u0,0).y);
+        if(!wood) facePlaster(PF(1),g?aw.gl:aw.gr,darken);
+        if(wood){ const vh=g?1.5:1; faceBoards(PF(vh),len,wallH*vh,g?WOOD.plankL:WOOD.plankR,e.id+(g?1:2),darken,BPOST[g?0:1]); } else
         if(wood){ // plank seams: vertical board joints in the light interior-seam stroke
           X.strokeStyle='rgba(0,0,0,0.22)';X.lineWidth=1;
           const n=Math.round(Math.abs(u1-u0)/5.5);
@@ -1942,11 +2068,7 @@ function drawBuilding(e, part = null){
         } else {
           if(stone){ // the stone storey: two courses, its joints staggered (the Castle's masonry), up to the rail
             quad(F,u0,u1,0,rv0,stoneCol);
-            X.strokeStyle='rgba(0,0,0,0.13)';X.lineWidth=1;X.beginPath();
-            const m=F(u0,rv0/2),n=F(u1,rv0/2);X.moveTo(m.x,m.y);X.lineTo(n.x,n.y);
-            for(let k=0;k<2;k++){const sh=k?3.5:0,dir=Math.sign(u1-u0);
-              for(let u=u0+dir*(3.5+sh);dir*(u1-u)>1;u+=dir*7){const p=F(u,rv0*k/2),q=F(u,rv0*(k+1)/2);X.moveTo(p.x,p.y);X.lineTo(q.x,q.y);}}
-            X.stroke();
+            faceStones(PF(rv0),len,wallH*rv0,null,e.id+(g?3:4),darken,5.4,9);
           }
           // half-timbering (the 3D's): sill (Feudal), the storey rail, plate, corner posts, studs — filled beams, no ink
           const B=1.6, lo=stone?rv1:0.09;
@@ -1957,11 +2079,16 @@ function drawBuilding(e, part = null){
         }
         X.restore();
       };
-      X.fillStyle=wl;gablePath();X.fill();faceTex(gablePath,GF,-D,D,[],dk('#ded5c2'));X.strokeStyle='#000';X.lineWidth=1.3;gablePath();X.stroke();
-      X.fillStyle=wr;longPath();X.fill();faceTex(longPath,LF,-L,L,BA.studs,dk('#bcb29b'));X.strokeStyle='#000';X.lineWidth=1.3;longPath();X.stroke();
+      X.fillStyle=wl;gablePath();X.fill();faceTex(gablePath,GF,-D,D,[],dk('#ded5c2'));X.strokeStyle='#000';X.lineWidth=1.3;
+      X.fillStyle=wr;longPath();X.fill();faceTex(longPath,LF,-L,L,BA.studs,dk('#bcb29b'));X.strokeStyle='#000';X.lineWidth=1.3;
+      quad(LF,-L,L,0,0.12,bsh(0.12)); quad(GF,-D,D,0,0.12,bsh(0.12));
+      { quad(LF,-L,L,0.71,1,bsh(0.3)); const S1=[Sc.x,Sc.y-wallH],W1=[Wc.x,Wc.y-wallH],h=2.6*k; bpoly([W1,R1,S1,boff(S1,0,h),boff(R1,0,h*1.25),boff(W1,0,h)],bsh(0.24),[Wc,Sc,S1,R1,W1]);
+        X.strokeStyle='#000';X.lineWidth=1.3; }
+      softEdge([Sc.x,Sc.y-(stone?wallH*rv0:wallH)],[Sc.x,Sc.y]); if(!wood) quad(LF,-L,L,rv0-0.05,rv0,bsh(0.2)); bink([[Wc.x,Wc.y-wallH],[Wc.x,Wc.y],[Sc.x,Sc.y],[Ec.x,Ec.y],[Ec.x,Ec.y-wallH]]);
       // Windows facing the yard (the hall sleeps the garrison)
       X.fillStyle=dk('#2a2a2a');X.strokeStyle='#000';X.lineWidth=0.9;
       for(const a of BA.windows){
+        { const o=LF(a,0.675), kx=LF(a+1,0.675).x-o.x; gWin((i,j)=>{ const q=LF(a+i/kx,0.675); return [q.x,q.y-j]; }, BA.winW*Math.abs(kx)*1.05, wallH*0.15, wood?'#7d5a38':'#6e5138', 1, darken); continue; }
         const w2=BA.winW/2, p0=LF(a-w2,BA.winV[0]), p1=LF(a+w2,BA.winV[0]), p2=LF(a+w2,BA.winV[0]+BA.winV[1]), p3=LF(a-w2,BA.winV[0]+BA.winV[1]);
         X.beginPath();X.moveTo(p0.x,p0.y);X.lineTo(p1.x,p1.y);X.lineTo(p2.x,p2.y);X.lineTo(p3.x,p3.y);X.closePath();X.fill();X.stroke();
       }
@@ -1971,17 +2098,19 @@ function drawBuilding(e, part = null){
           const c=LF(a,BA.shieldV);
           X.save();X.translate(c.x,c.y);X.transform(1,-0.5,0,1,0,0);X.scale(1,-1);
           X.fillStyle=dk(tcD);X.strokeStyle='#000';X.lineWidth=1;
-          const sR=BA.shieldR*k;X.beginPath();BARRACKS_SHIELD.forEach(([u,w],i)=>i?X.lineTo(u*sR,w*sR):X.moveTo(u*sR,w*sR));X.closePath();X.fill();X.stroke();
+          const sR=BA.shieldR*k;bpoly(BARRACKS_SHIELD.map(([u,w])=>[u*sR+1.6,w*sR-1.8]),bsh(0.28));
+          bpath(BARRACKS_SHIELD.map(([u,w])=>[u*sR,w*sR]));X.fillStyle=dk(tcD);X.fill();bpoly([[0,-2*sR],[2*sR,-2*sR],[2*sR,2*sR],[0,2*sR]],bsh(0.2),BARRACKS_SHIELD.map(([u,w])=>[u*sR,w*sR]));bpath(BARRACKS_SHIELD.map(([u,w])=>[u*sR,w*sR]));X.stroke();
           X.restore();
         }
       }
+      if(thatchB) thatchVerge(up(P(-L-g,D+2), wallH-1.2*k), R1e, [R1e.x-(D+2)*k, R1e.y+(D+2)*(12/D-0.5)*k], e.id+3, darken, Wc.x, Sc.x, true);
       // Roof: the visible front slope, eaves overhanging
       let Se=up(P(-L-g,D+2), wallH-1.2*k), Ee=up(P(L+g,D+2), wallH-1.2*k);
-      X.fillStyle=rl;X.strokeStyle='#000';X.lineWidth=1.3;
+      if(!(thatchB)){ X.fillStyle=rl;X.strokeStyle='#000';X.lineWidth=1.3;
       X.beginPath();X.moveTo(R1e.x,R1e.y);X.lineTo(R2e.x,R2e.y);
-      X.lineTo(Ee.x,Ee.y);X.lineTo(Se.x,Se.y);X.closePath();X.fill();X.stroke();
-      drawShingles2D(R1e, R2e, Ee, Se);   // (a thatch is laid over them)
-      if (thatchB) drawThatch2D(R1e, R2e, Ee, Se, e.id, tc, darken);
+      X.lineTo(Ee.x,Ee.y);X.lineTo(Se.x,Se.y);X.closePath();X.fill();broof(R1e,R2e,Ee,Se);bpath([R1e,R2e,Ee,Se]);X.strokeStyle='#000';X.stroke();
+      drawShingles2D(R1e, R2e, Ee, Se); }   // (a thatch is laid over them)
+      if (thatchB) drawThatch2D(R1e, R2e, Ee, Se, e.id, tc, darken, true, {cut:'a'});
       // the team flag on the ridge's far end
       if(e.complete && visible) drawWavingFlag(R2e.x, bkCy-60*k+28, 26, tc, tcD, 22*k);   // (its pole's foot at the ridge's far end)
     }
@@ -2006,20 +2135,9 @@ function drawBuilding(e, part = null){
     if(ownerAge >= 1){
       let hp0=BP(14,33);
       // the haystack under its muzzle (drawn first: the horse's lowered head is over it, eating), its near rails over it
-      let hayC=darken?darkenColor('#d9b44a'):'#d9b44a';
       let hpH=BP(18,42);
       let hx2=hpH.x, hy2=hpH.y;
-      X.fillStyle=hayC;X.strokeStyle='#000';X.lineWidth=1;
-      X.beginPath();
-      X.moveTo(hx2-5*k,hy2);
-      X.quadraticCurveTo(hx2-3.6*k,hy2-5*k,hx2,hy2-5.3*k);
-      X.quadraticCurveTo(hx2+3.6*k,hy2-5*k,hx2+5*k,hy2);
-      X.ellipse(hx2,hy2,5*k,2*k,0,0,Math.PI);
-      X.closePath();X.fill();X.stroke();
-      X.save();X.strokeStyle='rgba(0,0,0,0.3)';X.lineWidth=0.7;
-      X.beginPath();X.moveTo(hx2-2.6*k,hy2-1.4*k);X.lineTo(hx2-0.9*k,hy2-3.6*k);
-      X.moveTo(hx2+0.9*k,hy2-3.8*k);X.lineTo(hx2+2.6*k,hy2-1.4*k);X.stroke();
-      X.restore();
+      gHay(hx2, hy2, k, darken);
       drawYardHorse(hp0.x, hp0.y, ownerAge >= 2, true); // grazing at the haystack
     }
 
@@ -2027,22 +2145,14 @@ function drawBuilding(e, part = null){
     // dummies, mirrored around the yard center; from Feudal the left one
     // is replaced by the archery target / spear rack / horse gear.
     let drawDummy=(pt)=>{
-      let dxp=pt.x, dyp=pt.y;
-      const pole=()=>{X.beginPath();X.moveTo(dxp,dyp);X.lineTo(dxp,dyp-13*k);X.moveTo(dxp-6*k,dyp-9.5*k);X.lineTo(dxp+6*k,dyp-9.5*k);X.stroke();};
-      X.strokeStyle='#000';X.lineWidth=1.4*k+1.4;X.lineCap='round';pole();
-      X.strokeStyle=darken ? darkenColor('#8a6a4a') : '#8a6a4a';X.lineWidth=1.4*k;pole();
-      X.lineCap='butt';
-      X.fillStyle=darken ? darkenColor('#c8ab7a') : '#c8ab7a'; // burlap torso
-      X.strokeStyle='#000';X.lineWidth=1;
-      X.beginPath();X.ellipse(dxp,dyp-6*k,3.2*k,4.2*k,0,0,Math.PI*2);X.fill();X.stroke();
-      X.fillStyle=darken ? darkenColor('#e8c04a') : '#e8c04a'; // straw head
-      X.beginPath();X.arc(dxp,dyp-14.5*k,2.6*k,0,Math.PI*2);X.fill();X.stroke();
+      return gDummy(pt.x, pt.y, k, darken);
     };
     for(const [A,B] of barracksDummies(ownerAge)) drawDummy(BP(A,B));
 
     // Archery target: round straw butt on an A-frame stand — the ARCHER
     // tell, so it only appears once archers unlock at Feudal
-    if(ownerAge >= 1){
+    if(ownerAge >= 1){ const p=BP(-15,26), q=BP(-15,40); gRack(p.x, p.y, k, darken); gTarget(q.x, q.y, k, darken); }
+    else if(ownerAge >= 1){
       let tp0=BP(-15,40); // open front-left ground, nothing crowding it
       let tgx=tp0.x, tgy=tp0.y;
       const legs=()=>{X.beginPath();X.moveTo(tgx-3.2*k,tgy);X.lineTo(tgx,tgy-7*k);X.moveTo(tgx+3.2*k,tgy);X.lineTo(tgx,tgy-7*k);X.stroke();};
@@ -2055,7 +2165,7 @@ function drawBuilding(e, part = null){
       X.fillStyle=darken ? darkenColor('#f5f2e9') : '#f5f2e9';
       X.beginPath();X.arc(tgx,tgy-9*k,2.8*k,0,Math.PI*2);X.fill();X.stroke();
       X.fillStyle=darken ? darkenColor('#c03a2b') : '#c03a2b';
-      X.beginPath();X.arc(tgx,tgy-9*k,1.3*k,0,Math.PI*2);X.fill();X.stroke();
+      X.beginPath();X.arc(tgx,tgy-9*k,1.3*k,0,Math.PI*2);X.fill();X.stroke();bround(tgx,tgy-9*k,4.4*k,4.4*k,0.18,0.28);
 
       // Spear rack (the SPEARMAN tell, also Feudal): two spears leaning
       // on a low rail at the front-left fence
@@ -2103,9 +2213,11 @@ function drawBuilding(e, part = null){
       // (the union building-shadow pass skips MARKET entirely).
       if(!window._maskDraw){
         X.fillStyle=SHADOW_FILL;
-        [[0,0.42,21],[-64,1.09,21],[64,1.09,21],[0,1.75,15]].forEach(([dx,k,rx])=>{
-          X.beginPath();X.ellipse(sx+dx,sy+bhh*k,rx,rx*0.45,0,0,Math.PI*2);X.fill();
-        });
+        { const [ox,oz]=SHADOW_CAST, W=(x,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH]; X.save(); bpath([W(0,0),W(3,0),W(3,3),W(0,3)]); X.clip(); X.beginPath();   // (on the paving: the grass beside it has the plaza's own)
+          // a box's shade: its foot and its top's, h tiles up, joined
+          const cast=(x,z,a,b,h,h0=0)=>{ const P=[]; for(const y of [h0,h]) for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,1]]) P.push(W(x+i*a+ox*y,z+j*b+oz*y)); const q=convexHull(P); q.forEach((s,i)=>i?X.lineTo(...s):X.moveTo(...s)); X.closePath(); };
+          for(const [x,z] of [[0.5,0.5],[0.5,2.5],[2.5,0.5]]){ cast(x,z,0.33,0.33,0.6,0.52); cast(x,z,0.25,0.25,0.12); for(const [i,j] of [[1,-1],[1,1],[-1,1]]) cast(x+i*0.28,z+j*0.28,0.03,0.03,0.6); }
+          cast(2.5,2.2,0.23,0.21,0.33); cast(2.52,2.68,0.29,0.21,0.2); X.fill(); X.restore(); }
       }
       if(part){ X.globalAlpha=1; return; }
     }
@@ -2119,6 +2231,14 @@ function drawBuilding(e, part = null){
     // Goods pile centered on (cx,cy): 'crate'|'sacks'|'basket'|'amphorae'.
     let drawGood=(cx,cy,type)=>{
       X.strokeStyle='#000';X.lineWidth=1.1;X.lineJoin='round';
+      {   // set out on the ground: (u, v) in tiles from the spot, h px up
+        const at=(u,v,h=0)=>[cx+(u-v)*HALF_TW, cy+(u+v)*HALF_TH-h];
+        if(type==='crate') gCrate(...at(0,0),8.2,7.4,13,darken);
+        else if(type==='sacks'){ gSack(...at(-0.13,-0.13),6.4,11.5,'#bfa36c',darken); gSack(...at(0.17,-0.13),6.4,11.5,'#cdb27a',darken); gSack(...at(-0.13,0.17),6.4,11.5,'#d9c08c',darken); }
+        else if(type==='gold'){ const G=['#ffe27a','#f3bb34','#cf9320'], b=(v,h)=>gBlock(...at(0,v,h),7.4,3.7,4.8,G,darken,null,0.16); b(-0.125,0); b(0.125,0); b(0,4.8); }
+        else if(type==='stone'){ const S=['#b9bdbb','#959b99','#717876'], b=(u,h)=>gBlock(...at(u,0,h),4.5,4.8,6.4,S,darken); b(-0.14,0); b(0.14,0); b(0,6.4); }
+        else { const r=4.4, R=r/TREE_HPX; for(const [v,h] of [[-R,r],[R,r],[0,r*(1+Math.sqrt(3))]]) gLog(at(-0.27,v,h),at(0.29,v,h),r,darken); }
+        return; }
       if(type==='crate'){
         const a=9,b=5.2,hh=12, UX=0.894,UY=0.447, VX=-0.894,VY=0.447;
         let A=[cx-a*UX-b*VX, cy-a*UY-b*VY]; // back
@@ -2141,7 +2261,7 @@ function drawBuilding(e, part = null){
         let sc2=darken?darkenColor('#b6a074'):'#b6a074';
         let tie=darken?darkenColor(WOOD.beam):WOOD.beam;
         let sack=(ax,ay,s)=>{
-          X.fillStyle=sc;X.beginPath();X.ellipse(ax,ay,5.2*s,5.6*s,0,0,Math.PI*2);X.fill();X.stroke();
+          X.fillStyle=sc;X.beginPath();X.ellipse(ax,ay,5.2*s,5.6*s,0,0,Math.PI*2);X.fill();bround(ax,ay,5.2*s,5.6*s);X.beginPath();X.ellipse(ax,ay,5.2*s,5.6*s,0,0,Math.PI*2);X.stroke();
           X.beginPath();X.ellipse(ax+1.6*s,ay-6.3*s,1.9*s,1.3*s,0.5,0,Math.PI*2);X.fill();X.stroke();
           X.strokeStyle=tie;X.lineWidth=1.2;
           X.beginPath();X.moveTo(ax-0.6*s,ay-5.1*s);X.lineTo(ax+2.4*s,ay-4.5*s);X.stroke();
@@ -2201,6 +2321,7 @@ function drawBuilding(e, part = null){
           X.strokeStyle=logCol;X.lineWidth=r*2;
           X.beginPath();X.moveTo(x1,y1);X.lineTo(x2,y2);X.stroke();
           X.lineCap='butt';
+          { const th=Math.atan2(UY,UX), o=r*0.3; X.save();X.beginPath();X.arc(x1,y1,r,th+Math.PI/2,th+Math.PI*1.5);X.arc(x2,y2,r,th-Math.PI/2,th+Math.PI/2);X.closePath();X.clip(); bpoly([[x1-3*r*UX,y1-3*r*UY+o],[x2+3*r*UX,y2+3*r*UY+o],[x2+3*r*UX,y2+3*r*UY+o+4*r],[x1-3*r*UX,y1-3*r*UY+o+4*r]],bsh(0.22)); X.restore(); }
           X.save();X.strokeStyle='rgba(255,255,255,0.25)';X.lineWidth=1;
           X.beginPath();X.moveTo(x1,y1-r+1.2);X.lineTo(x2,y2-r+1.2);X.stroke();
           X.restore();
@@ -2221,16 +2342,16 @@ function drawBuilding(e, part = null){
     // One market stall: a little peaked tent (MARKET_TENT — the TC's canvas): four striped faces from a centre peak down to
     // the eaves, sagging and folded, draped between the four round posts; its goods underneath.
     let stall=(cx,cyc,good)=>{
-      const w=21,h=10.5,H=20,T=MARKET_TENT,n=T.n;
+      const w=21,h=10.5,H=24,T=MARKET_TENT,n=T.n,pin=q=>[cx+(q[0]-cx)*0.86,cyc+(q[1]-cyc)*0.86];
       let corners={T:[cx,cyc-h],R:[cx+w,cyc],B:[cx,cyc+h],L:[cx-w,cyc]};
       // a round post (the TC's), up to just under the eave corner
       let post=(g)=>{ const r=1.6, top=g[1]-H+1;
-        X.fillStyle=postC; X.fillRect(g[0]-r,top,r,g[1]-top); X.fillStyle=darken?darkenColor('#7c5f40'):'#7c5f40'; X.fillRect(g[0],top,r,g[1]-top);
+        X.fillStyle=postC; X.fillRect(g[0]-r,top,r,g[1]-top); X.fillStyle=darken?darkenColor('#7c5f40'):'#7c5f40'; X.fillRect(g[0],top,r,g[1]-top); X.fillStyle=bsh(0.3); X.fillRect(g[0]-r,top,2*r,5);
         X.strokeStyle='#000'; X.lineWidth=1; X.beginPath(); X.moveTo(g[0]-r,top); X.lineTo(g[0]-r,g[1]); X.ellipse(g[0],g[1],r,r/2,0,Math.PI,0,true); X.lineTo(g[0]+r,top); X.stroke(); };
       // back + side posts, then goods, then the near (front) post over them; the tent over all
-      post(corners.T);post(corners.L);post(corners.R);
-      drawGood(cx,cyc+0.5,good);
-      post(corners.B);
+      post(pin(corners.T));post(pin(corners.L));post(pin(corners.R));
+      drawGood(cx,cyc,good);
+      post(pin(corners.B));
       const up=p=>[p[0],p[1]-H], apex=[cx,cyc-H-T.rise], L2=(p,q,t)=>[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
       // a face from eave corner a to b (u 0..1), t from the peak (0) down to the eave (1)
       const face=(a,b,lit)=>{
@@ -2240,6 +2361,8 @@ function drawBuilding(e, part = null){
         for(let i=0;i<n;i++) for(let hh=0;hh<2;hh++){ const u0=(i+hh/2)/n,u1=(i+(hh+1)/2)/n;
           X.fillStyle=cols[i%2]; X.beginPath(); X.moveTo(apex[0],apex[1]); run(u0,0,1); run(u1,1,0); X.closePath(); X.fill();
           if(hh===(lit?1:0)){ X.fillStyle='rgba(0,0,0,0.1)'; X.fill(); } }
+        { const flat=(u,t)=>{ const e=L2(A,B,u),p=L2(apex,e,t); return [p[0],p[1]+T.sag*4*t*(1-t)+T.fold*0.6*t*(2-t)+T.drape*4*u*(1-u)*t*t-0.6*clothWind(u,t,cx*0.07+a[0]*0.03)]; }, m=n*6;
+          X.beginPath(); for(let j=0;j<=m;j++) X.lineTo(...flat(j/m,0.74)); for(let j=m;j>=0;j--) X.lineTo(...at(j/m,1)); X.closePath(); X.fillStyle=bsh(0.15); X.fill(); }
         X.strokeStyle='#000'; X.lineWidth=1.3; X.lineJoin='round'; X.beginPath(); X.moveTo(apex[0],apex[1]); run(0,0,1);
         for(let j=0;j<=n*6;j++){ const q=at(j/(n*6),1); X.lineTo(q[0],q[1]); } run(1,1,0); X.stroke();
       };
@@ -2258,8 +2381,7 @@ function drawBuilding(e, part = null){
     if(only('stall_r')) stall(sx+64, sy+bhh,     'stone'); // right corner: stone
     if(only('wares')){ // open-ground wares on the front corner: crate
       // tucked BEHIND the log pile (drawn first, logs lap over it)
-      drawGood(sx+8, sy+bhh*1.56, 'crate');
-      drawGood(sx-4, sy+bhh*1.72, 'logs');
+      { const at=(x,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH]; drawGood(...at(2.5,2.2),'crate'); drawGood(...at(2.52,2.68),'logs'); }
     }
     // Only the last-sorted part (wares) falls through to the shared tail
     // (HP/progress bars), so those draw once per market, on top.
@@ -2283,24 +2405,13 @@ function drawBuilding(e, part = null){
       for(const p of pts.slice().reverse()){while(hi.length>1&&cr(hi[hi.length-2],hi[hi.length-1],p)<=0)hi.pop();hi.push(p);}
       return lo.slice(0,-1).concat(hi.slice(0,-1)); };
     const bark=dk(TREE_BARK), cut=dk(TREE_CUT);
-    const log=(cx,y,cz,len,r)=>{   // a plain log along x: the hull of its two end circles, lit along its top, its near (+x) end cut with a ring
-      const end=(x,k=1)=>Array.from({length:N},(_,i)=>{const t=i/N*Math.PI*2;return W(x,y+Math.sin(t)*r*k,cz+Math.cos(t)*r*k);});
-      const x0=cx-len/2, x1=cx+len/2, body=hull(end(x0).concat(end(x1)));
-      path(body); X.fillStyle=bark; X.fill();
-      X.save(); path(body); X.clip(); const [a1,b1]=W(x0,y+r*0.7,cz-r*0.25), [a2,b2]=W(x1,y+r*0.7,cz-r*0.25);
-      X.strokeStyle='rgba(255,255,255,0.16)'; X.lineWidth=r*TREE_HPX*0.5; X.beginPath(); X.moveTo(a1,b1); X.lineTo(a2,b2); X.stroke(); X.restore();
-      X.strokeStyle='#000'; X.lineWidth=1.2; path(body); X.stroke();
-      path(end(x1)); X.fillStyle=cut; X.fill(); X.stroke();
-      X.save(); X.strokeStyle='rgba(0,0,0,0.28)'; X.lineWidth=0.8; path(end(x1,0.5)); X.stroke(); X.restore(); };
-    const stump=(cx,cz)=>{ const r=0.1, h=9/TREE_HPX, ring=y=>Array.from({length:N},(_,i)=>{const t=i/N*Math.PI*2;return W(cx+Math.cos(t)*r,y,cz+Math.sin(t)*r);});
-      const body=hull(ring(0).concat(ring(h))); path(body); X.fillStyle=bark; X.fill(); X.strokeStyle='#000'; X.lineWidth=1.2; X.stroke();
-      path(ring(h)); X.fillStyle=cut; X.fill(); X.stroke();
-      X.save(); X.strokeStyle='rgba(0,0,0,0.28)'; X.lineWidth=0.8; X.beginPath(); X.ellipse(...W(cx,h,cz),r*HALF_TW*0.8,r*HALF_TH*0.8,0,0,Math.PI*2); X.stroke(); X.restore(); };
+    const log=(cx,y,cz,len,r)=>{ return gLog(W(cx-len/2+r*0.4,y,cz), W(cx+len/2,y,cz), r*TREE_HPX*1.06, darken); };
+    const stump=(cx,cz)=>{ return gStump(...W(cx,0,cz), 4.8, 8.4, darken); };
     X.strokeStyle='#000';X.lineWidth=1.2;X.lineJoin='round';
     if(ownerAge===0){
-      drawCampShed(sx+14, sy+8, 20, 10, 14, 8, '#b89868','#987848','#8a6a48','#715539', darken, true, e.id);
-      drawDoorRight(sx+14, sy+8, 20, 10, '#5c3d24', darken);
-      drawPennant(sx+14, sy-14, tc, darken);
+      drawCampShed(sx+14, sy+8, 20, 10, 14, 8, '#b89868','#987848','#8a6a48','#715539', darken, true, e.id, tc);
+      
+      drawPennant(sx+14, sy-(21), tc, darken);
       if(e.complete){
         const rr=0.075*1.3, ll=0.5*1.3, lz=0.81;                                                       // (1.3× the 3D's: a pile to read at the 2D's scale)
         log(0.29,rr,lz-rr,ll,rr); log(0.29,rr,lz+rr,ll,rr); log(0.29,rr*(1+Math.sqrt(3)),lz,ll,rr);    // far ground log, near one, the one in their groove
@@ -2315,12 +2426,14 @@ function drawBuilding(e, part = null){
         X.save();X.strokeStyle='rgba(0,0,0,0.25)';X.lineWidth=0.8;X.beginPath();for(let j=1;j<4;j++){const y=h*j/4;X.moveTo(...W(a,y,d));X.lineTo(...W(b,y,d));X.lineTo(...W(b,y,c));}X.stroke();X.restore(); }
       if(b0){ const a=x0-0.02,b=x1+0.02,c=z0-0.02,d=z1+0.02;   // the stone plinth
         poly([W(a,0,d),W(b,0,d),W(b,b0,d),W(a,b0,d)],dk('#c9c1af')); poly([W(b,0,c),W(b,0,d),W(b,b0,d),W(b,b0,c)],dk('#a9a190')); }
-      poly([W(x1,b0,z0),W(x1,b0,z1),W(x1,wt,z1),W(x1,wt,z0)],dk('#987848'));                               // the side wall
-      poly([W(x0,b0,z1),W(x1,b0,z1),W(x1,wt,z1),W(xm,R,z1),W(x0,wt,z1)],dk('#b89868'),false);               // the gable — its top edges not inked: the roof's
-      X.beginPath();X.moveTo(...W(x0,wt,z1));X.lineTo(...W(x0,b0,z1));X.lineTo(...W(x1,b0,z1));X.lineTo(...W(x1,wt,z1));X.stroke();   // edge outlines them (the far one peeked out under the back eave: a double line)
-      X.save();X.strokeStyle='rgba(0,0,0,0.2)';X.lineWidth=0.8;X.beginPath();                               // board seams
-      for(let y=b0+0.08;y<wt;y+=0.08){X.moveTo(...W(x0,y,z1));X.lineTo(...W(x1,y,z1));X.lineTo(...W(x1,y,z0));}X.stroke();X.restore();
-      { const c=xm, w=0.12, y=b0+0.42, h=0.14; poly([W(c-w/2,y,z1),W(c+w/2,y,z1),W(c+w/2,y+h,z1),W(c-w/2,y+h,z1)],dk('#3e2a1a')); }   // the loft door
+      { const PX=TREE_HPX, G=[W(x0,b0,z1),W(x1,b0,z1),W(x1,wt,z1),W(xm,R,z1),W(x0,wt,z1)], gH=R-b0;
+        X.save(); path(G); X.clip(); faceBoards((u,v)=>W(x0+(x1-x0)*u,b0+gH*v,z1),(x1-x0)*HALF_TW*1.12,gH*PX,'#b89868',e.id+1,darken,BPOST[0]); X.restore();
+        faceBoards((u,v)=>W(x1,b0+wallH*v,z1-(z1-z0)*u),(z1-z0)*HALF_TW*1.12,wallH*PX,'#987848',e.id+2,darken,BPOST[1]);
+        bink([W(x0,wt,z1),W(x0,b0,z1),W(x1,b0,z1),W(x1,b0,z0),W(x1,wt,z0)],1.2); X.strokeStyle='#000'; X.lineWidth=1.2; }
+      bpoly([W(x0,b0,z1),W(x1,b0,z1),W(x1,b0+0.05,z1),W(x0,b0+0.05,z1)],bsh(0.12)); bpoly([W(x1,b0,z0),W(x1,b0,z1),W(x1,b0+0.05,z1),W(x1,b0+0.05,z0)],bsh(0.12));
+      bpoly([W(x1,wt,z0),W(x1,wt,z1),W(x1,wt-0.12,z1),W(x1,wt-0.12,z0)],bsh(0.3));
+        bpoly([W(x0,wt,z1),W(xm,R,z1),W(x1,wt,z1),W(x1,wt-0.09,z1),W(xm,R-0.13,z1),W(x0,wt-0.09,z1)],bsh(0.28));
+         // the loft door
       { const c=(z0+z1)/2, w=0.09, y=b0+0.26, h=0.09; poly([W(x1,y,c-w/2),W(x1,y,c+w/2),W(x1,y+h,c+w/2),W(x1,y+h,c-w/2)],dk('#3e2a1a')); }   // a window
       if(e.complete){ const [a1,b1]=W(xm,top,z1-0.05), [a2,b2]=W(xm,top,bz); X.lineCap='round';   // the hoist beam (under the roof's overhang: drawn before it)
         X.strokeStyle='#000';X.lineWidth=4.2;X.beginPath();X.moveTo(a1,b1);X.lineTo(a2,b2);X.stroke();X.strokeStyle=dk('#6e5138');X.lineWidth=2.2;X.stroke();X.lineCap='butt';X.lineWidth=1.2; }
@@ -2330,7 +2443,7 @@ function drawBuilding(e, part = null){
       X.strokeStyle='#000';X.lineWidth=1.2;
       for(const [xe,shade] of [[x0-se,0],[x1+se,0.14]]){ const q=[W(xe,ev,za),W(xe,ev,zb),W(xm,R+t,zb),W(xm,R+t,za)];   // team shingles, the right slope shaded
         poly(q,dk(tc),false); if(shade){path(q);X.fillStyle=`rgba(0,0,0,${shade})`;X.fill();}
-        drawShingles2D(W(xm,R+t,za),W(xm,R+t,zb),W(xe,ev,zb),W(xe,ev,za)); X.strokeStyle='#000';X.lineWidth=1.2; path(q); X.stroke(); }
+        broof(W(xm,R+t,za),W(xm,R+t,zb),W(xe,ev,zb),W(xe,ev,za)); drawShingles2D(W(xm,R+t,za),W(xm,R+t,zb),W(xe,ev,zb),W(xe,ev,za)); X.strokeStyle='#000';X.lineWidth=1.2; path(q); X.stroke(); }
       if(e.complete){   // the stump (behind the load), then the rope from the beam's end and the log on it, hauled up and down (hoistLength, as the 3D's)
         stump(0.22,0.8);
         const hy=top-0.02, L=hoistLength({lo:hy-(b0+lr+0.02), hi:0.12, phase:(e.x*3.1+e.y*1.7)%1}, animTick);
@@ -2346,9 +2459,9 @@ function drawBuilding(e, part = null){
     // (log pile / ore heaps) still sit on worked ground
     if(!inWorld) drawCampClearing(sx, sy, bw, bhh, darken);   // (in the game: the ground's own worn earth)
     if(ownerAge===0){   // Dark timber mine shed in the back-right quadrant
-      drawCampShed(sx+14, sy+8, 20, 10, 12, 7, '#7a6a55','#635546','#55483a','#463b2f', darken, true, e.id);
-      drawDoorRight(sx+14, sy+8, 20, 10, '#2e2519', darken);
-      drawPennant(sx+14, sy-10, tc, darken);
+      drawCampShed(sx+14, sy+8, 20, 10, 12, 7, '#7a6a55','#635546','#55483a','#463b2f', darken, true, e.id, tc);
+      
+      drawPennant(sx+14, sy-(18), tc, darken);
     } else drawShaftHouse2D(sx, sy, e, tc, darken);
     if(e.complete){
       const W=(x,y,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH-y*TREE_HPX], dk=c=>darken?darkenColor(c):c;
@@ -2379,113 +2492,13 @@ function drawBuilding(e, part = null){
     X.lineJoin='round';
     // front surface bottom at height t — the round body's bottom curve has
     // control depth dip*2.2, so the CURVE itself sits at dip*1.1 mid-front
-    let frontY=t=>yAt(t)+dip(t)*(ownerAge===0?1:1.1);
 
-    if(ownerAge===0){
-      // Hexagonal prism: side corners at ±wAt, front corners at ±0.4·wAt
-      // dropped by dip() — three facets lit left→front→right per the light
-      const k=0.4;
-      let vx=t=>{let w=wAt(t),y=yAt(t),d=dip(t);return {
-        L:{x:sx-w,y}, FL:{x:sx-w*k,y:y+d}, FR:{x:sx+w*k,y:y+d}, R:{x:sx+w,y}};};
-      let b0=vx(0), b1=vx(1);
-      let quad=(p1,p2,p3,p4,col)=>{
-        X.fillStyle=darken?darkenColor(col):col;X.beginPath();
-        X.moveTo(p1.x,p1.y);X.lineTo(p2.x,p2.y);X.lineTo(p3.x,p3.y);X.lineTo(p4.x,p4.y);
-        X.closePath();X.fill();X.stroke();
-      };
-      X.strokeStyle='#000';X.lineWidth=1.2;
-      quad(b0.L,b0.FL,b1.FL,b1.L, WOOD.plankL);
-      quad(b0.FL,b0.FR,b1.FR,b1.FL, '#a8845a');
-      quad(b0.FR,b0.R,b1.R,b1.FR, WOOD.plankR);
-      // plank courses across all three facets
-      X.save();X.strokeStyle='rgba(0,0,0,0.15)';X.lineWidth=1;
-      [0.2,0.4,0.6,0.8].forEach(t=>{
-        let v=vx(t);
-        X.beginPath();X.moveTo(v.L.x,v.L.y);X.lineTo(v.FL.x,v.FL.y);
-        X.lineTo(v.FR.x,v.FR.y);X.lineTo(v.R.x,v.R.y);X.stroke();
-      });
-      X.restore();
-    } else {
-      // Round tower: one silhouette with curved bottom/top rings, shaded
-      // as a cylinder — lit band on the left rolling to shadow on the
-      // right (flat bands, keeping the game's flat-color language)
-      // five shading steps rolling light→dark across the curve — more
-      // subdivisions sell the roundness
-      let shades=['#ded7c5','#cfc8b6','#b7ad97','#a49a84','#8f8672'];
-      if(darken) shades=shades.map(darkenColor);
-      let path=()=>{
-        X.beginPath();
-        X.moveTo(sx-W0,by);
-        X.quadraticCurveTo(sx,by+dip(0)*2.2,sx+W0,by);
-        X.lineTo(sx+W1,ty);
-        X.quadraticCurveTo(sx,ty+dip(1)*2.2,sx-W1,ty);
-        X.closePath();
-      };
-      X.save(); path(); X.clip();
-      X.fillStyle=shades[0]; X.fillRect(sx-W0-2,ty-dip(1)*2-2,W0*4,H+dip(0)*4+4);
-      // band boundaries taper with the body so the shading follows the form
-      let band=(f,col)=>{
-        X.fillStyle=col;X.beginPath();
-        X.moveTo(sx+f*W0,frontY(0)+2);X.lineTo(sx+f*W1,frontY(1)-8);
-        X.lineTo(sx+W0*2,ty-20);X.lineTo(sx+W0*2,by+30);X.closePath();X.fill();
-      };
-      [-0.42,-0.05,0.34,0.66].forEach((f,i)=>band(f,shades[i+1]));
-      // masonry courses: curved rings + staggered joints
-      X.strokeStyle='rgba(0,0,0,0.13)';X.lineWidth=1;
-      [0.18,0.36,0.54,0.72,0.9].forEach((t,ci)=>{
-        let w=wAt(t), y=yAt(t);
-        X.beginPath();X.moveTo(sx-w,y);
-        X.quadraticCurveTo(sx,y+dip(t)*2.2,sx+w,y);X.stroke();
-        let joints = ci%2 ? [-0.55,-0.1,0.35] : [-0.35,0.1,0.55];
-        joints.forEach(f=>{
-          let jx=sx+f*w, jy=y+dip(t)*2.2*(1-(f*f))*0.5; // approx on the ring curve
-          X.beginPath();X.moveTo(jx,jy);X.lineTo(jx,jy-3);X.stroke();
-        });
-      });
-      X.restore();
-      X.strokeStyle='#000';X.lineWidth=1.2; path(); X.stroke();
-    }
-
-    // Door at the front center of the base, leaning with the taper
-    let doorC=darken?darkenColor('#3a2612'):'#3a2612';
-    let dhw0=4.5, dhw1=4.5*wAt(13/H)/wAt(0);
-    let dy0=frontY(0)-0.5;
-    X.fillStyle=doorC;X.strokeStyle='#000';X.lineWidth=1;
-    X.beginPath();
-    X.moveTo(sx-dhw0,dy0);X.lineTo(sx+dhw0,dy0);
-    X.lineTo(sx+dhw1,frontY(13/H));X.lineTo(sx-dhw1,frontY(13/H));X.closePath();
-    X.fill();X.stroke();
-
-    // ---- Tall pointed cone cap: Dark thatch (fatter, taller, straw strands), later wood ----
-    // Two-tone halves filled WITHOUT strokes, then one silhouette stroke —
-    // no center seam line splitting the cone.
-    const thatchM = ownerAge === 0, W1c = W1;
-    { const W1 = W1c + (thatchM ? 4 : 0);
-    let capH=thatchM ? 27 : 22;
-    let cl=darken?darkenColor(thatchM?THATCH_2D:WOOD.L):(thatchM?THATCH_2D:WOOD.L), cr=darken?darkenColor(thatchM?THATCH_2D_DARK:WOOD.R):(thatchM?THATCH_2D_DARK:WOOD.R);
-    let capBaseY=frontY(1);
-    X.fillStyle=cl;X.beginPath();
-    X.moveTo(sx,ty-capH);X.lineTo(sx-W1-1,ty);
-    X.quadraticCurveTo(sx-W1*0.4,capBaseY+1,sx,capBaseY+1);X.closePath();X.fill();
-    X.fillStyle=cr;X.beginPath();
-    X.moveTo(sx,ty-capH);X.lineTo(sx+W1+1,ty);
-    X.quadraticCurveTo(sx+W1*0.4,capBaseY+1,sx,capBaseY+1);X.closePath();X.fill();
-    X.strokeStyle='#000';X.lineWidth=1.2;
-    X.beginPath();
-    X.moveTo(sx,ty-capH);X.lineTo(sx-W1-1,ty);
-    X.quadraticCurveTo(sx-W1*0.4,capBaseY+1,sx,capBaseY+1);
-    X.quadraticCurveTo(sx+W1*0.4,capBaseY+1,sx+W1+1,ty);
-    X.closePath();X.stroke();
-    if (thatchM) for (const sd of [-1, 1]) drawThatch2D({x:sx,y:ty-capH}, {x:sx,y:ty-capH}, {x:sx,y:capBaseY+1}, {x:sx+sd*(W1+1),y:ty}, e.id + sd, null, darken, false);
-    }
-
-    if(e.complete && visible){
-      // Front-mounted fan, hub centered on the cap. Sails alternate
-      // white canvas / team color so ownership reads while the fan still
-      // looks like cloth.
-      let hubY=ty+W1*0.55; // at the cap's base edge, where a real windshaft exits
-      drawWindmillSails(sx, hubY, e.id, 1.75, '#f0ead8', darken?darkenColor(tc):tc);
-    }
+    const millAt = (u, q) => [sx + u * wAt(q), yAt(q) + (ownerAge === 0 ? dip(q) * Math.min(1, (1 - Math.abs(u)) / 0.6) : dip(q) * 1.1 * (1 - u * u))];
+    millBody(millAt, ownerAge, e.id, darken);
+    { const rim = (t, x, y) => ownerAge === 0 ? [[x - wAt(t), y], [x - wAt(t) * 0.4, y + dip(t)], [x + wAt(t) * 0.4, y + dip(t)], [x + wAt(t), y]] : Array.from({ length: 17 }, (_, i) => { const u = i / 8 - 1; return [x + u * wAt(t), y + dip(t) * 1.1 * (1 - u * u)]; });
+      const ringBand = (t0, t1, a) => bpoly(rim(t0, sx, yAt(t0)).concat(rim(t1, sx, yAt(t1)).reverse()), bsh(a));
+      ringBand(0.8, 1, 0.3); ringBand(0, 0.08, 0.12); }
+    millTop(e, sx, by, ty, millAt, ownerAge, W1, dip(1), tc, darken, e.complete && visible);
   }
   else if(e.btype==='CASTLE'){
     // CASTLE_PARTS, back to front: stone blocks (the TC keep's masonry, lit the same), merlons the TC's size round every
@@ -2493,7 +2506,7 @@ function drawBuilding(e, part = null){
     const at = (u, v) => [sx + (u - v) * HALF_TW, sy + (u + v) * HALF_TH];
     const cL = '#ded5c2', cR = '#bcb29b', cT = '#ece4d2', ink = darken ? darkenColor('#1c1c1c') : '#1c1c1c';
     const onFace = (u, v, m, fn) => { const [fx, fy] = at(u, v); X.save(); X.translate(fx, fy); X.transform(1, m, 0, 1, 0, 0); fn(); X.restore(); };
-    const slit = (h0, h, w) => { X.fillStyle = ink; X.fillRect(-w / 2, -h0 - h, w, h); };
+    const slit = (h0, h, w) => { return fortSlit(0, -h0 - h / 2, 0, w, h, darken); };
     let front = null;   // (a crown under a spire: its far merlons go before the spire, its near ones after)
     // the garrison in its yard (render-units' castleYard), each drawn before the first part standing in front of it;
     // round the back, out of sight
@@ -2508,13 +2521,19 @@ function drawBuilding(e, part = null){
       if (now.length) { now.sort((a, b) => a.u + a.v - b.u - b.v).forEach(yardFig); yard = yard.filter(f => !now.includes(f)); } };
     for (const grp of CASTLE_PARTS) { yardBefore(grp); for (const q of grp) {
       const [u0, v0, u1, v1] = q.b, n = u1 - u0, [tx, ty] = at(u0, v0), um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+      if (q.kind === 'roof') { const w = n * HALF_TW, y = ty - q.y0 + w / 2, A = [tx, y - w / 2 - q.rise + n * HALF_TH], B = [tx, y + w / 2]; for (const [c, E] of [[tc, [tx - w, y]], [tcD, [tx + w, y]]]) { bpoly([A, B, E], darken ? darkenColor(c) : c); broof(A, A, B, E); drawShingles2D(A, A, B, E, 7); } softEdge(A, B); bink([A, [tx - w, y], B, [tx + w, y], A]);
+        if (front) { castleMerlons(front, at, cL, cR, cT, darken, true); front = null; } continue; }
       if (q.kind === 'roof') { drawBuildingBlock(tx, ty - q.y0, n * HALF_TW, n * HALF_TH, 0, tc, tcD, 'conical', q.rise - n * HALF_TH, tc, tcD, darken, false, true);
         if (front) { castleMerlons(front, at, cL, cR, cT, darken, true); front = null; } continue; }
       const over = grp[grp.indexOf(q) + 1];   // (a crown overhanging it: its shade along the top)
       drawIsoBox(at, u0, v0, u1, v1, q.y0, q.y1, cL, cR, cT, darken, over && over.kind === 'crown' ? 6 : 0);
+      if (q.kind === 'wall') { const up = (u, v, h) => { const [x, y] = at(u, v); return [x, y - h]; }, H = q.y1;
+        if (q.edge === 'v1') bpoly([up(u0, v1, 0), up(u0 + 0.13, v1, 0), up(u0 + 0.13, v1, H), up(u0, v1, H)], bsh(0.26));
+        if (q.edge === 'u1') bpoly([up(u1, v1, 0), up(u1, v1 - 0.13, 0), up(u1, v1 - 0.13, H), up(u1, v1, H)], bsh(0.26)); }
       // (its two seen faces: the left, along u at v1 — slope +½ — and the right, along v at u1 — slope −½)
       if (q.kind === 'shaft') { if (q.out.includes('z1')) onFace(um, v1, 0.5, () => slit(20, 10, 2.6)); if (q.out.includes('x1')) onFace(u1, vm, -0.5, () => slit(20, 10, 2.6)); }
-      if (q.kind === 'keep') for (const [fu, fv, m] of [[um, v1, 0.5], [u1, vm, -0.5]]) onFace(fu, fv, m, () => { X.fillStyle = ink; X.beginPath(); X.moveTo(-3.5, -36); X.lineTo(-3.5, -44); X.arc(0, -44, 3.5, Math.PI, 0); X.lineTo(3.5, -36); X.closePath(); X.fill(); });
+      if (q.kind === 'keep') for (const [fu, fv, m] of [[um, v1, 0.5], [u1, vm, -0.5]]) onFace(fu, fv, m, () => { { const A = (w, h, b) => { X.beginPath(); X.moveTo(-w, -36 + b); X.lineTo(-w, -44); X.arc(0, -44, w, Math.PI, 0); X.lineTo(w, -36 + b); X.closePath(); }; A(5.1, 0, 1.6); X.fillStyle = darken ? darkenColor('#efe8d8') : '#efe8d8'; X.fill(); X.strokeStyle = 'rgba(60,45,30,0.35)'; X.lineWidth = 0.8; X.stroke(); A(3.4, 0, 0); X.fillStyle = darken ? '#0c0c0c' : '#2a211c'; X.fill(); return; } X.fillStyle = ink; X.beginPath(); X.moveTo(-3.5, -36); X.lineTo(-3.5, -44); X.arc(0, -44, 3.5, Math.PI, 0); X.lineTo(3.5, -36); X.closePath(); X.fill(); });
+      if (q.kind === 'wall' || q.kind === 'crown') { const up = (u, v) => { const [x, y] = at(u, v); return [x, y - q.y1]; }; bink(q.edge === 'u1' ? [up(u1, v0), up(u1, v1)] : q.edge === 'v1' ? [up(u0, v1), up(u1, v1)] : q.edge ? [up(u0, v1), up(u1, v1), up(u1, v0)] : [up(u0, v1), up(u1, v1), up(u1, v0)]); }
       const spired = q.kind === 'crown' && grp[grp.indexOf(q) + 1] && grp[grp.indexOf(q) + 1].kind === 'roof';
       if (q.kind === 'wall' || q.kind === 'crown') castleMerlons(q, at, cL, cR, cT, darken, spired ? false : null, grp[0].kind === 'shaft' ? towerCrew(q) : []);
       if (spired) front = q;
@@ -2547,28 +2566,12 @@ function drawBuilding(e, part = null){
     // same stone-wall palette (GATE/WALL pf stone), same merlon cap —
     // so a tower embedded in a wall run reads as kin to the gate posts.
     // Feudal wears a peaked team-color roof; Castle swaps it for merlons.
-    let pfS = isP ? [WOOD.L, WOOD.R, WOOD.top] : ['#cfc8b6', '#aca392', '#b7ad97'];
     let towerH = isP ? 32 : 40; // gate posts use pillarH 22
     // topLight at every age: the crown's front rim edges take the light
     // seam stroke — a hard black diamond outline showed as a dark ring
     // around the base of the Feudal peaked cap (which is 12 wide vs 14).
-    drawBuildingBlock(sx, linkY-7, 14, 7, towerH, pfS[0], pfS[1], 'flat', 0, pfS[2], pfS[2], darken, true);
-    // arrow slits on BOTH visible faces — arrows can come from either side
-    // (palisade tower's shorter shaft carries slightly smaller slits)
-    let slitY = isP ? sy - 2 : sy - 4, slitH = isP ? 5 : 6, slitLen = isP ? 8 : 10;
-    X.fillStyle = '#1c1c1c';
-    X.save(); X.translate(sx-7, slitY); X.transform(1,0.5,0,1,0,0);
-    X.fillRect(-1.2,-slitH,2.4,slitLen); X.restore();
-    X.save(); X.translate(sx+7, slitY); X.transform(1,-0.5,0,1,0,0);
-    X.fillRect(-1.2,-slitH,2.4,slitLen); X.restore();
-    if (!isP && ownerAge >= 2) {
-      // +28 (not the gate's +22): seats the side merlons' bases ON the
-      // crown's top face — at the gate's height the small float is masked
-      // by the door behind, here it read as merlons hovering in air
-      drawBastionMerlons(sx, linkY - towerH + 28, '#e0d8c6', '#c4bba6', darken);
-    } else {
-      drawBuildingBlock(sx, linkY - towerH - 6, 12, 6, 4, pfS[0], pfS[1], 'peaked', 8, tc, tcD, darken);
-    }
+    { const cren = !isP && ownerAge >= 2, sd = e.x * 7 + e.y * 13; fortBlock(sx, linkY, 14, towerH, isP ? 'boards' : 'stone', isP ? '#c8a878' : FORT.stone[2], darken, sd, null, cren);
+      if (cren) fortCrown(sx, linkY, 14, towerH, darken); else fortRoof(sx, linkY, 14, towerH, isP ? 16 : 18, tc, tcD, darken); }
 
     // South and East links can both originate from this same corner
     // point, same as GATE's front post (which also has two links
@@ -2597,7 +2600,7 @@ function drawBuilding(e, part = null){
 
     // Castle: pole planted on the back merlon's cap (sy-40), matching the
     // TC. Feudal / palisade: pole rises from the peaked cap's apex (sy-42).
-    if (e.complete && visible) drawWavingFlag(sx, sy, (!isP && ownerAge < 2) ? 40 : 32, tc, tcD);
+    if (e.complete && visible) drawWavingFlag(sx, sy, ((!isP && ownerAge < 2) ? 40 : 32) - (isP ? 4 : ownerAge < 2 ? 2 : 0), tc, tcD);
   }
   else if(isWallBtype(e.btype)){
     bh=14;
@@ -2616,9 +2619,9 @@ function drawBuilding(e, part = null){
     const lh = lift ? groundH(e.x + 0.5, e.y + 0.5) * ELEV_PX : 0, sub = lift ? Math.round(p.sy + lh) - lh - Math.round(p.sy) : 0;
     // (a silhouette pass — outlines behind trees and buildings, the selection ring — needs only the piece's shape:
     // the image the frame's own draw baked)
-    const sil = window._maskDraw && part === null && e.complete && !window._ghostDraw ? _bakes.get(e) : null;
+    const sil = window._maskDraw && part === null && !window._ghostDraw ? _bakes.get(e) : null;
     if (sil) X.drawImage(sil.c, sx - 48, sy + sub - 24 - slack, 96, 66 + 2 * slack);
-    else if (part === null && e.complete && !window._ghostDraw && !window._maskDraw && !window._selOutline)
+    else if (part === null && !window._ghostDraw && !window._maskDraw && !window._selOutline)
       drawBaked(e, mat + '|' + tc + '|' + (darken ? 1 : 0) + '|' + W.key + '|' + lay, sx, sy + sub, -48, -24 - slack, 96, 66 + 2 * slack, (ax, ay) => W.art(ax, ay, tc, darken, lift));
     else W.art(sx, sy, tc, darken, lift, part !== 'link', part !== 'body');
     if (part === 'body') { X.globalAlpha = 1; return; }
@@ -2679,11 +2682,11 @@ function drawBuilding(e, part = null){
       let postTop = ownerAge >= 2 ? pf[2] : tc;
       // (on a diagonal run the posts stand turned, square to it)
       if (dg) drawWallPostTurned(t1sx, t1sy, 14 * Math.SQRT1_2, 7 * Math.SQRT1_2, pillarH, mixHex(pf[0], pf[1]), postTop, darken, null);
-      else { drawBuildingBlock(t1sx, t1sy - 7, 14, 7, pillarH, pf[0], pf[1], 'flat', 0, postTop, postTop, darken, mat !== 'wood' && ownerAge >= 2, mat !== 'wood'); if (mat !== 'wood') drawPostMasonry(t1sx, t1sy, 14, pillarH, null); }
+      else { const cr = mat !== 'wood' && ownerAge >= 2; fortBlock(t1sx, t1sy, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : tc, darken, e.x * 7 + e.y * 13 + 1, null, cr); if (cr) fortCrown(t1sx, t1sy, 14, pillarH, darken); }
 
       // Battlements only on the STONE gate — a timber palisade gate has
       // plain post tops; the merlons are part of the Feudal upgrade look.
-      if (!dg && mat !== 'wood' && ownerAge >= 2) drawBastionMerlons(t1sx, t1sy, '#e0d8c6', '#c4bba6', darken);
+      
 
       // 1. Draw connection links for Post 1 (back post centered at t1sy).
       // Skipped for 'body' (hit test), the selection outline, and gate ghosts:
@@ -2733,10 +2736,10 @@ function drawBuilding(e, part = null){
       // 2. Draw front post (Tower 2 - larger bastion centered at t2sy-7)
       let postTop2 = ownerAge >= 2 ? pf[2] : tc;
       if (dg) drawWallPostTurned(t2sx, t2sy, 14 * Math.SQRT1_2, 7 * Math.SQRT1_2, pillarH, mixHex(pf[0], pf[1]), postTop2, darken, null);
-      else { drawBuildingBlock(t2sx, t2sy - 7, 14, 7, pillarH, pf[0], pf[1], 'flat', 0, postTop2, postTop2, darken, mat !== 'wood' && ownerAge >= 2, mat !== 'wood'); if (mat !== 'wood') drawPostMasonry(t2sx, t2sy, 14, pillarH, null); }
+      else { const cr = mat !== 'wood' && ownerAge >= 2; fortBlock(t2sx, t2sy, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : tc, darken, e.x * 7 + e.y * 13 + 2, null, cr); if (cr) fortCrown(t2sx, t2sy, 14, pillarH, darken); }
 
       // Battlements only on the STONE gate (see back post above).
-      if (!dg && mat !== 'wood' && ownerAge >= 2) drawBastionMerlons(t2sx, t2sy, '#e0d8c6', '#c4bba6', darken);
+      
 
       // Draw connection links for Post 2 (front post centered at t2sy).
       // Skipped for 'body' (hit test), the selection outline, and gate ghosts
@@ -2967,3 +2970,68 @@ function drawBuilding(e, part = null){
 
 
 
+
+const gdk = (c, d) => d ? darkenColor(c) : c;
+// what's inside an outline, then the outline: shape() makes the path
+function gPart(shape, col, d, inside, lw = 1.1){ X.save(); X.lineJoin = X.lineCap = 'round'; shape(); X.fillStyle = gdk(col, d); X.fill(); if (inside) { X.save(); X.clip(); inside(); X.restore(); } shape(); X.strokeStyle = '#000'; X.lineWidth = lw; X.stroke(); X.restore(); }
+// round timber(s) from a to b, w thick: their outlines first, then the wood, so what joins shows no line between
+function gRods(L, w, col, d){ X.save(); X.lineCap = 'round'; const run = (o, c, lw) => { X.strokeStyle = c; X.lineWidth = lw; X.beginPath(); for (const [a, b] of L) { X.moveTo(a[0] + o[0], a[1] + o[1]); X.lineTo(b[0] + o[0], b[1] + o[1]); } X.stroke(); };
+  run([0, 0], '#000', w + 2); run([0, 0], gdk(col, d), w); X.lineCap = 'butt'; for (const [a, b] of L) { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; let n = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; if (n[0] + n[1] < 0) n = n.map(v => -v); X.strokeStyle = bsh(0.24); X.lineWidth = w * 0.4; X.beginPath(); X.moveTo(a[0] + n[0] * w * 0.3, a[1] + n[1] * w * 0.3); X.lineTo(b[0] + n[0] * w * 0.3, b[1] + n[1] * w * 0.3); X.stroke(); } X.restore(); }
+// a window: P(i, j) → screen, i px along the wall and j px up from its middle; side: which jamb the eye sees into (-1 its left, 1 its right)
+function gWin(P, w, h, col, side, d){ const a = w / 2, b = h / 2, f = 1.3, q = (x0, x1, y0, y1) => [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
+  X.save(); X.lineJoin = 'round'; bpath(q(-a - f, a + f, -b - f, b + f)); X.fillStyle = gdk(col, d); X.fill();
+  bpoly(q(-a, a, -b, b), gdk('#241a14', d)); const r = Math.min(1.5, w * 0.22), x = side * a;
+  bpoly([P(x, -b), P(x - side * r, -b + r * 0.9), P(x - side * r, b), P(x, b)], gdk(shadeHex(col, 0.5), d)); bpoly([P(-a, -b), P(a, -b), P(a - (side > 0 ? r : 0), -b + r * 0.9), P(-a + (side < 0 ? r : 0), -b + r * 0.9)], gdk(shadeHex(col, 0.78), d));   // (the jamb and the sill inside)
+  X.restore(); }
+// a smith's anvil on its block
+function gAnvil(x, y, d){ gPart(() => { X.beginPath(); X.moveTo(x - 4.6, y - 6); X.lineTo(x - 5, y); X.ellipse(x, y, 5, 2.5, 0, Math.PI, 0, true); X.lineTo(x + 4.6, y - 6); X.ellipse(x, y - 6, 4.6, 2.3, 0, 0, Math.PI, true); X.closePath(); }, '#8a6440', d, () => bpoly([[x + 1.5, y - 9], [x + 6, y - 9], [x + 6, y + 4], [x + 1.5, y + 4]], bsh(0.22)));
+  const c = ['#7b838a', '#5b6268', '#42484d']; gBlock(x, y - 6, 2.6, 2, 2.6, c, d); gBlock(x, y - 8.4, 6.2, 2.5, 3, c, d); }
+function gCask(x, y, w, h, d, col = '#a37748'){ const top = y - h, B = () => { X.beginPath(); X.moveTo(x - w * 0.86, top); X.quadraticCurveTo(x - w * 1.16, y - h * 0.5, x - w * 0.86, y); X.ellipse(x, y, w * 0.86, w * 0.43, 0, Math.PI, 0, true); X.quadraticCurveTo(x + w * 1.16, y - h * 0.5, x + w * 0.86, top); X.ellipse(x, top, w * 0.86, w * 0.43, 0, 0, Math.PI, true); X.closePath(); };
+  gPart(B, col, d, () => { X.fillStyle = bsh(0.22); X.fillRect(x + w * 0.3, top - w, w * 2, h + 2 * w); X.fillStyle = blt(0.14); X.fillRect(x - w * 0.75, top - w, w * 0.45, h + 2 * w); X.strokeStyle = gdk('#4d4238', d); X.lineWidth = 1.3; for (const k of [0.24, 0.72]) { X.beginPath(); X.ellipse(x, y - h * k, w * 1.02, w * 0.48, 0, 0, Math.PI); X.stroke(); } });
+  gPart(() => { X.beginPath(); X.ellipse(x, top, w * 0.86, w * 0.43, 0, 0, 7); }, '#c69c68', d, () => { X.strokeStyle = 'rgba(60,35,15,0.35)'; X.lineWidth = 0.8; X.beginPath(); for (const k of [-0.3, 0.3]) { X.moveTo(x + w * k - w * 0.4, top - w * 0.4); X.lineTo(x + w * k + w * 0.4, top + w * 0.4); } X.stroke(); }, 1); }
+// a full sack, w wide and h tall to its tie: a slumped foot, its neck gathered and flared over the cord
+function gSack(x, y, w, h, col, d){ const n = w * 0.24, ty = y - h, B = () => { X.beginPath(); X.moveTo(x - n, ty); X.bezierCurveTo(x - w * 0.62, ty + h * 0.2, x - w * 1.12, y - h * 0.28, x - w * 0.86, y - h * 0.04); X.quadraticCurveTo(x, y + h * 0.14, x + w * 0.86, y - h * 0.04); X.bezierCurveTo(x + w * 1.12, y - h * 0.28, x + w * 0.62, ty + h * 0.2, x + n, ty); X.lineTo(x + n * 1.9, ty - h * 0.2); X.quadraticCurveTo(x, ty - h * 0.12, x - n * 1.9, ty - h * 0.2); X.closePath(); };
+  gPart(B, col, d, () => { X.fillStyle = bsh(0.17); X.beginPath(); X.moveTo(x + n * 0.4, ty - h); X.lineTo(x + n * 0.4, ty); X.quadraticCurveTo(x + w * 0.62, y - h * 0.4, x + w * 0.1, y + h * 0.2); X.lineTo(x + w * 2, y + h * 0.2); X.lineTo(x + w * 2, ty - h); X.closePath(); X.fill();
+    X.strokeStyle = 'rgba(70,45,20,0.32)'; X.lineWidth = 0.8; X.beginPath(); for (const k of [-0.5, 0.05, 0.5]) { X.moveTo(x + n * k, ty + 0.5); X.quadraticCurveTo(x + w * k * 0.6, ty + h * 0.14, x + w * k * 0.9, ty + h * 0.32); } X.stroke();
+    X.strokeStyle = gdk('#6e4c2c', d); X.lineWidth = 1.5; X.beginPath(); X.moveTo(x - n * 1.4, ty - 0.2); X.lineTo(x + n * 1.4, ty - 0.2); X.stroke(); }); }
+// a block on the ground, a and b its half-lengths down-right and down-left, h tall: cols [top, left, right], its top
+// drawn in by `taper`; inside(P): what is on it, P(face, u, v)
+function gBlock(x, y, a, b, h, cols, d, inside, taper = 0){ const U = [0.894, 0.447], V = [-0.894, 0.447], at = (i, j, z) => { const k = z ? 1 - taper : 1; return [x + (i * a * U[0] + j * b * V[0]) * k, y + (i * a * U[1] + j * b * V[1]) * k - z * h]; };
+  const F = [[[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], [[-1, 1, 0], [1, 1, 0], [1, 1, 1], [-1, 1, 1]], [[1, 1, 0], [1, -1, 0], [1, -1, 1], [1, 1, 1]]].map(f => f.map(q => at(...q))), P = (f, u, v) => bmix(bmix(F[f][0], F[f][1], u), bmix(F[f][3], F[f][2], u), v);
+  gPart(() => bpath([at(-1, 1, 0), at(1, 1, 0), at(1, -1, 0), at(1, -1, 1), at(-1, -1, 1), at(-1, 1, 1)]), cols[1], d, () => { F.forEach((f, i) => bpoly(f, gdk(cols[i], d))); if (inside) inside(P); X.strokeStyle = blt(0.4); X.lineWidth = 0.9; X.beginPath(); X.moveTo(...at(-1, 1, 1)); X.lineTo(...at(1, 1, 1)); X.lineTo(...at(1, -1, 1)); X.stroke(); X.strokeStyle = bsh(0.35); X.beginPath(); X.moveTo(...at(1, 1, 0)); X.lineTo(...at(1, 1, 1)); X.stroke(); }); }
+// a crate: boards within a frame
+function gCrate(x, y, a, b, h, d){ gBlock(x, y, a, b, h, ['#d3a870', '#c0935a', '#9c7443'], d, P => { const q = (f, u0, u1, v0, v1, c) => bpoly([P(f, u0, v0), P(f, u1, v0), P(f, u1, v1), P(f, u0, v1)], c);
+  for (const f of [1, 2]) { for (const v of [0.4, 0.66]) q(f, 0, 1, v, v + 0.05, bsh(0.22)); const c = gdk(f === 1 ? '#a87c48' : '#866038', d); q(f, 0, 1, 0, 0.17, c); q(f, 0, 1, 0.83, 1, c); q(f, 0, 0.14, 0, 1, c); q(f, 0.86, 1, 0, 1, c); }
+  for (const u of [0.32, 0.66]) q(0, 0, 1, u, u + 0.05, bsh(0.18)); }); }
+// a felled log from its far end to its cut one
+function gLog(a, b, r, d, bark = TREE_BARK){ const th = Math.atan2(b[1] - a[1], b[0] - a[0]), u = [Math.cos(th), Math.sin(th)], n = [-u[1], u[0]], along = (o, s0, s1) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); X.moveTo(a[0] + u[0] * l * s0 + n[0] * o * r, a[1] + u[1] * l * s0 + n[1] * o * r); X.lineTo(a[0] + u[0] * l * s1 + n[0] * o * r, a[1] + u[1] * l * s1 + n[1] * o * r); };
+  gPart(() => { X.beginPath(); X.arc(...a, r, th + Math.PI / 2, th + Math.PI * 1.5); X.arc(...b, r, th - Math.PI / 2, th + Math.PI / 2); X.closePath(); }, bark, d, () => { X.lineCap = 'butt'; X.strokeStyle = blt(0.2); X.lineWidth = r * 0.42; X.beginPath(); along(-0.6, -0.2, 1.2); X.stroke(); X.strokeStyle = bsh(0.26); X.lineWidth = r * 0.8; X.beginPath(); along(0.68, -0.3, 1.3); X.stroke();
+    X.strokeStyle = bsh(0.4); X.lineWidth = 0.9; X.lineCap = 'round'; X.beginPath(); along(-0.22, 0.08, 0.36); along(-0.1, 0.5, 0.72); along(0.2, 0.22, 0.55); X.stroke(); });
+  gPart(() => { X.beginPath(); X.ellipse(...b, r * 0.84, r, 0, 0, 7); }, TREE_CUT, d, () => { X.strokeStyle = 'rgba(120,75,35,0.6)'; X.lineWidth = 0.9; for (const k of [0.66, 0.3]) { X.beginPath(); X.ellipse(...b, r * 0.84 * k, r * k, 0, 0, 7); X.stroke(); } }, 1); }
+function gStump(x, y, w, h, d){ const T = [x, y - h]; gPart(() => { X.beginPath(); X.moveTo(x - w * 0.94, y - h); X.quadraticCurveTo(x - w * 0.94, y - h * 0.3, x - w * 1.18, y + 0.4); X.quadraticCurveTo(x - w * 0.4, y + w * 0.42, x, y + w * 0.56); X.quadraticCurveTo(x + w * 0.4, y + w * 0.42, x + w * 1.18, y + 0.4); X.quadraticCurveTo(x + w * 0.94, y - h * 0.3, x + w * 0.94, y - h); X.closePath(); }, TREE_BARK, d, () => { X.fillStyle = bsh(0.24); X.fillRect(x + w * 0.25, y - h - w, w * 2, h + 2 * w); X.strokeStyle = bsh(0.4); X.lineWidth = 0.9; X.beginPath(); for (const k of [-0.5, -0.1]) { X.moveTo(x + w * k, y - h * 0.62); X.lineTo(x + w * k * 1.1, y + w * 0.1); } X.stroke(); });
+  gPart(() => { X.beginPath(); X.ellipse(...T, w * 0.94, w * 0.47, 0, 0, 7); }, TREE_CUT, d, () => { X.strokeStyle = 'rgba(120,75,35,0.6)'; X.lineWidth = 0.9; for (const k of [0.66, 0.3]) { X.beginPath(); X.ellipse(...T, w * 0.94 * k, w * 0.47 * k, 0, 0, 7); X.stroke(); } }); }
+// a tuft of straw at p, pointing along `an`
+function gTuft(p, an, l, w, d){ const c = Math.cos(an), s = Math.sin(an), q = (u, v) => [p[0] + c * u - s * v, p[1] + s * u + c * v]; gPart(() => bpath([q(-1, -w * 0.5), q(l * 0.8, -w), q(l * 0.75, -w * 0.45), q(l * 1.1, -w * 0.1), q(l * 0.8, w * 0.35), q(l * 0.95, w * 0.95), q(-1, w * 0.5)]), '#e3bd55', d, () => { X.strokeStyle = 'rgba(130,90,25,0.55)'; X.lineWidth = 0.7; X.beginPath(); for (const v of [-0.3, 0.25]) { X.moveTo(...q(0, w * v)); X.lineTo(...q(l * 0.7, w * v * 1.7)); } X.stroke(); }, 1); }
+// a drill dummy: a stuffed sackcloth coat on a cross, straw at its cuffs and hem, a sack for a head
+function gDummy(x, y, k, d){ const Y = v => y - v * k, Xx = v => x + v * k, arm = 10.2;
+  gRods([[[x, y], [x, Y(7)]]], 1.7 * k, '#8a6440', d); gTuft([x, Y(3.4)], Math.PI / 2, 2 * k, 2.3 * k, d);
+  for (const s of [-1, 1]) gTuft([Xx(s * 5.6), Y(arm)], s > 0 ? 0 : Math.PI, 2 * k, 1.35 * k, d);
+  gPart(() => { X.beginPath(); X.moveTo(Xx(-5.9), Y(arm + 1.35)); X.quadraticCurveTo(Xx(-2.4), Y(12), Xx(-1.4), Y(12)); X.lineTo(Xx(1.4), Y(12)); X.quadraticCurveTo(Xx(2.4), Y(12), Xx(5.9), Y(arm + 1.35)); X.lineTo(Xx(5.9), Y(arm - 1.35)); X.lineTo(Xx(2.9), Y(arm - 1.7)); X.quadraticCurveTo(Xx(3.3), Y(5), Xx(3), Y(3)); X.quadraticCurveTo(x, Y(2.2), Xx(-3), Y(3)); X.quadraticCurveTo(Xx(-3.3), Y(5), Xx(-2.9), Y(arm - 1.7)); X.lineTo(Xx(-5.9), Y(arm - 1.35)); X.closePath(); }, '#cbae7d', d, () => { bpoly([[Xx(1), Y(14)], [Xx(1.3), Y(2)], [Xx(8), Y(2)], [Xx(8), Y(14)]], bsh(0.18)); bpoly([[Xx(-8), Y(arm - 0.5)], [Xx(1), Y(arm - 0.5)], [Xx(1), Y(arm - 3)], [Xx(-8), Y(arm - 3)]], bsh(0.1));
+    X.strokeStyle = 'rgba(90,60,25,0.5)'; X.lineWidth = 0.9; X.beginPath(); X.moveTo(Xx(-0.3), Y(11.4)); X.lineTo(Xx(-0.3), Y(3)); for (const v of [9.4, 7.2, 5]) { X.moveTo(Xx(-1.2), Y(v)); X.lineTo(Xx(0.6), Y(v)); } X.stroke(); });
+  gPart(() => { X.beginPath(); X.moveTo(Xx(-1.1), Y(12)); X.bezierCurveTo(Xx(-4), Y(13.4), Xx(-3.2), Y(18), x, Y(18)); X.bezierCurveTo(Xx(3.2), Y(18), Xx(4), Y(13.4), Xx(1.1), Y(12)); X.closePath(); }, '#e0c48f', d, () => { X.fillStyle = bsh(0.16); X.beginPath(); X.ellipse(Xx(3.2), Y(14.4), 2.6 * k, 4 * k, 0.3, 0, 7); X.fill(); });
+  X.save(); X.lineCap = 'round'; X.strokeStyle = gdk('#7a4f2a', d); X.lineWidth = 1.5; X.beginPath(); X.moveTo(Xx(-1.4), Y(12.3)); X.lineTo(Xx(1.4), Y(12.3)); X.stroke(); X.restore(); }
+// an archers' butt: a thick round of bound straw on its easel
+function gTarget(x, y, k, d){ const c = [x, y - 9.4 * k], R = 5 * k, e = 1.5 * k; gRods([[[x + 1.4 * k, y - 11 * k], [x + 3.4 * k, y - 2.2 * k]]], 1.1 * k, '#7a5838', d); gRods([[[x - 1.4 * k, y - 12 * k], [x - 4 * k, y]], [[x + 1.4 * k, y - 12 * k], [x + 4 * k, y]]], 1.2 * k, '#8a6440', d);
+  gPart(() => { X.beginPath(); X.ellipse(c[0] + e, c[1], R * 0.94, R, 0, -Math.PI / 2, Math.PI / 2); X.ellipse(c[0], c[1], R * 0.94, R, 0, Math.PI / 2, Math.PI * 1.5); X.closePath(); }, '#b98f38', d);
+  gPart(() => { X.beginPath(); X.ellipse(...c, R * 0.94, R, 0, 0, 7); }, '#e6c25a', d, () => { for (const [q, col] of [[0.74, '#f5f0e2'], [0.5, '#c8402f'], [0.24, '#f5f0e2']]) { X.beginPath(); X.ellipse(...c, R * 0.94 * q, R * q, 0, 0, 7); X.fillStyle = gdk(col, d); X.fill(); } }); bround(...c, R * 0.94, R, 0.16, 0.24); }
+// spears stood in a rack, points up
+function gRack(x, y, k, d){ const U = [0.894, 0.447], at = (u, h) => [x + U[0] * u * k, y + U[1] * u * k - h * k]; gRods([[at(-6, 0), at(-6, 8)]], 1.2 * k, '#7a5838', d);
+  for (const u of [-3.6, 0, 3.6]) { const a = at(u, 1.4), b = at(u, 13.4), T = at(u, 17.6); gRods([[a, b]], 0.8 * k, '#b07a42', d); gPart(() => bpath([[b[0] - 0.5 * k, b[1] + 0.4], [b[0] - 1.35 * k, b[1] - 1.5 * k], T, [b[0] + 1.35 * k, b[1] - 1.5 * k], [b[0] + 0.5 * k, b[1] + 0.4]]), '#d5dade', d, () => bpoly([[T[0], T[1] - 1], [b[0] + 4 * k, b[1]], [b[0], b[1] + 2]], gdk('#97a0a6', d)), 1); }
+  gRods([[at(6, 0), at(6, 8)], [at(-6, 7.2), at(6, 7.2)]], 1.1 * k, '#8a6440', d); }
+// a heap of hay
+function gHay(x, y, k, d){ const w = 5.6 * k, h = 6.4 * k; gPart(() => { X.beginPath(); X.moveTo(x - w, y + 0.4 * k); X.quadraticCurveTo(x - w * 0.9, y - h * 0.55, x - w * 0.35, y - h * 0.9); X.quadraticCurveTo(x, y - h * 1.12, x + w * 0.35, y - h * 0.9); X.quadraticCurveTo(x + w * 0.9, y - h * 0.55, x + w, y + 0.4 * k); for (let i = 0; i <= 8; i++) { const u = 1 - i / 4; X.lineTo(x + w * u, y + (1 - u * u) * 1.7 * k + (i % 2 ? 0.9 : 0) * k); } X.closePath(); }, '#dfb84e', d, () => { X.fillStyle = bsh(0.17); X.beginPath(); X.moveTo(x + w * 0.15, y - h * 1.2); X.quadraticCurveTo(x + w * 0.45, y - h * 0.3, x - w * 0.5, y + 3 * k); X.lineTo(x + w * 2, y + 3 * k); X.lineTo(x + w * 2, y - h * 1.2); X.closePath(); X.fill();
+  X.strokeStyle = 'rgba(130,90,25,0.55)'; X.lineWidth = 0.9; X.lineCap = 'round'; X.beginPath(); for (const [u, v, l] of [[-0.62, 0.12, 0.2], [-0.34, 0.5, 0.2], [-0.12, 0.2, 0.24], [0.14, 0.62, 0.2], [0.34, 0.22, 0.24], [0.62, 0.1, 0.18], [-0.05, 0.86, 0.12]]) { X.moveTo(x + w * u, y - h * v); X.lineTo(x + w * u * 0.86, y - h * (v + l)); } X.stroke(); }); }
+// a run of fence: round posts with pale sawn tops, the rails behind them one with their run
+function gFence(posts, rails, hs, h, w, k, d, sharp){ for (const y of hs) for (const r of rails) { const q = r.map(p => [p.x, p.y - y]), L = q.slice(1).map((b, i) => [q[i], b]); gRods(L, 1.05 * k, '#8a6440', d); }
+  for (const p of posts.slice().sort((a, b) => a.y - b.y || a.x - b.x)) { const T = p.y - h, r = w; if (sharp) { gPart(() => { X.beginPath(); X.moveTo(p.x - r, p.y); X.quadraticCurveTo(p.x, p.y + r * 1.1, p.x + r, p.y); X.lineTo(p.x + r, T + 2.5 * k); X.lineTo(p.x, T); X.lineTo(p.x - r, T + 2.5 * k); X.closePath(); }, '#94693f', d, () => { bpoly([[p.x - r, T + 2.5 * k], [p.x, T - 1], [p.x + r, T + 2.5 * k], [p.x, T + 3.4 * k]], gdk('#cfa873', d)); X.fillStyle = bsh(0.24); X.fillRect(p.x + r * 0.2, T, r * 2, h + r); }, 1); continue; }
+    gPart(() => { X.beginPath(); X.moveTo(p.x - r, T); X.lineTo(p.x - r, p.y); X.ellipse(p.x, p.y, r, r * 0.5, 0, Math.PI, 0, true); X.lineTo(p.x + r, T); X.ellipse(p.x, T, r, r * 0.5, 0, 0, Math.PI, true); X.closePath(); }, '#8a6440', d, () => { X.fillStyle = bsh(0.24); X.fillRect(p.x + r * 0.2, T, r * 2, h + r); X.beginPath(); X.ellipse(p.x, T, r, r * 0.5, 0, 0, 7); X.fillStyle = gdk('#c9a172', d); X.fill(); }, 1); } }

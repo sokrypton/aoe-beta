@@ -28,7 +28,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) =>
 const len = a => Math.hypot(a[0], a[1], a[2]), norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 const mix = (a, b, t) => a + (b - a) * t, mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 const sm = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
-const COL = { body: '#2f9e78', lit: '#4dba8e', dark: '#1f775c', belly: '#ecdfa4', fin: '#d9442f', finDark: '#a82f23', bone: '#f1e7c9', eye: '#ffd23a', whisk: '#e9b84c', ink: '#0b1510' };
+const COL = { body: '#2f9e78', shadeC: '#1f7758', lit: '#4dba8e', dark: '#1f775c', belly: '#ecdfa4', fin: '#d9442f', finDark: '#a82f23', bone: '#f1e7c9', eye: '#ffd23a', whisk: '#e9b84c', ink: '#0b1510' };
 let parts, under, shade, foam;
 const polyP = pts => { let a2 = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a2 += p[0] * q[1] - q[0] * p[1]; }
   const o = a2 < 0 ? pts.slice().reverse() : pts; X.moveTo(o[0][0], o[0][1]); for (let i = 1; i < o.length; i++) X.lineTo(o[i][0], o[i][1]); X.closePath(); };
@@ -64,7 +64,13 @@ function cordUp(col, pts, wd, bias){
   for (let i = 0; i < n; i++) parts.push({ d: (dep(pts[i]) + dep(pts[i + 1])) / 2 + bias, draw(){ X.lineCap = 'round'; seg(i, COL.ink, OUT); seg(i - 1, col, 0); seg(i + 1, col, 0); seg(i, col, 0); } }); }
 // A skin: one surface round a line of stations { c, n (up), z (across), ry, rz, arc (how far round its pale underside
 // reaches) }. Its facets that face the view are painted in four tones; its outline is the edges where it turns away.
+const LIGHT = norm([-0.42, 0.42, 0.8]), wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+// the part of a station's near side whose slope to the light is under (g -1) or over (g 1) t: m + 1 points across it
+function band(q, g, t, m = 4){ const A = v => [dot(q.n, v) / q.ry, dot(q.z, v) / q.rz], [a, b] = A(VIEW), [c, d] = A(LIGHT), psi = Math.atan2(b, a), M = Math.hypot(c, d) * Math.min(q.ry, q.rz) || 1e-6;
+  const mid = wrapA(Math.atan2(d, c) + (g < 0 ? Math.PI : 0) - psi), w = Math.acos(Math.max(-1, Math.min(1, g * t / M))), lim = x => Math.max(-Math.PI / 2, Math.min(Math.PI / 2, x)), lo = lim(mid - w), hi = lim(mid + w);
+  return Array.from({ length: m + 1 }, (_, i) => { const th = psi + lo + (hi - lo) * i / m; return add(add(q.c, q.n, Math.cos(th) * q.ry), q.z, Math.sin(th) * q.rz); }); }
 function skin(st, bias = 0, at = null){ const R = 12;
+  const bands = [[COL.shadeC, st.map(q => band(q, -1, 0.3))], [COL.lit, st.map(q => band(q, 1, 0.8))]];
   const rings = st.map(q => Array.from({ length: R }, (_, k) => { const a = k / R * TAU; return add(add(q.c, q.n, Math.cos(a) * q.ry), q.z, Math.sin(a) * q.rz); }));
   // the outline: where each station's round section turns away from the view — its true edge, not a facet's, so the
   // line runs unbroken from station to station (a facet's edge steps sideways between stretches, and shows as ticks)
@@ -78,6 +84,7 @@ function skin(st, bias = 0, at = null){ const R = 12;
       vis[k] = dot(o, VIEW) > 0; if (!vis[k]) continue;
       const c = clip([rA[k], rA[(k + 1) % R], rB[(k + 1) % R], rB[k]]); if (c.pts.length < 3) continue; if (c.cut.length === 2) cuts.push(c.cut.map(pj));
       fill[arc > 0 && -co > Math.cos(arc) ? 3 : o[2] < -0.35 ? 2 : 0][1].push(c.pts.map(pj)); }
+    { const own = fill.splice(1, 2); for (const [col, bs] of bands) { const l = []; for (let k = 0; k < 4; k++) { const c = clip([bs[i][k], bs[i][k + 1], bs[i + 1][k + 1], bs[i + 1][k]]); if (c.pts.length > 2) l.push(c.pts.map(pj)); } fill.splice(fill.length - 1, 0, [col, l]); } fill.splice(1, 0, own[1]); }
     for (const g of [0, 1]) { let a = SIL[i][g], b = SIL[i + 1][g]; if (a[2] < 0 && b[2] < 0) continue;
       if (a[2] < 0) a = mix3(a, b, a[2] / (a[2] - b[2])); else if (b[2] < 0) b = mix3(b, a, b[2] / (b[2] - a[2])); edges.push([pj(a), pj(b)]); }
     parts.push({ d: at == null ? (dep(A.c) + dep(B.c)) / 2 + bias : at + 0.001 * (dep(A.c) + dep(B.c)), draw(){

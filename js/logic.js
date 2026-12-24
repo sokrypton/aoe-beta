@@ -1889,7 +1889,7 @@ function damageEntity(attacker, target){
   target.hp -= dmg;
   // A killing blow only knocks the dragon out: it keeps 1 hp and drops asleep where it stands (updateDragonBehavior).
   // (ridden, it is brought down: its ride ends and it limps home to sleep it off)
-  if (isLairBeast(target) && target.hp <= 0) { target.hp = 1; target.spent = true; target.jet = 0; if (target.utype === 'dragon' && dragonAloft(target)) dragonEndRide(target); else { if (seadragonRidden(target)) seadragonEndRide(target); target.awake = false; target.target = null; clearUnitPath(target); }
+  if (isLairBeast(target) && target.hp <= 0) { target.hp = 1; target.spent = true; target.jet = 0; if (target.utype === 'dragon' && dragonAloft(target)) dragonEndRide(target); else if (seadragonRidden(target)) seadragonEndRide(target); else if (!target.homing) { target.awake = false; target.target = null; clearUnitPath(target); }
     if (window.playSound) window.playSound('dragon_groan', target.x, target.y); }
 
   // Combat sound + particles. Sheep don't get the steel clash — the bleat
