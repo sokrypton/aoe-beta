@@ -3704,6 +3704,12 @@ if ( vShW.w > 0.5 ) {
     const geo = own(new THREE.BufferGeometry()); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setIndex(I); geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, mat(col)); m.userData.hullGeo = geo; g.add(m); return m;
   }
+  // A limb whose line changes from pose to pose (a leg, a swinging tail): a rig moves parts, not the shape baked in one,
+  // so it follows this by the ring, as it does a tube's, each ring its own radius.
+  function artBend(g, col, pts, rs){
+    const rec = { pts: pts.map(p => V3(p)), rs, r: 1, col }, m = RIG_LIGHT ? new THREE.Object3D() : artLimb(g, col, pts, rs);
+    m.userData.tubeRec = rec; if (RIG_LIGHT) g.add(m); return m;
+  }
   // paint on a surface: no outline of its own
   const artDab = (...a) => { const m = blob(...a); delete m.userData.hullGeo; return m; };
   const artQuad = (a, c, b, n) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, u = 1 - t; return [0, 1].map(k => u * u * a[k] + 2 * u * t * c[k] + t * t * b[k]); });
@@ -3719,7 +3725,7 @@ if ( vShW.w > 0.5 ) {
     shell(hemOf(tc), -5.4, 2, 70, 0.12); delete shell(tc, -4.9, 1.5, 63, 0.24).userData.hullGeo;
     [[-5.4, -2.7, -1.2], [-4.6, 2.7, -1.2], [4.6, -2.7, 1], [5.4, 2.7, 1]].forEach(([x, z, bend], i) => {
       const [dx, lift] = (pose.legs && pose.legs[i]) || [0, 0], hy = 3.9 - lift;
-      artLimb(g, legC, [H(x, -5, z), G(x + bend * (0.25 + lift * 0.45) + dx * 0.5, (-5 - B + hy) / 2, z), G(x + dx, hy, z)], R([1.35, 0.98, 0.78]));
+      artBend(g, legC, [H(x, -5, z), G(x + bend * (0.25 + lift * 0.45) + dx * 0.5, (-5 - B + hy) / 2, z), G(x + dx, hy, z)], R([1.35, 0.98, 0.78]));
       blob(g, '#241408', ...G(x + dx + 0.3, hy + 0.4, z), r(1.3), r(0.75), r(1.1)); });
     const pv = (parent, at3, name) => { const q = new THREE.Group(), inner = new THREE.Group(); q.position.set(...at3); q.name = name; inner.position.set(...at3.map(v => -v)); q.add(inner); parent.add(q); return inner; };
     const N = pv(g, H(4.5, -7.5), 'horseNeck'), on = ps => ps.map(([x, y]) => H(x, y));
@@ -3734,7 +3740,7 @@ if ( vShW.w > 0.5 ) {
     eyes(head, r(1.9), r(0.5), 0, r(2.4), r(2.35), r(2.2), 0.15, 0.4, 0.9, r(0.55));
     for (const s of [-1, 1]) artLimb(head, coat, [p(0, 1.7, s * 1.15), p(-0.5, 3.3, s * 1.35), p(-1.1, 4.7, s * 1.25)], R([0.75, 0.8, 0.12]), 0.7);   // pricked ears
     artLimb(head, mane, [p(-0.6, 2.15), p(1, 2.4), p(2.4, 1.9)], R([0.9, 0.8, 0.3]));                                     // forelock
-    const tl = pose.tail || 0; artLimb(pv(g, H(-8.2, -7.6), 'horseTail'), mane, on(artQuad([-8.2, -8.2], [-11.6 - 2 * tl, -6.4 - 2.5 * tl], [-10 - 4.6 * tl, 0.4 - 5 * tl], 6)), R([0.8, 1.15, 1.4, 1.5, 1.35, 0.95, 0.3]));
+    const tl = pose.tail || 0; artBend(pv(g, H(-8.2, -7.6), 'horseTail'), mane, on(artQuad([-8.2, -8.2], [-11.6 - 2 * tl, -6.4 - 2.5 * tl], [-10 - 4.6 * tl, 0.4 - 5 * tl], 6)), R([0.8, 1.15, 1.4, 1.5, 1.35, 0.95, 0.05]));
   }
   const SHEEP_WHITE = '#fbf7ea';
   // The sheep's new face on sheepModel's body: a plain round head with one short line for a mouth, a curly fringe, a tail; whiter wool
@@ -6875,6 +6881,7 @@ if ( vShW.w > 0.5 ) {
     const fr = path.computeFrenetFrames(RIG_SEG, false);
     for (let i = 0; i <= RIG_SEG; i++) {
       const P = path.getPointAt(i / RIG_SEG);
+      if (rec.rs) { const f = i / RIG_SEG * (rec.rs.length - 1), k = Math.min(rec.rs.length - 2, Math.floor(f)), r = rec.rs[k] + (rec.rs[k + 1] - rec.rs[k]) * (f - k); fr.normals[i].multiplyScalar(r); fr.binormals[i].multiplyScalar(r); }
       _rm.makeBasis(fr.tangents[i], fr.normals[i], fr.binormals[i]).setPosition(P).premultiply(M);
       _rm.toArray(out, at + i * 16);
     }
