@@ -19,7 +19,7 @@
   const isB = () => labIsBuilding(S.unit), scale = () => S.zoom || Math.min(1, shell.view().w / 760, shell.view().h / 560) * (isB() ? isWallBtype(S.unit) || isGateBtype(S.unit) ? 1.9 : Math.min(5, 10 / (BLDGS[S.unit].w + 1)) : FIT[S.unit] || 6);
   // ticks in one turn of the action: what the slider covers
   const ticks = () => { const u = S.unit, a = S.action, ut = UNITS[u];
-    if (a === 'die') return 4.1 * TPS; if (isB()) return ({ 'going up': 10, open: 5 }[a] || 4) * TPS;
+    if (a === 'die') return LAB_BOATS.includes(u) ? (wreckEnd(u) + 800) / 1000 * TPS : 4.1 * TPS; if (isB()) return ({ 'going up': 10, open: 5 }[a] || 4) * TPS;
     if (u === 'seadragon') return ({ wake: 12, swim: 10, leap: SEADRAGON.LAB_LEAP, attack: SEADRAGON.LAB_ATTACK }[a] || 6) * TPS;
     if (u === 'dragon') return ({ wake: 12, roar: 3, breathe: 3.2 }[a] || 4) * TPS;
     if (a === 'setup') return 2 * TREB_SETUP + T30(60); if (a === 'attack') return ut.rof + 1;
@@ -118,10 +118,10 @@
       if (S.ground && !sea) { X.strokeStyle = 'rgba(255,255,255,0.25)'; X.lineWidth = 0.5; const gy = cy + HALF_TH + 5 * UNIT_SCALE; X.beginPath(); X.moveTo(cx - 30, gy); X.lineTo(cx + 30, gy); X.stroke(); } // (the feet: drawUnit's ground, art y 5; on the cell's own whole pixel, as drawUnit rounds its anchor: mapToScreen's fraction shook it)
       if (S.action === 'die') { // the real corpse sequence on a loop: ~2.6s of the death, then a beat of the late stage
         face(u, u.__d);   // (the corpse keeps its facing: a mirrored view's wreck is drawn mirrored)
-        const t = (T % ticks()) / TPS * 1000, age = S.deathAge != null ? S.deathAge : t < 2600 ? t : 12500 + (t - 2600);   // (S.deathAge, ms: a pinned moment)
+        const t = (T % ticks()) / TPS * 1000, age = S.deathAge != null ? S.deathAge : t < 2600 || LAB_BOATS.includes(S.unit) ? t : 12500 + (t - 2600);   // (S.deathAge, ms: a pinned moment)
         if (u.utype === 'sheep') { u.utype = 'sheep_carcass'; u.team = GAIA_TEAM; }
         if (u.utype === 'sheep_carcass') { const st = sheep2DState.get(u.id); if (st) st.deadAt = performance.now() - (S.deathAge != null ? S.deathAge : t); u.hp = S.food != null ? S.food : 100; u.maxHp = 100; drawUnit(u); }   // (S.food: the food left, 100 → 0)
-        else drawCorpse({ type: 'corpse', utype: u.utype, x: u.x, y: u.y, team: u.team, id: u.id, facing: u.facing, female: u.female, dir: u.__d, carrying: u.utype === 'tradecart' ? 40 : 0, ageMs: age });
+        else drawCorpse({ type: 'corpse', utype: u.utype, x: u.x, y: u.y, team: u.team, id: LAB_BOATS.includes(S.unit) ? 0 : u.id, facing: u.facing, female: u.female, dir: u.__d, carrying: u.utype === 'tradecart' ? 40 : 0, ageMs: age });
       } else {
         if (u.__carcass) drawUnit(u.__carcass);
         if (u.__boat && u.__prey) drawUnit(u.__boat);

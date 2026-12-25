@@ -3849,7 +3849,7 @@ if ( vShW.w > 0.5 ) {
     const SQ = { x: -1, foot: 1.6, top: 31, y0: 10.5, y1: 27, half: 11, belly: 3.2 };
     if (pose.live) { if (!pose.oars) ferrySquare(body, tc, SQ, {}, 'spars');   // (its moving parts: boatModel's)
       boatLiveParts(body, FERRY_SPEC, pose.oars, fR(0.5), (grp, flap) => ferrySquare(grp, tc, SQ, { flap }, 'cloth'), grp => ferrySquare(grp, tc, SQ, { furl: true }, 'cloth')); return g; }
-    if (pose.oars) FERRY_ROW.forEach((x, j) => ferryOars(body, pose, x, !!pose.hang || j >= (pose.rowers == null ? 9 : pose.rowers), W(x - 3.5) - 0.3));
+    if (pose.oars) FERRY_SPEC.rows.forEach(([x, wz], j) => ferryOars(body, pose, x, !!pose.hang || j >= (pose.rowers == null ? 9 : pose.rowers), wz));
     else ferrySquare(body, tc, SQ, { ...pose, furl: (pose.furl || 0) > 0.5 });
     body.rotation.order = 'ZXY'; body.rotation.x = pose.roll || 0; body.rotation.z = pose.pitch || 0; body.position.y = ar(pose.bob || 0);
     return g;
@@ -4382,7 +4382,12 @@ if ( vShW.w > 0.5 ) {
     if (opt.unit === 'fishingship' || opt.unit === 'ferry' || opt.unit === 'barge') { // its pose rides opt.eq (soldierPose); the lab's: a slow rock, or making way
       const hullOf = (tc, p) => opt.unit === 'ferry' ? ferryModel(tc, p) : opt.unit === 'barge' ? bargeModel(tc, p) : boatModel(tc, p);
       const e2 = opt.eq || { bob: 0.8 * Math.sin(2 * Math.PI * t), roll: 0.07 * Math.sin(2 * Math.PI * t + 1), pitch: kind === 'walk' ? 0.04 : 0, sail: kind === 'walk' ? 1 : 0.35, furl: kind === 'walk' ? 0 : 1, net: 0 };
-      if (kind === 'die') { const u = Math.min(1, t * 1.2); g.add(hullOf(tc, { bob: -6 * u * u, roll: 0.45 * u, pitch: 0.3 * u * u, sail: 0 })); g.userData.fade = 1 - u; addHulls(g, true); fadeTo(g, g.userData.fade); return g; }
+      if (kind === 'die') { const whole = L => hullOf(tc, { oars: L.oars, hang: L.oars, sail: L.furl ? 0 : 0.35, furl: L.furl });
+        if (opt.eq) { g.add(whole(opt.eq)); addHulls(g, true); return g; }                       // (the game's: the boat as it was lost, leant and sunk by boatWreck)
+        const age = t * wreckEnd(opt.unit), boat = whole({ oars: opt.unit !== 'barge' && !opt.sails, furl: 0 }), bits = wreckBitsModel(opt.unit, 0, tc); g.add(boat, bits);
+        addHulls(g, true); boat.visible = wreckLean(boat, opt.unit, 0, age); wreckFloat(bits, opt.unit, 0, age);
+        wreckFoam3D(opt.unit, 0, age, (x, z, a, b, yaw, al) => { const m = new THREE.Mesh(unitSphere(), new THREE.MeshBasicMaterial({ color: WAKE_COL, transparent: true, opacity: al, depthWrite: false })); m.position.set(x, 0.012, z); m.scale.set(a, 0.002, b); m.rotation.y = yaw; g.add(m); });
+        return g; }
       g.add(hullOf(tc, e2)); addHulls(g, true); return g; }
     if (opt.unit === 'trebuchet') { // the game's pose rides opt.eq; the lab's comes from the action and its phase
       const eq = opt.eq, lab = kind === 'setup' ? { s: t < 0.45 ? t / 0.45 : t < 0.55 ? 1 : (1 - t) / 0.45 } :   // (setup: unpacking, a beat set up, packing again — as lab2d's loop)
@@ -4761,6 +4766,7 @@ if ( vShW.w > 0.5 ) {
       const age = corpseAge(c);
       if (age >= CORPSE_LIFE) continue;
       if (world && _uFr.fr) { _uFr.s.center.set(c.x + 0.5, 0.3, c.y + 0.5); if (!_uFr.fr.intersectsSphere(_uFr.s)) continue; } // (off screen: no model — a battlefield's dead outnumber the living in view)
+      if (isNavalUnit(c)) { boatWreck(c, age); continue; }
       used.add('c' + c.id);
       if (c.utype === 'villager' || MIL3D.has(c.utype)) { villagerCorpse(c, age); continue; }
       let r = corpseModels.get(c.id);
@@ -4785,7 +4791,43 @@ if ( vShW.w > 0.5 ) {
       }
     }
     for (const [id, r] of corpseModels) if (!used.has('c' + id)) { dropCorpse(r); corpseModels.delete(id); }
+    for (const [id, r] of boatWrecks) if (r.seen !== frame) { dropWreck(r); boatWrecks.delete(id); }
     for (const [id, r] of vilCorpses) if (!used.has('c' + id)) { dropVillager(r); scene.remove(r.blood); r.blood.geometry.dispose(); r.blood.material.dispose(); vilCorpses.delete(id); }
+  }
+  // A sinking boat (render-units wreckPose, wreckBits, wreckFoam: the 2D's). Leant and let down as one, solid; the sea's
+  // own surface hides what is under it and fills its open top.
+  function wreckLean(o, ut, id, age){ const q = wreckPose(ut, id, age); o.rotation.order = 'YZX'; o.rotation.x = q.roll; o.rotation.z = q.pitch; o.position.y = ar(q.bob); return q.u < 1; }
+  function wreckBitsModel(ut, id, tc){
+    const g = new THREE.Group();
+    for (const b of wreckBits(ut, id)) { const o = new THREE.Group(); g.add(o);
+      if (b.k === 'p') { const l = b.long / 2; boxAt(o, b.i % 2 ? BOAT_COL.deck : BOAT_OPEN.inside, ar(-l), ar(-1.7), ar(l), ar(1.7), ar(-0.7), ar(0.7), 'hull'); }
+      else if (b.k === 'b') { const geo = own(new THREE.LatheGeometry([[0, -4.6], [2.5, -4.6], [3.2, -1.8], [3.2, 1.8], [2.5, 4.6], [0, 4.6]].map(([x, y]) => new THREE.Vector2(ar(x), ar(y))), segs(14))), m = new THREE.Mesh(geo, mat(BOAT_COL.deck)); m.rotation.z = -Math.PI / 2; m.userData.hullGeo = geo; o.add(m);
+        for (const x of [-2.4, 2.4]) { const h = new THREE.Mesh(own(new THREE.CylinderGeometry(ar(3.2), ar(3.2), ar(0.8), segs(14), 1, true)), mat(BOAT_COL.strake)); h.rotation.z = -Math.PI / 2; h.position.x = ar(x); o.add(h); } }
+      else { blob(o, b.i % 4 ? TC_CANVAS.tan : tc, 0, 0, 0, ar(4), ar(0.75), ar(4)); blob(o, FM.iron, 0, ar(0.7), 0, ar(1.3), ar(0.6), ar(1.3)); } }
+    return g;
+  }
+  function wreckFloat(g, ut, id, age, dry){
+    wreckBits(ut, id).forEach((b, i) => { const o = g.children[i], q = dry && dry[i] ? null : wreckBitAt(b, age); o.visible = !!q; if (!q) return;
+      o.position.set(ar(q.x), ar(q.y), ar(q.z)); o.rotation.order = 'YZX'; o.rotation.set(q.roll, q.yaw, q.pitch); });
+  }
+  // (its foam, flat dabs — put(x, z, half length, half width, yaw, alpha), tiles in the boat's own heading)
+  function wreckFoam3D(ut, id, age, put){
+    const dash = (a, b, w, al) => put(ar((a[0] + b[0]) / 2), ar((a[1] + b[1]) / 2), ar(Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.56), ar(w), -Math.atan2(b[1] - a[1], b[0] - a[0]), al);
+    wreckFoam(ut, age, (x, z, r, a, ring) => { if (!ring) { put(ar(x), ar(z), ar(r), ar(r), 0, a); return; }
+      const N = 28, at = i => [x + r * Math.cos(i / N * Math.PI * 2), z + r * Math.sin(i / N * Math.PI * 2)]; for (let i = 0; i < N; i++) dash(at(i), at(i + 1), 0.6, a); });
+    const q = wreckPose(ut, id, age), m = boatPose(q), S = wreckSpec(ut); if (q.u < 1) for (const s of wreckLaps(wreckHull(S, m))) dash(s.a, s.b, 1.1, 0.6);
+  }
+  const boatWrecks = new Map(), dropWreck = r => { dropVillager(r); if (r.bits) { scene.remove(r.bits); r.bits.traverse(o => { if (o.geometry && o.geometry.userData.own) o.geometry.dispose(); }); } };
+  function boatWreck(c, age){
+    const ut = c.utype; if (age >= wreckEnd(ut)) return;                         // (dropped by updateCorpses' sweep)
+    let r = boatWrecks.get(c.id); const L = wreckLook(c), tc = teamColor(c.team), cx = c.x + 0.5, cz = c.y + 0.5;
+    if (!r) boatWrecks.set(c.id, r = { obj: null, key: '', x: cx, z: cz });
+    r.age = age; r.seen = frame;
+    const opt = { unit: ut, eq: { oars: L.oars, furl: L.furl } }, key = vilKey('die', 0, false, opt), fr = vilFrame(key, 'die', 0, false, opt, r); if (fr) useVilFrame(r, key, fr, tc);
+    if (r.obj) { r.obj.position.set(cx, 0, cz); r.obj.visible = wreckLean(r.obj, ut, c.id, age); r.obj.rotation.y = -L.h; }
+    if (!r.bits) { const was = POLY; POLY = 0.6; try { r.bits = wreckBitsModel(ut, c.id, tc); addHulls(r.bits, true); } finally { POLY = was; } r.bits.position.set(cx, 0, cz); r.bits.rotation.y = -L.h; scene.add(r.bits); }
+    wreckFloat(r.bits, ut, c.id, age, L.dry);
+    const co = Math.cos(L.h), sn = Math.sin(L.h); wreckFoam3D(ut, c.id, age, (x, z, a, b, yaw, al) => foamBit(c.x + x * co - z * sn, c.y + x * sn + z * co, a, b, yaw - L.h, al));
   }
   // A villager's corpse: the lab's staged death (buckle, fall, lie) played on the
   // corpse's age, its own blood pool, then the bones — faded out by CORPSE_LIFE.
@@ -4797,7 +4839,7 @@ if ( vShW.w > 0.5 ) {
       const v = RIG_DIRV[c.dir] || [1, 0]; vilCorpses.set(c.id, r = { lookId: c.id, obj: null, key: '', blood, yaw: -Math.atan2(v[1], v[0]) });
     }
     // the lab's death on the corpse's age: the fall (≤1.8s, 50ms steps), then the bones (or the weathered wreck)
-    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' || ut === 'fishingship' || ut === 'ferry' || ut === 'barge' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
+    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
     if (ut === 'tradecart') opt.load = (c.carrying || 0) > 0;                  // the corpse keeps the load it died with
     const bones = age >= CORPSE_SKEL, lab = bones ? DIE_LAB.skel + 10 : Math.min(age, 1800), step = bones ? -1 : Math.floor(lab / 50);
     r.x = c.x + 0.5; r.z = c.y + 0.5;                                              // (where it lies: the rig's detail follows the distance, as a living unit's)
@@ -8307,7 +8349,7 @@ if ( vShW.w > 0.5 ) {
     corpseModels.clear();
     dropFalls();
     for (const [id, r] of vilCorpses) { dropVillager(r); scene.remove(r.blood); r.blood.geometry.dispose(); r.blood.material.dispose(); }
-    vilCorpses.clear(); for (const r of crewRigs.values()) dropVillager(r); crewRigs.clear();
+    vilCorpses.clear(); for (const r of boatWrecks.values()) dropWreck(r); boatWrecks.clear(); for (const r of crewRigs.values()) dropVillager(r); crewRigs.clear();
     tickPos.clear(); farmLive.clear(); lastPh.clear();
   }
 

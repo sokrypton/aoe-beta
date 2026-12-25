@@ -200,13 +200,9 @@ function drawCorpse(c){
   // Wooden vehicles get their own break-apart wreck sequences — they don't
   // topple like bodies (the cart's ox falls separately; the ram caves in).
   if (c.utype === 'tradecart') { drawTradeCartCorpse(c, sx, sy, age, alpha); return; }
-  if (isNavalUnit(c)) { // it lists and goes down by the stern, fading under; rings spread where it was
-    const u = Math.min(1, age / 2600), sink = u * u;
+  if (isNavalUnit(c)) {
     if (!corpseImpactFxDone.has(c.id)) { corpseImpactFxDone.add(c.id); spawnParticles(c.x, c.y, '#c9a15e', 8, 0.04, 1.8); }
-    if (sink < 1) { X.save(); X.globalAlpha = alpha * (1 - sink); X.translate(sx, sy); X.scale(UNIT_SCALE, UNIT_SCALE);
-      { const r = boatRig2D((c.dir !== undefined ? c.dir : 7) * Math.PI / 4, { bob: -6 * sink, roll: 0.45 * u, pitch: 0.3 * sink, sail: 0, net: 0 }, teamColor(c.team), boatSpec(c)); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; r.base(); paintParts(r.rig); X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; r.skin(); } X.restore(); }
-    const r = (age % 1400) / 1400; X.save(); X.globalAlpha = alpha * (1 - r) * 0.6 * (age < 5000 ? 1 : 0); X.strokeStyle = '#ecf6f8'; X.lineWidth = 1.5;
-    X.beginPath(); X.ellipse(sx, sy, 6 + 22 * r, 3 + 11 * r, 0, 0, Math.PI * 2); X.stroke(); X.restore(); return; }
+    drawBoatWreck(c, sx, sy, age); return; }
   if (c.utype === 'ram') { drawRamCorpse(c, sx, sy, age, alpha); return; }
   if (c.utype === 'trebuchet') { // its collapse (trebWreck), chips at the blow and dust where each piece lands
     for (const [k2, at, n] of [['hit', 0, 10], ...Object.entries(TREB_DIE).map(([g, a]) => [g, a, g.startsWith('frame') || g === 'arm' ? 9 : 6])]) if (age >= at && !corpseImpactFxDone.has(c.id + ':' + k2)) {
@@ -920,14 +916,16 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
     const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
     let nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; if ((nn[2] > 0) !== (sd === 1)) nn = nn.map(v => -v);
     quads.push({ sd, i, pts: [a, b, c, d].map(P), vis: k.faces(nn) > 0 }); }
-  const tr = { pts: [G[0][0], G[0][1], Wl[0][1], Wl[0][0]].map(P), vis: k.faces([-1, 0, 0]) > 0 };
-  const bw = { pts: [G[n - 1][0], G[n - 1][1], Wl[n - 1][1], Wl[n - 1][0]].map(P), vis: k.faces([1, 0, 0]) > 0 };
+  const turned = v => cartRot(cartRot(v, 'x', pose.roll || 0), 'z', pose.pitch || 0);   // (a face's normal as it lies: a wreck's hull tips right up)
+  const tr = { pts: [G[0][0], G[0][1], Wl[0][1], Wl[0][0]].map(P), vis: k.faces(turned([-1, 0, 0])) > 0 };
+  const bw = { pts: [G[n - 1][0], G[n - 1][1], Wl[n - 1][1], Wl[n - 1][0]].map(P), vis: k.faces(turned([1, 0, 0])) > 0 };
+  const keel = pose.pitch && k.faces(turned([0, -1, 0])) > 0 ? Wl.map(q => P(q[0])).concat(Wl.map(q => P(q[1])).reverse()) : null;   // (its bottom)
   const vis = (sd, i) => i >= 0 && i < n - 1 && quads[sd * (n - 1) + i].vis;
   const strake = (sd, i) => { const [xa, wa, ya] = H[i], [xb, wb, yb] = H[i + 1], z = sd ? 1 : -1;
     return [P(m([xa, ya - 1.2, z * wa * 0.98])), P(m([xb, yb - 1.2, z * wb * 0.98])), P(m([xb, yb - 2.4, z * wb * 0.93])), P(m([xa, ya - 2.4, z * wa * 0.93]))]; };
-  const base = () => {
+  const base = shut => {   // (shut: its open top turned away)
     if (window._maskDraw) { X.fillStyle = '#000'; X.beginPath(); path(sil); X.fill(); return; }
-    X.fillStyle = BOAT_COL.hull; X.beginPath(); path(sil); X.fill(); X.stroke();
+    X.fillStyle = BOAT_COL.hull; X.beginPath(); path(sil); X.fill(); X.stroke(); if (shut) return;
     X.fillStyle = BOAT_COL.deck; X.beginPath(); path(rim); X.fill();   // (the gunwale's top: it faces up — the light wood, pov3d's rim)
     X.save(); X.beginPath(); path(open); X.clip();
     X.fillStyle = S.open ? S.open.inside : BOAT_COL.inside; X.fill(); X.fillStyle = S.open ? S.open.floor : BOAT_COL.deck; X.beginPath(); path(floor); X.fill();
@@ -951,6 +949,7 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
     X.fillStyle = BOAT_COL.hull; X.beginPath();
     for (const q of quads) if (q.vis) path(q.pts); if (tr.vis) path(tr.pts); if (bw.vis) path(bw.pts); X.fill();
     X.fillStyle = BOAT_COL.strake; X.beginPath(); for (const q of quads) if (q.vis) path(strake(q.sd, q.i)); X.fill();
+    if (keel) { X.fillStyle = shadeHex(BOAT_COL.hull, 0.72); X.beginPath(); path(keel); X.fill(); }
     { const o0 = P([0, 0, 0])[0], mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], foot = ([a, b, c, d]) => path([mix(a, d, 0.66), mix(b, c, 0.66), c, d]);
       X.fillStyle = 'rgba(30,14,8,0.2)'; X.beginPath(); for (const q of quads) if (q.vis && P([0, 0, q.sd ? 1 : -1])[0] > o0) path(q.pts); if (tr.vis && P([-1, 0, 0])[0] > o0) path(tr.pts); if (bw.vis && P([1, 0, 0])[0] > o0) path(bw.pts); X.fill();
       X.fillStyle = 'rgba(30,14,8,0.22)'; X.beginPath(); for (const q of quads) if (q.vis) foot(q.pts); if (tr.vis) foot(tr.pts); if (bw.vis) foot(bw.pts); X.fill(); }
@@ -974,12 +973,12 @@ function boatRig2D(h, pose, tc, S = BOAT_SPEC){
     for (const q of quads) if (q.vis) { X.moveTo(...q.pts[0]); X.lineTo(...q.pts[1]); }
     if (tr.vis) { X.moveTo(...tr.pts[0]); X.lineTo(...tr.pts[1]); }
     X.stroke();
-    if (S === BOAT_SPEC && k.faces([1, 0, 0]) > 0) { const [bx, , by] = H[n - 1], a = P(m([bx + 0.2, by + 0.7, 0])), b = P(m([bx + 0.2, 0, 0])); X.save(); X.lineCap = 'round';
+    if (S === BOAT_SPEC && k.faces(turned([1, 0, 0])) > 0) { const [bx, , by] = H[n - 1], a = P(m([bx + 0.2, by + 0.7, 0])), b = P(m([bx + 0.2, 0, 0])); X.save(); X.lineCap = 'round';
       for (const [c, w] of [['#000', 4.6], [BOAT_COL.mast, 2.2]]) { X.strokeStyle = c; X.lineWidth = w / UNIT_SCALE; X.beginPath(); X.moveTo(...a); X.lineTo(...b); X.stroke(); } X.restore(); } };
   // its fittings (S.deco: posts, shields), each with the side it stands on (sd: −1 port .. 1 starboard, 0 an end), apart from the rig
   // (pose.part — drawBoatBody's split: 'hull' this far and no further, kept a heading; 'moving' the oars or the rig
   // alone, every frame. None: the whole boat, as the pose says — a wreck's)
-  const deco = S.deco && pose.part !== 'moving' ? S.deco(tc).map(f => { f.make(k, m); return { sd: f.sd, end: f.end, parts: k.parts.splice(0, k.parts.length) }; }) : [];
+  const deco = S.deco && pose.part !== 'moving' ? S.deco(tc).map(f => { f.make(k, m); return { sd: f.sd, end: f.end, at: f.at, parts: k.parts.splice(0, k.parts.length) }; }) : [];
   const stand = S.stand && pose.part !== 'moving' ? (S.stand(k, m), k.parts.splice(0, k.parts.length)) : [];
   if (stand.length && pose.part == null) deco.push({ sd: 0, end: -1, parts: stand });
   if (S.live && pose.part == null) for (const f of S.live(tc, pose)) { f.make(k, m); deco.push({ sd: f.sd, end: f.end, parts: k.parts.splice(0, k.parts.length) }); }   // (the whole boat, a wreck: its moving fitting with the rest)
@@ -1185,7 +1184,7 @@ const FERRY_SPEC = { open: BOAT_OPEN, planks: { deck: [-0.66, -0.33, 0, 0.33, 0.
   deco: tc => [
     ...[-1, 1].map(e => ({ sd: 0, end: e, make: (k, m) => {  const c = artCurve([[23.1, 0.4], [23.3, 4], [24, 8], [25.4, 12], [25.8, 15.4], [24.6, 17.8], [22.8, 17.6], [22.4, 16]], 4), ps = c.map(([x, y]) => m([e * x * FERRY_LX, y, 0])), r = ps.map((_, i) => 1.75 - 0.85 * i / (ps.length - 1)); const d = k.tube(BOAT_COL.mast, ps, r, 'boat').d; artTube(k, ps, r, d + 0.0001, 'boat', 0.8, null, ART_HIDE); } })),
     ...[-1, 1].flatMap(sd => Array.from({ length: 6 }, (_, i) => { const [x, y, z, r] = ferryShieldAt(i, sd);
-      return { sd, make: (k, m) => { const M = (a, b, c) => m([a, b, c]); { const b = k.blob(i % 2 ? TC_CANVAS.tan : tc, M, x, y, z, r, r, 0.45, 'boat'); artCrescent(k, b, b.pt.d + 0.0001, 'boat', 0.5); } k.blob('#8d8f8c', M, x, y, z + sd * 0.5, r * 0.3, r * 0.3, 0.4, 'boat'); } }; }))] };
+      return { sd, at: [x, y, z, r], make: (k, m) => { const M = (a, b, c) => m([a, b, c]); { const b = k.blob(i % 2 ? TC_CANVAS.tan : tc, M, x, y, z, r, r, 0.45, 'boat'); artCrescent(k, b, b.pt.d + 0.0001, 'boat', 0.5); } k.blob('#8d8f8c', M, x, y, z + sd * 0.5, r * 0.3, r * 0.3, 0.4, 'boat'); } }; }))] };
 // The Barge (pov3d bargeModel): a landing barge — broad and blunt, a flat deck from end to end, a rail down each side,
 // its bow a ramp held up on ropes under way, the mast and its sail aft. Sailed, never rowed.
 const BARGE_L = 37, BARGE_FLOOR = 3.4, bargeW = x => 15.5 * (1 - 0.3 * Math.pow(Math.abs(x) / BARGE_L, 3)), bargeRailH = x => 6.2 + 2.2 * Math.pow(Math.abs(x) / BARGE_L, 3);
@@ -1327,7 +1326,7 @@ function boatRiderAct(crew, clkT){
 }
 // A fitting over the hull's near side, or behind the hull: by the side it stands on, by its end, or — a bow post, its rope:
 // on a side AT an end — by which of the two the view has more of.
-function boatFitNear(k, f){ return k.faces([f.end || 0, 0, 0]) * (f.end ? 1 : 0) + k.faces([0, 0, f.sd || 0]) * (f.sd ? 1 : 0) > 1e-6; }
+function boatFitNear(k, f, turn = v => v){ return k.faces(turn([f.end || 0, 0, 0])) * (f.end ? 1 : 0) + k.faces(turn([0, 0, f.sd || 0])) * (f.sd ? 1 : 0) > 1e-6; }
 function drawBoatBody(e){
   const moving = boatUnderWay(e), t = animTick / 30 + (e.id || 0) * 0.71, ferry = isTransportBoat(e), S = boatSpec(e);
   const L = boatLook(e);
@@ -1444,6 +1443,171 @@ function drawBoatNet(k, m, t){
   X.strokeStyle = '#5a4630'; X.lineWidth = 1.3 / UNIT_SCALE; X.beginPath(); sag(fl[0], 3); sag(fl[n - 1], 3); X.stroke();
   X.fillStyle = '#e0a84a'; X.strokeStyle = '#000'; X.lineWidth = 0.9 / UNIT_SCALE;
   for (const p of fl) { X.beginPath(); X.ellipse(p[0], p[1], 1.6, 1, 0, 0, Math.PI * 2); X.fill(); X.stroke(); }
+  X.restore();
+}
+// ---- A sinking boat (viewer-only, both views): one shape of the going-down, by the corpse's age. ----
+// It heels as it's holed, settles, and goes under stern first — its bow and masthead last — as solid as it sailed, the
+// sea closing over it; what floats free comes up round it, drifts a while and follows it down.
+const WRECK_MS = { fishingship: 6000, ferry: 7000, barge: 8000 }, WRECK_PITCH = 0.82, WRECK_ROLL = 0.34;
+const wreckSpec = ut => boatSpec({ utype: ut }), wreckEase = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+// How deep it must go to be all under at its last lean (art px): its highest point then
+const wreckDepths = {}, wreckDepth = ut => wreckDepths[ut] || (wreckDepths[ut] = (() => { const S = wreckSpec(ut), m = boatPose({ roll: WRECK_ROLL, pitch: WRECK_PITCH }), top = [[S.mast[0], S.mast[1] + 1, 0], ...S.hull.map(([x, , y]) => [x, y, 0])];
+  if (ut === 'ferry') top.push([31, 18.5, 0]); if (ut === 'barge') top.push(bargeRampTop(1), [BARGE_RAMP.post, bargeRailH(BARGE_RAMP.post) + BARGE_RAMP.postH, 8]);
+  return Math.max(...top.map(p => m(p)[1])) + 3; })());
+// Its pose at that age: { u: 0..1 of the way under, bob, roll, pitch } (boatPose's)
+function wreckPose(ut, id, age){
+  const u = Math.max(0, Math.min(1, age / WRECK_MS[ut])), side = id % 2 ? -1 : 1, k = Math.min(1, u / 0.12);
+  // (the blow: a heel that swings past and settles; the lean then grows as it fills)
+  const roll = side * WRECK_ROLL * (0.45 * (1 - Math.exp(-7 * u) * Math.cos(22 * u)) + 0.55 * wreckEase((u - 0.1) / 0.6));
+  return { u, roll, pitch: WRECK_PITCH * wreckEase((u - 0.03) / 0.72), bob: -wreckDepth(ut) * (0.03 * wreckEase(k) + 0.97 * Math.pow(u, 3)) };
+}
+// What the boat was doing when it was lost — its heading as drawn, rowed or sailed, its sail set or furled — read once,
+// off the living boat's own eased state (a boat never seen alive: from its record).
+const wreckLooks = new WeakMap();
+function wreckLook(c){
+  let L = wreckLooks.get(c);
+  if (!L) { const t = boatTurns.get(c.id), f = boatFurls.get(c.id), oars = c.utype !== 'barge' && !(isPlayerTeam(c.team) && hasUpgrade(c.team, 'sails'));
+    wreckLooks.set(c, L = { h: t ? t.h : (c.dir !== undefined ? c.dir : 7) * Math.PI / 4, oars, furl: oars ? 0 : f && f.k > 0.5 ? 1 : 0 });
+    // (what would drift ashore isn't there: only the pieces whose whole way is over water)
+    const co = Math.cos(L.h), sn = Math.sin(L.h), wet = (x, z) => { const r = map[Math.round(c.y + (x * sn + z * co) / TILE_ART_PX)], t = r && r[Math.round(c.x + (x * co - z * sn) / TILE_ART_PX)]; return !!t && isSeaTile(t); };
+    L.dry = wreckBits(c.utype, c.id).map(b => !wet(b.x, b.z) || !wet(b.x + b.vx, b.z + b.vz)); }
+  return L;
+}
+// Where the sea's face cuts it: the outline of a closed hollow — sections of [top port, top starboard, foot port, foot
+// starboard] points — at the water (y 0), as [x, z] points round it; null: clear of it, or all under.
+const wreckEdges = (n, f) => { for (let i = 0; i < n; i++) { f(i, 0, i, 2); f(i, 1, i, 3); f(i, 0, i, 1); f(i, 2, i, 3); if (i + 1 < n) for (let j = 0; j < 4; j++) f(i, j, i + 1, j); } };
+const wreckCross = (a, b) => { if ((a[1] >= 0) === (b[1] >= 0)) return null; const t = a[1] / (a[1] - b[1]); return [a[0] + (b[0] - a[0]) * t, 0, a[2] + (b[2] - a[2]) * t]; };
+function wreckWater(sec){
+  const ps = []; wreckEdges(sec.length, (i, a, j, b) => { const q = wreckCross(sec[i][a], sec[j][b]); if (q) ps.push([q[0], q[2]]); });
+  return ps.length > 2 ? loadHull(ps) : null;
+}
+// Where the sea laps its wood: a line for each wall, floor or end of those sections it stands against (none across the
+// open top) — { a, b: [x, z], n: the face's outward normal }
+function wreckLaps(sec){
+  const out = [], face = (q, c) => { const x = []; q.forEach((p, i) => { const h = wreckCross(p, q[(i + 1) % 4]); if (h) x.push([h[0], h[2]]); }); if (x.length < 2) return;
+    const e = (i, j) => q[i].map((v, a) => v - q[j][a]), u = e(2, 0), v = e(3, 1), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], mid = [0, 1, 2].map(a => (q[0][a] + q[1][a] + q[2][a] + q[3][a]) / 4 - c[a]);
+    out.push({ a: x[0], b: x[1], n: n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0 ? n.map(w => -w) : n }); };
+  const mean = l => [0, 1, 2].map(a => l.reduce((t, p) => t + p[a], 0) / l.length), N = sec.length - 1;
+  for (let i = 0; i < N; i++) { const p = sec[i], q = sec[i + 1], c = mean([...p, ...q]); face([p[0], q[0], q[2], p[2]], c); face([p[1], q[1], q[3], p[3]], c); face([p[2], q[2], q[3], p[3]], c); }
+  face([sec[0][0], sec[0][1], sec[0][3], sec[0][2]], mean(sec[1])); face([sec[N][0], sec[N][1], sec[N][3], sec[N][2]], mean(sec[N - 1]));
+  return out;
+}
+// (the hull's outside, and the hollow within its planking from the floor up: what the sea fills)
+const wreckHull = (S, m) => S.hull.map(([x, w, y]) => [m([x, y, -w]), m([x, y, w]), m([x, 0, -w * S.flare]), m([x, 0, w * S.flare])]);
+const wreckHold = (S, m) => S.hull.map(([x, w, y]) => [m([x, y, -w * 0.86]), m([x, y, w * 0.86]), m([x, S.floor, -w * S.flare * 0.86]), m([x, S.floor, w * S.flare * 0.86])]);
+// What floats free (art px, the boat's own heading): planks, a barrel, a Ferry's shields. at: ms it comes up; gone: ms
+// it starts down; v: its drift; its place on the water, bob and tilt at that age — or null.
+const WRECK_BITS = { fishingship: 'pppb', ferry: 'ppspbsp', barge: 'ppbpppb' }, WRECK_GONE = 2600, wreckBitSets = new Map();
+function wreckBits(ut, id){
+  const key = ut + id % 64; let B = wreckBitSets.get(key); if (B) return B;
+  let s = (id % 64) * 7919 + 13; const rnd = () => { s = (s * 16807 + 11) % 2147483647; return s / 2147483647; }; rnd(); rnd();
+  const S = wreckSpec(ut), L = S.hull[S.hull.length - 1][0] * BOAT_K, W = Math.max(...S.hull.map(q => q[1])) * BOAT_K, T = WRECK_MS[ut], n = WRECK_BITS[ut].length;
+  B = [...WRECK_BITS[ut]].map((k, i) => { const side = i % 2 ? 1 : -1, x = L * (-0.8 + 1.5 * (i + 0.5) / n), z = side * W * (0.75 + 0.35 * rnd()), long = 10 + 6 * rnd();
+    return { k, i, x, z, vx: 5 * (rnd() - 0.5), vz: side * (6 + 6 * rnd()), yaw: rnd() * Math.PI * 2, spin: (rnd() - 0.5) * 1.3, ph: rnd() * 6, long, at: T * (0.16 + 0.5 * (x / L + 0.8) / 1.5 + 0.08 * rnd()), gone: T + 2600 + 3400 * rnd() }; });
+  wreckBitSets.set(key, B); return B;
+}
+const wreckEnd = ut => WRECK_MS[ut] + 6000 + WRECK_GONE;   // (ms: nothing of it left to draw)
+function wreckBitAt(b, age){
+  const a = age - b.at, d = Math.max(0, (age - b.gone) / WRECK_GONE); if (a < 0 || d >= 1) return null;
+  const out = 1 - Math.exp(-a / 2600), up = 1 - Math.exp(-a / 330) * Math.cos(a / 230), t = age / 1000, h = b.k === 'b' ? 0.9 : 0.35;
+  return { x: b.x + b.vx * out, z: b.z + b.vz * out, y: -9 + (9 + h) * up + 0.45 * Math.sin(t * 2.1 + b.ph) - 11 * d * d,
+    yaw: b.yaw + b.spin * out, roll: 0.13 * Math.sin(t * 1.7 + b.ph) + 0.5 * Math.exp(-a / 500), pitch: 0.08 * Math.sin(t * 1.3 + b.ph * 2) + 0.9 * d * d };
+}
+const wreckBitM = q => p => addV(cartRot(cartRot(cartRot(p, 'x', q.roll), 'z', q.pitch), 'y', q.yaw), [q.x, q.y, q.z]);
+// The foam it leaves (art px, the boat's heading): rings running out, and the sea boiling where it went — f(x, z, r, a, ring)
+function wreckFoam(ut, age, f){
+  const T = WRECK_MS[ut], S = wreckSpec(ut), bx = S.hull[S.hull.length - 1][0] * BOAT_K * 0.5, R = S.hull[S.hull.length - 1][0] * BOAT_K;
+  for (const [at, x, r] of [[0, 0, 1.25], [0.16, -bx, 1], [0.4, -bx * 0.6, 1], [0.66, 0, 0.9], [0.84, bx * 0.7, 0.8], [0.97, bx, 1], [1.08, bx, 0.8]]) { const u = (age - at * T) / 1900; if (u > 0 && u < 1) f(x, 0, R * r * (0.25 + 0.75 * Math.sqrt(u)), 0.6 * (1 - u) ** 1.3, true); }
+  for (let i = 0; i < 9; i++) { const t0 = T * (0.5 + 0.06 * i), u = (age - t0) / 520; if (u < 0 || u > 3) continue; const v = u % 1, a = i * 2.4 + Math.floor(u); f(bx * (0.1 + 0.1 * i) + Math.cos(a) * 5, Math.sin(a) * 6, 1.2 + 2.2 * v, 0.75 * (1 - v), false); }
+}
+// The 2D's: the boat's own parts in the living boat's layers (drawBoatBody), each cut off where the sea stands against it
+function drawBoatWreck(c, sx, sy, age){
+  const ut = c.utype; if (age >= wreckEnd(ut)) return;
+  const S = boatSpec(c), L = wreckLook(c), tc = teamColor(c.team), po = wreckPose(ut, c.id, age), h = L.h, k = projKit(h), m = boatPose(po), P = q => k.P(...q), W2 = q => k.P(q[0], 0, q[1]);
+  X.save(); X.translate(sx, sy); X.scale(UNIT_SCALE, UNIT_SCALE);
+  const ell = (x, z, r) => { const q = k.P(x, 0, z); X.beginPath(); X.ellipse(q[0], q[1], r, r / 2, 0, 0, Math.PI * 2); };
+  X.strokeStyle = X.fillStyle = WAKE_COL;
+  wreckFoam(ut, age, (x, z, r, a, ring) => { X.globalAlpha = a; ell(x, z, r); if (ring) { X.lineWidth = 1.3; X.stroke(); } else X.fill(); });
+  X.globalAlpha = 1;
+  const bits = wreckBits(ut, c.id).map((b, i) => ({ b, q: L.dry[i] ? null : wreckBitAt(b, age) })).filter(o => o.q).sort((a, b) => k.depth(a.q.x, a.q.z) - k.depth(b.q.x, b.q.z)), far = o => k.depth(o.q.x, o.q.z) < 0;
+  for (const o of bits) if (far(o)) drawWreckBit(k, o.b, o.q, tc);
+  if (po.u < 1) drawWreckHull();
+  for (const o of bits) if (!far(o)) drawWreckBit(k, o.b, o.q, tc);
+  X.restore();
+  function drawWreckHull(){
+    const pose = { ...po, sail: L.furl ? 0 : 0.35, furl: L.furl, oars: L.oars, hang: L.oars, rowers: 9 };
+    const hull = boatRig2D(h, { ...po, part: 'hull' }, tc, S), mv = boatRig2D(h, { ...pose, part: 'moving' }, tc, S);
+    const turn = v => cartRot(cartRot(v, 'x', po.roll), 'z', po.pitch), near = f => boatFitNear(k, f, turn), O = 1.8, under = k.faces(turn([0, 1, 0])) < 0;   // (under: its bottom to the view)
+    const clip = (path, draw) => { X.save(); X.beginPath(); path(); X.clip(); draw(); X.restore(); };
+    // (the sea against a flat piece — a side's rail and shields, the mast and its sail, the ramp: point p, along u and v
+    // in the boat's frame — meets it in a line: drawn on its dry side)
+    const dry = (p, u, v, draw) => { const p0 = m(p), a = turn(u), b = turn(v), g2 = a[1] * a[1] + b[1] * b[1]; if (g2 < 1e-6) { if (p0[1] > 0) draw(); return; }
+      const up = a.map((q, i) => q * a[1] + b[i] * b[1]), q0 = p0.map((q, i) => q - up[i] * p0[1] / g2), al = a.map((q, i) => q * b[1] - b[i] * a[1]);
+      const o = P(q0), d = P(al), w = P(up), l = Math.hypot(...d) || 1; if (Math.abs(d[0] * w[1] - d[1] * w[0]) < 0.25 * l * Math.hypot(...w)) { draw(); return; }   // (edge-on: the line says nothing — boxed's cut alone)
+      const dx = d[0] / l * 400, dy = d[1] / l * 400, s = dx * w[1] - dy * w[0] > 0 ? 1 : -1, nx = -dy * s, ny = dx * s;
+      clip(() => { X.moveTo(o[0] - dx, o[1] - dy); X.lineTo(o[0] + dx, o[1] + dy); X.lineTo(o[0] + dx + nx, o[1] + dy + ny); X.lineTo(o[0] - dx + nx, o[1] - dy + ny); X.closePath(); }, draw); };
+    const UP = [0, 1, 0], FWD = [1, 0, 0], ACR = [0, 0, 1], wide = Math.max(...S.hull.map(q => q[1]));
+    // the hull above the water, a bay between two sections at a time (each the hull of what stands dry of it, its outline's
+    // weight round the dry corners)
+    const sec = wreckHull(S, m), bays = [], bay = two => { const ps = [], put = (q, o) => { const s = P(q); if (o) for (const [x, y] of [[-O, -O], [O, -O], [-O, O], [O, O]]) ps.push([s[0] + x, s[1] + y]); else ps.push([s[0] - O, s[1]], [s[0] + O, s[1]], [s[0], s[1] + 0.3]); };
+      for (const s of two) for (const q of s) if (q[1] > O) put(q, true); else if (q[1] >= 0) put(q, false);
+      wreckEdges(2, (a, x, b, y) => { const q = wreckCross(two[a][x], two[b][y]); if (q) put(q, false); }); return ps.length > 2 ? loadHull(ps) : null; };
+    for (let i = 0; i + 1 < sec.length; i++) { const b = bay([sec[i], sec[i + 1]]); if (b) bays.push(b); }
+    const pathOf = ps => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, hullClip = () => { for (const b of bays) pathOf(b); };
+    // (what lies within a box of the boat's frame: what of the box stands dry)
+    const boxed = (x0, x1, y0, y1, z0, z1, draw) => { const b = bay([x0, x1].map(x => [m([x, y1, z0]), m([x, y1, z1]), m([x, y0, z0]), m([x, y0, z1])])); if (b) clip(() => pathOf(b), draw); };
+    const fit = f => { const draw = () => paintParts(f.parts), LX = S.hull[S.hull.length - 1][0];
+      if (f.at) { const [x, y, z, rr] = f.at; boxed(x - rr, x + rr, y - rr, y + rr, z - 0.6, z + 0.6, () => dry([x, y, z], FWD, UP, draw)); }
+      else if (f.sd) { const a = f.sd * wide * 0.7, b = f.sd * (wide + 1); boxed(-LX, LX + 15, 0, 18, Math.min(a, b), Math.max(a, b), () => dry([0, 5, f.sd * wide], FWD, UP, draw)); }
+      else if (S === BARGE_SPEC) boxed(BARGE_L - 1, BARGE_L + 8, 2, 19, -11, 11, () => dry([BARGE_L + 2, 5, 0], ACR, UP, draw));
+      else boxed(f.end < 0 ? -32 : 26, f.end < 0 ? -26 : 32, 0, 19, -1.5, 1.5, () => dry([0, 5, 0], FWD, UP, draw)); };
+    const laps = wreckLaps(sec), foam = (l, a, w) => { if (!l.length) return; X.save(); X.strokeStyle = WAKE_COL; X.globalAlpha = a; X.lineWidth = w; X.lineCap = X.lineJoin = 'round'; X.beginPath(); for (const s of l) { X.moveTo(...W2(s.a)); X.lineTo(...W2(s.b)); } X.stroke(); X.restore(); };
+    const hold = under ? null : wreckWater(wreckHold(S, m)), ink = () => { X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineJoin = 'round'; };
+    // the foam along its sides
+    foam(laps, 0.6, 3.6);
+    const rig = () => { const standF = hull.stand.filter(p => !p.near), standN = hull.stand.filter(p => p.near), T = BARGE_STAND, st = l => { if (l.length) boxed(T.x0, T.x1, S.floor, T.y + T.rail, -T.half, T.half, () => paintParts(l)); };
+      st(standF); if (mv.rig.length) boxed(S.mast[0] - 1, S.mast[0] + 2 + S.sail.belly, S.floor, S.mast[1] + 1, -S.sail.half - 1.5, S.sail.half + 1.5, () => dry([S.mast[0], 10, 0], ACR, UP, () => paintParts(mv.rig))); st(standN); };
+    const seg = L.oars ? S.rows.flatMap(([dx, wz]) => boatOars({ hang: true }, dx, wz)).map(o => [m(oarEnd(o)), m(o.blade)]) : [], oars = mv.oars || [];
+    // (an oar, a rod: cut square across where it goes in)
+    const oar = (i, l) => { const [a, b] = seg[i], q = wreckCross(a, b); if (!q) { if (a[1] > 0) paintParts(l); return; }
+      const c0 = P(q), d = P(a[1] > 0 ? a : b), L2 = Math.hypot(d[0] - c0[0], d[1] - c0[1]) || 1, x = (d[0] - c0[0]) / L2 * 200, y = (d[1] - c0[1]) / L2 * 200;
+      clip(() => { X.moveTo(c0[0] - y, c0[1] + x); X.lineTo(c0[0] + y, c0[1] - x); X.lineTo(c0[0] + y + x, c0[1] - x + y); X.lineTo(c0[0] - y + x, c0[1] + x + y); X.closePath(); }, () => paintParts(l)); };
+    const live = S.live ? S.live(tc, { ramp: 0 }).map(f => { f.make(k, m); return { sd: f.sd, end: f.end, parts: k.parts.splice(0, k.parts.length) }; }) : [], fits = hull.deco.concat(live);
+    for (const f of fits) if (!near(f)) fit(f);
+    if (under) rig();
+    // (over the sunk length of its brim the sea runs straight in: the cut there a little past the hold's own edge)
+    const brim = [], hs = hold ? wreckHold(S, m) : [];
+    for (let i = 0; i + 1 < hs.length; i++) { const q = [[hs[i][0], hs[i][1]], [hs[i][1], hs[i + 1][1]], [hs[i + 1][1], hs[i + 1][0]], [hs[i + 1][0], hs[i][0]]].map(([a, b]) => wreckCross(a, b)).filter(Boolean); if (q.length < 2) continue;
+      const a = P(q[0]), b = P(q[1]), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, x = -(b[1] - a[1]) / l * 2.4, y = (b[0] - a[0]) / l * 2.4; brim.push([[a[0] - x, a[1] - y], [b[0] - x, b[1] - y], [b[0] + x, b[1] + y], [a[0] + x, a[1] + y]]); }
+    // (its open top: what the sea fills of the hold is the sea itself — cut out of the drawing)
+    if (bays.length) clip(hullClip, () => { if (hold) { X.beginPath(); X.rect(-400, -400, 800, 800); pathOf(hold.map(W2)); X.clip('evenodd'); for (const g of brim) { X.beginPath(); X.rect(-400, -400, 800, 800); pathOf(g); X.clip('evenodd'); } } ink(); hull.base(under); });
+    if (hold) foam(wreckLaps(wreckHold(S, m)).filter(s => k.faces(s.n) < 0), 0.6, 1.4);   // (within: the faces turned in to the view)
+    oars.forEach((o, i) => { if (!o.near) oar(i, o.outb); });
+    oars.forEach((o, i) => oar(i, o.inb));
+    if (!under) rig();
+    if (bays.length) clip(hullClip, () => { ink(); hull.skin(); });
+    foam(laps.filter(s => k.faces(s.n) > 0), 0.65, 1.4);   // (and along the sides the view sees, over their foot)
+    for (const f of fits) if (near(f)) fit(f);
+    oars.forEach((o, i) => { if (o.near) oar(i, o.outb); });
+  }
+}
+// One thing afloat: a convex solid's faces, each cut at the water, the outline round what stands dry
+function drawWreckBit(k, b, q, tc){
+  const M = wreckBitM(q), cut = ps => { const out = []; ps.forEach((a, i) => { const n = ps[(i + 1) % ps.length]; if (a[1] >= 0) out.push(a); const x = wreckCross(a, n); if (x) out.push(x); }); return out; };
+  const fs = [], face = (col, pts, n) => { const w0 = M([0, 0, 0]), w = M(n).map((v, i) => v - w0[i]); if (k.faces(w) <= 0) return; const p = cut(pts.map(v => M(v))); if (p.length > 2) fs.push([col, p.map(v => k.P(...v))]); };
+  if (b.k === 'p') { const l = b.long / 2, w = 1.7, t = 0.7, c = [[-l, -w], [l, -w], [l * 0.86, w], [-l * 0.94, w]];
+    c.forEach((a, i) => { const n = c[(i + 1) % 4]; face(BOAT_COL.strake, [[a[0], t, a[1]], [n[0], t, n[1]], [n[0], -t, n[1]], [a[0], -t, a[1]]], [n[1] - a[1], 0, a[0] - n[0]]); });
+    face(b.i % 2 ? BOAT_COL.deck : '#8a6843', c.map(([x, z]) => [x, t, z]), [0, 1, 0]); face(BOAT_COL.hull, c.map(([x, z]) => [x, -t, z]), [0, -1, 0]); }
+  else if (b.k === 'b') { const R = [[-4.6, 2.5], [-1.8, 3.2], [1.8, 3.2], [4.6, 2.5]], N = 12, at = (j, i) => { const a = i / N * Math.PI * 2; return [R[j][0], R[j][1] * Math.cos(a), R[j][1] * Math.sin(a)]; };
+    for (let j = 0; j < 3; j++) for (let i = 0; i < N; i++) { const a = (i + 0.5) / N * Math.PI * 2; face(j === 1 ? '#a8845a' : '#8a6843', [at(j, i), at(j + 1, i), at(j + 1, i + 1), at(j, i + 1)], [0, Math.cos(a), Math.sin(a)]); }
+    for (const [j, s] of [[0, -1], [3, 1]]) face('#c09a6c', Array.from({ length: N }, (_, i) => at(j, i)), [s, 0, 0]); }
+  else { const r = 4, N = 16, ring = (R, y) => Array.from({ length: N }, (_, i) => [R * Math.cos(i / N * Math.PI * 2), y, R * Math.sin(i / N * Math.PI * 2)]);
+    face(b.i % 4 ? TC_CANVAS.tan : tc, ring(r, 0.5), [0, 1, 0]); face('#8d8f8c', ring(1.3, 0.9), [0, 1, 0]); }
+  if (!fs.length) return;
+  const o = loadHull(fs.flatMap(f => f[1])), path = ps => { X.moveTo(...ps[0]); for (const p of ps.slice(1)) X.lineTo(...p); X.closePath(); };
+  X.save(); X.lineJoin = 'round'; X.strokeStyle = WAKE_COL; X.globalAlpha = 0.28; X.lineWidth = 3.6; X.beginPath(); path(o); X.stroke(); X.globalAlpha = 1;
+  X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.beginPath(); path(o); X.stroke();
+  for (const [col, p] of fs) { X.fillStyle = X.strokeStyle = col; X.lineWidth = 0.3; X.beginPath(); path(p); X.fill(); X.stroke(); }
   X.restore();
 }
 // (drawPerson2D paints a figure 5 px below its anchor (its ground on land); aboard, up again: on the floor, as the 3D's)

@@ -20,7 +20,7 @@
     seek(p){ t = p; settle = 0.6; }, step(n){ t = (t + n / (TPS * period())) % 1; clk += n; } }), S = shell.S;
   // the models' own names for the panel's
   const loadOf = () => ({ meat: 'wool', wheat: 'food' }[S.load] || S.load), kindOf = () => S.action === 'sail' ? 'walk' : S.action;
-  const period = () => S.unit === 'seadragon' && S.action === 'attack' ? 13 : PERIOD[S.action] || 4;
+  const period = () => S.unit === 'seadragon' && S.action === 'attack' ? 13 : S.action === 'die' && LAB_BOATS.includes(S.unit) ? wreckEnd(S.unit) / 1000 : PERIOD[S.action] || 4;
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.localClippingEnabled = true; // construction sites
@@ -166,7 +166,7 @@
   function dropLive(again = false){ if (!live) return; live = null; labClear(false); KIT.map.clear(); if (!again) fresh = true; }
   const clearBits = () => { for (const L of [bits, puffs]) for (const c of L.splice(0)) { scene.remove(c.m); c.m.geometry.dispose(); c.m.material.dispose(); } };
   // A soldier's gear follows its age and the Blacksmith lines (soldierEquip's rules).
-  const poseOpts = () => { const o = { load: loadOf(), tool: '', unit: S.unit === 'villager' ? undefined : S.unit, eq: LAB_SOLDIERS.includes(S.unit) ? KIT.equip(S.unit, S.age, S.atk, S.arm, S.fletch) : null };
+  const poseOpts = () => { const o = { load: loadOf(), tool: '', sails: S.tools, unit: S.unit === 'villager' ? undefined : S.unit, eq: LAB_SOLDIERS.includes(S.unit) ? KIT.equip(S.unit, S.age, S.atk, S.arm, S.fletch) : null };
     if (S.unit === 'villager' && S.tools) o.up = { double: true, bright: true }; return o; };
   const RIGGED = () => S.unit === 'villager' || LAB_SOLDIERS.includes(S.unit), poly = () => S.detail === 'full' ? 1 : S.detail === 'low' ? KIT.POLY_LOW : KIT.POLY_GAME;
   const tris = o => { let n = 0; o.traverse(m => { if (m.isMesh && m.geometry) n += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3; }); return Math.round(n); };
@@ -196,7 +196,7 @@
     // as played: the game's own rig — poses sampled in steps and blended, bones moving a mesh built once
     // (not the bones of the dead: a part of the rig can't fade alone)
     if (S.detail === 'game' && RIGGED() && !(S.action === 'die' && t >= KIT.die.skel)) { dropPose(); const r = window.__povRigLab(kindOf(), t, o, undefined, S.female && S.unit === 'villager', null, rig); if (r !== rigRoot) { dropRig(); rigRoot = r; if (r) scene.add(r); } return r; }
-    dropRig(); const q = Math.round(t * 120) / 120, k2 = JSON.stringify([S.unit, S.action, S.female, o, q, poly()]);   // (built anew only as the pose changes)
+    dropRig(); const n = S.action === 'die' && LAB_BOATS.includes(S.unit) ? 900 : 120, q = Math.round(t * n) / n, k2 = JSON.stringify([S.unit, S.action, S.female, o, q, poly()]);   // (built anew only as the pose changes)
     if (k2 !== key) { dropPose(); current = KIT.framePoly(poly(), kindOf(), q, S.female && S.unit === 'villager', o); scene.add(current); key = k2; }
     return current;
   }
