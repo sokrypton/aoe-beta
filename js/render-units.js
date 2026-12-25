@@ -1722,7 +1722,7 @@ function horse2D(e, tc){
     lruSet(horseCache, key, rig, 300); }
   const gait = rig.gait, m = e.facing === -1 ? -1 : 1;
   const at = f => f && (() => { X.save(); X.scale(m, 1); X.translate(0, 5); f(); X.restore(); });   // (it draws its own heading: undo drawUnit's mirror)
-  return { back: at(rig.back), front: at(rig.front), body: at(rig.body), head: at(rig.head), frontHead: rig.frontHead, seat: [rig.seat[0] * m, rig.seat[1] + 5], gait };
+  return { back: at(rig.back), front: at(rig.front), body: at(rig.body), head: at(rig.head), frontHead: rig.frontHead, hind: rig.hind, seat: [rig.seat[0] * m, rig.seat[1] + 5], gait };
 }
 // A dropped weapon or shield (pov3d's droppedItem): built upright on its base, it leaves the hand at `from` (art px),
 // tips over sideways toward `fall` (world-style: x fwd, y up, z across) as it falls — accelerating — spins a little in
@@ -2797,7 +2797,9 @@ function drawPerson2D(e){
   mark('body', dress ? [[-1.6, 5], [-4, 4.9], [-6.5, 4.4], [-9, 3.7]].map(q => mU(0, q[0], 0)) : [-8, -7, -6, -5, -4].map(y => mU(0, y, 0)), dress ? 4.6 : 4.2, dress ? 4.6 : 4, { fixed: true });
   // a rider's legs astride: the thigh curving out round the barrel, the shin down the flank to the stirrup (pov3d's
   // human() riding); the far one goes behind the horse
-  if (o.riding) for (const s of [-1, 1]) { const lg = riderLeg(s, o.riding), far = depth(...(q => [q[0], q[2]])(mG(...lg.foot))) < bodyD, g = far ? 'farleg' : 'legs';
+  // (by its side alone; from right behind — aftleg — both show: the thigh over the horse's back, the rest behind its rump)
+  if (o.riding) for (const s of [-1, 1]) { const lg = riderLeg(s, o.riding), at = v => depth(...(q => [q[0], q[2]])(mG(...v))), far = at(lg.foot) - at([lg.foot[0], lg.foot[1], 0]) < -0.5, aft = !far && at(lg.foot) < bodyD, g = far ? 'farleg' : aft ? 'aftleg' + s : 'legs';
+    if (aft) (parts.aftLegs = parts.aftLegs || []).push(quadPts(lg.hip, lg.ctrl, lg.foot, 16).map(q => P(...K(q))));
     tube(C.leg, quadPts(lg.hip, lg.ctrl, lg.foot).map(K), 1.15, g).d = LEGS; artTube({ P, add }, quadPts(lg.hip, lg.ctrl, lg.foot).map(K), 1.15, LEGS + 0.0025, g, 0.9);
     blob(C.boot, mG, ...lg.boot, 1.8, 1, 1.3, g).pt.d = LEGS + 0.005; }
   // legs (behind the tunic: only what shows below it), knee forward, a boot
@@ -3032,9 +3034,16 @@ function drawPerson2D(e){
   // a rider: what's past the horse's far flank (his far leg, a sword on that side), the horse, the rest of him, the
   // horse's head (when nearer than the saddle), a weapon held in front
   if (horse) { // (its subsets kept on the cached pose: their paths are built once, as the pose's)
-    const sub = parts.__sub || (parts.__sub = (() => { const far = p => p.grp === 'farleg' || p.d < FAR_SIDE + 1, rest = parts.filter(p => !far(p));
-      return { far: parts.filter(far), rest, under: rest.filter(p => !(p.top ?? p.d >= FRONT_TOOL)), over: rest.filter(p => p.top ?? p.d >= FRONT_TOOL) }; })());
+    const sub = parts.__sub || (parts.__sub = (() => { const aft = parts.filter(p => /^aftleg/.test(p.grp)), far = p => p.grp === 'farleg' || p.d < FAR_SIDE + 1 || aft.includes(p), rest = parts.filter(p => !far(p));
+      return { aft, far: parts.filter(far), rest, under: rest.filter(p => !(p.top ?? p.d >= FRONT_TOOL)), over: rest.filter(p => p.top ?? p.d >= FRONT_TOOL) }; })());
     paintSet(sub.far); const whole = !horse.frontHead; if (whole) horse.back(); else horse.body();
+    if (sub.aft.length) { const m = e.facing === -1 ? -1 : 1, A = horse.hind.map(([x, y]) => [x * m, y + 5]), ring = () => A.forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q));
+      X.save(); X.beginPath(); ring(); for (const q of [[100 * Math.sign(A[48][0]), A[48][1]], [100 * Math.sign(A[48][0]), -100], [100 * Math.sign(A[0][0]), -100], [100 * Math.sign(A[0][0]), A[0][1]]]) X.lineTo(...q); X.closePath(); X.clip(); paintSet(sub.aft);
+      // (the rump's outline: one line a side, from where the leg meets it down to the flank, its outer half as every outline's)
+      X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.lineCap = X.lineJoin = 'round'; X.beginPath();
+      for (const leg of parts.aftLegs) for (const d of [-1, 1]) { let on = false;
+        for (let i = 24; i >= 0 && i <= 48; i += d) { const [x, y] = horse.hind[i]; if (!on && !leg.some(q => Math.hypot(q[0] - x, q[1] - y) < 1.15)) continue; X[on ? 'lineTo' : 'moveTo'](...A[i]); on = true; } }
+      X.stroke(); X.restore(); }
     if (horse.frontHead) { paintSet(sub.under); horse.head(); paintSet(sub.over); }
     else { if (!whole) horse.head(); paintSet(sub.rest); } }
   else if (fallen) { const h = (e.dir || 0) * Math.PI / 4, nearer0 = (Math.cos(h) + Math.sin(h)) * (-0.8 + 0.25 * HORSE_TILE * thrown) + (Math.cos(h) - Math.sin(h)) * (-0.72 * HORSE_TILE * thrown) > 0;   // (thrown clear: in front of the horse or behind it, by where he lands)
@@ -3098,6 +3107,36 @@ function restEdge2D(d){ const L = Math.hypot(...d), y = d.map(v => v / L), ax = 
   if (s < 1e-6) return [1, 0, 0]; const n = ax.map(v => v / s), c = y[1], k = n[0];   // rotate (1,0,0) about n by acos(y): Rodrigues
   const v = [1, 0, 0], cr = [n[1] * v[2] - n[2] * v[1], n[2] * v[0] - n[0] * v[2], n[0] * v[1] - n[1] * v[0]];
   return v.map((vi, i) => vi * c + cr[i] * s + n[i] * k * (1 - c)); }
+// The sword's shape, both views' (pov3d's sword()): half outlines [across, along from the fist], art px — a broad leaf
+// blade; the guard curved up at its ends, its lower edge out then its upper edge out; the pommel [along, radius], 3D only
+// (at 2D game size a loose dot under the fist). tier (attack techs): brighter steel, a longer blade.
+const SWORD_ART = [0, 1.5, 3].map((ext, t) => ({ steel: ['#a7abb0', '#dde3ea', '#f2f6fb'][t], gold: '#daa520', grip: '#5c3d24',
+  blade: [[1.9, 4.3], [2.15, 11], [2.35, 15.5 + ext], [1.9, 19 + ext], [1, 21.8 + ext], [0, 23.4 + ext]],
+  guard: { lo: [[0, 2.4], [2.6, 2.7], [4.1, 3.7]], hi: [[0, 4.3], [2.6, 4.6], [4.3, 5.2]] }, pommel: [-3.5, 1.5] }));
+// The sword as a drawing, not a flat plate in the round (that skewed its guard and left a needle head-on): where the
+// fist and the point fall on the screen, and its shape laid along that line, the guard square to the blade. Turned edge
+// to us it narrows to its thickness, blade and guard; pointing our way or away it gets shorter, less than it truly would
+// (a stub read as a dagger).
+function swordDraw(k, Q, at){
+  const L = 20, a = k.P(...at(0, 0)), b = k.P(...at(L, 0)), dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-6, s = Math.min(1, l / L), U = [dx / l, dy / l], N = [-U[1], U[0]];
+  // (by the hand it keeps more of its length than along the blade: the guard clear of the fist)
+  const g0 = 4.3, near = Math.max(0.72, s), far = Math.max(0.12, s + 0.35 * (1 - s) * Math.min(1, s / 0.15)), S = ([v, u]) => { const r = u <= g0 ? u * near : g0 * near + (u - g0) * far; return [a[0] + U[0] * r + N[0] * v, a[1] + U[1] * r + N[1] * v]; };
+  const path = ps => () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, both = h => h.concat(h.slice().reverse().map(([v, u]) => [-v, u]));
+  // (e: how much of its flat faces us, 0 edge-on .. 1)
+  const c = k.P(...at(0, 1)), e = Math.min(1, Math.abs((c[0] - a[0]) * N[0] + (c[1] - a[1]) * N[1])), eb = Math.min(1, Math.hypot(e, 0.4)), gd = (h, u0) => h.map(([v, u]) => [v ? v * e + 1.25 * (1 - e) : 0, u0 + (u - u0) * e]);
+  const part = (col, h, d) => k.add(col, k.d + d, path(both(h).map(S)), 'tool'), B = Q.blade.map(([v, u]) => [v * eb, u]), G = { lo: gd(Q.guard.lo, Q.guard.lo[0][1]), hi: gd(Q.guard.hi, Q.guard.hi[0][1]) };
+  // (which half the light leaves: how far the blade's side is turned from it, fading to none as they line up — no flip mid-swing)
+  const t = N[0] * ART_L[0] + N[1] * ART_L[1], side = t > 0 ? 1 : -1, w = Math.min(1, Math.abs(t) / (0.35 * Math.hypot(...ART_L)));
+  part(Q.grip, [[0.85, -2.7], [0.85, 2.9]], 0);
+  part(Q.steel, B, 0.0005);
+  const half = (sd, col) => artPoly(k, [[0, B[0][1]], ...B.map(([v, u]) => [v * sd, u])].map(S), k.d + 0.0006, 'tool', col);
+  half(side, 'rgba(38,20,60,' + (0.2 * w).toFixed(3) + ')'); half(-side, 'rgba(255,255,255,' + (0.3 * w).toFixed(3) + ')');
+  part(Q.gold, [...G.lo, ...G.hi.slice().reverse()], 0.001);
+  { const { lo, hi } = G, line = h => h.slice().reverse().map(([v, u]) => [-v, u]).concat(h), mid = lo.map(([v, u], i) => [v + (hi[i][0] - v) * 0.45, u + (hi[i][1] - u) * 0.45]), up = U[0] * ART_L[0] + U[1] * ART_L[1] > 0;
+    artPoly(k, [...line(up ? hi : lo), ...line(mid).reverse()].map(S), k.d + 0.0011, 'tool', ART_HIDE); }
+  if (k.mark) { const top = B[B.length - 1][1]; k.mark('hilt', k.steps(at(-2.7, 0), at(2.7, 0), 6), 0.9, 0.7);
+    k.mark('blade', k.steps(at(4.5, 0), at(top - 2.5, 0), 20), 1.6, 0.9, { over: ['hilt'] }); }
+}
 // A soldier's weapon in his frame: { hand, tip, grips, draw(k) } — the hand it rides, its far end (front or behind), the
 // fists on it, and its parts (all at layer k.d). Art px: x forward, y down, z across; dirs world-style (y up).
 function soldierWeapon2D(ut, o, eq, mG){
@@ -3105,19 +3144,9 @@ function soldierWeapon2D(ut, o, eq, mG){
     let Xs = E.map((v, i) => v - ey * Y[i]); const xl = Math.hypot(...Xs) || 1; Xs = Xs.map(v => v / xl);
     return (u, v) => mG(...hand.map((b, i) => b + Y[i] * u + Xs[i] * v)); };
   const poly = (k, pts, col, d) => { const ps = pts.map(q => k.P(...q)); k.add(col, d, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, 'tool'); };
-  if (ut === 'militia' || isMountedUnit(ut)) { const { hand, dir, edge } = o.weapon, at = frame(hand, dir, edge), ext = eq.weapon >= 2 ? 3 : eq.weapon >= 1 ? 1.5 : 0;
+  if (ut === 'militia' || isMountedUnit(ut)) { const { hand, dir, edge } = o.weapon, at = frame(hand, dir, edge);
     // gripped in the right hand (a rider's too), both hands without a shield
-    return { hand, tip: at(20, 0), grips: ut === 'militia' && !eq.shield ? [0, 1] : [1], draw: k => {
-      litTube(k, '#5c3d24', [at(-2.7, 0), at(2.7, 0)], 0.8, k.d, 'tool');                                                     // the grip
-      if (k.mark) k.mark('hilt', k.steps(at(-2.7, 0), at(2.7, 0), 6), 0.9, 0.7);
-      k.tube('#daa520', [at(3.6, -3), at(3.6, 3)], 0.85, 'tool').d = k.d + 0.0009;                                            // (the crossguard's thickness: seen end-on it stays a gold block)
-      poly(k, [[-3.8, 2.7], [3.8, 2.7], [3.8, 4.5], [-3.8, 4.5]].map(([v, u]) => at(u, v)), '#daa520', k.d + 0.001);          // the crossguard
-      { const g = artFarSide(k, v => at(3.6 + v, 0)); artPoly(k, [[-3.8, 3.6], [3.8, 3.6], [3.8, 3.6 + 0.9 * g], [-3.8, 3.6 + 0.9 * g]].map(([v, u]) => k.P(...at(u, v))), k.d + 0.001, 'tool', ART_HIDE); }
-      const steel = ['#a7abb0', '#dde3ea', '#f2f6fb'][eq.weapon] || '#a7abb0';
-      k.tube(steel, [at(4.5, 0), at(21 + ext, 0)], [0.6, 0.35], 'tool').d = k.d + 0.0004;                                     // (the blade's thickness: edge-on it stays a steel sliver)
-      poly(k, [[-2.2, 4.5], [2.2, 4.5], [1.9, 19.5 + ext], [0, 24.5 + ext], [-1.9, 19.5 + ext]].map(([v, u]) => at(u, v)), steel, k.d + 0.0005);
-      { const g = artFarSide(k, v => at(10, v)); artPoly(k, [[0, 4.5], [g * 2.2, 4.5], [g * 1.9, 19.5 + ext], [0, 24.5 + ext]].map(([v, u]) => k.P(...at(u, v))), k.d + 0.0006, 'tool'); }
-      if (k.mark) k.mark('blade', k.steps(at(3.6, -3), at(3.6, 3), 4).concat(k.steps(at(4.5, 0), at(22 + ext, 0), 16)), 1.6, 0.9, { over: ['hilt'] }); } }; }
+    return { hand, tip: at(20, 0), grips: ut === 'militia' && !eq.shield ? [0, 1] : [1], draw: k => swordDraw(k, SWORD_ART[eq.weapon || 0], at) }; }
   if (ut === 'spearman') { const { hand, dir } = o.weapon, at = frame(hand, dir);
     return { hand, tip: at(18, 0), grips: o.oneHand ? [1] : [0, 1], draw: k => {
       litTube(k, '#8B4513', [at(-9, 0), at(16, 0)], 0.8, k.d, 'tool');                                                        // the shaft

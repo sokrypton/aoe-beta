@@ -162,7 +162,11 @@ function artHorseRig2D(h, gait, C, tc, graze, lw = 1, xf = null, bridle = false)
   // the head: one long wedge, deep at the cheek and fine at the nose, the muzzle its last third
   const hp = [hd(1, 0.1, 0), hd(3.4, 0.05, 0), hd(5.9, -0.2, 0)], hr = [2.6 * k, 2.4 * k, 1.95 * k], hdD = depth(...(q => [q[0], q[2]])(hd(2.8, 0, 0))) + 0.02;
   tube(coat, hp, hr, 'head').d = hdD;
-  { const m = blob(muzzle, hd, 6.1, -0.25, 0, 2.05, 2.1, 2.1, 'head'); m.pt.d = hdD + 0.01; const ho = artTubeShape(K, hp, hr); artShade(K, ho, [ho], hdD + 0.012, 'head', 1.9); }
+  // (going away from us the nose is the far end: the cheek, as far as the noseband, stands before the muzzle)
+  { const m = blob(muzzle, hd, 6.1, -0.25, 0, 2.05, 2.1, 2.1, 'head'), o0 = hd(0, 0, 0), o1 = hd(1, 0, 0); m.pt.d = hdD + 0.01;
+    if (faces([o1[0] - o0[0], o1[1] - o0[1], o1[2] - o0[2]]) < 0) { const ring = (x, y, r) => Array.from({ length: 24 }, (_, i) => { const t = i / 24 * TAU; return P(...hd(x, y + r * Math.cos(t), r * Math.sin(t))); });
+      const hl = loadHull([...ring(1.6, 0.1, 2.4), ...ring(4.1, -0.08, 2.28)]); add(coat, hdD + 0.011, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'head', false); }
+     const ho = artTubeShape(K, hp, hr); artShade(K, ho, [ho], hdD + 0.012, 'head', 1.9); }
   // (the noseband from the side: head-on its curve across the nose reads as a frown)
   if (bridle && Math.abs(P(...hp[2])[0] - P(...hp[0])[0]) > 3) { const ring = x => { const f = (x - 3.4) / 3, r = 2.35 - 0.25 * f, pts = Array.from({ length: 25 }, (_, i) => { const t = i / 24 * TAU, q = hd(x, -0.35 * f + r * Math.cos(t), r * Math.sin(t)), c = hd(x, -0.35 * f, 0); return { q, near: faces([q[0] - c[0], q[1] - c[1], q[2] - c[2]]) > 0 }; });
       const i0 = pts.findIndex((o, i) => o.near && !pts[(i + 23) % 24].near); const run = []; for (let i = 0; i < 24 && i0 >= 0; i++) { const o = pts[(i0 + i) % 24]; if (!o.near) break; run.push(o.q); } return run; };
@@ -176,7 +180,10 @@ function artHorseRig2D(h, gait, C, tc, graze, lw = 1, xf = null, bridle = false)
   const seatP = H(HORSE_SEAT[0] / k, 5 - HORSE_SEAT[1] / k), seatD = depth(seatP[0], seatP[2]), frontHead = hdD - 0.02 > seatD + 2;
   const back = parts.filter(p => !(frontHead && p.grp === 'head')), front = frontHead ? parts.filter(p => p.grp === 'head') : [];
   const body = parts.filter(p => p.grp !== 'head'), head = parts.filter(p => p.grp === 'head');
-  return { back: () => paint(back, lw), front: front.length ? () => paint(front, lw) : null, body: () => paint(body, lw), head: () => paint(head, lw), frontHead, seat: P(...seatP) };
+  // the rump's round just behind the cloth, flank to flank over the top: from right behind, what hides a rider's lower
+  // legs (its ends on the body's own edge, which goes on from there)
+  const hind = Array.from({ length: 49 }, (_, i) => { const t = (i / 48 - 0.5) * Math.PI, x = -6.2, f = Math.sqrt(1 - ((x + 4.4) / 4.3) ** 2); return P(...H(x, -6.7 - 4.6 * f * Math.cos(t), 5.3 * Math.sin(t))); });
+  return { hind, back: () => paint(back, lw), front: front.length ? () => paint(front, lw) : null, body: () => paint(body, lw), head: () => paint(head, lw), frontHead, seat: P(...seatP) };
 }
 
 // the part of a station's near side whose slope to the light is under (g -1) or over (g 1) t (the Sea Dragon's band, any view and light)

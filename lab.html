@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animation Lab — Age of Epochs</title>
+<style>
+  body { background: #3e7a24; } .lab3d body { background: #9fc8e6; }
+  #lab-view { position: fixed; z-index: 0; } #lab-view canvas { position: absolute !important; inset: 0; z-index: 0 !important; touch-action: none; cursor: grab; }
+</style>
+</head>
+<body>
+<div id="lab-view"></div>
+<script>
+// One lab, two views: js/lab2d.js, or js/lab3d.js with ?view=3d (each sets the game's scripts up its own way, so the
+// switch reloads the page). The panel is js/lab-shell.js's. Every script loads fresh: one kept by the browser from
+// before an edit, beside newer ones, breaks the lab without a word.
+const LAB_VIEW = new URLSearchParams(location.search).get('view') === '3d' ? '3d' : '2d';
+document.documentElement.classList.add('lab' + LAB_VIEW);
+const labLoad = n => document.write('<script src="js/' + n + '.js?t=' + Date.now() + '"><\/script>');
+labLoad('lab-shell');
+</script>
+<script>
+[...LAB_SCRIPTS, ...(LAB_VIEW === '3d' ? ['pov3d'] : []), 'lab' + LAB_VIEW].forEach(labLoad);
+</script>
+</body>
+</html>

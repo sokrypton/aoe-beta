@@ -506,7 +506,7 @@
     requestAnimationFrame(frame);
   }
 
-  // Scriptable handle, same idea as lab2d.html's window.LAB: tools/render-parity.js
+  // Scriptable handle, same idea as lab.html's window.LAB: tools/render-parity.js
   // drives pose/age/scroll and steps EXACTLY one frame, so a pixel-parity run is
   // reproducible instead of riding rAF timing (frame() advances `tick` itself).
   window.GALLERY = {

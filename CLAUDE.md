@@ -29,6 +29,7 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `loop.js` | the per-tick `update()` orchestrator |
 | `init.js` | boot, menus, match start paths |
 | `render*.js`, `ui.js`, `audio.js` | viewer-only (never read by the sim) |
+| `lab-shell.js`, `lab2d.js`, `lab3d.js` | the animation lab (`lab.html`): its panel, its 2D and 3D views — see `tools/README.md` |
 | `pov3d.js` | Eye View / character mode: three.js — unit billboards of the 2D art; buildings and resources (trees, ore, berries) as simple 3D models; steering goes through `autopilot`/`possess` commands |
 
 ## Timebase

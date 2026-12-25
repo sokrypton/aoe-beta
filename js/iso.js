@@ -14,8 +14,11 @@ function fromIso(ix,iy){
 // vibrate ±1px against the ground while scrolling. Quantizing HERE — the
 // single world<->screen seam — keeps the whole scene rigid under pans and
 // makes hit-tests agree exactly with what was drawn.
-function camDX(){return Math.round(camX);}
-function camDY(){return Math.round(camY);}
+// (PX_TIE: in a window an odd number of pixels wide, a unit going straight up or down the screen sits on exactly half a
+// pixel, and float noise in x − y rounded it left and right by turns: a hair over, a tie always goes one way)
+const PX_TIE = 1e-6;
+function camDX(){return Math.round(camX + PX_TIE);}
+function camDY(){return Math.round(camY + PX_TIE);}
 // THE zoom/scale anchor: the rounded viewport center every ZOOM transform
 // scales about. render()'s transform, screenToMap's inverse and
 // setZoomAroundPoint's solve must all use THIS — two spellings disagreeing
@@ -47,12 +50,12 @@ function screenToMap(sx,sy){
 // tile's top corner (here) and comes down HALF_TH to its middle, so that is the height it wants.
 function mapToScreen(x,y){
   let iso=toIso(x,y);
-  return{sx:iso.ix-camDX()+W/2, sy:iso.iy-camDY()+H/2+topH-(elevAny&&!window._flatDraw?groundH(x+0.5,y+0.5)*ELEV_PX:0)};
+  return{sx:iso.ix-camDX()+W/2+PX_TIE, sy:iso.iy-camDY()+H/2+topH+PX_TIE-(elevAny&&!window._flatDraw?groundH(x+0.5,y+0.5)*ELEV_PX:0)};
 }
 // A point ON the ground, in corner coordinates (a tile's corners, its edges): where the ground itself is drawn.
 function groundToScreen(cx,cy){
   let iso=toIso(cx,cy);
-  return{sx:iso.ix-camDX()+W/2, sy:iso.iy-camDY()+H/2+topH-(elevAny&&!window._flatDraw?groundH(cx,cy)*ELEV_PX:0)};
+  return{sx:iso.ix-camDX()+W/2+PX_TIE, sy:iso.iy-camDY()+H/2+topH+PX_TIE-(elevAny&&!window._flatDraw?groundH(cx,cy)*ELEV_PX:0)};
 }
 function screenToTile(sx,sy){
   if(window.__pick3D) return window.__pick3D.tile;
