@@ -2307,6 +2307,20 @@ async function withPage(browser, port, entry, fn){
     // A player's sheep brought to the sleeping dragon is eaten and the dragon is theirs for a minute: it flies straight
     // over a wall to what it's sent at, burns it, shrugs off melee but not arrows, and goes home to sleep when time is up.
     // Ridden and left to itself, the dragon takes on the next enemy near it; an order — or a rider steering — comes first.
+    // Woken it gets up and roars before it attacks; each breath is drawn before it is let go; and it walks its prey down.
+    'dragon-attack': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T, setup = () => { loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 52, y: 52, team: 1 }] });
+        for (let y = 24; y <= 36; y++) for (let x = 24; x <= 46; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+        const d = createUnit('dragon', 30, 30, GAIA_TEAM); d.homeX = 30; d.homeY = 30; d.awake = false; d.calmSince = 0; d.faceAng = 0; myTeam = 0; return d; };
+      { const d = setup(), v = createUnit('villager', 32, 30, 0); v.hp = v.maxHp = 5000; let woke = 0, first = 0, wound = 0, hurt = 0;
+        for (let i = 1; i < TPS * 15 && !hurt; i++) { update(); if (d.awake && !woke) woke = i; if (d.wind > 0 && !wound) wound = i; if (d.breathTick !== undefined && !first) first = i; if (v.hp < 5000) hurt = i; }
+        T.ok('it rouses before it does anything', woke > 0 && wound - woke >= DRAGON_ROUSE * 0.9, `woke ${woke} wound ${wound}`);
+        T.ok('…draws its breath, then burns', first > wound && hurt === first, `wound ${wound} breath ${first} hurt ${hurt}`); }
+      { const d = setup(), v = createUnit('villager', 34, 30, 0); v.hp = v.maxHp = 5000; d.awake = true; d.calmSince = tick; d.target = v.id; let stood = 0, gone = 0;
+        for (let i = 0; i < TPS * 8; i++) { v.x = v.fromX = Math.min(40, v.x + 0.8 / TPS); v.target = null; v.path = []; const x = d.x, y = d.y; update(); if (d.path.length) { gone++; if (Math.hypot(d.x - x, d.y - y) < 1e-4) stood++; } }
+        T.ok('after moving prey it walks, not turning on the spot', gone > TPS && stood < gone * 0.2, `walking ${gone} stood ${stood}`); }
+      return T;
+    })),
     'dragon-seek': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
       const T = window.__T;
       const fresh = () => { loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 52, y: 52, team: 1 }] });
@@ -2399,7 +2413,7 @@ async function withPage(browser, port, entry, fn){
     'seadragon-beaten-ridden': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
       const T = window.__T;
       loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 48, y: 48, team: 1 }] });
-      const make = (x, hx) => { const d = createUnit('seadragon', x, 30, GAIA_TEAM); d.homeX = hx; d.homeY = 30; d.awake = false; d.calmSince = 0; d.faceAng = 0; return d; };
+      const make = (x, hx) => { const d = createUnit('seadragon', x, 30, GAIA_TEAM); d.homeX = hx; d.homeY = 30; d.awake = false; d.calmSince = 0; d.faceAng = 0; myTeam = 0; return d; };
       const d = make(30, 20); d.team = 0; d.awake = true; d.rideLeft = 5000; d.flyX = 30; d.flyY = 30; for (let i = 0; i < 5; i++) update();
       const a = createUnit('archer', 40, 30, 1); a.stance = 'none'; d.hp = 1; damageEntity(a, d);
       T.ok('beaten while ridden over land: its ride is over, and it is bound home awake', dragonAloft(d) && d.spent && d.homing && d.awake && d.team === GAIA_TEAM);

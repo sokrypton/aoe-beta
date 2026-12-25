@@ -2,7 +2,7 @@
 // One list of subjects and actions, one set of controls, one state for both views: each draws the state its own way
 // (LabShell's hooks). The state rides in the address, so the 2D / 3D switch keeps it and a link reopens it. Viewer-only.
 const LAB_SCRIPTS = ['page-shell', 'audio', 'core', 'map', 'entities', 'pathfinding', 'iso', 'render-terrain', 'render-buildings', 'render-units',
-  'render-rigs', 'render-seadragon', 'render-outlines', 'render-fx', 'render', 'logic', 'wildlife', 'triggers', 'aiscript', 'loop'];
+  'render-rigs', 'render-dragon', 'render-seadragon', 'render-outlines', 'render-fx', 'render', 'logic', 'wildlife', 'triggers', 'aiscript', 'loop'];
 const LAB_SUBJECTS = [
   ['People', { villager: 'Villager', militia: 'Militia', spearman: 'Spearman', archer: 'Archer' }],
   ['Cavalry', { scout: 'Scout', knight: 'Knight' }],

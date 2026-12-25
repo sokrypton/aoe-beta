@@ -78,13 +78,13 @@
       const tl = map[u.gatherY][u.gatherX]; tl.res = 200; tl.t = TERRAIN[ter]; }
     // the dragon (as lab3d's): awake but for 'sleep'; the roar on a loop; the attack a breath on a loop — the inhale
     // over its first 40%, then the blast
-    if (u.utype === 'dragon') { const st = dragon2D.get(u.id), sec = T / TPS, rof = UNITS.dragon.rof;
+    if (u.utype === 'dragon') { const st = dragon2D.get(u.id), sec = T / TPS;
       // (wake: asleep, woken, and settling again, on a loop)
       // (once its state exists: a target before that set off its roar)
-      u.awake = a === 'wake' ? sec % 12 > 2.4 && sec % 12 < 9.6 : a !== 'sleep'; u.target = st && (a === 'breathe' || a === 'roar') ? -1 : null; u.breathTick = undefined; u.atkCooldown = 0;
+      u.awake = a === 'wake' ? sec % 12 > 2.4 && sec % 12 < 9.6 : a !== 'sleep'; u.target = st && (a === 'breathe' || a === 'roar') ? -1 : null; u.breathTick = undefined; u.wind = 0;
       if (st) { st.roarT = a === 'roar' ? (sec % 3) / 3 : undefined; st.noRoar = a !== 'roar'; }
       if (a === 'breathe') { const t = (sec % 3.2) / 3.2;
-        if (t < 0.4) u.atkCooldown = rof * 0.35 * (1 - t / 0.4); else { u.atkCooldown = rof; u.breathTick = tick - (t - 0.4) / 0.6 * T30(26); } } }
+        if (t < 0.3) u.wind = DRAGON_WIND * (1 - t / 0.3); else u.breathTick = tick - (t - 0.3) / 0.45 * DRAGON_BLAST; } }
   }
   // (the part of a tick run so far: the art's clock — artNow, js/core.js — runs smooth between ticks, as the game's)
   function clock(){ labClock(T); }

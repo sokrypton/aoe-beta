@@ -114,6 +114,10 @@ function updateBearBehavior(e){
 // Every tile whose centre lies in it is blocked, walking or asleep (rebuildBlockGrid, js/loop.js); units caught in
 // it are pushed out to its edge (dragonShove); others measure to its edge (distToTarget). simCos/simSin: in the tick.
 const DRAGON_BODY=[1.3,0.85], DRAGON_SHOVE=0.12;
+// Its attack, in stages, each in real time (seadragonStep): woken, it gets up and roars (e.rouse) before it does anything
+// else; its prey in reach and before it, it stands and draws its breath (e.wind), then lets go — committed, prey or no prey.
+// The fire follows the prey it was drawn for DRAGON_BREATH_FAR out: a walker doesn't stroll out of it, a horseman does.
+const DRAGON_ROUSE=T30(144), DRAGON_WIND=T30(26), DRAGON_BLAST=T30(36), DRAGON_BREATH_FAR=3.4;
 function dragonAxes(d){ let a=d.faceAng||0; return [simCos(a), simSin(a)]; }
 function inDragonBody(d,x,y,grow){
   let [c,s]=dragonAxes(d), dx=x-d.x, dy=y-d.y, u=(dx*c+dy*s)/(DRAGON_BODY[0]+grow), v=(-dx*s+dy*c)/(DRAGON_BODY[1]+grow);
@@ -179,7 +183,7 @@ function dragonOffering(e){
 // stage the rest off eatLeft (dragonAnim). eatLeft / eatId / offered are sim state: hashed (js/determinism.js).
 const DRAGON_EAT=T30(90), DRAGON_LEAP_FROM=0.3, DRAGON_LEAP_TO=0.46, DRAGON_BITE_AT=0.5, DRAGON_BITE_R=2.1;
 function dragonTakeOffering(e,s){
-  e.team=s.team; e.rideLeft=DRAGON_RIDE; e.eatLeft=DRAGON_EAT; e.eatId=s.id; e.awake=true; e.target=null; e.flyTarget=undefined; e.flyX=undefined; clearUnitPath(e);
+  e.team=s.team; e.rouse=0; e.wind=0; e.rideLeft=DRAGON_RIDE; e.eatLeft=DRAGON_EAT; e.eatId=s.id; e.awake=true; e.target=null; e.flyTarget=undefined; e.flyX=undefined; clearUnitPath(e);
   s.offered=true; s.target=null; clearUnitPath(s);
   if(window.playSound)window.playSound('dragon',e.x,e.y);
   if(!window.__resim){
@@ -286,14 +290,24 @@ function updateDragonBehavior(e){
   if(dragonAloft(e)){ updateDragonAloft(e); return; }
   // Asleep it heals, 1 hp every DRAGON_REGEN ticks; knocked out (spent) it stays down, deaf to everything, till whole.
   if(!e.awake&&e.hp<e.maxHp&&tick%DRAGON_REGEN===0)e.hp++;
-  if(e.spent){ if(e.hp>=e.maxHp)e.spent=false; else { e.target=null; clearUnitPath(e); return; } }
+  if(e.spent){ e.rouse=0; e.wind=0; if(e.hp>=e.maxHp)e.spent=false; else { e.target=null; clearUnitPath(e); return; } }
   // A sheep brought near is an offering — asleep or awake (a sheep alone never wakes it).
   if(tick%5===e.id%5){ let s=dragonOffering(e); if(s){ dragonTakeOffering(e,s); return; } }
   let home={x:e.homeX,y:e.homeY}, hit=e.lastEnemyHitTick!==undefined&&tick-e.lastEnemyHitTick<3; // (hashed; lastHitTick is the minimap's)
   if(!e.awake){
     if(!e.target&&!hit&&!(tick%T30(10)===e.id%T30(10)&&closestUnitNear(e,DRAGON_WAKE_R,en=>isPlayerTeam(en.team)&&!isHarmlessAnimal(en)))){ clearUnitPath(e); return; } // still asleep
-    e.awake=true; e.calmSince=tick; e.leashCooling=false;
-    if(window.playSound)window.playSound('dragon',e.x,e.y);
+    e.awake=true; e.calmSince=tick; e.leashCooling=false; e.rouse=DRAGON_ROUSE;
+  }
+  if(e.rouse>0){
+    let was=e.rouse; e.rouse-=seadragonStep(); e.calmSince=tick; clearUnitPath(e);
+    if(was>DRAGON_ROUSE*0.6&&e.rouse<=DRAGON_ROUSE*0.6&&window.playSound)window.playSound('dragon',e.x,e.y);
+    return;
+  }
+  if(e.wind>0){
+    let t=e.target?entitiesById.get(e.target):null; clearUnitPath(e); e.calmSince=tick;
+    if(t&&t.hp>0&&!t.garrisonedIn)dragonTurn(e,simAtan2(t.y-e.y,t.x-e.x),DRAGON_TURN_STAND);
+    if((e.wind-=seadragonStep())<=0){ e.wind=0; dragonBreath(e); }
+    return;
   }
   if(e.target){
     let t=entitiesById.get(e.target);
@@ -307,11 +321,12 @@ function updateDragonBehavior(e){
       // prey is in the cone before it. Out of reach it lumbers closer; in reach it stands and turns — a runner quick
       // enough round its flank stays out of the fire.
       let d=distToTarget(e,t), a=simAtan2(t.y-e.y,t.x-e.x);
-      if(d>DRAGON_BREATH_R-0.4){ if(e.path.length===0&&tick%T30(10)===e.id%T30(10))pathUnitTo(e,Math.round(t.x),Math.round(t.y)); }
+      if(d>DRAGON_BREATH_R-0.4){ let q=e.path[e.path.length-1];   // (its prey moved on: after it, not to where it was — nor back to the middle of its own tile first: it would turn on the spot)
+        if(tick%T30(20)===e.id%T30(20)&&(!q||Math.abs(q.x-t.x)>1||Math.abs(q.y-t.y)>1)){ pathUnitTo(e,Math.round(t.x),Math.round(t.y)); while(e.path.length>1&&dist(e,e.path[0])<0.9)e.path.shift(); } }
       else clearUnitPath(e);
       dragonTurn(e, e.path.length?simAtan2(e.path[0].y-e.y,e.path[0].x-e.x):a, e.path.length?DRAGON_TURN:DRAGON_TURN_STAND);
       let off=e.faceAng-a; off=simAtan2(simSin(off),simCos(off));
-      if(e.atkCooldown<=0&&d<=DRAGON_BREATH_R&&simCos(off)>=DRAGON_BREATH_COS){ dragonBreath(e); e.atkCooldown=UNITS.dragon.rof; }
+      if(e.atkCooldown<=0&&d<=DRAGON_BREATH_R&&simCos(off)>=DRAGON_BREATH_COS){ clearUnitPath(e); e.wind=DRAGON_WIND; e.atkCooldown=UNITS.dragon.rof; }
     }
     e.calmSince=tick;
     return;
@@ -627,6 +642,10 @@ function dragonAimAt(e){
 }
 function dragonFireAim(e){ let t=e.flyTarget!==undefined?entitiesById.get(e.flyTarget):null, wall=t&&t.type==='building'&&t.hp>0, A=wall?DRAGON_AIM_WALL:DRAGON_AIM_GROUND, at=dragonAimAt(e);
   return at?{s:at[2]+(wall?0.9:0), h:A.h, dx:at[0]/at[2], dy:at[1]/at[2]}:A; }
+// …and on the ground (viewer-side): on its prey, as it moves — gone, on where it stood.
+function dragonGroundAim(e){ if(e.breathX===undefined||dragonAloft(e))return null; let t=e.target?entitiesById.get(e.target):null, x=e.breathX, y=e.breathY, h=0.25;
+  if(t&&t.hp>0&&!t.garrisonedIn){ x=t.x; y=t.y; if(t.type==='building'){ let b=BLDGS[t.btype]; x=Math.max(t.x-0.5,Math.min(e.x,t.x+(t.w||b.w)-0.5)); y=Math.max(t.y-0.5,Math.min(e.y,t.y+(t.h||b.h)-0.5)); h=0.6; } }
+  let dx=x-e.x, dy=y-e.y, d=Math.sqrt(dx*dx+dy*dy)||1e-6; return {s:Math.max(1.35,Math.min(DRAGON_BREATH_FAR+0.3,d)), h, dx:dx/d, dy:dy/d}; }
 function dragonStrafe(e,fx,fy,dry){
   // (aimed: the same three circles, laid along the line to the target and ending on it)
   let at=dragonAimAt(e), r0=DRAGON_STRAFE_FROM, r1=DRAGON_STRAFE_TO;
@@ -646,7 +665,7 @@ function dragonStrafe(e,fx,fy,dry){
 }
 function dragonBreath(e,dry){
   let fx=simCos(e.faceAng), fy=simSin(e.faceAng);
-  if(!dry){ e.breathTick=tick; e.breathX=fx; e.breathY=fy; } // (the renderers' flame; the sim never reads them)
+  if(!dry){ let t=e.target?entitiesById.get(e.target):null; e.breathTick=tick; e.breathX=t?t.x:e.x+fx*DRAGON_BREATH_R; e.breathY=t?t.y:e.y+fy*DRAGON_BREATH_R; } // (the renderers' flame; the sim never reads them)
   if(dragonAloft(e)){ let hit=dragonStrafe(e,fx,fy,dry); if(dry)return hit; if(window.playSound)window.playSound('fire',e.x,e.y); return false; }
   for(let i=0;i<entities.length;i++){
     let o=entities[i];
@@ -657,7 +676,7 @@ function dragonBreath(e,dry){
       ox=Math.max(o.x-0.5,Math.min(e.x,o.x+w-0.5)); oy=Math.max(o.y-0.5,Math.min(e.y,o.y+h-0.5)); }
     else if(o.type==='unit'){ ox=o.x; oy=o.y; } else continue;
     let dx=ox-e.x, dy=oy-e.y; d=Math.sqrt(dx*dx+dy*dy);
-    if(d>DRAGON_BREATH_R)continue;
+    if(d>(o.id===e.target?DRAGON_BREATH_FAR:DRAGON_BREATH_R))continue;
     if(d>0.6&&(dx*fx+dy*fy)/d<DRAGON_BREATH_COS)continue;
     if(dry)return true;
     damageEntity(e,o);

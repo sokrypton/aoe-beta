@@ -1597,12 +1597,34 @@ function horseGait(kind, t){
   const G = HORSE_GAITS[kind], legs = G.ph.map(ph => { const u = ((t + ph) % 1 + 1) % 1;
     return u < G.stance ? [G.S * (1 - 2 * u / G.stance), 0] : [G.S * (-1 + 2 * (u - G.stance) / (1 - G.stance)), G.lift * Math.sin(Math.PI * (u - G.stance) / (1 - G.stance))]; });
   const c = Math.cos(2 * Math.PI * t * (kind === 'walk' ? 2 : 1));
-  return { legs, bob: G.bob * (0.5 + 0.5 * c), nod: G.nod * c, tail: kind === 'gallop' ? 0.8 + 0.3 * c : 0.2 * c };
+  return { legs, bob: G.bob * (0.5 + 0.5 * c), nod: G.nod * c, tail: kind === 'gallop' ? 0.8 + 0.3 * c : 0.2 * c,
+    flow: kind === 'gallop' ? 0.8 + 0.15 * c : 0.15, wave: [t, kind === 'gallop' ? 0.3 : 0.12] };   // (the mane: how far it streams, its ripple's phase and size)
 }
 const HORSE_STRIDE = { walk: 0.62, gallop: 1.3 };                                     // ground per cycle, tiles (pov3d's MIL_STRIDE)
-// [x, z, knee bend]: hocks back, knees forward. (2D stands them and the barrel a little wider than horseKit: head-on,
-// the 3D's width read as a stick under the rider)
-const HORSE_LEGS = [[-5.4, -3.1, -1.2], [-4.6, 3.1, -1.2], [4.6, -3.1, 1], [5.4, 3.1, 1]];
+// The horse's shape, for both views (artHorseRig2D paints it, pov3d's artHorseKit builds it): art px, ×k; x forward, y down
+// (the ground 5), z across; the head's parts from the poll, along the nose and up. Change a horse here, never in one view.
+const HORSE_REIN = '#3a2614';
+const HORSE = { k: 1.35,
+  body: [[-0.4, -6.4, 8, 4.5, 5.1], [-4.4, -6.6, 4.3, 4.6, 5], [3.9, -6.4, 4.3, 4.6, 4.9]],             // barrel, rump, chest: centre, radii
+  cloth: { x: [-5.15, 1.75], deg: 66, hem: [-5.7, 2.3, 74] },                                           // along the back, degrees down from the spine; its border
+  legs: [[-5.4, -3, -1.2], [-4.6, 3, -1.2], [4.6, -3, 1], [5.4, 3, 1]], legR: [1.32, 0.96, 0.76],       // x, z, knee bend: hocks back, knees forward
+  hoof: [0.3, 0.4, 1.3, 0.75, 1.1],
+  neckAt: [4.5, -7.5], neck: [[4.2, -7.4], [8.6, -9.6], [9.5, -14]], neckR: [3.5, 3.2, 2.9, 2.65, 2.4, 2.2, 2.05],
+  mane: [[2.9, -10.1], [6.65, -12.2], [8.7, -16]], maneR: [0.4, 0.8, 1.05, 1.2, 1.2, 1.1, 0.9],
+  // the mane's loose locks, withers to poll: each a stiff piece turned about its root on the crest [x, y, how far down it
+  // hangs (rad below straight back), length]; at speed they stream, a ripple running down the neck
+  locks: [[4.3, -10.9, 0.3, 2.4], [5.8, -11.8, 0.45, 3.4], [7.1, -13.1, 0.65, 4.1], [8, -14.6, 0.85, 4], [8.7, -16.1, 0.95, 3.5]], lockR: [1.25, 1.1, 0.15],
+  lockAt: (i, pose) => HORSE.locks[i][2] - 0.85 * (pose.flow || 0) + (pose.wave ? pose.wave[1] * Math.sin(2 * Math.PI * pose.wave[0] + i * 0.9) : 0.7 * (pose.tail || 0)),
+  lockLine: L => [[0, 0], [-0.5 * L, -0.12 * L], [-L, 0.1 * L]],
+  poll: [10, -14], tilt: -0.6, head: [[1, 0.1], [3.4, 0.05], [5.8, -0.2]], headR: [2.55, 2.35, 1.9], muzzle: [6.1, -0.25, 2, 2.03, 2],
+  nostril: [7.55, 0.35, 0.95, 0.3, 0.4], eye: [1.85, 0.6, 0.18, 0.4, 0.9],
+  ear: [[0, 1.7, 1.15], [-0.5, 3.3, 1.35], [-1.1, 4.7, 1.25]], earR: [0.75, 0.85, 0.12],
+  forelock: [[-0.6, 2.15], [1, 2.4], [2.35, 1.9]], forelockR: [0.9, 0.8, 0.3],
+  rein: { bit: [5.3, -0.6], bitZ: 2, cheek: [1.4, 0.8], cheekZ: 2.55, crest: [6.2, -13.4], crestZ: 1.6 },            // where the reins run: the noseband, the cheek (head), the crest
+  // how far the reins hang slack between those (art px down): they bounce a beat behind the stride, or follow a resting head
+  slack: pose => 1.5 + (pose.wave ? 6 * pose.wave[1] * Math.sin(2 * Math.PI * pose.wave[0] - 0.9) : 6 * (pose.nod || 0)),
+  tail: tl => [[-8.3, -8.3], [-11.6 - 2 * tl, -6.4 - 2.5 * tl], [-10 - 4.6 * tl, 0.4 - 5 * tl]], tailR: [0.8, 1.15, 1.4, 1.5, 1.35, 0.95, 0.2],
+  knee: (x, bend, dx, lift, B) => [x + bend * (0.25 + lift * 0.45) + dx * 0.5, (-5 - B + 3.9 - lift) / 2] };
 // coats as pov3d's HORSE_COAT (scout bay, knight white charger); legFar: the far pair, in the body's shade
 const HORSE_PAL = { scout: { coat: '#8b5a2b', mane: '#3f2810', leg: '#6e4520', legFar: '#583718', muzzle: '#6e4520', hoof: '#241408', hoofFar: '#1a0e05', eye: '#141414' },
   knight: { coat: '#e9e6de', mane: '#9a948a', leg: '#b3ada1', legFar: '#948e83', muzzle: '#b8b2a6', hoof: '#241408', hoofFar: '#1a0e05', eye: '#141414' } };
@@ -1736,17 +1758,32 @@ function dropXf(age, from, fall = [0.3, 0, 0.95], travel = 0.24){
   const T = HORSE_TILE, base = [from[0] + fall[0] * travel * T * u, from[1] + (4.1 - from[1]) * u * u - 0.1 * T * 4 * u * (1 - u), from[2] + fall[2] * travel * T * u];
   return q => { const w = rot(rot([q[0], -q[1], q[2]], n, a), [0, 1, 0], sp); return [base[0] + w[0], base[1] - w[1], base[2] + w[2]]; };
 }
+// A horse's fall and its rider's, for both views (horseDeath2D and drawPerson2D, pov3d's cavalryFrame): age in ms. The
+// horse: its pose, its roll and pitch (rad), its lift (tiles). The rider, off its falling side in an arc and over onto
+// his back: v (0..1 thrown), at (tiles from the saddle: on, up, across), seat (how much of the saddle's height is left), lie (rad).
+function horseFall(age){
+  const cl = v => Math.max(0, Math.min(1, v)), st = easeC(age / 300), u = cl((age - 250) / 550), v = cl((age - 150) / 650);
+  let rot = (Math.PI / 2.1) * u * u; if (age > 800 && age < 1100) rot *= 1 + 0.07 * Math.sin((age - 800) / 300 * Math.PI);
+  let lie = (Math.PI / 2) * v ** 1.3; if (age > 800 && age < 1050) lie *= 1 - 0.06 * Math.sin((age - 800) / 250 * Math.PI);
+  const kick = age > 900 && age < 1700 ? Math.max(0, Math.sin((age - 900) / 110 * Math.PI)) * (1 - (age - 900) / 800) : 0;
+  return { rot, pitch: -0.2 * st * (1 - u), lift: 0.12 * Math.sin(Math.min(rot, Math.PI / 2)),
+    pose: { legs: [0, 1, 2, 3].map(i => i < 2 ? [-2.2 * u, 1.4 * kick * (i ? 0.6 : 1)] : [-1.8 * st * (1 - u) + 2.2 * u, 1.8 * st * (1 - u)]), bob: -1.4 * st * (1 - u) - 0.8 * u, nod: 0.5 * st, tail: 0.4 * kick },
+    rider: { v, at: [0.25 * v, 0.18 * Math.sin(Math.PI * v), -0.72 * v], seat: 1 - v, lie } };
+}
+// Its bones, for both views (tiles: x forward, y up, z across), lying on its side as the body did: legs out to one side,
+// ribs over the flank. Lines [from, to, r]; ribs [x, y, z, R, r]; blobs [centre, radii], the eye's socket last; legs [from, to, r].
+const HORSE_BONES = { lines: [[[-0.42, 0.06, 0], [0.3, 0.08, 0], 0.04], [[0.3, 0.08, 0], [0.55, 0.1, 0.08], 0.035]],
+  ribs: [0.16, 0.19, 0.16].map((R, i) => [-0.18 + i * 0.14, 0.06, R * 0.9, R, 0.035]),
+  skull: [[0.68, 0.09, 0.1, 0.16, 0.085, 0.08], [0.83, 0.07, 0.12, 0.07, 0.05, 0.05]], socket: [0.63, 0.165, 0.1, 0.04, 0.04, 0.04],
+  legs: [[-0.4, -0.08], [-0.3, 0.02], [0.14, 0.06], [0.24, 0.14]].map(([x, dx]) => [[x, 0.035, 0.1], [x + dx, 0.035, 0.55], 0.026]) };
 // A dead rider's horse (pov3d's cavalryFrame die): it stumbles — nose down, the fore legs buckling — then rolls onto
 // its −z flank, accelerating, with a bounce as it lands and a last kick. age: ms since the death. A painter in
 // drawUnit's frame (the ground at y 5), as horse2D's.
 const HORSE_TILE = HALF_TW * Math.SQRT2 / UNIT_SCALE;                           // art px per tile (pov3d's ax: tiles ↔ art px)
 function horseDeath2D(e, age, tc){
-  const cl = v => Math.max(0, Math.min(1, v)), st = easeC(age / 300), u = cl((age - 250) / 550);
-  let rot = (Math.PI / 2.1) * u * u; if (age > 800 && age < 1100) rot *= 1 + 0.07 * Math.sin((age - 800) / 300 * Math.PI);
-  const kick = age > 900 && age < 1700 ? Math.max(0, Math.sin((age - 900) / 110 * Math.PI)) * (1 - (age - 900) / 800) : 0;
-  const gait = { legs: [0, 1, 2, 3].map(i => i < 2 ? [-2.2 * u, 1.4 * kick * (i ? 0.6 : 1)] : [-1.8 * st * (1 - u) + 2.2 * u, 1.8 * st * (1 - u)]), bob: -1.4 * st * (1 - u) - 0.8 * u, nod: 0.5 * st, tail: 0.4 * kick };
+  const { pose: gait, rot, pitch: pa, lift: up } = horseFall(age);
   // (three's rotation.set(−rot, 0, pitch): the pitch nose-down first, then the roll about the long axis; lifted onto its flank)
-  const pa = -0.2 * st * (1 - u), cp = Math.cos(pa), sp = Math.sin(pa), cr = Math.cos(-rot), sr = Math.sin(-rot), lift = 0.12 * HORSE_TILE * Math.sin(Math.min(rot, Math.PI / 2));
+  const cp = Math.cos(pa), sp = Math.sin(pa), cr = Math.cos(-rot), sr = Math.sin(-rot), lift = up * HORSE_TILE;
   const xf = ([x, y, z]) => { const x1 = x * cp - y * sp, y1 = x * sp + y * cp; return [x1, y1 * cr - z * sr + lift, y1 * sr + z * cr]; };
   const rig = horseRig2D((e.dir || 0) * Math.PI / 4, gait, HORSE_PAL[e.utype] || HORSE_PAL.scout, tc, null, 1, xf), m = e.facing === -1 ? -1 : 1;
   return () => { X.save(); X.scale(m, 1); X.translate(0, 5); rig.back(); if (rig.front) rig.front(); X.restore(); };
@@ -2712,10 +2749,10 @@ function drawPerson2D(e){
   // his back (pov3d's cavalryFrame: from the saddle, 0.25 tile on and 0.72 tile across)
   const still = dying && e.__deathAge >= DEATH_STILL ? _stillCorpse.get(e) : null;
   const fallen = dying && isMountedUnit(e.utype) ? (still ? still.fallen : horseDeath2D(e, e.__deathAge, teamColor(e.team))) : null;
-  const thrown = fallen ? Math.max(0, Math.min(1, (e.__deathAge - 150) / 650)) : 0;
+  const cast = fallen ? horseFall(e.__deathAge).rider : null, thrown = cast ? cast.v : 0;
   const hq = Math.round(hd / (2 * Math.PI) * 64);   // (the heading in 64 steps: the cache key)
   const key = dying ? null : [e.utype + (e.__ride ? '^' : ''), e.female ? 1 : 0, teamColor(e.team), hq, act.kind, act.t, act.legs ? act.legs.t : '',
-    JSON.stringify(act.opt), horse ? [Math.round(horse.gait.bob * 40), Math.round((horse.gait.nod || 0) * 100), isUnitMoving(e) ? 1 : 0, horse.frontHead ? 1 : 0].join(',') : ''].join('|');
+    JSON.stringify(act.opt), horse ? [Math.round(horse.gait.bob * 40), Math.round((horse.gait.nod || 0) * 100), isUnitMoving(e) ? 1 : 0, horse.frontHead ? 1 : 0, Math.round(HORSE.slack(horse.gait) * 10)].join(',') : ''].join('|');
   let parts = still ? still.parts : key && lruGet(personCache, key);
   if (!parts && poseBuildBudget <= 0 && S.parts && !dying) parts = S.parts;   // (the outline pass too: it must match the sprite)
   if (!parts) { poseBuildBudget--; parts = buildPerson(); if (key) lruSet(personCache, key, parts, PERSON_CACHE);
@@ -2734,11 +2771,10 @@ function drawPerson2D(e){
   const kit = soldier && !eq.civ, C = HUMAN_COL, dress = !kit && !!e.female, tc = teamColor(e.team), bob = o.bob || 0, TAU = Math.PI * 2;
   const { P, depth, faces, view, parts, add, blob, tube } = projKit(hq * Math.PI / 32);
   const fall = o.fall || 0, cf = Math.cos(fall), sf = Math.sin(fall);
-  const rX = horse ? -0.8 : fallen ? -0.8 + 0.25 * HORSE_TILE * thrown : 0, rZ = fallen ? -0.72 * HORSE_TILE * thrown : 0;
-  const rU = horse ? 14 + horse.gait.bob * (isUnitMoving(e) ? 0.55 : 0.85) * 1.35 : fallen ? 14 * (1 - thrown) + 0.18 * HORSE_TILE * Math.sin(Math.PI * thrown) : 0;
+  const rX = horse ? -0.8 : cast ? -0.8 + cast.at[0] * HORSE_TILE : 0, rZ = cast ? cast.at[2] * HORSE_TILE : 0;
+  const rU = horse ? 14 + horse.gait.bob * (isUnitMoving(e) ? 0.55 : 0.85) * 1.35 : cast ? 14 * cast.seat + cast.at[1] * HORSE_TILE : 0;
   // a thrown rider keeps his seat and rolls over sideways, about his seat, onto the −z side he lands on (pov3d's rotation.x = −lie)
-  let lie = fallen ? (Math.PI / 2) * thrown ** 1.3 : 0; if (fallen && e.__deathAge > 800 && e.__deathAge < 1050) lie *= 1 - 0.06 * Math.sin((e.__deathAge - 800) / 250 * Math.PI);
-  const cLie = Math.cos(lie), sLie = Math.sin(lie);
+  const lie = cast ? cast.lie : 0, cLie = Math.cos(lie), sLie = Math.sin(lie);
   const K = q => { const dx = q[0] + 2.4, u = 5 - q[1] + bob, x = -2.4 + dx * cf - u * sf, y = dx * sf + u * cf;   // art (y down) → the kit's (up), fallen
     return [x + rX, y * cLie + q[2] * sLie + rU, q[2] * cLie - y * sLie + rZ]; };
   // the torso turns at the hips [0, −3]: lean tips it forward, yaw turns it, dip sinks it; the head turns at the neck
@@ -2802,6 +2838,9 @@ function drawPerson2D(e){
     if (aft) (parts.aftLegs = parts.aftLegs || []).push(quadPts(lg.hip, lg.ctrl, lg.foot, 16).map(q => P(...K(q))));
     tube(C.leg, quadPts(lg.hip, lg.ctrl, lg.foot).map(K), 1.15, g).d = LEGS; artTube({ P, add }, quadPts(lg.hip, lg.ctrl, lg.foot).map(K), 1.15, LEGS + 0.0025, g, 0.9);
     blob(C.boot, mG, ...lg.boot, 1.8, 1, 1.3, g).pt.d = LEGS + 0.005; }
+  // the reins, from the horse's crest to the fist: before him, so behind his body from the back
+  if (horse) for (const z of [-1, 1]) { const r = HORSE.rein, k = HORSE.k, a = [r.crest[0] * k, (5 - r.crest[1] + horse.gait.bob) * k, z * r.crestZ * k], b = K(o.hands[0]);
+    const t = tube(HORSE_REIN, quadPts(a, a.map((v, i) => (v + b[i]) / 2 - (i === 1 ? 1.6 * HORSE.slack(horse.gait) : 0)), b), 0.4, 'rein'); t.d = depth(a[0], a[2]) > bodyD ? BODY + 0.004 : LEGS - 1; t.outline = false; }
   // legs (behind the tunic: only what shows below it), knee forward, a boot
   if (!o.riding) for (const s of [-1, 1]) { const [fx, lift] = (o.feet && o.feet[s > 0 ? 1 : 0]) || [0, 0], z = s * (dress ? 1.9 : 2.2), hipY = (dress ? -2 : -3) + dip;
     const foot = [fx + 0.5, 3.7 - lift, z], hip = [0, hipY, z], seg = (3.7 - (dress ? -2 : -3)) / 2 * 1.02;
@@ -3046,7 +3085,7 @@ function drawPerson2D(e){
       X.stroke(); X.restore(); }
     if (horse.frontHead) { paintSet(sub.under); horse.head(); paintSet(sub.over); }
     else { if (!whole) horse.head(); paintSet(sub.rest); } }
-  else if (fallen) { const h = (e.dir || 0) * Math.PI / 4, nearer0 = (Math.cos(h) + Math.sin(h)) * (-0.8 + 0.25 * HORSE_TILE * thrown) + (Math.cos(h) - Math.sin(h)) * (-0.72 * HORSE_TILE * thrown) > 0;   // (thrown clear: in front of the horse or behind it, by where he lands)
+  else if (fallen) { const h = (e.dir || 0) * Math.PI / 4, nearer0 = (Math.cos(h) + Math.sin(h)) * (-0.8 + cast.at[0] * HORSE_TILE) + (Math.cos(h) - Math.sin(h)) * cast.at[2] * HORSE_TILE > 0;   // (thrown clear: in front of the horse or behind it, by where he lands)
     if (nearer0) { fallen(); paintSet(parts); } else { paintSet(parts); fallen(); } }
   // (__armsOnly: his forearms and fists again — reaching out over a boat's near side — and all above them: his head stays
   // over them. Not the upper arms and sleeves: painted again on their own they'd be outlined across his body)
@@ -3265,13 +3304,12 @@ function humanBones2D(k, m){
 // lying on its side (the corpse's roll), in tiles (pov3d's world units): legs out to the belly side, ribs over the flank,
 // the long skull on its side
 function horseBones2D(k, m){
-  const T = HORSE_TILE, S = (...q) => q.map(v => v * T), y = 0.06;
-  k.tube(BONE, [m(...S(-0.42, y, 0)), m(...S(0.3, y + 0.02, 0))], 0.04 * T, 'bone');                // spine
-  for (let i = 0; i < 3; i++) { const R = i === 1 ? 0.19 : 0.16; ribArch2D(k, m, ...S(-0.18 + i * 0.14, y, R * 0.9, R, 0.035)); }
-  k.tube(BONE, [m(...S(0.3, y + 0.02, 0)), m(...S(0.55, y + 0.04, 0.08))], 0.035 * T, 'bone');       // neck bones
-  const sk = k.blob(BONE, m, ...S(0.68, 0.09, 0.1, 0.16, 0.085, 0.08), 'bone'); k.blob(BONE, m, ...S(0.83, 0.07, 0.12, 0.07, 0.05, 0.05), 'bone');   // the long skull, the muzzle
-  k.blob(BONE_HOLE, m, ...S(0.63, 0.165, 0.1, 0.04, 0.04, 0.04), 'bone', 0, false).pt.d = sk.pt.d + 0.001;   // the upturned socket
-  for (const [x, dx] of [[-0.4, -0.08], [-0.3, 0.02], [0.14, 0.06], [0.24, 0.14]]) bone2D(k, m, S(x, 0.035, 0.1), S(x + dx, 0.035, 0.55), 0.026 * T);
+  const T = HORSE_TILE, S = q => q.map(v => v * T), B = HORSE_BONES;
+  for (const [a, b, r] of B.lines) k.tube(BONE, [m(...S(a)), m(...S(b))], r * T, 'bone');
+  for (const q of B.ribs) ribArch2D(k, m, ...S(q));
+  const [sk] = B.skull.map(q => k.blob(BONE, m, ...S(q), 'bone'));
+  k.blob(BONE_HOLE, m, ...S(B.socket), 'bone', 0, false).pt.d = sk.pt.d + 0.001;
+  for (const [a, b, r] of B.legs) bone2D(k, m, S(a), S(b), r * T);
 }
 // the bear's (pov3d's bearSkeleton), lying on its side as the corpse did: legs out to the belly side, the ribs arching
 // over the upturned flank, a big skull on its side
@@ -3313,7 +3351,7 @@ function buildBones2D(c, age){
   let mid = [-14, 0];
   if (RIG_BEASTS.has(c.utype)) { const sc = c.utype === 'dragon' ? 2.2 : 1, zc = c.utype === 'bear' ? -0.38 * HORSE_TILE : 0;   // (the spine where the body lay: the rolled bear's a body-height to the side; the dragon's, the bear's ×2.2, where it sank)
     bearBones2D(k, (x, y, z) => [x * sc, y * sc, z * sc + zc]); }
-  else if (isMountedUnit(c.utype)) { const T = HORSE_TILE, lx = -0.8 + 0.25 * T, lz = -0.72 * T, hz = 11.2 * 1.35;   // (his landing spot; the barrel's height: the rolled horse's offset)
+  else if (isMountedUnit(c.utype)) { const T = HORSE_TILE, [on, , ac] = horseFall(CORPSE_SKEL).rider.at, lx = -0.8 + on * T, lz = ac * T, hz = 11.2 * 1.35;   // (his landing spot; the barrel's height: the rolled horse's offset)
     horseBones2D(k, (x, y, z) => [x, y, z - hz]);
     humanBones2D(k, (x, y, z) => [lx - z, y, lz + x]); mid = [0, -hz]; }                                // (turned so his head lies toward −z, as he rolled)
   else humanBones2D(k, (x, y, z) => [x, y, z]);
@@ -3512,531 +3550,6 @@ function drawBearBody(e){
     a.P = bearAnim(e, a, dt, moved);
   }
   return artBear2D(e, a);
-}
-
-// ---- The dragon's animation, shared by the 2D art (drawDragonBody) and the 3D model (js/pov3d.js) ----
-// Viewer-only: nothing here is read by the sim. dragonAnim advances one dragon's animation state `a` by dt seconds
-// and returns its pose numbers — the same numbers both views draw — plus this frame's events (footfalls, the slam,
-// smoke) for each view's own dust and shake. The caller keeps a.phase / a.gait (its stride, from how far the
-// dragon was drawn to move) and may set a.roarT (a scripted roar, 0..1), a.noRoar, a.lab.
-const DRAGON_LEG_PHASE = [0, 0.5, 0.25, 0.75].map(f => f * 2 * Math.PI); // legs 0/1 hind, 2/3 fore
-// The stride: each leg's foot, x −1 (back) … 1 (ahead), its lift, and how the foot works. A heavy walk: each foot is
-// down DRAGON_DUTY of the cycle (weight on three feet most of the time). At the end of the stance the heel peels up
-// over the planted toes: the foot tips toes-down (roll < 0), the ankle rises by `heel` so the toes stay on the
-// ground, and the toes bend back up (toe > 0) to lie flat. The swing picks the foot up quickly and high, the toes
-// curling under it (toe < 0), and sets it down deliberately — levelled, toes spread flat, just before it lands.
-const DRAGON_DUTY = 0.6, DRAGON_PEEL = 0.6, DRAGON_TOE_BASE = 0.1;   // (the peel's angle; the toes' hinge ahead of the ankle)
-function dragonStride(phase, i){
-  const q = (((phase + DRAGON_LEG_PHASE[i] - Math.PI / 2) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), st = 2 * Math.PI * DRAGON_DUTY;
-  if (q < st) { const u = q / st, p = DRAGON_PEEL * Math.max(0, (u - 0.72) / 0.28); return { q, x: 1 - 2 * u, up: 0, roll: -p, toe: p, heel: DRAGON_TOE_BASE * Math.sin(p) }; }
-  const u = (q - st) / (2 * Math.PI - st), s = u * u * (3 - 2 * u), v = (1 - u) * (1 - u);
-  return { q, x: -1 + 2 * s, up: Math.sin(Math.PI * u ** 0.8), roll: -DRAGON_PEEL * v + 0.18 * Math.sin(Math.PI * u) * u,
-    toe: DRAGON_PEEL * Math.max(0, 1 - 4 * u) - 0.5 * Math.sin(Math.PI * u) * (1 - 0.5 * u), heel: DRAGON_TOE_BASE * Math.sin(DRAGON_PEEL) * v * (1 - u) };
-}
-// The dragon's stride clock (both views): distance walked — and, pivoting in place, the arc its feet sweep round
-// (≈0.9 tiles out) — drives the legs, so a turn steps round instead of sliding its planted feet. The walk eases in and
-// out slowly (a heavy body getting going); a.turn is the smoothed turn rate (rad/s) the body reads (dragonAnim).
-function dragonGaitStep(e, a, moved, dt, strideLen){
-  const f = e.faceAng || 0, dth = a.lastFace === undefined ? 0 : Math.atan2(Math.sin(f - a.lastFace), Math.cos(f - a.lastFace));
-  a.lastFace = f;
-  a.turn = (a.turn || 0) + ((dt > 1e-4 ? dth / dt : 0) - (a.turn || 0)) * Math.min(1, dt * 5);
-  const go = moved + Math.abs(dth) * 0.9;
-  const on = isUnitMoving(e) || Math.abs(a.turn) > 0.15;                            // (from the sim's state: a frame without a tick moved nothing)
-  a.gait = (a.gait || 0) + ((on ? 1 : 0) - (a.gait || 0)) * Math.min(1, dt * 3.5);
-  a.phase = (a.phase || 0) + go * Math.PI * DRAGON_DUTY / strideLen;              // a stance sweeps 2·strideLen in DRAGON_DUTY of the cycle: planted feet keep pace with the ground
-}
-// dead (pov3d's dragonDeath): the body drops, legs folding under it, with a bounce; the neck and head fall after,
-// the jaw slack, the eyes shut; the tail goes limp and the wings sag open onto the ground. age: ms since the death.
-function dragonDeathPose(age){
-  const fall = (t0, dur) => { const u = Math.max(0, Math.min(1, (age - t0) / dur)); return u * u; };        // accelerating
-  const ease = (t0, dur) => { const u = Math.max(0, Math.min(1, (age - t0) / dur)); return u * u * (3 - 2 * u); };
-  const bounce = (t0, amp) => age > t0 ? amp * Math.exp(-(age - t0) / 170) * Math.sin((age - t0) / 60) : 0;
-  const fb = fall(100, 650), fn = fall(450, 600), limp = ease(300, 900);
-  return { ck: 0, sl: 0, lie: Math.min(1, fb * 1.3), awake: 0, g: 0, rr: 0, inhale: 0, bl: 0, blast: 1, chest: 0, sink: 0, roll: 0, pitch: bounce(750, 0.03),
-    bodyX: 0, bodyY: -0.44 * fb + bounce(750, 0.05), neck: 0.1 - 1.2 * fn + bounce(1050, 0.08), neckY: 0.25 * fn, head: 0.5 * fn + bounce(1070, 0.08), headX: 0,
-    jaw: 0.25 * fall(1000, 400), eyeShut: fall(900, 300), tail: [0.2, 0.15, 0.2].map(v => v * limp), tailZ: [-0.2, -0.1, 0.1].map(v => v * limp), spade: 0,
-    open: 0.35 * limp, wingAng: 1.35 - 1.6 * limp, beat: 0, flame: 0, reach: 0, ev: { steps: [], slam: false, snore: false, smoke: false } };
-}
-function dragonAnim(e, a, dt){
-  const D = a.dr || (a.dr = { ck: 0, sp: {}, q: [0, 0, 0, 0] }); D.ck += dt; const ck = D.ck, idp = e.id || 0;
-  const spring = (k, target, K, z) => { let S = D.sp[k]; if (!S) S = D.sp[k] = { x: target, v: 0 };
-    const w = Math.sqrt(K); for (let left = dt; left > 1e-6; left -= 0.02) { const h = Math.min(0.02, left); S.v += (-K * (S.x - target) - 2 * z * w * S.v) * h; S.x += S.v * h; } return S.x; };
-  const kick = (k, v) => { if (D.sp[k]) D.sp[k].v += v; };
-  const moving = isUnitMoving(e), asleep = !e.awake && !moving, rof = UNITS.dragon.rof, cd = e.atkCooldown || 0;
-  const since = e.breathTick !== undefined ? tick - e.breathTick : 1e9, blast = since < T30(26) ? since / T30(26) : 1;
-  const bl = blast < 1 ? Math.sin(Math.min(1, blast * 3) * Math.PI / 2) * (1 - blast) ** 0.6 : 0;   // the thrust: snaps in, fades
-  const inhale = e.target && !moving && blast >= 1 && cd > 0 && cd < rof * 0.35 ? 1 - cd / (rof * 0.35) : 0;
-  if (e.target && e.target !== D.prey && a.roarT === undefined && !a.noRoar) D.roarAt = ck; D.prey = e.target;
-  const ro = a.roarT ?? (D.roarAt !== undefined ? Math.min(1, (ck - D.roarAt) / 1.9) : 1);
-  const sm = x => x * x * (3 - 2 * x), rr = ro < 0.3 ? sm(ro / 0.3) : ro < 0.62 ? 1 : ro < 0.74 ? 1 - ((ro - 0.62) / 0.12) ** 2 : 0; // rear up, hold, drop
-  const roarJaw = ro > 0.18 && ro < 0.8 ? Math.sin((ro - 0.18) / 0.62 * Math.PI) : 0;
-  // heavy: wakes and settles slowly — but knocked out (spent) it drops, fast, and hits the ground hard
-  const ko = !!e.spent && asleep;
-  // (a.sleep: 1 asleep … 0 awake, at an even pace — about 3.5 s to wake or settle — so the waking can be staged along it)
-  // Eating its offering (dragonEat, js/wildlife.js; eat: how far through, −1 not eating): it starts awake at a snap,
-  // crouches, pounces (the sim carries it), strikes down and bites, lifts its head to bolt it down, and roars.
-  const eat = e.eatLeft !== undefined && typeof DRAGON_EAT !== 'undefined' ? Math.max(0, Math.min(1, 1 - e.eatLeft / DRAGON_EAT)) : -1;
-  const win = (t0, t1) => eat < 0 ? 0 : Math.max(0, Math.min(1, (eat - t0) / (t1 - t0)));
-  const eCrouch = eat < 0 || eat >= 0.32 ? 0 : sm(win(0.06, 0.26)), eLeap = eat < 0 ? 0 : Math.sin(Math.PI * win(0.3, 0.46));
-  const eStrike = eat < 0 ? 0 : sm(win(0.4, 0.5)) * (1 - sm(win(0.5, 0.6))), eGape = eat < 0 ? 0 : sm(win(0.34, 0.44)) * (eat < 0.5 ? 1 : 0);
-  const eUp = eat < 0 ? 0 : sm(win(0.54, 0.64)) * (1 - sm(win(0.72, 0.8))), eChew = eUp * Math.abs(Math.sin(ck * 13));
-  if (eat >= 0) { if ((D.eat ?? -1) < 0.46 && eat >= 0.46) { kick('sink', -1.8); kick('pitch', 0.5); D.landed = true; }
-    if ((D.eat ?? -1) < 0.72 && eat >= 0.72) D.roarAt = ck; }
-  D.eat = eat;
-  { const to = asleep ? 1 : 0, s0 = a.sleep ?? to, step = dt * (ko || eat >= 0 ? 3 : 0.28); a.sleep = Math.abs(to - s0) <= step ? to : s0 + Math.sign(to - s0) * step; }
-  if (ko && !D.ko) { D.koAt = ck; D.koSlam = false; } D.ko = ko;
-  // Waking, in order (wk 0 asleep → 1 awake; settling to sleep runs it backwards): the eyes open; the head lifts
-  // and it looks about; a snort of smoke; it pushes up on its forelegs, then its hindquarters; the wings stretch and
-  // it shakes itself as it comes to its feet. Each stage is a slice of wk, eased.
-  const wk = 1 - a.sleep, stg = (t0, t1) => sm(Math.max(0, Math.min(1, (wk - t0) / (t1 - t0)))), rising = D.wk !== undefined && wk > D.wk;
-  const slEye = 1 - stg(0, 0.12), slNeck = 1 - stg(0.08, 0.45), lieF = 1 - stg(0.4, 0.74), lieH = 1 - stg(0.56, 0.95), sl = 1 - stg(0.3, 0.9), g = a.gait, awake = 1 - sl;
-  const stretch = rising ? Math.sin(Math.PI * Math.max(0, Math.min(1, (wk - 0.68) / 0.32))) * 0.5 : 0;
-  // Aloft (ridden, or flying home: dragonAloft, js/wildlife.js): it lifts off — legs tucked up, wings out and beating,
-  // neck and tail stretched level — and settles again when it lands.
-  // (first seen already aloft — scrolled into view — it is aloft, not taking off)
-  const flyTo = ((e.rideLeft !== undefined && eat < 0) || e.homing) ? 1 : 0; D.fly = D.fly === undefined ? flyTo : D.fly + (flyTo - D.fly) * Math.min(1, dt * 1.6);
-  const fly = sm(Math.max(0, Math.min(1, D.fly))), flap = Math.sin(ck * 5.2);
-  const snort = rising && D.wk < 0.4 && wk >= 0.4;
-  if (rising && D.wk < 0.9 && wk >= 0.9) { kick('roll', 1.1); kick('headX', 1.6); kick('tail1', 1.2); kick('tail2', 1.8); }   // the shake
-  D.wk = wk;
-  // breathing: slow and deep asleep, the chest swelling for the breath
-  const bp = ck / (sl > 0.5 ? 4.6 : 3.2) * 2 * Math.PI + idp, br0 = 0.5 + 0.5 * Math.sin(bp);
-  const chest = (0.045 * sl + 0.035 * awake) * br0 + 0.08 * inhale - 0.04 * bl;
-  // footfalls: each leg's touchdown (its stride phase wrapping) sinks the body and rolls it
-  const ev = { steps: [], slam: false, snore: false, smoke: false };
-  if (D.landed) { D.landed = false; ev.slam = true; }   // the pounce comes down
-  for (let i = 0; i < 4; i++) { const q = dragonStride(a.phase, i).q;
-    // (aloft no foot lands: no thud, no dust, no jolt)
-    if (g > 0.5 && fly < 0.2 && q < D.q[i] - Math.PI) { kick('sink', -0.95); kick('roll', (i % 2 ? 1 : -1) * 0.42); kick('pitch', i >= 2 ? -0.32 : 0.22); ev.steps.push(i); }
-    D.q[i] = q; }
-  if (D.lastRo !== undefined && D.lastRo < 0.74 && ro >= 0.74) { kick('sink', -1.6); kick('pitch', -0.6); kick('tailZ1', 1.4); kick('tailZ2', 2); ev.slam = true; } // the slam (the tail bounces)
-  D.lastRo = ro;
-  if (D.koAt !== undefined && !D.koSlam && ck - D.koAt > 0.35) { D.koSlam = true; kick('sink', -2.2); kick('pitch', -0.9); kick('roll', 0.8); kick('tailZ1', 1.6); kick('tailZ2', 2.2); ev.slam = true; } // the knockout lands
-  // The body rides on its legs: a lifted foot takes its corner's support away, so the body tips toward it and
-  // leans its weight across onto the feet still planted (lift: each leg's, 0/1 hind, 2/3 fore, odd = left).
-  const lift = [0, 1, 2, 3].map(i => dragonStride(a.phase, i).up * g), liftL = lift[1] + lift[3] - lift[0] - lift[2], liftF = lift[2] + lift[3] - lift[0] - lift[1];
-  // Its momentum: how fast it's going and how hard it's speeding up or slowing (tiles/s, /s²) — starting off it
-  // rocks back onto its haunches, head and tail left behind; stopping, it pitches forward and they swing through.
-  const spd = dt > 1e-4 ? (a.moved || 0) / dt : 0, v0 = D.vel ?? spd; D.vel = v0 + (spd - v0) * Math.min(1, dt * 5);
-  const acc = spring('acc', dt > 1e-4 ? Math.max(-3, Math.min(3, (D.vel - v0) / dt)) : 0, 60, 1) * awake;
-  // the breath: it lunges into the blast and is shoved back by it (on a spring: it overshoots and rocks to rest);
-  // as the blast lets go it braces — haunches down, tail whipped up (on the ground: aloft it has nothing to brace on, and
-  // the kick pitched it tail-down in flight)
-  if (D.lastBlast !== undefined && blast < D.lastBlast && fly < 0.5) { kick('sink', -1.3); kick('pitch', -0.55); kick('tailZ1', 1.3); kick('tailZ2', 1.8); kick('lunge', 0.9); }
-  D.lastBlast = blast;
-  const lunge = spring('lunge', 0.13 * bl - 0.05 * inhale, 45, 0.3);
-  // body: sink and bounce, roll with the steps and an idle weight shift, pitch about the hind feet (rear up / lurch)
-  const sink = spring('sink', 0, 55, 0.3);
-  const shift = Math.sin(ck * 0.33 + idp) * awake * (1 - g);                              // idle: the weight rocks from side to side
-  // its turn rate (rad/s, + toward the model's +z, its left): the body leans in (+roll), the head leads (−neckY turns
-  // it that way), the tail swings out wide (−tail yaw) and whips back after
-  const tr = Math.max(-0.6, Math.min(0.6, a.turn || 0)) * awake;
-  const roll = spring('roll', liftL * 0.075 + shift * 0.04 + tr * 0.18, 11, 0.42);
-  const pitch = spring('pitch', 0.3 * rr + 0.07 * inhale - 0.09 * bl - liftF * 0.07 + acc * 0.035 + 0.24 * (lieH - lieF) - 0.1 * fly - 0.1 * eCrouch + 0.16 * eLeap - 0.14 * eStrike + 0.1 * eUp, 22, 0.42);   // (up on its forelegs first)
-  const sway = spring('sway', -liftL * 0.07 - shift * 0.025, 14, 0.5);                             // its weight carried across, onto the planted side
-  const yaw = spring('yaw', Math.sin(a.phase + 0.4) * 0.07 * g, 18, 0.5);                         // shoulders and hips swing with the stride
-  // neck and head: lag behind the body (a head of that weight swings through), look round slowly when idle
-  const lookT = (0.45 * Math.sin(ck * 0.29 + idp) + 0.2 * Math.sin(ck * 0.71 + 2)) * (1 - slNeck) * (1 - g * 0.6) * (1 - rr) * (1 - bl);
-  // (the head is steadied: it counters the body's pitch, roll and swing, so it rides level and on course while the
-  // body works under it; momentum throws the neck back as it starts off and forward as it stops)
-  const neck = spring('neck', -1.25 * slNeck - 0.35 * eCrouch - 0.95 * eStrike + 0.4 * eUp - (0.45 + 0.25 * bl) * fly + 0.2 * inhale - 0.4 * bl + 0.12 * rr - 0.5 * pitch + acc * 0.07 - Math.sin(2 * a.phase + 0.6) * 0.12 * g + Math.sin(ck * 0.5 + idp) * 0.06 * awake * (1 - g), 16, 0.42);
-  const neckY = spring('neckY', lookT * (1 - Math.min(1, Math.abs(tr) * 3)) - tr * 0.9 - yaw * 0.8, 6, 0.55);
-  const head = spring('head', 0.8 * slNeck + 0.2 * eCrouch + 0.55 * eStrike - 0.4 * eUp + (0.3 + 0.75 * bl) * fly - 0.3 * inhale + 0.3 * bl - 0.3 * roarJaw - 0.35 * pitch * awake, 26, 0.45);
-  const headX = spring('headX', (Math.sin(ck * 23) * 0.05 * roarJaw + Math.sin(ck * 37) * 0.03 * bl - roll * 0.7) * awake, 60, 0.3);   // the roar and the blast shake it
-  const snore = sl * 0.07 * Math.max(0, Math.sin(bp + Math.PI));
-  const jaw = spring('jaw', 0.65 * bl + 0.75 * roarJaw + 0.85 * eGape + 0.3 * eChew + snore + 0.06 * inhale + Math.sin(ck * 41) * 0.05 * bl, 70, 0.55);
-  const blink = Math.max(0, Math.sin(ck * 0.83 + idp)) ** 60, eyeShut = Math.max(slEye, blink);
-  // tail, three joints: the swing travels down it — each joint later and wider than the last, on a softer spring,
-  // so the tip whips; pressed down when it rears (and bounced by the slam); curled round the body asleep
-  const wave = k => Math.sin(ck * 0.45 + idp - k * 0.9) * (0.16 + 0.07 * k) * awake * (1 - g) - Math.sin(a.phase - k * 0.8) * (0.14 + 0.06 * k) * g
-    + Math.sin(ck * 4 - k * 1.2) * 0.12 * bl * k;                                                // (the breath's recoil lashes the tip)
-  // (a counterweight: it swings against the body's own swing and sway, lifts as the body pitches down and trails
-  // back as it speeds up — each joint a little more than the last)
-  const tail = [0, 1, 2].map(k => spring('tail' + k, wave(k) + [0.6, 0.65, 0.7][k] * sl - tr * [0.5, 0.45, 0.4][k] - (yaw * 1.2 + sway * 2.5) * (1 + 0.5 * k) * awake, [5, 7, 9][k], [0.35, 0.3, 0.25][k]));
-  const tailZ = [0, 1, 2].map(k => spring('tailZ' + k, [-0.12 * sl - 0.4 * rr + 0.12 * bl, -0.1 * sl - 0.12 * rr + 0.06 * bl, 0.08 * sl + 0.1 * rr][k] - (0.45 * pitch + acc * 0.05) * (1 - 0.3 * k) * awake * (1 - rr), [9, 8, 10][k], [0.4, 0.35, 0.3][k]));
-  const spade = spring('spade', 0.6 * sl * Math.max(0, Math.sin(ck * 0.3 + idp)) ** 12 * Math.sin(ck * 9) + 0.3 * tail[2], 40, 0.3); // twitching in its sleep
-  // wings: open to the roar and the breath (half at the inhale), beating as it roars; folded they rise with the breathing
-  const shuffle = 0.3 * Math.max(0, Math.sin(ck * 0.17 + idp)) ** 10 * (1 - g);                // now and then it resettles its wings
-  const open = Math.max(0, Math.min(1, spring('wing', Math.max(bl, rr, 0.55 * inhale, e.target && !moving ? 0.3 : 0, shuffle, 0.35 * eCrouch, 0.8 * eLeap) * awake + stretch + fly, 12, 0.5)));
-  const beat = Math.sin(ck * 7) * 0.35 * rr + flap * 0.6 * fly + spring('wingBob', 0, 30, 0.3) * 0.5 + Math.sin(2 * a.phase - 0.8) * 0.08 * g; // folded wings bounce with the steps
-  if (g > 0.5) kick('wingBob', -Math.abs(D.sp.sink ? D.sp.sink.v : 0) * dt * 3);
-  const flame = bl > 0.02 ? Math.min(1, blast * 6) : 0;
-  ev.snore = sl > 0.8 && D.lastBp !== undefined && Math.sin(D.lastBp + Math.PI) < 0.95 && Math.sin(bp + Math.PI) >= 0.95;
-  ev.smoke = snort || (blast > 0.6 && blast < 1 && Math.random() < dt * 6);
-  D.lastBp = bp;
-  const reach = rr * (0.7 + 0.3 * Math.sin(ck * 5)) + 0.3 * inhale;                              // fore legs paw the air as it rears
-  const tuckF = Math.max(lieF, fly, 0.55 * eLeap), tuckH = Math.max(lieH, fly, 0.35 * eLeap);                              // (aloft the legs fold up as they do lying)
-  a.lie = (tuckF + tuckH) / 2; a.lieF = tuckF; a.lieH = tuckH;   // (lie: the legs tucked under — fore and hind each — apart from sl, asleep)
-  // the body's offset: pitched about the hind feet, lurched by the breath, crouched by the inhale, lowered asleep
-  const hind = -0.45, bodyX = hind - hind * Math.cos(pitch) + lunge + 0.3 * eStrike, bodyY = -hind * Math.sin(pitch) + sink * 0.12 - 0.07 * inhale - 0.4 * (lieF + lieH) / 2 + (1.5 - 0.1 * flap) * fly - 0.16 * eCrouch + 0.75 * eLeap;
-  return { ck, sl, lie: (tuckF + tuckH) / 2, lieF: tuckF, lieH: tuckH, fly, awake, g, rr, inhale, bl, blast, chest, sink, roll, pitch, yaw, bodyX, bodyY, bodyZ: sway, neck, neckY, head, headX, jaw, eyeShut,
-    tail, tailZ, spade, open, beat, flame, reach, ev };
-}
-// The dragon's wing, bat-style, laid out for fold fd (0 spread … 1 folded; tuck 0..1 tighter still, asleep): joints
-// shoulder S → elbow E → wrist W, fingertips F[0..3], the attach B on the flank behind the shoulder. Spread, the arm is
-// a V — the upper arm swept back, the forearm forward to the wrist — and the arm's web (S–E–W–last finger–R[]–B) hangs
-// in it: narrow at the body, its trailing edge R[] a curve scooped in toward the elbow. M[k]: the scallop points
-// between fingertips. In the wing's own plane: x chord (back −), y span (out), z its normal (the pleats step out of it
-// in turn, by side sd).
-const DRAGON_WING = { S: [0.05, 0], LU: 0.56, LF: 0.74, LK: [1.3, 1.24, 1.1, 0.92], B: [-0.46, 0.03], scallop: 0.4, WEB: 4,
-  // joint angles from the span axis, + toward the back: spread (arm out, fingers fanned) → folded (upper arm back,
-  // forearm doubled forward along it, fingers doubled back along that, drawn together: shut tight against the flank)
-  spread: { u: 0.42, f: -0.86, k: [0.26, 0.68, 1.1, 1.5] }, folded: { u: 1.4, f: -2.65, k: [2.8, 2.88, 2.96, 3.04] },
-  tucked: { u: 1.45, f: -2.75, k: [2.9, 2.96, 3.02, 3.08] },                               // asleep: folded tighter still, fingers pulled in
-  pleat: [0.07, 0.02, 0.07, 0.02] };                                                       // folded, the fingers step out of the plane in turn: the membrane between zig-zags
-function dragonWingJoints(fd, tuck, sd){
-  const WG = DRAGON_WING, e = fd * fd * (3 - 2 * fd), A = (a, b) => a + (b - a) * e, P = WG.spread, T = WG.tucked, F0 = WG.folded;
-  const mixQ = (a, b) => a + (b - a) * tuck, Q = { u: mixQ(F0.u, T.u), f: mixQ(F0.f, T.f), k: F0.k.map((v, k) => mixQ(v, T.k[k])) }; // the fold, tucked tighter as it sleeps
-  const dir = th => [-Math.sin(th), Math.cos(th)], at = (o, th, L, z = 0) => { const v = dir(th); return [o[0] + v[0] * L, o[1] + v[1] * L, z]; };
-  const S = [WG.S[0], WG.S[1], 0], u = A(P.u, Q.u), E = at(S, u, WG.LU), f = u + A(P.f, Q.f), W = at(E, f, WG.LF);
-  const F = WG.LK.map((L, k) => at(W, f + A(P.k[k], Q.k[k]), L, sd * WG.pleat[k] * e));
-  // (nothing stretches as it folds: the bones keep their lengths and the membrane its anchor — only the joints turn,
-  // and the slack trailing edge sags in less)
-  const B = [WG.B[0], WG.B[1], 0], mid = (a, b, t, z) => [(a[0] + b[0]) / 2 + (W[0] - (a[0] + b[0]) / 2) * t, (a[1] + b[1]) / 2 + (W[1] - (a[1] + b[1]) / 2) * t, z];
-  const M = F.slice(0, -1).map((p, k) => mid(p, F[k + 1], WG.scallop * (1 - 0.3 * e), (p[2] + F[k + 1][2]) / 2 - sd * 0.03 * e));
-  // (the web's edge: a curve from the last fingertip in to the flank, drawn toward the elbow — deeper as it slackens)
-  const L = F[F.length - 1], pull = A(0.8, 0.92), c = [0, 1].map(i => (L[i] + B[i]) / 2 + (E[i] - (L[i] + B[i]) / 2) * pull);
-  const R = Array.from({ length: WG.WEB }, (_, k) => { const t = (k + 1) / (WG.WEB + 1), w = 1 - t; return [w * w * L[0] + 2 * w * t * c[0] + t * t * B[0], w * w * L[1] + 2 * w * t * c[1] + t * t * B[1], L[2] * w * w]; });
-  return { S, E, W, B, F, M, R, e };
-}
-// How the wings are carried (both views), from the pose P: ang — raised from level about the body's long axis;
-// pitch — the leading edge tipped up; fd — the fold. Kept near level, spread or folded: the map is seen from above,
-// and a wing raised or tipped much stands edge-on to that view from some side and shows as a line. Folded they lie
-// back over the flanks, lifting a little with each breath; roaring they open wide to the sides.
-function dragonWingCarry(P){
-  const open = 0.1 + 0.12 * P.rr + 0.6 * P.beat, shut = 0.35 + P.chest * 2;
-  // (asleep they droop down the flanks and tip back along the body: carried level, the folded bundles stood up over
-  // the spine like a spare spike)
-  return { ang: (shut + (open - shut) * P.open) * (1 - P.sl) + (-0.85 + P.chest * 1.5) * P.sl, pitch: (0.08 - (P.pitch || 0)) * P.open * (1 - P.sl) + 0.08 * P.sl,   // (levelled against the body's rearing)
-    fd: Math.max(0, Math.min(1, 1 - P.open - P.chest * 1.2 * (1 - P.sl))) };
-}
-// The dragon's legs: a two-bone reach (thigh th, shin sh, the knee bending by `bend`: hind forward +1, fore back −1)
-// from the hip to a foot at (tx, ty) (hip-relative, y up): the hip and knee angles, 0 = straight down, + toward +x.
-const DRAGON_FOOT = 0.1; // the ankle's height over the sole
-// The trunk's line, tail root → neck root: through the middles of the haunch, barrel and chest and up through the
-// shoulder — [x, y, half-height, half-width]; the first and last points only aim it along the tail and the neck.
-// dragonTrunk(u), u 0 (tail root) … 1 (neck root): the point there, the line's heading (unit) and the girth. The 3D
-// skin's rings and the 2D art's tubes both stand on it, so the two bodies are one shape.
-const DRAGON_SPINE = [[-1.1, 0.69], [-0.8, 0.74, 0.26, 0.26], [-0.52, 0.74, 0.31, 0.33], [-0.12, 0.76, 0.35, 0.35], [0.28, 0.8, 0.39, 0.37], [0.5, 0.9, 0.3, 0.29], [0.62, 0.95, 0.23, 0.23], [0.8, 1.25]];
-function dragonTrunk(u){
-  const S = DRAGON_SPINE, n = S.length - 3, f = Math.max(0, Math.min(1, u)) * n, i = Math.min(n - 1, Math.floor(f)), t = f - i, p0 = S[i], p1 = S[i + 1], p2 = S[i + 2], p3 = S[i + 3];
-  const k = c => [2 * p1[c], p2[c] - p0[c], 2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c], 3 * p1[c] - p0[c] - 3 * p2[c] + p3[c]], X = k(0), Y = k(1);   // (a Catmull-Rom span)
-  const at = q => 0.5 * (q[0] + q[1] * t + q[2] * t * t + q[3] * t * t * t), dv = q => 0.5 * (q[1] + 2 * q[2] * t + 3 * q[3] * t * t);
-  const tx = dv(X), ty = dv(Y), tl = Math.hypot(tx, ty) || 1, e = t * t * (3 - 2 * t);
-  return { x: at(X), y: at(Y), tx: tx / tl, ty: ty / tl, ry: p1[2] + (p2[2] - p1[2]) * e, rz: p1[3] + (p2[3] - p1[3]) * e };
-}
-// The spikes down the spine: ONE row, evenly spaced (d) along its top line from behind the head to the tail's tip,
-// tallest (h) over the shoulders (peak: that far down the line), smaller toward the head (×h0) and the tip (×h1), all
-// swept back. `line`: the top line as points in order, each { k: its part, x, y in the part's own plane, nx, ny the
-// surface's normal }, the parts joined end to start. Returns where each spike stands (a point of the line) and its height.
-// (NECK_SWEEP: the neck's lean less, or — its back facing the tail already — they lie down onto the shoulders'; the
-// neck's line stops NECK_FROM up it and the back's BACK_TO along it, short of where the two meet: else both stood spikes there)
-const DRAGON_SWEEP = 0.45, DRAGON_NECK_SWEEP = 0.05, DRAGON_NECK_FROM = 0.3, DRAGON_BACK_TO = 0.86, DRAGON_SPIKE_ROW = { d: 0.3, start: 0.14, end: 0.1, h: 0.3, peak: 0.24, h0: 0.6, h1: 0.42 };   // (few and large: they read at the map's scale)
-function dragonSpikeRow(line){
-  const S = DRAGON_SPIKE_ROW, cum = []; let len = 0;
-  line.forEach((p, i) => { if (i && line[i - 1].k === p.k) len += Math.hypot(p.x - line[i - 1].x, p.y - line[i - 1].y); cum.push(len); });
-  const row = [];
-  for (let s = S.start, i = 0; s < len - S.end; s += S.d) { while (i < line.length - 1 && cum[i] < s) i++;
-    // (on the back a spike stands near upright whatever the slope under it: where the back climbs to the neck its
-    // normal points at the tail, and a spike square to it lay right back)
-    const p = line[i], up = p.k === 'body' ? Math.max(-0.3, Math.min(0.3, Math.atan2(-p.nx, p.ny))) : null;
-    const q = s / len; row.push({ ...p, ...(up === null ? {} : { nx: -Math.sin(up), ny: Math.cos(up) }), h: S.h * (q < S.peak ? S.h0 + (1 - S.h0) * q / S.peak : 1 - (1 - S.h1) * (q - S.peak) / (1 - S.peak)) }); }
-  return row;
-}
-// (the neck's line, in its own plane; the head's, in its own: [x, y, half-height, half-width] — skull, then a long
-// wedge of a snout; the tail's three joints, each [dx, dy] from the last, and the tail's radius at each joint)
-const DRAGON_HEAD = [[-0.08, -0.01, 0.125, 0.125], [0.04, 0.02, 0.15, 0.17], [0.16, 0.01, 0.145, 0.155], [0.32, -0.03, 0.105, 0.11], [0.56, -0.08, 0.065, 0.07]];
-const DRAGON_TAIL = [[-0.6, -0.16], [-0.6, -0.2], [-0.55, 0.02]], DRAGON_TAIL_R = [0.26, 0.17, 0.1, 0.05];
-const DRAGON_NECK = [[0, 0], [0.18, 0.3], [0.3, 0.58], [0.42, 0.74]];
-// (a hind leg has a third bone: the long foot, from the hock — set `hock` back and up from the ankle — down to the
-// ankle; the two-bone reach is then to the hock, so the knee points forward and the hock back)
-const DRAGON_LEG = { hind: { th: 0.27, sh: 0.25, bend: 1, hock: [-0.09, 0.17] }, fore: { th: 0.28, sh: 0.32, bend: -1 } };
-// Lying: the hip ~0.22 over the ground, so each joint rests ON it beside the body. Hind: thigh down-forward to the
-// knee on the ground at the flank, shin folded straight back along it (the foot under it). Fore, a sphinx's: upper
-// arm down-back to the elbow at the chest's side, forearm out forward along the ground.
-// (the shin / forearm lifts DRAGON_TUCK_UP off level, so its end — the ankle, DRAGON_FOOT over the sole — sits at foot
-// height: lying flat along the ground put the ankle AT the ground, sinking each foot and poking its claws through)
-const DRAGON_TUCK_UP = Math.asin(DRAGON_FOOT / 0.33);
-// (hind: the shin's end is the hock, lifted to foot height, and the long foot lies forward from it along the ground)
-const DRAGON_TUCK_HIP = Math.acos(0.22 / DRAGON_LEG.hind.th);
-const DRAGON_TUCK = { hind: { hip: DRAGON_TUCK_HIP, knee: -Math.PI / 2 - DRAGON_TUCK_HIP - Math.asin(DRAGON_FOOT / DRAGON_LEG.hind.sh), out: 0.6, hock: Math.PI / 2 }, fore: { hip: -0.67, knee: Math.PI / 2 + 0.67 + DRAGON_TUCK_UP, out: 0.36 } };
-// A leg's pose for its ankle at (tx, ty) from the hip, going over to the lying pose T by lie: the hip and knee angles,
-// and the long foot's (a hind leg's: from the hock down to the ankle; 0 = straight down, + toward +x) with its length.
-// Going down, it is the ANKLE that travels — from where it stands to where it lies (T's own ankle) — and the leg
-// reaches for it all the way: easing the joint angles instead swung the knee through the planted foot as the body sank.
-function dragonLegPose(L, T, tx, ty, lie){
-  const hk = L.hock || [0, 0], fl = Math.hypot(hk[0], hk[1]), f0 = Math.atan2(-hk[0], hk[1]), fT = T.hock ?? f0, f = f0 + (fT - f0) * lie;
-  const lx = Math.sin(T.hip) * L.th + Math.sin(T.hip + T.knee) * L.sh + Math.sin(fT) * fl, ly = -Math.cos(T.hip) * L.th - Math.cos(T.hip + T.knee) * L.sh - Math.cos(fT) * fl;
-  const ax = tx + (lx - tx) * lie, ay = ty + (ly - ty) * lie, [h, k] = dragonLegIK(L, ax - Math.sin(f) * fl, ay + Math.cos(f) * fl);
-  return [h, k, f, fl];
-}
-function dragonLegIK(L, tx, ty){
-  const d = Math.max(Math.abs(L.th - L.sh) + 0.02, Math.min(L.th + L.sh - 1e-3, Math.hypot(tx, ty)));
-  const base = Math.atan2(tx, -ty), a1 = Math.acos((L.th * L.th + d * d - L.sh * L.sh) / (2 * L.th * d)), k = Math.acos((L.th * L.th + L.sh * L.sh - d * d) / (2 * L.th * L.sh));
-  return [base + L.bend * a1, -L.bend * (Math.PI - k)];
-}
-// The dragon's animation sounds (its footfalls, the slam, snoring), from the view that draws it — the 2D map or the
-// 3D world view, never both. Viewer-only.
-function dragonSounds(e, ev){
-  if (!window.playSound) return;
-  if (ev.steps.length) playSound('dragon_step', e.x, e.y);
-  if (ev.slam) playSound('dragon_slam', e.x, e.y);
-  if (ev.snore) playSound('dragon_snore', e.x, e.y);
-}
-const DRAGON_COL = { plate: '#2b332c', plateLit: '#465245', plateDark: '#212822', body: '#4f5c4e', dark: '#434f43', bone: '#2b332c', belly: '#bfbd8c', membrane: '#667266', horn: '#ece2c8', eye: '#ffc832', glow: '#ff7a1c' };   // (a dark grey-green hide, as its portrait's)
-// The dragon in 2D: the 3D model's own shape (the same model numbers as js/pov3d.js), posed by the same dragonAnim
-// numbers, and projected at its real heading into the map's isometric view — so it reads from every direction as
-// it turns (side, three-quarter, front, back). Round parts project to ellipses, limbs to tubes, plates and wings to
-// polygons; they're painted far to near under one black silhouette, with a flat cel shadow on each rounded part.
-// (to scale with the map, as the 3D model: a model unit is a tile — HALF_TW across the iso view, the 3D view's HPX
-// tall — divided by the UNIT_SCALE drawUnit applies)
-const DRAGON_K = HALF_TW * Math.SQRT2 * Math.sqrt(3) / 2 / UNIT_SCALE, DRAGON_C = HALF_TW / UNIT_SCALE, dragon2D = new Map();
-const DRAGON_STRIDE = 0.5 * Math.sin(0.6), DRAGON_LIFT = 0.12; // (GAIT.dragon, js/pov3d.js — keep the two equal)
-function drawDragonBody(e){
-  // the animation: its own clock and stride per dragon; the selection/outline mask pass re-draws the last pose
-  let a = dragon2D.get(e.id);
-  if (!a) dragon2D.set(e.id, a = { phase: 0, gait: 0, px: e.x, py: e.y, last: 0 });
-  if (!window._maskDraw || !a.P) {
-    const now = artNow(), dt = a.last ? Math.min(0.25, Math.max(0, now - a.last) / 1000) : 1 / 60; a.last = now;
-    const moved = Math.hypot(...walkedSince(a, e)); a.moved = moved; a.dt = dt;
-    dragonGaitStep(e, a, moved, dt, DRAGON_STRIDE);
-    a.P = e.__deathAge != null ? dragonDeathPose(e.__deathAge) : dragonAnim(e, a, dt);
-    if (e.__deathAge == null) {
-      // (the dust at the foot that lands, as the 3D's; a slam's at both fore feet)
-      const Q = a.P, dust = (i, n, sp, r) => { const hind = i < 2, hd = (e.faceAng || 0) - (Q.yaw || 0), z = (hind ? 0.29 : 0.27) * (i % 2 ? 1 : -1) + (Q.bodyZ || 0),
-        x = Q.bodyX + (hind ? -0.45 : 0.36) * Math.cos(Q.pitch) - 0.62 * Math.sin(Q.pitch) + dragonStride(a.phase, i).x * DRAGON_STRIDE * Q.g;
-        spawnParticles(e.x + x * Math.cos(hd) - z * Math.sin(hd), e.y + x * Math.sin(hd) + z * Math.cos(hd), '#b7a27a', n, sp, r); };
-      for (const i of Q.ev.steps) dust(i, 2, 0.02, 0.6);
-      if (Q.ev.slam) for (const i of [2, 3]) dust(i, 4, 0.04, 1.4);
-      dragonSounds(e, a.P.ev);
-    }
-  }
-  const P = a.P, C = DRAGON_COL, K = DRAGON_K, cos = Math.cos, sin = Math.sin, TAU = Math.PI * 2;
-  X.save(); if (e.facing === -1) X.scale(-1, 1);                                                     // (it draws its own heading: undo drawUnit's mirror)
-  // --- the projection: model (x forward, y up, z to its left) → world by its heading → the isometric screen (px) ---
-  const hd0 = (e.faceAng !== undefined ? e.faceAng : (e.dir !== undefined ? e.dir : 7) * Math.PI / 4) - (P.yaw || 0);   // (its stride's swing, as the 3D body's yaw)
-  const fx = cos(hd0), fy = sin(hd0), sx = -fy, sy = fx, Cc = DRAGON_C, RR = Cc * Math.SQRT2;          // (a tube's thickness: the across-the-view scale, not the vertical)
-  const Pf = [(fx - fy) * Cc, (fx + fy) * Cc / 2], Ps = [(sx - sy) * Cc, (sx + sy) * Cc / 2];
-  const pj = (x, y, z) => [x * Pf[0] + z * Ps[0], x * Pf[1] + z * Ps[1] - y * K];
-  const depth = (x, z) => x * (fx + fy) + z * (sx + sy);                                             // nearer the viewer = larger
-  const cp = cos(P.pitch), spc = sin(P.pitch);
-  const bm = (x, y, z = 0) => [P.bodyX + x * cp - y * spc, P.bodyY + x * spc + y * cp, z + (P.bodyZ || 0)];   // body frame → model
-  // --- path helpers (screen px); every subpath wound one way, so overlapping pieces of one path never cut holes ---
-  const polyP = pts => { let a2 = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a2 += p[0] * q[1] - q[0] * p[1]; }
-    const o = a2 < 0 ? pts.slice().reverse() : pts; X.moveTo(o[0][0], o[0][1]); for (let i = 1; i < o.length; i++) X.lineTo(o[i][0], o[i][1]); X.closePath(); };
-  const ellP = (cx, cy, rx, ry, rot = 0) => { X.moveTo(cx + rx * cos(rot), cy + rx * sin(rot)); X.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), rot, 0, TAU); };
-  // An ellipsoid in a frame f (f(x, y, z) → model point: the body's, the head's, the jaw's) seen on screen: its three
-  // radii projected as vectors, and the ellipse they span (from their covariance) — turned with the part, not boxed
-  // upright, so a long jaw seen at a slant stays a slim slanted oval.
-  const ellOf = (f, x, y, z, rx, ry, rz) => { const o = pj(...f(x, y, z));
-    const ax = [f(x + rx, y, z), f(x, y + ry, z), f(x, y, z + rz)].map(m => { const q = pj(...m); return [q[0] - o[0], q[1] - o[1]]; });
-    let sxx = 0, sxy = 0, syy = 0; for (const [u, v] of ax) { sxx += u * u; sxy += u * v; syy += v * v; }
-    const tr = (sxx + syy) / 2, dd = Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy), rot = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-    return [o[0], o[1], Math.sqrt(tr + dd), Math.sqrt(Math.max(0, tr - dd)), rot, f(x, y, z)]; };
-  const tubeP = (a0, a1, ra, rb) => { const dx = a1[0] - a0[0], dy = a1[1] - a0[1], l = Math.hypot(dx, dy) || 1e-6, nx = -dy / l, ny = dx / l;
-    ellP(a0[0], a0[1], ra, ra); ellP(a1[0], a1[1], rb, rb);
-    polyP([[a0[0] + nx * ra, a0[1] + ny * ra], [a1[0] + nx * rb, a1[1] + ny * rb], [a1[0] - nx * rb, a1[1] - ny * rb], [a0[0] - nx * ra, a0[1] - ny * ra]]); };
-  // the parts, painted far to near: { d (depth), col + path (an outlined flat shape) and / or draw (its own painting) }
-  const parts = [], add = (col, d, path) => { const p = { col, d, path }; parts.push(p); return p; };
-  // an ellipsoid in a frame → the ellipse it projects to
-  const blobF = (col, f, x, y, z, rx, ry, rz, dBias = 0) => { const [cx, cy, a, b2, rot, m] = ellOf(f, x, y, z, rx, ry, rz); return add(col, depth(m[0], m[2]) + dBias, () => ellP(cx, cy, a, b2, rot)); };
-  const tube = (col, m0, m1, r0, r1, dBias = 0) => { const a0 = pj(...m0), a1 = pj(...m1); return add(col, (depth(m0[0], m0[2]) + depth(m1[0], m1[2])) / 2 + dBias, () => tubeP(a0, a1, r0 * RR, r1 * RR)); };
-  // a claw: round at its root (radius r), straight-sided to a bare point — no rounded tip to read as a bead on its end
-  const claw = (col, m0, m1, r, dBias = 0) => { const a0 = pj(...m0), a1 = pj(...m1), dx = a1[0] - a0[0], dy = a1[1] - a0[1], l = Math.hypot(dx, dy) || 1e-6, nx = -dy / l * r * RR, ny = dx / l * r * RR;
-    add(col, (depth(m0[0], m0[2]) + depth(m1[0], m1[2])) / 2 + dBias, () => { ellP(a0[0], a0[1], r * RR, r * RR); polyP([[a0[0] + nx, a0[1] + ny], a1, [a0[0] - nx, a0[1] - ny]]); }); };
-  const poly = (col, ms, dBias = 0) => { const pts = ms.map(m => pj(...m)); return add(col, ms.reduce((s, m) => s + depth(m[0], m[2]), 0) / ms.length + dBias, () => polyP(pts)); };
-  const s1 = 1 + P.chest * 0.35, s2 = 1 + P.chest;
-  const toView = [(fx + fy) / Math.SQRT2 * cos(Math.PI / 6), sin(Math.PI / 6), (sx + sy) / Math.SQRT2 * cos(Math.PI / 6)];   // toward the viewer (model), the iso 30°
-  const hull2 = pts => { pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    const lo = [], up = []; for (const q of pts) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
-    for (let n = pts.length - 1; n >= 0; n--) { const q = pts[n]; while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
-    return lo.slice(0, -1).concat(up.slice(0, -1)); };
-  // A skin: ONE surface, as the 3D model's — rings round a line of stations (each: centre c, unit vectors n up and z
-  // across, half-height ry, half-width rz; arc: how far round from straight down its pale underside reaches). Its
-  // facets that face the viewer are painted: pale on the underside, a shade darker where they face the ground, else
-  // the hide's colour — so the pale and the shading are the surface's own, unbroken along it, and hidden where the
-  // underside is. A strip between two rings is one part, sorted with everything else by its depth.
-  const pth = L => { for (const q of L) polyP(q); };
-  const skin = (st, R, dBias = 0) => { const strips = [], lit3 = [-0.42 * fx + 0.42 * fy, 0.8, -0.42 * sx + 0.42 * sy], bands = [['#3f4a40', st.map(q => artBand(q, toView, lit3, -1, 0.3))], ['#616f5d', st.map(q => artBand(q, toView, lit3, 1, 0.8))]];
-    const S = st.map(q => Array.from({ length: R }, (_, k) => { const a = k / R * TAU, co = cos(a) * q.ry, si = sin(a) * q.rz; return pj(q.c[0] + q.n[0] * co + q.z[0] * si, q.c[1] + q.n[1] * co + q.z[1] * si, q.c[2] + q.n[2] * co + q.z[2] * si); }));
-    for (let i = 0; i < st.length - 1; i++) { const A = st[i], B = st[i + 1], fill = [[C.body, []], [C.dark, []], [C.belly, []]], arc = Math.min(A.arc, B.arc);
-      for (let k = 0; k < R; k++) { const a = (k + 0.5) / R * TAU, co = cos(a), si = sin(a), k1 = (k + 1) % R, o = [0, 1, 2].map(c => ((A.n[c] + B.n[c]) * co + (A.z[c] + B.z[c]) * si) / 2);
-        if (o[0] * toView[0] + o[1] * toView[1] + o[2] * toView[2] > -0.2) fill[arc > 0 && -co > cos(arc) ? 2 : o[1] < -0.45 ? 1 : 0][1].push([S[i][k], S[i][k1], S[i + 1][k1], S[i + 1][k]]); }
-      const all = fill.flatMap(f => f[1]); if (!all.length) { strips.push(null); continue; }
-      if (bands.length) fill.splice(1, 1, ...bands.map(([col, bs]) => [col, [0, 1, 2, 3].map(k => [bs[i][k], bs[i][k + 1], bs[i + 1][k + 1], bs[i + 1][k]].map(q => pj(...q)))]));
-      // (each colour's facets filled, and stroked in their own colour: else hairlines of the outline show between them)
-      const pt = add(C.body, depth((A.c[0] + B.c[0]) / 2, (A.c[2] + B.c[2]) / 2) + dBias, () => pth(all)); pt.quads = all; strips.push(pt);
-      pt.draw = () => { X.save(); X.lineWidth = 0.9 / UNIT_SCALE;
-        for (const [col, L] of fill) if (L.length) { X.fillStyle = X.strokeStyle = col; X.beginPath(); pth(L); X.fill(); X.stroke(); } X.restore(); }; }
-    return strips; };
-  // A limb's own outline over what lies behind it (the head against the chest it points out of, a leg against the
-  // flank): its strips' shape stroked just before the farthest of them — and of `join`, the strips it grows out of —
-  // is painted. They then paint over the line's inner half and over where it crosses the join, so it shows only where
-  // the limb overlaps something farther. (The silhouette pass strokes everything first: against the body that's lost.)
-  const outline = (strips, join = []) => { const own = strips.filter(Boolean), all = own.concat(join.filter(Boolean)); if (!own.length) return;
-    parts.push({ d: Math.min(...all.map(p => p.d)) - 1e-4, draw: () => { X.save(); X.lineJoin = 'round'; X.strokeStyle = '#000'; X.lineWidth = 2.2 / UNIT_SCALE; X.beginPath(); for (const p of own) pth(p.quads); X.stroke(); X.restore(); } }); };
-
-  // a station in a frame F(along, up, across → model): at (x, y), its up toward (ux, uy)
-  const inF = (F, x, y, ux, uy, ry, rz, arc = 0) => { const c = F(x, y, 0), n = F(x + ux, y + uy, 0), z = F(x, y, 1); return { c, n: [n[0] - c[0], n[1] - c[1], n[2] - c[2]], z: [z[0] - c[0], z[1] - c[1], z[2] - c[2]], ry, rz, arc }; };
-  // A spike standing at (x, y) in frame F's plane, leaning ln: a flat blade (its base across the spine, a little
-  // thickness so end-on it isn't a line), two-tone down its ridge — the half toward the view's left lit — so it reads as a solid.
-  const spike = (F, x, y, h, ln) => { const c = cos(ln), sn = sin(ln), b = 0.3 * h, w = 0.1 * h, ap = F(x - h * sn, y + h * c, 0), bs = F(x, y, 0);
-    const A = pj(...ap), B = pj(...bs), base = [F(x + b * c, y + b * sn, 0), F(x - b * c, y - b * sn, 0), F(x, y, w), F(x, y, -w)].map(m => pj(...m)), out = hull2([A, ...base]);
-    const lit = hull2([A, B, ...base.filter(q => ((A[0] - B[0]) * (q[1] - B[1]) - (A[1] - B[1]) * (q[0] - B[0])) * (A[1] - B[1]) > 0)]);
-    add(C.plateDark, (depth(ap[0], ap[2]) + depth(bs[0], bs[2])) / 2 + 0.01, () => polyP(out)).draw = () => { X.fillStyle = C.plateDark; X.beginPath(); polyP(out); X.fill();
-      if (lit.length > 2) { X.fillStyle = C.plateLit; X.beginPath(); polyP(lit); X.fill(); } }; };
-  // tail: from the trunk's end, three joints (their swing turning it sideways, their lift bending it), the spade
-  let tailEnd = null; const tailF = [];   // each tail joint's own plane (for its spikes): F(along it, up from it, across), its length and radii
-  { let x = -0.8, y = 0.74, z = 0, yaw = 0, pit = 0;
-    DRAGON_TAIL.forEach(([dx, dy], k) => { const r0 = DRAGON_TAIL_R[k], r1 = DRAGON_TAIL_R[k + 1];
-      yaw += P.tail[k]; pit += P.tailZ[k]; const L = Math.hypot(dx, dy), ang = Math.atan2(dy, dx) + pit;
-      const nx = x + cos(ang) * L * cos(yaw), ny = y + sin(ang) * L, nz = z + L * sin(yaw);
-      // the joint's own plane: t along it (toward the tip), n the upward normal, sd across
-      const o = [x, y, z], t = [(nx - x) / L, (ny - y) / L, (nz - z) / L], tl = Math.hypot(...t), nv = [-t[1] * t[0], tl * tl - t[1] * t[1], -t[1] * t[2]], nl = Math.hypot(...nv) || 1;
-      const sd = [t[1] * nv[2] - t[2] * nv[1], t[2] * nv[0] - t[0] * nv[2], t[0] * nv[1] - t[1] * nv[0]];
-      tailF.push({ F: (u, v, w) => bm(...[0, 1, 2].map(n => o[n] + t[n] / tl * u + nv[n] / nl * v + sd[n] / (tl * nl) * w)), len: L * tl, r0, r1 });
-      x = nx; y = ny; z = nz; });
-    // the spade, as the 3D one: a dark arrowhead on the tail's tip pointing on along it — a flattened cone (its
-    // base round the tip, a broad thin blade, its point 0.42 on), the outline of its projected corners, so it reads from any side
-    const back = [-cos(pit) * cos(yaw), -sin(pit), sin(yaw)], bl = Math.hypot(...back); back.forEach((v, n) => back[n] = v / bl);
-    const up0 = [0, 1, 0], sdv = [back[1] * up0[2] - back[2] * up0[1], back[2] * up0[0] - back[0] * up0[2], back[0] * up0[1] - back[1] * up0[0]];
-    const sl = Math.hypot(...sdv) || 1; sdv.forEach((v, n) => sdv[n] = v / sl);
-    const upv = [sdv[1] * back[2] - sdv[2] * back[1], sdv[2] * back[0] - sdv[0] * back[2], sdv[0] * back[1] - sdv[1] * back[0]];
-    const at = (d, a, b2) => bm(x + back[0] * d + sdv[0] * a + upv[0] * b2, y + back[1] * d + sdv[1] * a + upv[1] * b2, z + back[2] * d + sdv[2] * a + upv[2] * b2);
-    const cone = [at(0.42, 0, 0)]; for (let n = 0; n < 8; n++) { const t = n / 8 * TAU; cone.push(at(-0.02, cos(t) * 0.05, sin(t) * 0.2)); }
-    tailEnd = [at(0.5, 0, 0), ...cone.slice(1).map((_, n) => { const t = n / 8 * TAU; return at(-0.03, cos(t) * 0.07, sin(t) * 0.24); })];
-    const cp2 = hull2(cone.map(m => pj(...m)));
-    add(C.plate, cone.reduce((a, m) => a + depth(m[0], m[2]), 0) / cone.length + 0.02, () => polyP(cp2)); }
-  // neck and head: the neck swings by P.neck, turns by P.neckY (a yaw at its root), the head by P.head, the jaw by P.jaw
-  const nr = P.neck, ny = P.neckY;
-  const nk = (x, y, w = 0) => { const lx = x * cos(nr) - y * sin(nr), ly = x * sin(nr) + y * cos(nr); return bm(0.6 + lx * cos(ny) + w * sin(ny), 0.95 + ly, -lx * sin(ny) + w * cos(ny)); };   // (a turn about the neck's root: `across` turned with it — the same sign on both sines sheared it, squashing the head as it turned)
-  const hr = nr + P.head, hb = [0.5 * cos(nr) - 0.78 * sin(nr), 0.5 * sin(nr) + 0.78 * cos(nr)];
-  const hdp = (x, y, z = 0) => { const lx = hb[0] + x * cos(hr) - y * sin(hr), ly = hb[1] + x * sin(hr) + y * cos(hr); return bm(0.6 + lx * cos(ny) + z * sin(ny), 0.95 + ly, -lx * sin(ny) + z * cos(ny)); };
-  const jaw2 = Math.min(0.6, P.jaw), jr = hr - jaw2, jb = [0.08, -0.12];                             // (as the 3D jaw, capped: never gaping into a big pale patch)
-  const jwp = (x, y, z = 0) => { const hx = jb[0] + x * cos(jr - hr) - y * sin(jr - hr), hy = jb[1] + x * sin(jr - hr) + y * cos(jr - hr); return hdp(hx, hy, z); };
-  {
-    // The spikes down the spine (dragonSpikeRow: one evenly spaced row): its top line runs down the back of the neck
-    // (in the neck's plane), along the back, then out each tail joint (in its own plane).
-    { const es = u => u * u * (3 - 2 * u), N = DRAGON_NECK, seg = N.slice(1).map((b, i) => Math.hypot(b[0] - N[i][0], b[1] - N[i][1])), tot = seg.reduce((a, b) => a + b, 0), top = [];
-      for (let n = 0; n <= 40; n++) { const u = 1 - (1 - DRAGON_NECK_FROM) * n / 40; let d = u * tot, k = 0; while (k < seg.length - 1 && d > seg[k]) d -= seg[k++];
-        const tx = (N[k + 1][0] - N[k][0]) / seg[k], ty = (N[k + 1][1] - N[k][1]) / seg[k], rr = 0.23 + (0.12 - 0.23) * es(u);
-        top.push({ k: 'neck', x: N[k][0] + tx * d - ty * rr, y: N[k][1] + ty * d + tx * rr, nx: -ty, ny: tx }); }
-      for (let n = 0; n <= 60; n++) { const q = dragonTrunk(DRAGON_BACK_TO * (1 - n / 60)), r = (q.ry + q.rz) / 2; top.push({ k: 'body', x: q.x - q.ty * r, y: q.y + q.tx * r, nx: -q.ty, ny: q.tx }); }
-      tailF.forEach((T, k) => { for (let n = 0; n <= 30; n++) top.push({ k: 'tail' + k, x: n / 30 * T.len, y: T.r0 + (T.r1 - T.r0) * es(n / 30), nx: 0, ny: 1 }); });
-      for (const q of dragonSpikeRow(top)) {
-        if (q.k === 'body') spike(bm, (q.x - q.nx * 0.03) * s1, (q.y - q.ny * 0.03) * s2, q.h * s2, Math.atan2(-q.nx, q.ny) + DRAGON_SWEEP);
-        else if (q.k === 'neck') spike(nk, q.x - q.nx * 0.03, q.y - q.ny * 0.03, q.h, Math.atan2(-q.nx, q.ny) + DRAGON_NECK_SWEEP);
-        else spike(tailF[+q.k[4]].F, q.x, q.y - 0.03, q.h, -DRAGON_SWEEP); } }                          // (in a joint's plane its tip is ahead: swept on, toward it)
-  }
-  let headStrips = [];
-  // the body: one skin from the tail's tip up the tail, along the trunk (dragonTrunk), up the neck and out the head to the nose
-  { const st = [], es = u => u * u * (3 - 2 * u), UNDER = 1.25;
-    // (a tail joint's frame runs toward the tip, so its `across` is the body's mirrored: turned back, or the rings twist where tail meets trunk)
-    for (let k = 2; k >= 0; k--) { const T = tailF[k], F = (u, v, w) => T.F(u, v, -w); if (k === 2) st.push(inF(F, T.len + 0.03, 0, 0, 1, 0.004, 0.004, UNDER));
-      for (let n = 0; n < 4; n++) { const u = 1 - 0.85 * n / 3, r = T.r0 + (T.r1 - T.r0) * es(u); st.push(inF(F, T.len * u, 0, 0, 1, r, r, UNDER)); } }
-    for (let k = 0; k <= 14; k++) { const q = dragonTrunk(0.04 + 0.93 * k / 14), b = 1 + P.chest * 0.7; st.push(inF(bm, q.x * s1, q.y * s2, -q.ty, q.tx, q.ry * b, q.rz * b, UNDER)); }
-    const along = (L, n, u0, each) => { for (let k = 0; k <= n; k++) { const f = (u0 + (1 - u0) * k / n) * (L.length - 1), i = Math.min(L.length - 2, Math.floor(f)), t = f - i, a = L[i], b = L[i + 1];
-      const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; each(a[0] + dx * t, a[1] + dy * t, -dy / l, dx / l, f / (L.length - 1), a, b, t); } };
-    along(DRAGON_NECK, 9, 0.1, (x, y, ux, uy, u) => { const r = 0.23 + (0.12 - 0.23) * es(u); st.push(inF(nk, x, y, ux, uy, r, r, UNDER)); });
-    along([...DRAGON_HEAD, [0.605, -0.088, 0.045, 0.048], [0.628, -0.093, 0.004, 0.004]], 12, 0,   // (and the nose's round end)
-      (x, y, ux, uy, u, a, b, t) => st.push(inF(hdp, x, y, ux, uy, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t)));
-    const nHead = 13, strips = skin(st, 14), i0 = strips.length - nHead; headStrips = strips.slice(i0);   // (the head: its stations, and the strip joining it to the neck)
-    outline(headStrips, strips.slice(i0 - 2, i0)); }
-  // the mouth: a lower jaw — a tapered bar a shade darker than the hide — swinging down on its hinge under the snout
-  // (rigid: it never stretches or warps as it opens), and the furnace glowing in the gap it opens: both behind the
-  // whole head, so the snout covers their top from every side and they show only below it
-  { const dH = Math.min(...headStrips.filter(Boolean).map(p => p.d)) - 0.002;
-    tube(C.dark, jwp(0.02, -0.01), jwp(0.44, -0.035), 0.07, 0.04).d = dH;
-    if (jaw2 > 0.12) poly(C.glow, [jwp(0.03, 0.03), hdp(0.12, -0.1), hdp(0.5, -0.12), jwp(0.42, 0)]).d = dH - 0.001; }
-  // brow ridges: the one on the side toward the viewer (the far one stood up over the head's top as a stray lump)
-  for (const zs of [-1, 1]) { const b = hdp(0.17, 0.105, zs * 0.115), m = hdp(0.17, 0.105, 0); if (depth(b[0], b[2]) >= depth(m[0], m[2])) blobF(C.plate, hdp, 0.17, 0.105, zs * 0.115, 0.085, 0.02, 0.035, 0.01); }
-  // the horns, exactly the 3D model's: an even round tube (radius 0.03, round-ended) along its curve back and up from
-  // the skull, both of them, each sorted by its own depth (the far one's root tucks behind the skull, as in 3D)
-  for (const zs of [-1, 1]) { const q = t => hdp((1 - t) ** 2 * -0.05 + 2 * (1 - t) * t * -0.22 + t * t * -0.36, (1 - t) ** 2 * 0.11 + 2 * (1 - t) * t * 0.24 + t * t * 0.42,
-      zs * ((1 - t) ** 2 * 0.09 + 2 * (1 - t) * t * 0.13 + t * t * 0.16));
-    for (let k = 0; k < 3; k++) tube(C.horn, q(k / 3), q((k + 1) / 3), 0.03, 0.03); }
-  // legs: the shared reach in the body frame (x, y), each on its side (z), splaying out as it lies down
-  const leg = (i, z) => {
-    const hind = i < 2, L = DRAGON_LEG[hind ? 'hind' : 'fore'], hx = hind ? -0.45 : 0.36, hy = 0.62, st = dragonStride(a.phase, i), lie = (hind ? P.lieH : P.lieF) ?? P.lie;
-    const hw = bm(hx, hy), tw = [hw[0] + st.x * DRAGON_STRIDE * P.g, DRAGON_FOOT + (DRAGON_LIFT * 1.8 * st.up + st.heel) * P.g];
-    const bx = tw[0] - P.bodyX, by = tw[1] - P.bodyY; let tx = bx * cp + by * spc - hx, ty = -bx * spc + by * cp - hy;
-    if (!hind && P.reach > 0.2) { const pw = P.ck * 5.5 + (z > 0 ? 0 : Math.PI), px = 0.2 + 0.14 * sin(pw), py = -0.3 + 0.1 * cos(pw), w = Math.min(1, (P.reach - 0.2) * 2);
-      tx += (px - tx) * w; ty += (Math.max(ty, py) - ty) * w; }
-    const T = DRAGON_TUCK[hind ? 'hind' : 'fore'], [h, k, fa0, fl] = dragonLegPose(L, T, tx, ty, lie);
-    const kx = hx + sin(h) * L.th, ky = hy - cos(h) * L.th, qx = kx + sin(h + k) * L.sh, qy = ky - cos(h + k) * L.sh, ax = qx + sin(fa0) * fl, ay = qy - cos(fa0) * fl; // knee, hock (the ankle itself on a fore leg), ankle
-    const out = T.out * lie * Math.sign(z) * 0.5, zk = z + out * 0.6, za = z + out;
-    // One skin from inside the flank down to the ankle (the 3D leg's girths): a broad flat muscle at its top, the thigh
-    // to the knee, the shin, and — a hind leg's — the long foot from the hock. Each bone's rings are set square to it.
-    { const H = bm(hx, hy, z), Kn = bm(kx, ky, zk), Q = bm(qx, qy, za), An = bm(ax, ay, za), g = hind ? 1 : 0.8, st = [];
-      const bone = (p0, p1, list) => { const t = [0, 1, 2].map(c => p1[c] - p0[c]), tl = Math.hypot(...t) || 1; t.forEach((v, c) => t[c] = v / tl);
-        const z0 = [-t[0] * t[2], -t[1] * t[2], 1 - t[2] * t[2]], zl = Math.hypot(...z0) || 1; z0.forEach((v, c) => z0[c] = v / zl);
-        const n = [z0[1] * t[2] - z0[2] * t[1], z0[2] * t[0] - z0[0] * t[2], z0[0] * t[1] - z0[1] * t[0]];
-        for (const [d, ry, rz] of list) st.push({ c: [0, 1, 2].map(c => p0[c] + t[c] * d), n, z: z0, ry, rz, arc: 0 }); };
-      bone(H, Kn, [[-0.17, 0.004, 0.004], [-0.15, 0.16 * g, 0.07 * g], [-0.05, 0.2 * g, 0.125 * g], [0.05, 0.2 * g, 0.15 * g], [0.14, 0.175 * g, 0.145 * g], [L.th * 0.62, 0.133 * g + 0.012, 0.118 * g + 0.012], [L.th - 0.05, hind ? 0.112 : 0.097, hind ? 0.108 : 0.094]]);
-      bone(Kn, Q, [[0.05, hind ? 0.108 : 0.094, hind ? 0.105 : 0.092], [L.sh * 0.5, hind ? 0.095 : 0.085, hind ? 0.09 : 0.082], [L.sh - 0.04, fl ? 0.085 : 0.066, fl ? 0.082 : 0.066]]);
-      if (fl) bone(Q, An, [[0.04, 0.082, 0.08], [fl * 0.5, 0.072, 0.07], [fl - 0.03, 0.066, 0.066]]);
-      st.push({ ...st[st.length - 1], c: An, ry: 0.004, rz: 0.004 });
-      outline(skin(st, 10, -0.045)); }
-    const col = C.body;
-    const A = bm(ax, ay, za), fa = -P.pitch + st.roll * P.g * (1 - lie);
-    const ft = (x, y) => [A[0] + x * cos(fa) - y * sin(fa), A[1] + x * sin(fa) + y * cos(fa), za];      // the foot, flat on the ground
-    const toe = (hind ? 0.5 : 0.35) * lie * Math.sign(z);                                             // lying, the toes turn out a little to its side (as 3D)
-    const fF = (x, y, z2) => { const q = ft(x * Math.cos(toe), y); return [q[0], q[1], za + z2 + x * Math.sin(toe)]; }; // the foot's frame (turned with it)
-    blobF(col, fF, 0.03, -DRAGON_FOOT * 0.5, 0, 0.11, DRAGON_FOOT * 0.5, 0.095);                     // the palm
-    // three toes hinged at its front (flat on the ground as the heel lifts, curled in the air: the stride's toe), a claw on each — as 3D
-    const tf = st.toe * P.g * (1 - lie), tp = (x, y, z2) => fF(DRAGON_TOE_BASE + x * cos(tf) - y * sin(tf), -0.062 + x * sin(tf) + y * cos(tf), z2);
-    for (const cz of [-1, 0, 1]) { const len = cz ? 0.1 : 0.12, zz = cz * 0.06;
-      tube(col, tp(-0.01, 0, zz), tp(len, 0, zz * 1.7), 0.04, 0.03, 0.01); claw(C.horn, tp(len - 0.01, 0, zz * 1.7), tp(len + 0.1, -0.03, zz * 2), 0.028, 0.02); }
-  };
-  leg(0, -0.29); leg(1, 0.29); leg(2, -0.27); leg(3, 0.27);
-  // wings: the shared joints; the plane stood up by its angle, out from its side as it spreads
-  const carry = dragonWingCarry(P), wingAng = P.wingAng ?? carry.ang, wp = P.wingAng === undefined ? carry.pitch : 0;
-  for (const sd of [-1, 1]) {
-    const J = dragonWingJoints(P.wingAng === undefined ? carry.fd : 1 - P.open, P.sl, sd), up = sin(wingAng), outw = cos(wingAng), cw = cos(wp), sw = sin(wp);
-    // (the wing's plane: pitched about its span, then raised about the body's long axis — as the 3D wing's pivot)
-    const at = q => bm(0.1 + q[0] * cw, 1.04 + q[0] * sw * outw + q[1] * up, sd * (0.25 + q[1] * outw - q[0] * sw * up));
-    const Q = { S: at(J.S), E: at(J.E), W: at(J.W), B: at(J.B), F: J.F.map(at), M: J.M.map(at), R: J.R.map(at) }, nF = Q.F.length;
-    const fo = Math.max(0, Math.min(1, (P.open - 0.15) / 0.35));                                       // folded: one clean fold; the hand opens out of it
-    poly(C.membrane, [Q.S, Q.E, Q.W, fo > 0 ? Q.F[nF - 1] : Q.W, ...Q.R, Q.B], 0.05 * sd);
-    if (fo > 0) poly(C.membrane, [Q.W, ...Q.F.flatMap((p, k) => k < nF - 1 ? [p, Q.M[k]] : [p])], 0.05 * sd);
-    tube(C.bone, Q.S, Q.E, 0.036, 0.03, 0.06 * sd); tube(C.bone, Q.E, Q.W, 0.03, 0.022, 0.06 * sd);
-    for (const p of Q.F) tube(C.bone, Q.W, p, 0.02, 0.008, 0.06 * sd);                               // dark bones rim the wing (as 3D): its edge reads even folded
-  }
-  const bodyN = parts.length;
-  // The fire: a stream of puffs blown from the jaws along the head's line — the dragon's own (a.puffs), each in the
-  // world: it flies on and slows, swells, cools from white-hot through orange and red to smoke. So the jet bends as the
-  // head swings and hangs a moment after the blast. Each puff is a part like the rest, sorted by its own depth: one
-  // blown away from the viewer is painted before the dragon, and hidden by it. Never outlined.
-  // (puffs left from before it went out of view — it isn't drawn off screen, so they never burnt out — are dropped)
-  if (!window._maskDraw) { const nowMs = performance.now(); if (a.puffSeen !== undefined && nowMs - a.puffSeen > 400 && a.puffs) a.puffs.length = 0; a.puffSeen = nowMs; }
-  // A flame-thrower's jet: each puff flies STRAIGHT and fast, small and white-hot, for its reach (aloft, to where the
-  // sim burns — dragonFireAim, js/wildlife.js: the ground ahead, or a building's walls; on the ground, the breath's
-  // length) — a stream — and only then, where it lands, breaks into rolling fire.
-  if (!window._maskDraw) { const puffs = a.puffs || (a.puffs = []), n = (a.dt || 0) * 30; a.dt = 0;   // (30: its numbers are per authored tick)
-    for (const p of puffs) { p.x += p.vx * n; p.y += p.vy * n; p.h += p.vh * n; p.life -= n;
-      if (!p.land) { p.go -= p.sp * n;
-        if (p.go <= 0 || p.h <= 0) { p.land = Math.max(1, p.life); const an = cosmeticRandom() * TAU, k = p.sp * 0.12;   // it lands: breaks up and rolls out
-          p.vx = p.vx * 0.12 + Math.cos(an) * k; p.vy = p.vy * 0.12 + Math.sin(an) * k; p.vh = Math.abs(p.vh) * 0.15 + 0.012; } }
-      else { const dr = Math.pow(0.86, n); p.vx *= dr; p.vy *= dr; p.vh = p.vh * dr + 0.003 * n; }
-      if (p.h < 0) p.h = 0; }
-    a.puffs = puffs.filter(p => p.life > 0);
-    if (P.flame > 0) { const m0 = jwp(0.45, 0.02), m1 = jwp(1.45, 0.02), dm = [m1[0] - m0[0], m1[1] - m0[1], m1[2] - m0[2]], toW = (x, z) => [x * fx + z * sx, x * fy + z * sy];
-      const [ox, oy] = toW(m0[0], m0[2]), [vx, vy] = toW(dm[0], dm[2]), fy2 = P.fly || 0;
-      let dxw = vx, dyw = vy, dhw = dm[1] - 0.12, far = 2.6;
-      if (fy2 > 0) { const A = typeof dragonFireAim === 'function' ? dragonFireAim(e) : { s: 3.4, h: 0 }, fa = e.faceAng || 0, gx = (A.dx != null ? A.dx : Math.cos(fa)) * A.s - ox, gy = (A.dy != null ? A.dy : Math.sin(fa)) * A.s - oy, gh = A.h - m0[1], gl = Math.hypot(gx, gy, gh) || 1;
-        dxw += (gx / gl - dxw) * fy2; dyw += (gy / gl - dyw) * fy2; dhw += (gh / gl - dhw) * fy2; far += (gl - far) * fy2; }
-      { const l = Math.hypot(dxw, dyw, dhw) || 1; dxw /= l; dyw /= l; dhw /= l; }
-      for (a.fire = (a.fire || 0) + n * 150 / 30 * P.flame * (1 + 0.4 * fy2); a.fire >= 1; a.fire--) { const sp = far / (4.2 + cosmeticRandom() * 1.6), j = () => (cosmeticRandom() - 0.5) * sp * 0.07, life = 15 + cosmeticRandom() * 7, lead = cosmeticRandom() * sp * n;
-        a.puffs.push({ x: e.x + ox + dxw * lead, y: e.y + oy + dyw * lead, h: m0[1] + dhw * lead, vx: dxw * sp + j(), vy: dyw * sp + j(), vh: dhw * sp + j(), sp, far, go: far * (0.9 + cosmeticRandom() * 0.2) - lead, land: 0,
-          life, max: life, size: (3 + cosmeticRandom() * 2) * (1 + 0.5 * fy2) }); } }
-    const sm2 = x => x * x * (3 - 2 * x);
-    for (const p of a.puffs) { const dx = p.x - e.x, dy = p.y - e.y, cx = (dx - dy) * Cc, cy = (dx + dy) * Cc / 2 - p.h * K, tl = p.land ? Math.min(1, 1 - p.life / p.land) : 0;
-      // (the stream widens a little, and yellows, along its length)
-      const run = p.land ? 1 : Math.max(0, Math.min(1, 1 - p.go / p.far));
-      const r = p.size * (p.land ? 1.05 + 2.3 * sm2(Math.min(1, tl * 1.5)) : 0.6 + 0.45 * run) / UNIT_SCALE, al = Math.min(1, (1 - tl) * 3) * 0.9;
-      const col = !p.land ? (run < 0.45 ? '#fff3a8' : '#ffdc6a') : tl < 0.18 ? '#ffd45a' : tl < 0.42 ? '#ffa02a' : tl < 0.66 ? '#f0641c' : tl < 0.86 ? '#b02a14' : '#4a3530';
-      parts.push({ d: dx + dy, draw: () => { X.save(); X.fillStyle = col; X.globalAlpha *= al * 0.25; X.beginPath(); X.arc(cx, cy, r * 1.7, 0, TAU); X.fill(); X.globalAlpha *= 4; X.beginPath(); X.arc(cx, cy, r, 0, TAU); X.fill(); X.restore(); } }); } }
-  artDragon2D({ e, a, P, bm, nk, hdp, jwp, hd0, tailF, tailEnd, jaw2, puffs: parts.slice(bodyN).map(p => ({ d: p.d, draw: p.draw })) }); X.restore(); return;
 }
 
 // Sheep body — the last self-contained archetype block; see drawBearBody.

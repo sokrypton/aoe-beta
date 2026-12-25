@@ -83,7 +83,7 @@ function detEntityHash(e){
   h = detMix(h, e.research && typeof e.research.target === 'number' ? e.research.target : -1);
   h = detMixStr(h, e.research && typeof e.research.target === 'string' ? e.research.target : null);
   h = detMix(h, e.leashCooling ? 1 : 0); // bear leash hysteresis (sim-read)
-  h = detMix(h, e.awake ? 1 : 0); h = detMix(h, e.spent ? 1 : 0); if (e.faceAng !== undefined) h = detMixFloat(h, e.faceAng); h = detMix(h, e.calmSince === undefined ? -1 : e.calmSince);
+  h = detMix(h, e.awake ? 1 : 0); h = detMix(h, e.spent ? 1 : 0); h = detMixFloat(h, e.rouse || 0); h = detMixFloat(h, e.wind || 0); if (e.faceAng !== undefined) h = detMixFloat(h, e.faceAng); h = detMix(h, e.calmSince === undefined ? -1 : e.calmSince);
   h = detMix(h, e.air || 0); h = detMix(h, e.rideLeft === undefined ? -1 : e.rideLeft); h = detMixFloat(h, e.eatLeft === undefined ? -1 : e.eatLeft); h = detMix(h, e.eatId === undefined ? -1 : e.eatId); h = detMix(h, e.offered ? 1 : 0); h = detMix(h, e.offerTo === undefined ? -1 : e.offerTo); h = detMix(h, e.homing ? 1 : 0); h = detMix(h, e.tameReadyAt || 0); h = detMix(h, e.flyTarget === undefined ? -1 : e.flyTarget);
   if (e.flyX !== undefined) { h = detMixFloat(h, e.flyX); h = detMixFloat(h, e.flyY); } // the dragon's sleep (sim-read)
   if (e.jet) { h = detMixFloat(h, e.jet); h = detMixFloat(h, e.jetX); h = detMixFloat(h, e.jetY); } // the sea dragon's water jet (sim-read)
@@ -220,7 +220,7 @@ const DET_HASHED_KEYS = new Set([
   'explicitAttack','explicitReseed','defendX','defendY','savedTask','buildBackoffUntil','retry','avoid',
   'order','prevTask','stepWait','groupSpeed','stuck','chaseProg',
   'lastAtkTick','unreachUntil','unreachId','tradeHomeId','tradeDestId','tradePhase','lastDodgeTick','dodgeCount',
-  'air','stance','formation','formDir','retreatUntil','lastEnemyHitTick','lastMeleeHitTick','possessed','idleFarm','freeVillagerQueued','awake','calmSince','spent','faceAng','jet','jetX','jetY','body','circ','spd','leap','leapX0','leapY0','leapX','leapY','leapAt','rideLeft','eatLeft','eatId','offered','offerTo','homing','tameReadyAt','flyTarget','flyX','flyY','woodDebt','stoneDebt','eatTicks','gateProgress','salvage','pressWalk',
+  'air','stance','formation','formDir','retreatUntil','lastEnemyHitTick','lastMeleeHitTick','possessed','idleFarm','freeVillagerQueued','awake','calmSince','spent','rouse','wind','faceAng','jet','jetX','jetY','body','circ','spd','leap','leapX0','leapY0','leapX','leapY','leapAt','rideLeft','eatLeft','eatId','offered','offerTo','homing','tameReadyAt','flyTarget','flyX','flyY','woodDebt','stoneDebt','eatTicks','gateProgress','salvage','pressWalk',
 ]);
 // Viewer-only, cosmetic, constant-from-type, or derivable from already-hashed
 // state — legitimately NOT hashed:

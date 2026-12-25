@@ -2963,259 +2963,103 @@ if ( vShW.w > 0.5 ) {
     blob(jaw, '#c9a578', 0.08, -0.01, 0, 0.085, 0.028, 0.065);               // tan lower jaw (as 2D)
     return artBear3D(g);
   }
-  // The dragon, from the same kit and as simple as the others (drawDragonBody, render-units, is its 2D twin): a
-  // chest and haunch on four legs, a tapering neck up to a horned head with a hinged jaw, a long tail to a spade,
-  // a row of spikes down the spine, two membrane wings on bones. The flame (hidden till it breathes) rides the jaw.
-  const DRAGON3D = { body: DRAGON_COL.body, dark: DRAGON_COL.plate, belly: DRAGON_COL.belly, membrane: DRAGON_COL.membrane, horn: DRAGON_COL.horn, eye: DRAGON_COL.eye, glow: DRAGON_COL.glow };   // (render-units: one palette for both views)
-  let dragonPlateGeo = null, dragonClawGeo = null;
-  // leg bones (thigh, shin) and the knee's bend: hind knees forward (+1), fore back (−1); a little longer than the hip's
-  // height, so standing they're a touch bent
-  // A body as ONE skin: rings along a line of stations that runs through its joints (each station set in its own
-  // pivot: centre c, heading t, half-height ry toward n — the heading turned a quarter up — half-width rz, and `arc`,
-  // how far round from its underside the second colour reaches), round-capped at both ends. The rings are laid again
-  // from the pivots every frame (pose), so the skin bends at a joint instead of two pieces meeting there. Two meshes
-  // over the same vertices, never two shells — nothing overlaps to flicker — and one outline round the whole.
-  // soft { at, by, reach }: round the joint of pivot `at`, each ring is the mean of those about it (a bell `by` wide, nothing
-  // at `reach`) — where the body turns and narrows in less than its own thickness its rings would cross, a crease with the outline through it.
-  // (soft.after(rings): laid on the skin once it is posed; each ring's centre C, upright N, across Z and top T)
-  function liveSkin(root, col, colUnder, runs, soft){
-    const R = Math.max(8, segs(14) & ~1), H = 3, rings = [];
-    const ring = (pv, c, t, ry, rz, arc) => rings.push({ pv, c, n: new THREE.Vector3(-t.y, t.x, 0), ry, rz, arc });
-    const flat = runs.flatMap(r => r.st.map(q => ({ pv: r.pivot, ...q })));
-    const cap = (q, dir, opening) => { for (let j = 0; j < H; j++) { const f = (opening ? H - j : j + 1) / H * Math.PI / 2;
-      ring(q.pv, q.c.clone().addScaledVector(q.t, dir * Math.min(q.ry, q.rz) * Math.sin(f)), q.t, q.ry * Math.cos(f), q.rz * Math.cos(f), q.arc); } };
-    cap(flat[0], -1, true);
-    for (const q of flat) ring(q.pv, q.c, q.t, q.ry, q.rz, q.arc);
-    cap(flat[flat.length - 1], 1, false);
-    const P = new Float32Array(rings.length * R * 3), all = [], top = [], bot = [];
-    for (let i = 0; i < rings.length - 1; i++) for (let k = 0; k < R; k++) {
-      const A = i * R + k, B = i * R + (k + 1) % R, C2 = (i + 1) * R + (k + 1) % R, D = (i + 1) * R + k, quad = [A, B, D, B, C2, D];
-      all.push(...quad); (-Math.cos((k + 0.5) / R * Math.PI * 2) > Math.cos(Math.min(rings[i].arc, rings[i + 1].arc)) ? bot : top).push(...quad); }
-    const pos = new THREE.BufferAttribute(P, 3), geo = own(new THREE.BufferGeometry()); geo.setAttribute('position', pos); geo.setIndex(all); geo.computeVertexNormals();
-    const part = (idx, m) => { const q = own(new THREE.BufferGeometry()); q.setAttribute('position', pos); q.setAttribute('normal', geo.attributes.normal); q.setIndex(idx);
-      const o = new THREE.Mesh(q, m); o.frustumCulled = false; o.userData.live = true; root.add(o); };
-    part(top, mat(col)); if (bot.length) part(bot, mat(colUnder)); part(all, hullMat);                 // (the outline: the same skin, pushed out along its normals)
-    const mats = new Map(), rel = pv => { let m = mats.get(pv); if (m) return m; m = new THREE.Matrix4();   // the pivot's frame in root's
-      for (let o = pv; o !== root; o = o.parent) { o.updateMatrix(); m.premultiply(o.matrix); } mats.set(pv, m); return m; };
-    // At rest (now): each ring in root's frame, and each pivot's rest frame undone — a pivot then carries its rings
-    // by how far it has turned since. Round a joint the rings go over gradually from the parent's turn to the
-    // child's (w, half at the joint: a pipe's elbow): the parent's tilt where they stand, the child's swing about the
-    // joint itself (J: the child pivot's origin). So the skin bends through an arc, keeps its girth, never folds
-    // through itself — and nothing behind the joint rises as what is past it drops.
-    const rest = new Map(), Z3 = new THREE.Vector3(0, 0, 1); let len = 0;
-    rings.forEach((q, i) => { const M0 = rel(q.pv); if (!rest.has(q.pv)) rest.set(q.pv, M0.clone().invert());
-      q.c0 = q.c.clone().applyMatrix4(M0); q.n0 = q.n.clone().transformDirection(M0); q.z0 = Z3.clone().transformDirection(M0);
-      if (i) len += q.c0.distanceTo(rings[i - 1].c0); q.s = len; });
-    const under = (o, p) => { for (let x = o.parent; x && x !== root.parent; x = x.parent) if (x === p) return true; return false; };
-    rings.forEach((q, i) => { if (!i || rings[i - 1].pv === q.pv) return;                              // a joint: between rings i−1 and i
-      const p = rings[i - 1], sj = (p.s + q.s) / 2, zone = 2 * Math.max(p.ry, p.rz, q.ry, q.rz), kid = under(p.pv, q.pv) ? p.pv : q.pv, par = kid === p.pv ? q.pv : p.pv;
-      const J0 = new THREE.Vector3().setFromMatrixPosition(rel(kid));
-      for (const r of rings) { const d = Math.abs(r.s - sj) / zone; if (d >= 1 || (r.pv !== kid && r.pv !== par) || (r.w && d > r.wd)) continue;
-        const u = r.pv === kid ? (1 + d) / 2 : (1 - d) / 2;                                              // 0 the parent's turn … ½ at the joint … 1 the child's
-        r.a = par; r.b = kid; r.w = Math.max(1e-6, u * u * (3 - 2 * u)); r.wd = d; r.swing = r.pv === kid; r.J0 = J0; r.d0 = r.c0.clone().sub(J0); } });
-    if (soft) { const j = rings.findIndex((q, i) => i && q.pv === soft.at && rings[i - 1].pv !== q.pv), sj = (rings[j - 1].s + rings[j].s) / 2;
-      for (const q of rings) { const e = 1 - Math.min(1, Math.abs(q.s - sj) / soft.reach), by = soft.by * e * e * (3 - 2 * e); if (by < 0.01) continue;
-        const near = rings.map((o, i) => [i, Math.exp(-(((o.s - q.s) / by) ** 2) / 2) * ((rings[i + 1] || o).s - (rings[i - 1] || o).s)]).filter(o => o[1] > 1e-5), sum = near.reduce((a, o) => a + o[1], 0);
-        q.near = near.map(o => [o[0], o[1] / sum]); }
-      for (const q of rings) if (q.near) { q.ry1 = q.near.reduce((a, [i, m]) => a + rings[i].ry * m, 0); q.rz1 = q.near.reduce((a, [i, m]) => a + rings[i].rz * m, 0); }
-      for (const q of rings) if (q.near) { q.ry = q.ry1; q.rz = q.rz1; } }
-    for (const q of rings) { q.C = new THREE.Vector3(); q.N = new THREE.Vector3(); q.Z = new THREE.Vector3(); q.T = new THREE.Vector3(); }
-    const D = new Map(), turn = pv => { let m = D.get(pv); if (!m) { const M = rel(pv).clone().multiply(rest.get(pv)); D.set(pv, m = { M, q: new THREE.Quaternion().setFromRotationMatrix(M) }); } return m; };
-    const v = new THREE.Vector3(), c1 = new THREE.Vector3(), n1 = new THREE.Vector3(), z1 = new THREE.Vector3(), qt = new THREE.Quaternion();
-    return () => { mats.clear(); D.clear();
-      for (const q of rings) { const c = q.C, n = q.N, z = q.Z;
-        if (q.w) { const A = turn(q.a); qt.copy(A.q).slerp(turn(q.b).q, q.w);
-          if (q.swing) c.copy(q.d0).applyQuaternion(qt).add(v.copy(q.J0).applyMatrix4(A.M)); else c.copy(q.c0).applyMatrix4(A.M);
-          n.copy(q.n0).applyQuaternion(qt); z.copy(q.z0).applyQuaternion(qt); }
-        else { const A = turn(q.pv); c.copy(q.c0).applyMatrix4(A.M); n.copy(q.n0).applyQuaternion(A.q); z.copy(q.z0).applyQuaternion(A.q); } }
-      rings.forEach((q, i) => { let c = q.C, n = q.N, z = q.Z;
-        if (q.near) { c = c1.set(0, 0, 0); n = n1.set(0, 0, 0); z = z1.set(0, 0, 0);
-          for (const [k, m] of q.near) { const o = rings[k]; c.addScaledVector(o.C, m); n.addScaledVector(o.N, m); z.addScaledVector(o.Z, m); }
-          n.normalize(); z.normalize(); }
-        q.T.copy(c).addScaledVector(n, q.ry);
-        for (let k = 0; k < R; k++) { const a = k / R * Math.PI * 2, u = q.ry * Math.cos(a), w = q.rz * Math.sin(a), o = (i * R + k) * 3;
-          P[o] = c.x + n.x * u + z.x * w; P[o + 1] = c.y + n.y * u + z.y * w; P[o + 2] = c.z + n.z * u + z.z * w; } });
-      pos.needsUpdate = true; geo.computeVertexNormals(); if (soft && soft.after) soft.after(rings); };
+  // One live mesh, laid again every frame from a creature's shape: its points, normals and colours, and its outline — the same
+  // points pushed out along their normals (hn: another way for the outline alone), its own list of triangles (bare: left out of
+  // it). mirror: the shape's points come as [x, y, h] (the sea's), so h goes up and the triangles are wound the other way.
+  let liveMat = null;
+  function liveBody(MAXV, mirror){
+    const P = new Float32Array(MAXV * 3), N = new Float32Array(MAXV * 3), H = mirror ? N : new Float32Array(MAXV * 3), C = new Float32Array(MAXV * 3), I = new Uint16Array(MAXV * 6), HI = new Uint16Array(MAXV * 6), Y = mirror ? 2 : 1, Z = mirror ? 1 : 2;
+    const live = b => { b.setUsage(THREE.DynamicDrawUsage); return b; }, at3 = A => live(new THREE.BufferAttribute(A, 3)), bp = at3(P), bn = at3(N), bh = mirror ? bn : at3(H), bc = at3(C), bi = live(new THREE.BufferAttribute(I, 1)), hi = live(new THREE.BufferAttribute(HI, 1));
+    const geo = own(new THREE.BufferGeometry()), hgeo = own(new THREE.BufferGeometry()); geo.setAttribute('position', bp); geo.setAttribute('normal', bn); geo.setAttribute('color', bc); geo.setIndex(bi); hgeo.setAttribute('position', bp); hgeo.setAttribute('normal', bh); hgeo.setIndex(hi);
+    liveMat = liveMat || new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    const body = new THREE.Mesh(geo, liveMat), hull = new THREE.Mesh(hgeo, hullMat); body.frustumCulled = hull.frustumCulled = false; body.userData.live = hull.userData.live = true;
+    let nv = 0, ni = 0, nh = 0; const cols = new Map(), colOf = c => cols.get(c) || cols.set(c, new THREE.Color(c)).get(c);
+    const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+    const v = (p, n, c, hn = n) => { if (nv >= MAXV) return 0; const o = nv * 3; P[o] = p[0]; P[o + 1] = p[Y]; P[o + 2] = p[Z]; N[o] = n[0]; N[o + 1] = n[Y]; N[o + 2] = n[Z]; if (H !== N) { H[o] = hn[0]; H[o + 1] = hn[Y]; H[o + 2] = hn[Z]; } C[o] = c.r; C[o + 1] = c.g; C[o + 2] = c.b; return nv++; };
+    const tri = (a, b, c) => { if (ni + 3 > I.length) return; if (mirror) { const t = b; b = c; c = t; } I[ni++] = a; I[ni++] = b; I[ni++] = c; if (!L.bare) { HI[nh++] = a; HI[nh++] = b; HI[nh++] = c; } };
+    // the ink alone round a thin sheet's edge: pts along it, out: the way out of the sheet at each
+    const edge = (pts, out) => { const c = colOf('#000000'), Z0 = [0, 0, 0], id = pts.map((p, i) => [v(p, Z0, c), v(p, Z0, c, out[i])]); for (let i = 0; i + 1 < id.length && nh + 12 <= HI.length; i++) { const [a, b] = id[i], [d, e] = id[i + 1]; for (const q of [a, b, d, d, b, e, a, d, b, b, d, e]) HI[nh++] = q; } };
+    // a tube round stations { c, t (toward its start), n, z, ry, rz, arc }, R-sided, a point closing each end
+    const tube = (st, R, col, colUnder) => { const c0 = colOf(col), c1 = colUnder && colOf(colUnder), base = nv;
+      for (const q of st) for (let k = 0; k < R; k++) { const a = k / R * Math.PI * 2, co = Math.cos(a), si = Math.sin(a);
+        v(add(add(q.c, q.n, co * q.ry), q.z, si * q.rz), norm(add([q.n[0] * co * q.rz, q.n[1] * co * q.rz, q.n[2] * co * q.rz], q.z, si * q.ry)), c1 && q.arc > 0 && -co > Math.cos(q.arc) ? c1 : c0); }
+      for (let i = 0; i < st.length - 1; i++) for (let k = 0; k < R; k++) { const A = base + i * R + k, B = base + i * R + (k + 1) % R, D = A + R, E = B + R; tri(A, D, B); tri(B, D, E); }
+      const f = st[0], l = st[st.length - 1], cf = v(f.c, f.t, c0), cl = v(l.c, [-l.t[0], -l.t[1], -l.t[2]], c0), lb = base + (st.length - 1) * R;
+      for (let k = 0; k < R; k++) { tri(cf, base + k, base + (k + 1) % R); tri(cl, lb + (k + 1) % R, lb + k); } };
+    // a flat shape with a little thickness, its rim's normals leaning outward (the outline grows round its edge)
+    const slab = (col, pts, th = 0.022) => { const c = colOf(col), n = pts.length; let m = [0, 0, 0], nr = [0, 0, 0];
+      for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; m = add(m, p, 1 / n); nr = add(nr, [(p[1] - q[1]) * (p[2] + q[2]), (p[2] - q[2]) * (p[0] + q[0]), (p[0] - q[0]) * (p[1] + q[1])]); }
+      nr = norm(nr); const dn = [-nr[0], -nr[1], -nr[2]], ct = v(add(m, nr, th), nr, c), cb = v(add(m, nr, -th), dn, c), b0 = nv;
+      for (const p of pts) { const r = norm(add(p, m, -1)); v(add(p, nr, th), norm(add(nr, r)), c); v(add(p, nr, -th), norm(add(dn, r)), c); }
+      for (let i = 0; i < n; i++) { const t0 = b0 + 2 * i, t1 = b0 + 2 * ((i + 1) % n); tri(ct, t0, t1); tri(cb, t1 + 1, t0 + 1); tri(t0, t0 + 1, t1 + 1); tri(t0, t1 + 1, t1); } };
+    const L = { bare: false, geo, body, hull, P, I, bp, get ni(){ return ni; }, add, cross, dot, norm, colOf, v, tri, edge, tube, slab,
+      start(){ nv = ni = nh = 0; L.bare = false; }, done(){ geo.setDrawRange(0, ni); hgeo.setDrawRange(0, nh); for (const b of [bp, bn, bh, bc, bi, hi]) b.needsUpdate = true; } };
+    return L;
   }
-  // The spikes down the spine, one row on the posed skin (the 2D art's rule, artDragon2D): evenly spaced along its top line
-  // from behind the head to the tail's end, tallest over the shoulders, each a blade in line with the back, its foot flat on the hide and its tip swept toward the tail —
-  // eased along the line, so they turn together as the body bends. Returns what lays them (liveSkin's `after`).
-  const SPIKES = 12;
-  function dragonSpikes(body, head, col){
-    // one blade: a diamond foot (long down the spine, narrow across it) rising to a point
-    const F = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]], S = F.flatMap((p, k) => [...p, ...F[(k + 3) % 4], 0, 1, 0]), n = 12;
-    const live = m => { const g = own(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPIKES * n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(SPIKES * n * 3), 3));
-      const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.userData.live = true; body.add(o); return g; };
-    const g = live(mat(col)), gh = live(hullMat); gh.setAttribute('position', g.attributes.position);   // (the outline: the same spikes, pushed out — the foot sideways, the tip on up)
-    const P = g.attributes.position.array, H = gh.attributes.normal.array, v = new THREE.Vector3(), up = new THREE.Vector3(), tg = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), at = new THREE.Vector3();
-    let line = null;
-    return rings => { line = line || rings.filter(q => q.pv !== head).reverse();
-      const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + line[i].T.distanceTo(line[i - 1].T));
-      const x0 = 0.16, x1 = cum[cum.length - 1] - 0.2; let o = 0;
-      for (let k = 0, i = 1; k < SPIKES; k++) { const u = k / (SPIKES - 1), w = x0 + (x1 - x0) * u, h = 0.28 * (u < 0.3 ? 0.62 + 0.38 * u / 0.3 : 1 - 0.55 * (u - 0.3) / 0.7);
-        while (i < cum.length - 1 && cum[i] < w) i++;
-        at.lerpVectors(line[i - 1].T, line[i].T, (w - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]));
-        up.set(0, 0, 0); tg.set(0, 0, 0); Z.set(0, 0, 0);
-        for (let j = 1; j < line.length; j++) { const d = ((cum[j] + cum[j - 1]) / 2 - w) / 0.2; if (d > 3 || d < -3) continue; const e = Math.exp(-d * d / 2), l = cum[j] - cum[j - 1];
-          up.addScaledVector(line[j].N, e * l); Z.addScaledVector(line[j].Z, e * l); tg.addScaledVector(v.subVectors(line[j].T, line[j - 1].T), e); }
-        tg.normalize(); up.addScaledVector(tg, -up.dot(tg)).normalize(); X.copy(tg).negate(); Z.crossVectors(X, up);
-        at.addScaledVector(up, -0.04); Y.copy(up).multiplyScalar(h + 0.04).addScaledVector(tg, 0.55 * h);
-        for (let q = 0; q < n; q++) { const x = S[q * 3], y = S[q * 3 + 1], z = S[q * 3 + 2];
-          v.copy(at).addScaledVector(X, x * h * 0.55).addScaledVector(Y, y).addScaledVector(Z, z * h * 0.2).toArray(P, o);
-          v.set(0, 0, 0).addScaledVector(X, x).addScaledVector(Y, y).addScaledVector(Z, z).normalize().toArray(H, o); o += 3; } }
-      g.attributes.position.needsUpdate = gh.attributes.normal.needsUpdate = true; g.computeVertexNormals(); };
-  }
-  const poseDragonSkins = model => { for (const pose of model.getObjectByName('body').userData.skins) pose(); };
+  // The land dragon (js/render-dragon.js owns its pose and shape — dragonAnim, dragonShape — and draws its 2D twin): that shape
+  // wrapped in one live mesh. 'body' is turned by the stride's swing (P.yaw); 'flame', in it, stands at the mouth, +x the way the fire goes.
+  const DRAGON3D = { hide: '#62725f', belly: '#cfcb9c', dark: '#3f4e40', jaw: '#4c5a4b', web: '#76856f', bone: '#36423a', horn: DRAGON_COL.horn, eye: DRAGON_COL.eye, ink: '#12160f', glow: DRAGON_COL.glow };
+  // a wing's membrane: its triangles by their joints (dragonShape's) — the arm's web fanned from the elbow, the last finger, round
+  // its scooped edge to the flank and the shoulder; then the hand's panels, each four facets round its middle — each laid as a
+  // grid of small ones, for at rest it is wrapped round the body and a flat facet would cut through the hide
+  const WING_TRIS = (() => { const n = DRAGON_WING.LK.length, edge = ['W', 'F' + (n - 1), ...Array.from({ length: DRAGON_WING.WEB }, (_, k) => 'R' + k), 'B', 'S'];
+    return [...edge.slice(1).map((k, i) => ['E', edge[i], k]), ...Array.from({ length: n - 1 }, (_, k) => { const a = 'F' + k, m = 'M' + k, b = 'F' + (k + 1), c = 'C' + k; return [['W', a, c], [a, m, c], [m, b, c], [b, 'W', c]]; }).flat()]; })(), WING_SUB = 3,
+    WING_GRID = (() => { const v = [], ix = [], at = {}, S = WING_SUB; for (let a = 0; a <= S; a++) for (let b = 0; a + b <= S; b++) { at[a + ',' + b] = v.length; v.push([1 - (a + b) / S, a / S, b / S]); }
+      for (let a = 0; a < S; a++) for (let b = 0; a + b < S; b++) { ix.push([at[a + ',' + b], at[(a + 1) + ',' + b], at[a + ',' + (b + 1)]]); if (a + b < S - 1) ix.push([at[(a + 1) + ',' + b], at[(a + 1) + ',' + (b + 1)], at[a + ',' + (b + 1)]]); }
+      return { v, ix }; })();
   function dragonModel(){
-    const C = DRAGON3D, g = new THREE.Group(), body = pivot(g, 0, 0, 0, 'body');
-    if (!dragonClawGeo) { dragonClawGeo = new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0); dragonClawGeo.userData.kept = true; } // a claw: base at its root, tip +y
-    if (!dragonPlateGeo) { dragonPlateGeo = new THREE.ConeGeometry(1, 1, 3).translate(0, 0.5, 0).scale(1, 1, 0.35); dragonPlateGeo.userData.kept = true; }
-    // The skin's stations. along: n+1 of them on the smooth line through pts (in a pivot's plane), radii by rAt(u) →
-    // [ry, rz], headed the way the line runs (dir 1) or back along it (−1: a tail joint, listed tip-first).
-    const V = (x, y) => new THREE.Vector3(x, y, 0), ease = u => u * u * (3 - 2 * u), UNDER = 1.25;
-    const line = pts => new THREE.CatmullRomCurve3(pts.map(([x, y]) => V(x, y)));
-    const along = (path, n, u0, u1, rAt, arc, dir = 1, len = true) => Array.from({ length: n + 1 }, (_, k) => { const u = u0 + (u1 - u0) * k / n, [ry, rz] = rAt(u);
-      return { c: len ? path.getPointAt(u) : path.getPoint(u), t: (len ? path.getTangentAt(u) : path.getTangent(u)).multiplyScalar(dir), ry, rz, arc }; });
-    const round = (r0, r1) => u => { const r = r0 + (r1 - r0) * ease(u); return [r, r]; };
-    // legs, jointed: a muscled thigh from the hip (leg i) to the knee, a shin to the ankle, a flat foot — posed by
-    // placing the foot on the ground (animateAnimal: dragonLegs). Hind 0/1 heavier. Each leg one skin, haunch to ankle.
-    const legRuns = [];
-    [[-0.45, -0.29], [-0.45, 0.29], [0.36, -0.27], [0.36, 0.27]].forEach(([x, z], i) => {
-      const hind = i < 2, L = DRAGON_LEG[hind ? 'hind' : 'fore'], leg = pivot(body, x, 0.62, z, 'leg' + i);
-      const knee = pivot(leg, 0, -L.th, 0, 'knee'); knee.userData.leg = L;
-      const fl = L.hock ? Math.hypot(...L.hock) : 0, hock = fl ? pivot(knee, 0, -L.sh, 0, 'hock') : null;          // a hind leg's long foot, hock to ankle
-      const k = hind ? 1 : 0.8, down = (y, ry, rz) => ({ c: V(0, y), t: V(0, -1), ry, rz, arc: 0 });            // (headed down: its rings lie flat)
-      // its top a broad flat muscle inside the flank, swelling out of it lower down: the leg grows from the body's side
-      const run = [{ pivot: leg, st: [down(0.15, 0.16 * k, 0.07 * k), down(0.05, 0.2 * k, 0.125 * k), down(-0.05, 0.2 * k, 0.15 * k), down(-0.14, 0.175 * k, 0.145 * k), down(-L.th * 0.62, 0.133 * k + 0.012, 0.118 * k + 0.012), down(-L.th + 0.05, hind ? 0.112 : 0.097, hind ? 0.108 : 0.094)] },
-        { pivot: knee, st: [down(-0.05, hind ? 0.108 : 0.094, hind ? 0.105 : 0.092), down(-L.sh * 0.5, hind ? 0.095 : 0.085, hind ? 0.09 : 0.082), down(-L.sh + (fl ? 0.04 : 0.05), fl ? 0.085 : 0.066, fl ? 0.082 : 0.066)] }];
-      if (hock) run.push({ pivot: hock, st: [down(-0.04, 0.082, 0.08), down(-fl * 0.5, 0.072, 0.07), down(-fl + 0.05, 0.066, 0.066)] });
-      const ankle = pivot(hock || knee, 0, hock ? -fl : -L.sh, 0, 'ankle');
-      // the foot: the leg's skin runs on through the ankle, round the heel, into a broad palm; three toes hinge at
-      // its front ('toes': flat on the ground as the heel lifts, curled in the air — dragonStride), a claw on each
-      const on = (x, y, tx, ty, ry, rz) => ({ c: V(x, y), t: V(tx, ty).normalize(), ry, rz, arc: 0 }), w = hind ? 1 : 0.92;
-      run.push({ pivot: ankle, st: [on(-0.025, -0.015, 1, -1, 0.062, 0.07 * w), on(0.0, -0.05, 1, 0, 0.05, 0.085 * w), on(0.06, -0.054, 1, 0, 0.046, 0.1 * w), on(DRAGON_TOE_BASE + 0.01, -0.06, 1, 0, 0.036, 0.095 * w)] });
-      legRuns.push(run);
-      const toes = pivot(ankle, DRAGON_TOE_BASE, -0.062, 0, 'toes');
-      for (const z of [-1, 0, 1]) { const toe = new THREE.Group(), len = z ? 1 : 1.15; toe.position.set(-0.01, 0, z * 0.06 * w); toe.rotation.y = -z * 0.38; toes.add(toe);
-        blob(toe, C.body, 0.055 * len, 0, 0, 0.075 * len, 0.034, 0.04);
-        const cl = new THREE.Mesh(dragonClawGeo, mat(C.horn)); cl.userData.hullGeo = dragonClawGeo;
-        cl.position.set(0.115 * len, 0.004, 0); cl.rotation.z = -Math.PI / 2 - 0.42; cl.scale.set(0.03, 0.105, 0.03); toe.add(cl); }
-    });
-    // tail: three jointed segments tapering down and back to a spade; neck up to the head — pivots only: the skin is laid over them below
-    const TAIL = [[[0, 0], [-0.3, -0.05], [-0.6, -0.16]], [[0, 0], [-0.3, -0.09], [-0.6, -0.2]], [[0, 0], [-0.28, -0.02], [-0.55, 0.02]]], TAIL_R = DRAGON_TAIL_R;
-    const tail = pivot(body, -0.8, 0.74, 0, 'tail'), tail2 = pivot(tail, -0.6, -0.16, 0, 'tail2'), tail3 = pivot(tail2, -0.6, -0.2, 0, 'tail3'), tails = [tail, tail2, tail3];
-    const spade = pivot(tail3, -0.55, 0.02, 0, 'spade');
-    const sp = new THREE.Mesh(dragonPlateGeo, mat(C.dark)); sp.scale.set(0.2, 0.42, 0.12); sp.rotation.z = Math.PI / 2 + 0.05; sp.userData.hullGeo = dragonPlateGeo; spade.add(sp);
-    const neck = pivot(body, 0.62, 0.95, 0, 'neck');
-    const head = pivot(neck, 0.5, 0.78, 0, 'head');
-    // the trunk's stations along its line (dragonTrunk, render-units: shared with the 2D art), tail root to neck root
-    const trunkSt = (n, u0, u1) => Array.from({ length: n + 1 }, (_, k) => { const q = dragonTrunk(u0 + (u1 - u0) * k / n); return { c: V(q.x, q.y), t: V(q.tx, q.ty), ry: q.ry, rz: q.rz, arc: UNDER }; });
-    const HEAD = DRAGON_HEAD;   // skull, then a long wedge of a snout
-    const headR = u => { const f = u * (HEAD.length - 1), i = Math.min(HEAD.length - 2, Math.floor(f)), q = f - i; return [HEAD[i][2] + (HEAD[i + 1][2] - HEAD[i][2]) * q, HEAD[i][3] + (HEAD[i + 1][3] - HEAD[i][3]) * q]; };
-    // one skin, tail tip to snout: pale underneath from the tail to the throat
-    const spine = [...tails.map((pv, k) => ({ pivot: pv, st: along(line(TAIL[k]), segs(6), 1, 0.15, round(TAIL_R[k], TAIL_R[k + 1]), UNDER, -1) })).reverse(),
-      { pivot: body, st: trunkSt(segs(30), 0.04, 0.97) },
-      { pivot: neck, st: along(line(DRAGON_NECK), segs(12), 0.1, 1, round(0.23, 0.12), UNDER) },
-      { pivot: head, st: along(line(HEAD), segs(10), 0, 1, headR, 0, 1, false) }];
-    body.userData.skins = [liveSkin(body, C.body, C.belly, spine, { at: neck, by: 0.16, reach: 0.6, after: dragonSpikes(body, head, C.dark) }), ...legRuns.map(r => liveSkin(body, C.body, C.belly, r))];
-    for (const z of [-1, 1]) {
-      blob(head, C.dark, 0.17, 0.105, z * 0.115, 0.085, 0.02, 0.035);                       // brow ridge
-      const eye = blob(head, C.eye, 0.21, 0.062, z * 0.13, 0.045, 0.024, 0.018); eye.name = 'eye';
-      { const pu = artDab(head, '#12160f', 0.216, 0.062, z * 0.142, 0.007, 0.021, 0.01); pu.name = 'eye'; artDab(head, '#1b211c', 0.55, -0.045, z * 0.05, 0.014, 0.011, 0.012);
-        const Q = v => [(1 - v) ** 2 * -0.03 + 2 * (1 - v) * v * -0.21 + v * v * -0.36, (1 - v) ** 2 * 0.09 + 2 * (1 - v) * v * 0.23 + v * v * 0.42, z * (0.085 + 0.075 * v)]; artLimb(head, C.horn, [0, 0.33, 0.66, 1].map(Q), [0.046, 0.04, 0.029, 0.008]); }   // horn swept back and up
-    }
-    const jaw = pivot(head, 0.08, -0.12, 0, 'jaw');
-    blob(jaw, C.glow, 0.16, 0.02, 0, 0.14, 0.03, 0.05);                                    // the furnace in its throat
-    blob(jaw, DRAGON_COL.dark, 0.23, -0.025, 0, 0.23, 0.05, 0.075);                        // the lower jaw, a shade darker than the hide (the 2D art's)
-    // the fire's root: nested cones out of the mouth (+x), glowing where they overlap, no outline
-    const flame = pivot(jaw, 0.5, 0.02, 0, 'flame');
-    flame.visible = false;
-    for (const side of [1, -1]) dragonWing(body, side);
-    poseDragonSkins(g);
+    const L = liveBody(5200, false), { add, cross, dot, norm, colOf, v, tri, edge, tube, slab } = L, C = DRAGON3D, g = new THREE.Group(), body = pivot(g, 0, 0, 0, 'body'), flame = pivot(body, 0, 0, 0, 'flame'), X1 = new THREE.Vector3(1, 0, 0), D3 = new THREE.Vector3();
+    body.add(L.body, L.hull); L.geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.8, 0), 4);   // (for a click's ray: its reach, whatever the pose)
+    // a run's stations spaced evenly down its line and eased into each other (where it bends in less than its own girth, at a
+    // joint, its rings would cross), each squared to the line: t back along it, n its up, z across
+    const KEYS = ['ry', 'rz', 'arc'], mix = (a, b, u) => { const q = { c: a.c.map((x, i) => x + (b.c[i] - x) * u), n: a.n.map((x, i) => x + (b.n[i] - x) * u) }; for (const k of KEYS) q[k] = a[k] + (b[k] - a[k]) * u; return q; };
+    const square = st => st.map((q, i) => { const t = norm(add(st[Math.max(0, i - 1)].c, st[Math.min(st.length - 1, i + 1)].c, -1)), n = norm(add(q.n, t, -dot(q.n, t))); return { ...q, t, n, z: cross(t, n) }; });
+    const even = (st, N, ease) => { const cum = [0], last = N - 1; for (let i = 1; i < st.length; i++) cum.push(cum[i - 1] + Math.hypot(...add(st[i].c, st[i - 1].c, -1)));
+      let out = [], i = 1; for (let k = 0; k < N; k++) { const w = cum[cum.length - 1] * k / last; while (i < st.length - 1 && cum[i] < w) i++; out.push(mix(st[i - 1], st[i], Math.min(1, (w - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1])))); }
+      while (ease--) out = out.map((q, k) => k && k < last ? mix(q, mix(out[k - 1], out[k + 1], 0.5), 0.5) : q); return square(out); };
+    // the body's skin: rings whose pale underside is points of its own — a clean edge, not a blend across a facet
+    const UN = 6, UP = 10, skin = st => { const R = UN + UP + 2, c0 = colOf(C.hide), c1 = colOf(C.belly), id = [];
+      for (const q of st) for (let k = 0; k < R; k++) { const pale = k <= UN, a = pale ? Math.PI - q.arc + 2 * q.arc * k / UN : Math.PI + q.arc + 2 * (Math.PI - q.arc) * (k - UN - 1) / UP, co = Math.cos(a), si = Math.sin(a), n = q.n, z = q.z, u = co * q.ry, w = si * q.rz, nu = co * q.rz, nw = si * q.ry;
+        id.push(v([q.c[0] + n[0] * u + z[0] * w, q.c[1] + n[1] * u + z[1] * w, q.c[2] + n[2] * u + z[2] * w], norm([n[0] * nu + z[0] * nw, n[1] * nu + z[1] * nw, n[2] * nu + z[2] * nw]), pale ? c1 : c0)); }
+      for (let i = 0; i < st.length - 1; i++) for (let k = 0; k < R - 1; k++) { if (k === UN) continue; const A = id[i * R + k], B = id[i * R + k + 1], E = id[(i + 1) * R + k], F = id[(i + 1) * R + k + 1]; tri(A, E, B); tri(B, E, F); }
+      for (const [i, s] of [[0, 1], [st.length - 1, -1]]) { const q = st[i], c = v(q.c, q.t.map(x => x * s), c0); for (let k = 0; k < R - 1; k++) { const A = id[i * R + k], B = id[i * R + k + 1]; if (s > 0) tri(c, A, B); else tri(c, B, A); } } };
+    // a limb: round, through points with a radius each, its end rounded off
+    const limb = (col, pts, rs, R = 8, flat = 1) => { const n = pts.length - 1, e = norm(add(pts[n], pts[n - 1], -1)), c = [...pts, add(pts[n], e, rs[n] * 0.7)], r = [...rs, rs[n] * 0.55]; let up = [0, 1, 0];
+      tube(c.map((p, i) => { const t = norm(add(c[Math.max(0, i - 1)], c[Math.min(n + 1, i + 1)], -1)); let u = add(up, t, -dot(up, t)); if (Math.hypot(...u) < 0.2) u = add([1, 0, 0], t, -t[0]); up = u = norm(u); return { c: p, t, n: u, z: cross(t, u), ry: r[i] * flat, rz: r[i], arc: 0 }; }), R, col); };
+    // a solid of flat faces meeting in a point (a spike, the tail's blade): its foot's corners in order round it
+    const point = (col, ring, tip, foot) => { const c = colOf(col), out = p => norm(add(p, foot, -1)), n = ring.length, up = add(tip, foot, -1);
+      for (let i = 0; i < n; i++) { let p = ring[i], q = ring[(i + 1) % n], nr = cross(add(q, p, -1), add(tip, p, -1)); if (dot(nr, add(add(p, q), foot, -2)) < 0) { [p, q] = [q, p]; nr = nr.map(x => -x); } nr = norm(nr); tri(v(p, nr, c, out(p)), v(q, nr, c, out(q)), v(tip, nr, c, norm(up)));
+        const dn = norm(up.map(x => -x)); tri(v(q, dn, c, out(q)), v(p, dn, c, out(p)), v(foot, dn, c, dn)); } };
+    // a wing: the membrane two skins back to back, inked round its free edge (fingertip to scallop to fingertip, and in to the
+    // flank); its bones on it
+    const FREE = [...Array.from({ length: DRAGON_WING.LK.length }, (_, k) => k ? ['M' + (k - 1), 'F' + k] : ['F0']).flat(), ...Array.from({ length: DRAGON_WING.WEB }, (_, k) => 'R' + k), 'B'];
+    const wing = (w, spread) => { const at = w.at, c = colOf(C.web), G = WING_GRID, W = at(['W']); L.bare = true;
+      for (const T of WING_TRIS) { const p = G.v.map(s => at(T, s)), n = p.map(() => [0, 0, 0]); for (const [a, b, d] of G.ix) { const f = cross(add(p[b], p[a], -1), add(p[d], p[a], -1)); for (const i of [a, b, d]) n[i] = add(n[i], f); }
+        const f = p.map((q, i) => v(q, norm(n[i]), c)), b2 = p.map((q, i) => v(q, norm(n[i].map(x => -x)), c)); for (const [a, b, d] of G.ix) { tri(f[a], f[b], f[d]); tri(b2[a], b2[d], b2[b]); } }
+      L.bare = false; { const N = WING_SUB, p = [at([FREE[0]])]; for (let i = 1; i < FREE.length; i++) for (let k = 1; k <= N; k++) p.push(at([FREE[i - 1], FREE[i]], [1 - k / N, k / N]));
+        edge(p, p.map((q, i) => { const d = norm(add(p[Math.min(p.length - 1, i + 1)], p[Math.max(0, i - 1)], -1)), o = add(q, W, -1); return norm(add(o, d, -dot(o, d))); })); }
+      const slim = 0.62 + 0.38 * spread, bone = (k0, k1, r0, r1, lift) => { const N = 5, pts = Array.from({ length: N + 1 }, (_, i) => at([k0, k1], [1 - i / N, i / N], lift)); limb(C.bone, pts, pts.map((_, i) => (r0 + (r1 - r0) * i / N) * slim), 6); };
+      // (shut, only its leading edge is inked: side by side the inked fingers ran together, a bundle of sticks)
+      for (let k = 0; k < w.nF; k++) { L.bare = k > 0 && spread < 0.5; bone('W', 'F' + k, 0.026 - k * 0.002, 0.009, 0.008); } L.bare = false;
+      if (spread > 0.02) bone('S', 'E', 0.04, 0.034, -0.05 * (1 - spread)); bone('E', 'W', 0.03 + 0.006 * spread, 0.036, 0.004); };
+    g.userData.lay = (P, phase) => { const S = dragonShape(P, phase); L.start();
+      { const h = S.head.slice(3), a0 = S.neck[S.neck.length - 1].arc; skin([...even([...S.tail, ...S.trunk.slice(1), ...S.neck.slice(1)], 40, 4).slice(0, -1), ...square([S.neck[S.neck.length - 2], S.neck[S.neck.length - 1], ...h.map((q, i) => ({ ...q, arc: a0 * Math.max(0, 1 - i / 2) }))]).slice(1)]); }
+      { const q = S.jaw[0]; tube(square([{ ...q, c: S.J(-0.045, 0), ry: q.ry * 0.55, rz: q.rz * 0.55 }, ...S.jaw]), 10, C.jaw); } L.bare = true; if (S.gape) slab(C.glow, S.gape, 0.055); L.bare = false;
+      for (const h of S.horns) limb(C.horn, h.c, h.r);
+      L.bare = true; for (const b of S.brows) limb(C.dark, b.c, b.r); S.eyes.forEach((q, i) => { const c = S.H(...q.at), ne = norm(add(S.H(...q.at.map((x, k) => x + q.n[k])), c, -1)), f = add(S.H(1, 0), S.H(0, 0), -1), ax = norm(add(f, ne, -dot(f, ne))), ay = cross(ne, ax), ring = (a, b, up) => Array.from({ length: 10 }, (_, k) => add(add(add(c, ax, Math.cos(k * Math.PI / 5) * a), ay, Math.sin(k * Math.PI / 5) * b), ne, up)), o = q.open;
+        slab(C.ink, ring(0.052, 0.012 + 0.032 * o, 0.004), 0.012); if (o > 0.25) { slab(C.eye, ring(0.042, 0.032 * o, 0.012), 0.01); slab(C.ink, ring(0.012, 0.03 * o, 0.022), 0.004); }
+        limb(C.ink, [add(S.nostrils[i], f, -0.012), add(S.nostrils[i], f, 0.004)], [0.012, 0.012], 5); }); L.bare = false;
+      for (const s of S.spikes) point(C.dark, [s.a, s.sides[0], s.b, s.sides[1]], s.tip, s.c);
+      point(C.dark, S.spade.ring, S.spade.tip, S.spade.c);
+      for (const l of S.legs) { tube(square([...even(l.run, 14, 2).slice(0, -1), ...l.sole.slice(2)]), 12, C.hide); for (const t of l.toes) { limb(C.hide, t.c, t.r); limb(C.horn, t.claw, t.cr, 6); } }
+      for (const w of S.wings) wing(w, S.spread);
+      L.done(); body.rotation.y = P.yaw || 0; flame.position.set(...S.mouth); flame.quaternion.setFromUnitVectors(X1, D3.set(...S.dir)); return S; };
+    g.userData.lay(dragonDeathPose(0), 0);
     return g;
   }
-  // A wing, built as a bat's: bones shoulder → elbow → wrist, four fingers fanning from the wrist, and one membrane
-  // stretched between them and the hip — the flank panel (shoulder, elbow, wrist, last finger, hip) and the panels
-  // between the fingers, scalloped at their edges. The membrane is rebuilt each frame from where the bones are
-  // (poseDragonWing), so it can't come loose. All in the wing's own plane: x chord (back −), y span (out), z its
-  // normal; 'fold' turns that plane out of the flank.
-  // The membrane's triangles (joint names; F3 a fingertip, M2 a scallop point, R1 a point on the web's edge, C2 a
-  // panel's middle). A finger gap is four facets round its middle, which billows out of the plane, so the wing is a
-  // stretched skin, lit facet by facet.
-  const WING_PANELS = DRAGON_WING.LK.length, FL = 'F' + (WING_PANELS - 1), WEB = Array.from({ length: DRAGON_WING.WEB }, (_, k) => 'R' + k),
-    // (the arm's web, fanned from the elbow: wrist, the last finger, round its scooped edge to the flank, the shoulder —
-    // then the hand's panels between the fingers)
-    WING_TRIS = [...['W', FL, ...WEB, 'B', 'S'].map((k, i, a) => i ? ['E', a[i - 1], k] : null).filter(Boolean), ...Array.from({ length: WING_PANELS - 1 }, (_, k) => { const a = 'F' + k, m = 'M' + k, b = 'F' + (k + 1), c = 'C' + k;
-    return [['W', a, c], [a, m, c], [m, b, c], [b, 'W', c]]; }).flat()];
-  // Each triangle is laid as WING_SUB × WING_SUB small ones, each bone in BONE_ST lengths: at rest the wing is wrapped round
-  // the body (DRAGON_WING_REST, the 2D's), and a flat facet or a straight bone would cut through the hide.
-  const WING_SUB = 3, BONE_ST = 5, BONE_R = 6,
-    WING_GRID = (() => { const v = [], ix = [], at = {}; for (let a = 0; a <= WING_SUB; a++) for (let b = 0; a + b <= WING_SUB; b++) { at[a + ',' + b] = v.length; v.push([1 - (a + b) / WING_SUB, a / WING_SUB, b / WING_SUB]); }
-      for (let a = 0; a < WING_SUB; a++) for (let b = 0; a + b < WING_SUB; b++) { ix.push(at[a + ',' + b], at[(a + 1) + ',' + b], at[a + ',' + (b + 1)]); if (a + b < WING_SUB - 1) ix.push(at[(a + 1) + ',' + b], at[(a + 1) + ',' + (b + 1)], at[a + ',' + (b + 1)]); }
-      return { v, ix }; })(),
-    WING_BONES = [['S', 'E', 0.04, 0.034], ['E', 'W', 0.036, 0.026], ...DRAGON_WING.LK.map((_, k) => ['W', 'F' + k, 0.026 - k * 0.002, 0.009])],
-    // each joint's place at rest: [x along the body, degrees round it, off the hide] — the web's edge straight to the flank, a panel's middle the mean of its corners
-    WING_REST = (() => { const L = DRAGON_WING_REST, o = { S: L.S, E: L.E, W: L.W, B: L.B }, n = DRAGON_WING.WEB + 1; L.F.forEach((q, k) => { o['F' + k] = q; }); L.M.forEach((q, k) => { o['M' + k] = q; });
-      WEB.forEach((k, i) => { o[k] = L.F[WING_PANELS - 1].map((c, m) => c + (L.B[m] - c) * (i + 1) / n); });
-      for (let k = 0; k < WING_PANELS - 1; k++) o['C' + k] = [0, 1, 2].map(c => (o['F' + k][c] + o['M' + k][c] + o['F' + (k + 1)][c] + L.W[c]) / 4);
-      return o; })();   // (their lift off the hide is the drawing's: a solid needs about half)
-  function dragonWing(body, side){
-    const C = DRAGON3D, w = pivot(body, 0.1, 1.04, 0.25 * side, side > 0 ? 'wingL' : 'wingR');
-    const fold = pivot(w, 0, 0, 0, 'fold'); fold.rotation.x = side * Math.PI / 2;
-    const live = (n, ix, m) => { const g = own(new THREE.BufferGeometry()); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setIndex(ix);
-      const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.userData.live = true; fold.add(o); return o; };   // (re-laid every frame: bakeRigid leaves them be)
-    dragonHullDS = dragonHullDS || (HULL_MATS.add(dragonHullDS = screenHull(new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide, depthWrite: false }), HULL, 1.5)), dragonHullDS);
-    const gn = WING_GRID.v.length, ix = WING_TRIS.flatMap((_, q) => WING_GRID.ix.map(i => i + q * gn)), mem = live(WING_TRIS.length * gn, ix, mat(C.membrane, true));
-    const hull = live(WING_TRIS.length * gn, ix, dragonHullDS); hull.geometry.setAttribute('position', mem.geometry.attributes.position);   // (its normals: which way the outline is pushed)
-    dragonHull = dragonHull || (HULL_MATS.add(dragonHull = screenHull(new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide }), HULL * 0.6, 1)), dragonHull);
-    // the bones, one skin: tapering tubes, shoulder to elbow to wrist and a finger each
-    const bx = []; WING_BONES.forEach((_, b) => { for (let s = 0; s < BONE_ST; s++) for (let k = 0; k < BONE_R; k++) { const o = b * (BONE_ST + 1) * BONE_R, A = o + s * BONE_R + k, B = o + s * BONE_R + (k + 1) % BONE_R; bx.push(A, B, A + BONE_R, B, B + BONE_R, A + BONE_R); } });
-    const bones = live(WING_BONES.length * (BONE_ST + 1) * BONE_R, bx, mat(C.dark, true)), rim = live(WING_BONES.length * (BONE_ST + 1) * BONE_R, bx, dragonHull); rim.geometry.setAttribute('normal', bones.geometry.attributes.normal);   // (and their outline: the same skin, pushed out — its own places: shut, it sinks from under them)
-    const knob = blob(fold, C.dark, 0, 0, 0, 0.042); knob.userData.live = true; knob.userData.s0 = knob.scale.x;                                        // the wrist knuckle
-    w.userData.wing = { mem, hull, bones, rim, knob, side, lag: 0, ang: null };
-  }
-  let dragonHullDS = null, dragonHull = null, _wv = null;
-  // Lay the wing out for fold fd (0 spread … 1 folded): joints from the blended angles, then the membrane between them, its
-  // outline pushed out from its middle, the bones joint to joint. Shut (open 0) every point lies at its place on the
-  // hide; opening lifts it off, over to the spread wing's (as the 2D's: artDragon2D). w's turn is set first: the hide's
-  // places are the body's, brought into the wing's own plane. lag: the wing's tips trailing behind its swing (out of its
-  // plane, more the farther from the wrist).
-  function poseDragonWing(w, fd, tuck, lag, open){
-    const d = w.userData.wing, J = dragonWingJoints(fd, tuck, d.side), { S, E, W } = J, pt = { S, E, W, B: J.B }, nF = J.F.length, fo = artEase(open, 0.04, 0.42); // (render-units: shared with the 2D art)
-    const trail = p => [p[0], p[1], p[2] + d.side * lag * Math.hypot(p[0] - W[0], p[1] - W[1])];
-    J.F.forEach((p, k) => { pt['F' + k] = trail(p); }); J.M.forEach((p, k) => { pt['M' + k] = trail(p); }); J.R.forEach((p, k) => { pt['R' + k] = trail(p); });
-    for (let k = 0; k < nF - 1; k++) { const q = [pt['F' + k], pt['M' + k], pt['F' + (k + 1)], W];   // each panel's middle, billowed (flat when folded)
-      pt['C' + k] = [0, 1, 2].map(c => q.reduce((a, p) => a + p[c], 0) / 4 - (c === 2 ? d.side * 0.07 * (1 - J.e) : 0)); }
-    _wv = _wv || { M: new THREE.Matrix4(), v: new THREE.Vector3(), a: new THREE.Vector3(), u: new THREE.Vector3(), n: new THREE.Vector3(), c: new THREE.Vector3() };
-    const { M, v } = _wv, fold = d.mem.parent; w.updateMatrix(); fold.updateMatrix(); M.multiplyMatrices(w.matrix, fold.matrix).invert();
-    // a point the shares s of joints ks: spread, their mean; at rest, the mean of their places, on the hide (lift: that much farther off)
-    const at = (ks, s, lift = 0) => { let x = 0, y = 0, z = 0, a = 0, b = 0, c = 0; for (let i = 0; i < ks.length; i++) { const p = pt[ks[i]], r = WING_REST[ks[i]], q = s[i]; x += p[0] * q; y += p[1] * q; z += p[2] * q; a += r[0] * q; b += r[1] * q; c += r[2] * q; }
-      if (fo >= 1) return v.set(x, y, z);
-      const h = dragonWingRest(a, b, c * 0.55 + lift); v.set(h[0], h[1], h[2] * d.side).applyMatrix4(M); return v.set(v.x + (x - v.x) * fo, v.y + (y - v.y) * fo, v.z + (z - v.z) * fo); };
-    const P3 = d.mem.geometry.attributes.position.array, N = d.hull.geometry.attributes.normal.array; let i = 0;
-    const mid = _wv.c.copy(at(['S', 'E', 'W', 'B', 'F0', 'F' + (nF - 1)], [1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6]));
-    for (const tri of WING_TRIS) for (const s of WING_GRID.v) { at(tri, s); P3[i] = v.x; P3[i + 1] = v.y; P3[i + 2] = v.z; v.sub(mid).normalize(); N[i] = v.x; N[i + 1] = v.y; N[i + 2] = v.z; i += 3; }
-    d.mem.geometry.attributes.position.needsUpdate = true; d.hull.geometry.attributes.normal.needsUpdate = true; d.mem.geometry.computeVertexNormals();
-    d.hull.renderOrder = 3; d.mem.renderOrder = 4; d.rim.renderOrder = 4;                                                // (over the body: a wing lying on the hide keeps its line; the outline before the skin it rings)
-    const B3 = d.bones.geometry.attributes.position.array; i = 0; const { a, u, n } = _wv, slim = 0.62 + 0.38 * fo, sunk = 0.14 * (1 - fo), R3 = d.rim.geometry.attributes.position.array;   // (shut, only its leading finger is inked — side by side the inked bones ran together, a bundle of sticks: the others are soft ridges, the arm lies under the fold)
-    for (const [k0, k1, r0, r1] of WING_BONES) { const ks = [k0, k1], pts = [], lead = k1 === 'F0', arm = k0 !== 'W', ink = []; for (let s = 0; s <= BONE_ST; s++) { const q = [1 - s / BONE_ST, s / BONE_ST]; pts.push(at(ks, q, arm ? 0.012 - 2 * sunk : 0.012).toArray()); ink.push(lead || arm ? pts[s] : at(ks, q, 0.012 - sunk).toArray()); }
-      for (let s = 0; s <= BONE_ST; s++) { const p = pts[s], p2 = ink[s], q0 = pts[Math.max(0, s - 1)], q1 = pts[Math.min(BONE_ST, s + 1)], r = (r0 + (r1 - r0) * s / BONE_ST) * slim;
-        a.set(q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]).normalize(); u.set(0, 0, 1).addScaledVector(a, -a.z); if (u.lengthSq() < 1e-4) u.set(1, 0, 0).addScaledVector(a, -a.x); u.normalize(); n.crossVectors(a, u);
-        for (let k = 0; k < BONE_R; k++) { const g = k / BONE_R * Math.PI * 2, c = r * Math.cos(g), e = r * Math.sin(g); const x = u.x * c + n.x * e, y = u.y * c + n.y * e, z = u.z * c + n.z * e;
-          B3[i] = p[0] + x; B3[i + 1] = p[1] + y; B3[i + 2] = p[2] + z; R3[i] = p2[0] + x; R3[i + 1] = p2[1] + y; R3[i + 2] = p2[2] + z; i += 3; } } }
-    d.rim.geometry.attributes.position.needsUpdate = true;
-    d.bones.geometry.attributes.position.needsUpdate = true; d.bones.geometry.computeVertexNormals();
-    d.knob.position.copy(at(['W'], [1], 0.012)); d.knob.scale.setScalar(d.knob.userData.s0 * slim);
-  }
-  // Pose an animal from its state (viewer-only). A four-beat walk — hind,
-  // fore, other hind, other fore — with each leg lifting on its forward
-  // swing and a bob at every footfall; the phase advances by the distance
-  // actually covered (a.moved) over the stride 4·L·sin A — a foot is down for
-  // half the cycle while it sweeps its whole arc (2·L·sin A), so the body must
-  // cover twice that per cycle for planted feet not to slide. a.gait eases
-  // in/out, so legs settle when it stops.
-  const GAIT = { sheep: SHEEP, bear: { A: 0.45, L: 0.28, lift: 0.05, bob: 0.02 }, dragon: { A: 0.6, L: 0.5, lift: 0.12, bob: 0.03 } }; // (the dragon: long, slow strides — a heavy, unhurried walk; DRAGON_STRIDE in render-units matches)
-  const LEG_PHASE = [0, 0.5, 0.25, 0.75].map(f => f * 2 * Math.PI); // legs 0/1 hind, 2/3 fore
+  const dragonDeath = (model, age) => { model.rotation.x = 0; model.userData.lay(dragonDeathPose(age), 0); dragonFire(model, null, 0, 0.016); };   // (its last breath's puffs burn out)
+  // Pose an animal from its state (viewer-only): sheepAnim, bearAnim, dragonAnim — the poses the 2D art draws.
   let _dv = null;
   // A model's named pivot, found once and kept on it: getObjectByName walks the whole model, and the per-frame posers asked
   // a dozen times a model a frame. (A pivot is never renamed or replaced in a model's life.)
@@ -3223,14 +3067,8 @@ if ( vShW.w > 0.5 ) {
   function namedPart(model, name){ let P = namedParts.get(model); if (!P) namedParts.set(model, P = new Map()); let o = P.get(name);
     if (o === undefined) { o = model.getObjectByName(name) || null; P.set(name, o); } return o; }
   function animateAnimal(model, e, a, dt){
-    const G = GAIT[e.utype], b = namedPart(model, 'body'), neck = namedPart(model, 'neck'), idp = e.id || 0;
-    const legs = [0, 1, 2, 3].map(i => namedPart(model, 'leg' + i));
-    if (e.utype === 'dragon') dragonGaitStep(e, a, a.moved, dt, G.L * Math.sin(G.A));   // (its pivots step too)
-    else if (e.utype !== 'bear' && e.utype !== 'sheep') { a.gait += ((a.moved > 1e-4 ? 1 : 0) - a.gait) * Math.min(1, dt * 8);
-      a.phase += a.moved / (4 * G.L * Math.sin(G.A)) * 2 * Math.PI; }
-    const look = 0.35 * Math.sin(aTick * 0.013 + idp) ** 3 * (1 - a.gait); // now and then a slow look round
-    const bob = G.bob * Math.abs(Math.sin(2 * a.phase)) * a.gait;
-    let reach = 0; // bear pounce: fore legs reach, hind brace
+    if (e.utype === 'dragon') { animateDragon(model, e, a, dt); return; }
+    const b = namedPart(model, 'body'), neck = namedPart(model, 'neck'), legs = [0, 1, 2, 3].map(i => namedPart(model, 'leg' + i));
     if (e.utype === 'sheep') {
       // sheepAnim (render-units, shared with the 2D art): the trot, breathing, the look round, grazing
       const P = sheepAnim(e, a, dt, a.moved, aTick);
@@ -3238,33 +3076,6 @@ if ( vShW.w > 0.5 ) {
       neck.rotation.z = P.neck; neck.rotation.y = P.look;
       legs.forEach((l, i) => { l.userData.y0 ??= l.position.y; l.rotation.z = P.legs[i].ang; l.position.y = l.userData.y0 + P.legs[i].up; });
       return;
-    } else if (e.utype === 'dragon') {
-      // A huge, heavy beast: its pose comes from dragonAnim (render-units, shared with the 2D art) — here set on the
-      // model, with the dust and the ground's shake at its footfalls and slam, and smoke from its nostrils.
-      const P = dragonAnim(e, a, dt), head = namedPart(model, 'head');
-      b.scale.set(1 + P.chest * 0.35, 1 + P.chest, 1 + P.chest * 0.8);
-      b.rotation.set(P.roll, P.yaw, P.pitch);
-      b.position.set(P.bodyX, P.bodyY + bob * 0.4, P.bodyZ);
-      neck.rotation.z = P.neck; neck.rotation.y = P.neckY;
-      head.rotation.z = P.head; head.rotation.x = P.headX;
-      namedPart(model, 'jaw').rotation.z = -P.jaw;
-      for (const eye of head.children.filter(o => o.name === 'eye')) { eye.userData.sy ??= eye.scale.y; eye.scale.y = eye.userData.sy * (1 - 0.92 * P.eyeShut); }
-      ['tail', 'tail2', 'tail3'].forEach((n, k) => { const j = namedPart(model, n); j.rotation.y = P.tail[k]; j.rotation.z = P.tailZ[k]; });
-      namedPart(model, 'spade').rotation.y = P.spade;
-      const carry = dragonWingCarry(P);                                                  // (render-units: how they're carried, shared with the 2D art)
-      for (const [nm, sd] of [['wingL', 1], ['wingR', -1]]) { const w = namedPart(model, nm), d = w.userData.wing;
-        // the tips trail behind the wing's swing: its turn rate, eased
-        const v = d.ang === null || !dt ? 0 : (carry.ang - d.ang) / dt; d.ang = carry.ang; d.lag += (Math.max(-0.35, Math.min(0.35, v * 0.12)) - d.lag) * Math.min(1, dt * 7);
-        w.rotation.set(-sd * carry.ang, 0, carry.pitch); poseDragonWing(w, carry.fd, P.sl, d.lag, P.open); }
-      const fl = namedPart(model, 'flame');   // (the mouth: where the fire leaves it)
-      dragonFire(model, fl, P.flame, a.lab ? dt : fxDt, P.fly || 0, typeof dragonFireAim === 'function' ? dragonFireAim(e) : null);
-      if (!a.lab) {
-        for (const i of P.ev.steps) { const f = legs[i].getWorldPosition(_dv || (_dv = new THREE.Vector3())); puffBurst(f.x, 0.04, f.z, 3, '#b7a27a'); shakeFrom(f.x, f.z, 0.03); }
-        if (P.ev.slam) { for (const l of [legs[2], legs[3]]) { const f = l.getWorldPosition(_dv || (_dv = new THREE.Vector3())); puffBurst(f.x, 0.04, f.z, 7, '#b7a27a'); } shakeFrom(a.x, a.z, 0.12); }
-        if (world) dragonSounds(e, P.ev);                                                  // (the 2D map is off while the world view shows)
-        if (P.ev.snore || P.ev.smoke) { const n = head.localToWorld((_dv || (_dv = new THREE.Vector3())).set(0.52, 0.04, 0)); puffBurst(n.x, n.y, n.z, 2, '#9a9a9a'); }
-      }
-      reach = P.reach;
     } else {
       // bearAnim (render-units, shared with the 2D art): a lumbering planted-paw walk, the maul on the real bite clock
       const P = bearAnim(e, a, dt, a.moved), hind = -0.22, c = Math.cos(P.pitch), sn = Math.sin(P.pitch);
@@ -3275,17 +3086,18 @@ if ( vShW.w > 0.5 ) {
       legs.forEach((l, i) => { l.userData.y0 ??= l.position.y; l.position.y = l.userData.y0; l.rotation.z = P.legs[i].ang; l.scale.y = P.legs[i].len; });
       return;
     }
-    // Each leg: half the cycle planted, its foot sweeping back at an even pace (it keeps pace with the ground),
-    // half swinging forward through the air.
-    if (e.utype === 'dragon') { dragonLegs(model, a, legs, reach, G); poseDragonSkins(model); return; }
-    legs.forEach((l, i) => {
-      if (l.userData.y0 === undefined) l.userData.y0 = l.position.y;
-      const q = (((a.phase + LEG_PHASE[i] - Math.PI / 2) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-      let x, up = 0;                                                                   // x: the foot, −1 (back) … 1 (ahead)
-      if (q < Math.PI) x = 1 - 2 * q / Math.PI; else { const u = q / Math.PI - 1; x = -Math.cos(u * Math.PI); up = Math.sin(u * Math.PI); }
-      l.rotation.z = Math.asin(Math.sin(G.A) * x) * a.gait + (i < 2 ? -0.35 : 0.45) * reach + (a.lie ? (i < 2 ? -1.3 : 1.3) * a.lie : 0); // (a lying dragon tucks its legs)
-      l.position.y = l.userData.y0 + G.lift * up * a.gait;
-    });
+  }
+  // A huge, heavy beast: its pose (dragonAnim) laid on the model, with the dust and the ground's shake at its footfalls and
+  // slam, and smoke from its nostrils.
+  function animateDragon(model, e, a, dt){
+    dragonGaitStep(e, a, a.moved, dt, DRAGON_STRIDE); const P = dragonAnim(e, a, dt), S = model.userData.lay(P, a.phase), body = namedPart(model, 'body');
+    dragonFire(model, namedPart(model, 'flame'), P.flame, a.lab ? dt : fxDt, P.fly || 0, P.fly > 0 ? dragonFireAim(e) : dragonGroundAim(e));
+    if (a.lab) return;
+    model.updateMatrixWorld(true); const at = q => body.localToWorld((_dv || (_dv = new THREE.Vector3())).set(...q)), dust = (i, n) => { const f = at(S.legs[i].ankle); puffBurst(f.x, 0.04, f.z, n, '#b7a27a'); return f; };
+    for (const i of P.ev.steps) { const f = dust(i, 3); shakeFrom(f.x, f.z, 0.03); }
+    if (P.ev.slam) { dust(2, 7); dust(3, 7); shakeFrom(a.x, a.z, 0.12); }
+    if (world) dragonSounds(e, P.ev);                                                  // (the 2D map is off while the world view shows)
+    if (P.ev.snore || P.ev.smoke) { const n = at(S.nose); puffBurst(n.x, n.y, n.z, 2, '#9a9a9a'); }
   }
   // The dragon's fire: a stream of puffs blown from the jaws along the head's line, each on its own in the model's
   // surroundings (its parent: the world) — flying on and slowing, swelling, cooling from white-hot through orange and
@@ -3305,12 +3117,13 @@ if ( vShW.w > 0.5 ) {
       // (…aimed where the sim burns: dragonFireAim, js/wildlife.js — the ground ahead, or a building's walls; and thrown
       // just that far, so it breaks on the spot instead of carrying on through it)
       let reach = 0;
-      if (fly > 0) { const hl = Math.hypot(_f1.x, _f1.z) || 1, S = aim ? aim.s : 3.4, H = aim ? aim.h : 0; _fT = _fT || new THREE.Vector3();
+      const on = fly > 0 ? fly : aim ? 1 : 0;   // (on the ground, on its prey: dragonGroundAim)
+      if (on > 0) { const hl = Math.hypot(_f1.x, _f1.z) || 1, S = aim ? aim.s : 3.4, H = aim ? aim.h : 0; _fT = _fT || new THREE.Vector3();
         if (aim && aim.dx != null) _fT.set(model.position.x + aim.dx * S, H, model.position.z + aim.dy * S); else _fT.set(model.position.x + _f1.x / hl * S, H, model.position.z + _f1.z / hl * S);   // (on its target: dragonAimAt)
-        _fT.sub(_f0); reach = _fT.length(); _fT.normalize(); _f1.lerp(_fT, fly).normalize(); }
+        _fT.sub(_f0); reach = _fT.length(); _fT.normalize(); _f1.lerp(_fT, on).normalize(); }
       // A flame-thrower's jet: each puff flies STRAIGHT and fast, small and white-hot, for its reach (the aim's
       // distance; on the ground, the breath's) — a stream — and only then, where it lands, breaks into rolling fire.
-      const far = reach > 0 && fly > 0.5 ? reach : 2.6;
+      const far = reach > 0 && on > 0.5 ? reach : 2.6;
       for (F.due += dt * 150 * flame * (1 + 0.4 * fly); F.due >= 1; F.due--) { const hot = Math.random() < 0.3, j = () => (Math.random() - 0.5) * 2, sp = far / (0.14 + Math.random() * 0.05);
         const m = new THREE.Mesh(unitSphere(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: hot ? THREE.AdditiveBlending : THREE.NormalBlending }));
         m.position.copy(_f0).addScaledVector(_f1, Math.random() * sp * dt); m.renderOrder = hot ? 6 : 5; m.frustumCulled = false; host.add(m);   // (spread along the frame's travel: no gaps in the stream)
@@ -3332,71 +3145,6 @@ if ( vShW.w > 0.5 ) {
       p.m.material.color.copy(FIRE_RAMP[k]).lerp(FIRE_RAMP[k + 1], f - k); p.m.material.opacity = (p.hot ? 0.8 : 0.9) * Math.min(1, (1 - tl) * 2.5); }
   }
   function quenchDragonFire(model){ const F = model.userData.fire; if (!F) return; for (const p of F.puffs) { if (p.m.parent) p.m.parent.remove(p.m); p.m.material.dispose(); } F.puffs.length = 0; }
-  // The dragon's legs: each foot's spot is found — under the hip on the ground, swept back through the stance, lifted
-  // and brought forward on the swing — and the hip and knee solved to reach it (two-bone IK in the leg's plane). So
-  // the feet stay planted as the heavy body sinks and rolls over them. The foot rolls: heel up at toe-off, toes down
-  // through the swing. Rearing, the fore feet paw the air; lying (a.lie) the legs blend to a resting pose splayed
-  // beside the body — forelegs out in front like a sphinx's, hind legs folded knee-forward.
-  // Lying, in the round: the splay tips each leg over, so its joints are solved with it — knee, elbow and ankle all
-  // DRAGON_FOOT over the ground, their own thickness (the 2D's DRAGON_TUCK is flat: tipped, it sank them). swing: how far
-  // the hind shin turns out round the knee.
-  const LEG_TUCK = (() => { const drop = 0.235 - DRAGON_FOOT, F = DRAGON_TUCK.fore, H = DRAGON_TUCK.hind, s = 0.3, c = Math.cos, n = Math.sin;
-    const hf = -Math.acos(drop / c(F.out) / DRAGON_LEG.fore.th), hh = Math.acos(drop / c(H.out) / DRAGON_LEG.hind.th);
-    return { fore: { ...F, hip: hf, knee: Math.PI / 2 - hf, swing: 0 }, hind: { ...H, hip: hh, knee: Math.atan((c(H.out) * c(hh) * c(s) - n(s) * n(H.out)) / (c(H.out) * n(hh))) - Math.PI, swing: s } }; })();
-  let _lw = null, _qa = null, _qb = null, _qc = null, _ea = null;
-  function dragonLegs(model, a, legs, reach, G, lie = a.lie || 0, i0 = 0){
-    const body = model.getObjectByName('body'), ck = a.dr ? a.dr.ck : 0; model.updateMatrixWorld(true);
-    _lw = _lw || new THREE.Vector3();
-    legs.forEach((l, j) => { const i = j + i0;
-      const knee = l.getObjectByName('knee'), ankle = l.getObjectByName('ankle'), L = knee.userData.leg, hind = i < 2, side = Math.sign(l.position.z);
-      const lv = a.lieF !== undefined ? (hind ? a.lieH : a.lieF) : lie;                  // (waking, the forelegs stand first: dragonAnim)
-      const { x, up, roll, toe, heel } = dragonStride(a.phase, i);                       // (render-units: the stride, shared with the 2D art)
-      l.getWorldPosition(_lw); _lw.y = DRAGON_FOOT + (G.lift * 1.8 * up + heel) * a.gait; body.worldToLocal(_lw);
-      ankle.getObjectByName('toes').rotation.z = toe * a.gait * (1 - lv);
-      let tx = _lw.x - l.position.x + x * G.L * Math.sin(G.A) * a.gait, ty = _lw.y - l.position.y;
-      if (!hind && reach > 0.2) { const pw = ck * 5.5 + (side > 0 ? 0 : Math.PI);     // rearing: the fore feet paw the air, alternately
-        const px = 0.2 + 0.14 * Math.sin(pw), py = -0.3 + 0.1 * Math.cos(pw), w = Math.min(1, (reach - 0.2) * 2);
-        tx += (px - tx) * w; ty += (Math.max(ty, py) - ty) * w; }
-      const T = LEG_TUCK[hind ? 'hind' : 'fore'], [hip, kn, fa] = dragonLegPose(L, T, tx, ty, lv), hock = l.getObjectByName('hock');
-      l.rotation.set(-side * T.out * lv, 0, hip); l.position.y = l.userData.y0 ??= l.position.y;
-      knee.rotation.set(-side * T.swing * lv, 0, kn);                            // lying, the hind shin swings out to the side: the ankle and foot sit beside the thigh, not tucked under it
-      // The foot, set in the body's frame whatever the leg's splay: flat, rolling through the step; lying, its toes turned
-      // out to the side — the hind ones well out, so the foot sits beside the folded shin, not inside it (the leg's own
-      // splay rolled the sole onto its edge)
-      _qa = _qa || new THREE.Quaternion(); _qb = _qb || new THREE.Quaternion(); _qc = _qc || new THREE.Quaternion(); _ea = _ea || new THREE.Euler(0, 0, 0, 'YZX');
-      l.updateMatrix(); knee.updateMatrix();
-      _qa.copy(l.quaternion).multiply(knee.quaternion).invert();
-      _qb.setFromEuler(_ea.set(0, side * (hind ? 0.5 : 0.35) * lv, roll * a.gait * (1 - lv)));
-      // (a hind leg's long foot: set in the body's frame too, at its own angle; the ankle then undoes that)
-      if (hock) { _qc.setFromEuler(_ea.set(0, 0, fa)); hock.quaternion.copy(_qa).multiply(_qc); _qa.copy(_qc).invert(); _qb.setFromEuler(_ea.set(0, side * 0.5 * lv, roll * a.gait * (1 - lv))); }
-      ankle.quaternion.copy(_qa.multiply(_qb));
-    });
-  }
-  // The dragon's death (age: ms): one heavy collapse — the legs buckle and the body drops (a bounce as it lands), the
-  // neck follows it down and the head comes to rest on the ground; the wings sag open onto the ground, the tail goes
-  // limp, the eyes close.
-  function dragonDeath(model, age){
-    const body = model.getObjectByName('body'), neck = model.getObjectByName('neck'), head = model.getObjectByName('head');
-    const fall = (t0, dur) => { const u = Math.max(0, Math.min(1, (age - t0) / dur)); return u * u; };        // accelerating
-    const ease = (t0, dur) => { const u = Math.max(0, Math.min(1, (age - t0) / dur)); return u * u * (3 - 2 * u); };
-    const bounce = (t0, amp) => age > t0 ? amp * Math.exp(-(age - t0) / 170) * Math.sin((age - t0) / 60) : 0;
-    const fb = fall(100, 650), fn = fall(450, 600), limp = ease(300, 900);
-    model.rotation.x = 0;
-    body.position.set(0, -0.44 * fb + bounce(750, 0.05), 0); body.rotation.set(0, 0, bounce(750, 0.03));
-    const legs = [0, 1, 2, 3].map(i => model.getObjectByName('leg' + i)), a = { phase: 0, gait: 0, dr: null };
-    dragonLegs(model, a, legs, 0, GAIT.dragon, Math.min(1, fb * 1.3));
-    neck.rotation.set(0, 0.25 * fn, 0.1 - 1.2 * fn + bounce(1050, 0.08));
-    head.rotation.set(0, 0, 0.5 * fn + bounce(1070, 0.08));
-    model.getObjectByName('jaw').rotation.z = -0.25 * fall(1000, 400);
-    for (const eye of head.children.filter(o => o.name === 'eye')) { eye.userData.sy ??= eye.scale.y; eye.scale.y = eye.userData.sy * (1 - 0.92 * fall(900, 300)); }
-    model.getObjectByName('tail').rotation.set(0, 0.2 * limp, -0.2 * limp);
-    model.getObjectByName('tail2').rotation.set(0, 0.15 * limp, -0.1 * limp);
-    model.getObjectByName('tail3').rotation.set(0, 0.2 * limp, 0.1 * limp);
-    for (const [nm, sd] of [['wingL', 1], ['wingR', -1]]) { const w = model.getObjectByName(nm);
-      w.rotation.set(-sd * (1.35 - 1.6 * limp), 0, 0.15 * limp); poseDragonWing(w, 1 - 0.35 * limp, 0, 0, 0.35 * limp); }                                   // folded upright → sagging open onto the ground
-    dragonFire(model, null, 0, 0.016);   // (its last breath's puffs burn out)
-    poseDragonSkins(model);
-  }
   // ---- Characters in 3D (design stage: __povCharMock) ----
   // One kit for every unit, from the 2D rig's numbers (drawBodyLayer /
   // soldierEquip): art px, x forward, y down from the ground
@@ -3693,8 +3441,9 @@ if ( vShW.w > 0.5 ) {
   // --- the character pass in 3D: the 2D prototype's shapes in the round (inserted into pov3d.js by build.py) ---
   // A limb: one smooth tapering skin along a line (pts and radii in the parent's units), round at both ends. flat: its
   // width across the plane it bends in, × its height.
-  function artLimb(g, col, pts, rs, flat = 1){
-    const curve = new THREE.CatmullRomCurve3(pts.map(p => V3(p))), N = Math.max(6, segs(4 * (pts.length - 1))), M = Math.max(8, segs(12)), CAP = 3, n0 = pts.length - 1;
+  // light: a small part's few rings and sides
+  function artLimb(g, col, pts, rs, flat = 1, light = false){
+    const curve = new THREE.CatmullRomCurve3(pts.map(p => V3(p))), N = light ? 2 * pts.length - 2 : Math.max(6, segs(4 * (pts.length - 1))), M = light ? 6 : Math.max(8, segs(12)), CAP = light ? 1 : 3, n0 = pts.length - 1;
     const rAt = u => { const f = u * n0, i = Math.min(n0 - 1, Math.floor(f)), t = f - i; return rs[i] + (rs[i + 1] - rs[i]) * t; };
     const st = []; for (let i = 0; i <= N; i++) { const u = i / N; st.push([curve.getPoint(u), curve.getTangent(u), rAt(u)]); }
     const cap = (q, dir) => Array.from({ length: CAP }, (_, j) => { const a = (dir < 0 ? CAP - j : j + 1) / CAP * Math.PI / 2; return [q[0].clone().addScaledVector(q[1], dir * q[2] * Math.sin(a)), q[1], Math.max(1e-4, q[2] * Math.cos(a))]; });
@@ -3718,30 +3467,31 @@ if ( vShW.w > 0.5 ) {
   // taper, a long wedge of a head; a cloth on its back (no saddle: leather on it reads as the horse showing through)
   const hemOf = tc => '#' + new THREE.Color(tc).multiplyScalar(0.55).getHexString();   // a team cloth's darker border (the rigs': tcw 5)
   function artHorseKit(g, coat, mane, legC, tc, muzzle = legC, pose = {}){
-    const k = 1.35, B = pose.bob || 0, H = (x, y, z = 0) => [ax(x, k), chh(y - B, k), ar(z, k)], G = (x, y, z = 0) => [ax(x, k), chh(y, k), ar(z, k)], r = v => ar(v, k), R = vs => vs.map(r);
-    blob(g, coat, ...H(-0.4, -6.3), r(8), r(4.45), r(4.7)).userData.body = 'horse';
-    blob(g, coat, ...H(-4.4, -6.5), r(4.3), r(4.6), r(4.65)); blob(g, coat, ...H(3.9, -6.3), r(4.3), r(4.6), r(4.5));   // rump, chest
+    const S = HORSE, k = S.k, B = pose.bob || 0, H = (x, y, z = 0) => [ax(x, k), chh(y - B, k), ar(z, k)], G = (x, y, z = 0) => [ax(x, k), chh(y, k), ar(z, k)], r = v => ar(v, k), R = vs => vs.map(r);
+    S.body.forEach(([x, y, a, b, c], i) => { const m = blob(g, coat, ...H(x, y), r(a), r(b), r(c)); if (!i) m.userData.body = 'horse'; });
     const shell = (col, x0, x1, deg, up) => { const a = deg * Math.PI / 180, geo = own(new THREE.CylinderGeometry(1, 1, r(x1 - x0), 24, 1, true, Math.PI / 2 - a, 2 * a).rotateZ(Math.PI / 2)), m = new THREE.Mesh(geo, mat(col, true));
-      m.position.set(...H((x0 + x1) / 2, -6.5)); m.scale.set(1, r(4.62 + up), r(4.78 + up)); m.userData.hullGeo = geo; m.userData.fpHide = true; g.add(m); return m; };
-    shell(hemOf(tc), -5.4, 2, 70, 0.12); delete shell(tc, -4.9, 1.5, 63, 0.24).userData.hullGeo;
-    [[-5.4, -2.7, -1.2], [-4.6, 2.7, -1.2], [4.6, -2.7, 1], [5.4, 2.7, 1]].forEach(([x, z, bend], i) => {
+      m.position.set(...H((x0 + x1) / 2, -6.5)); m.scale.set(1, r(S.body[0][3] + 0.12 + up), r(S.body[0][4] + 0.08 + up)); m.userData.hullGeo = geo; m.userData.fpHide = true; g.add(m); return m; };
+    shell(hemOf(tc), ...S.cloth.hem, 0.12); delete shell(tc, ...S.cloth.x, S.cloth.deg, 0.24).userData.hullGeo;
+    S.legs.forEach(([x, z, bend], i) => {
       const [dx, lift] = (pose.legs && pose.legs[i]) || [0, 0], hy = 3.9 - lift;
-      artBend(g, legC, [H(x, -5, z), G(x + bend * (0.25 + lift * 0.45) + dx * 0.5, (-5 - B + hy) / 2, z), G(x + dx, hy, z)], R([1.35, 0.98, 0.78]));
-      blob(g, '#241408', ...G(x + dx + 0.3, hy + 0.4, z), r(1.3), r(0.75), r(1.1)); });
+      artBend(g, legC, [H(x, -5, z), G(...S.knee(x, bend, dx, lift, B), z), G(x + dx, hy, z)], R(S.legR));
+      blob(g, '#241408', ...G(x + dx + S.hoof[0], hy + S.hoof[1], z), r(S.hoof[2]), r(S.hoof[3]), r(S.hoof[4])); });
     const pv = (parent, at3, name) => { const q = new THREE.Group(), inner = new THREE.Group(); q.position.set(...at3); q.name = name; inner.position.set(...at3.map(v => -v)); q.add(inner); parent.add(q); return inner; };
-    const N = pv(g, H(4.5, -7.5), 'horseNeck'), on = ps => ps.map(([x, y]) => H(x, y));
-    artLimb(N, coat, on(artQuad([4.2, -7.4], [8.6, -9.6], [9.5, -14], 6)), R([3.5, 3.2, 2.9, 2.65, 2.4, 2.2, 2.05]), 0.86);
-    artLimb(N, mane, on(artQuad([3.4, -10.2], [6.7, -12.2], [8.7, -16], 6)), R([0.4, 1, 1.35, 1.5, 1.5, 1.35, 1]), 0.75);
-    const poll = pv(N, H(10, -14), 'horseHead'), head = new THREE.Group(); head.position.set(...H(10, -14)); head.rotation.z = -0.58 - (pose.nod || 0); poll.add(head);
+    const N = pv(g, H(...S.neckAt), 'horseNeck'), on = ps => ps.map(([x, y]) => H(x, y));
+    artLimb(N, coat, on(artQuad(...S.neck, 6)), R(S.neckR), 0.86);
+    artLimb(N, mane, on(artQuad(...S.mane, 3)), R(S.maneR.filter((_, i) => i % 2 === 0)), 0.75, true);
+    S.locks.forEach(([x, y, , len], i) => { const q = new THREE.Group(); q.position.set(...H(x, y)); q.rotation.z = S.lockAt(i, pose); N.add(q);
+      artLimb(q, mane, S.lockLine(len).map(([u, v]) => [r(u), -r(v), 0]), R(S.lockR), 0.8, true); });
+    const poll = pv(N, H(...S.poll), 'horseHead'), head = new THREE.Group(); head.position.set(...H(...S.poll)); head.rotation.z = S.tilt - (pose.nod || 0); poll.add(head);
     const p = (x, y, z = 0) => [r(x), r(y), r(z)];
-    artLimb(head, coat, [p(1, 0.1), p(3.4, 0.05), p(5.7, -0.2)], R([2.55, 2.3, 1.85]), 0.9).userData.body = 'horsehead';
-    blob(head, muzzle, ...p(6.1, -0.25), r(2), r(2), r(1.9));
-    for (const s of [-1, 1]) artDab(head, '#2a1a10', ...p(7.55, 0.35, s * 0.95), r(0.3), r(0.4), r(0.3));             // nostrils
+    artLimb(head, coat, S.head.map(q => p(...q)), R(S.headR), 0.9).userData.body = 'horsehead';
+    blob(head, muzzle, ...p(S.muzzle[0], S.muzzle[1]), r(S.muzzle[2]), r(S.muzzle[3]), r(S.muzzle[4] * 0.95));
+    for (const s of [-1, 1]) artDab(head, '#2a1a10', ...p(S.nostril[0], S.nostril[1], s * S.nostril[2]), r(S.nostril[3]), r(S.nostril[4]), r(S.nostril[3]));             // nostrils
     if (pose.bridle) { const nb = own(new THREE.TorusGeometry(r(2.1), r(0.3), 6, 20).rotateY(Math.PI / 2)), m = new THREE.Mesh(nb, mat(REIN)); m.position.set(r(4.6), -r(0.1), 0); m.scale.z = 0.93; m.userData.hullGeo = nb; head.add(m); }
-    eyes(head, r(1.9), r(0.5), 0, r(2.4), r(2.35), r(2.2), 0.15, 0.4, 0.9, r(0.55));
-    for (const s of [-1, 1]) artLimb(head, coat, [p(0, 1.7, s * 1.15), p(-0.5, 3.3, s * 1.35), p(-1.1, 4.7, s * 1.25)], R([0.75, 0.8, 0.12]), 0.7);   // pricked ears
-    artLimb(head, mane, [p(-0.6, 2.15), p(1, 2.4), p(2.4, 1.9)], R([0.9, 0.8, 0.3]));                                     // forelock
-    const tl = pose.tail || 0; artBend(pv(g, H(-8.2, -7.6), 'horseTail'), mane, on(artQuad([-8.2, -8.2], [-11.6 - 2 * tl, -6.4 - 2.5 * tl], [-10 - 4.6 * tl, 0.4 - 5 * tl], 6)), R([0.8, 1.15, 1.4, 1.5, 1.35, 0.95, 0.05]));
+    eyes(head, r(S.eye[0]), r(S.eye[1]), 0, r(2.4), r(2.35), r(2.2), ...S.eye.slice(2), r(0.55));
+    for (const s of [-1, 1]) artLimb(head, coat, S.ear.map(([x, y, z]) => p(x, y, z * s)), R(S.earR), 0.7);   // pricked ears
+    artLimb(head, mane, S.forelock.map(q => p(...q)), R(S.forelockR));                                     // forelock
+    const tl = pose.tail || 0; artBend(pv(g, H(-8.2, -7.6), 'horseTail'), mane, on(artQuad(...S.tail(tl), 6)), R(S.tailR));
   }
   const SHEEP_WHITE = '#fbf7ea';
   // The sheep's new face on sheepModel's body: a plain round head with one short line for a mouth, a curly fringe, a tail; whiter wool
@@ -4583,9 +4333,9 @@ if ( vShW.w > 0.5 ) {
   // Where the reins meet the noseband (cavalry frame, model): horseKit's head turned by the gait's nod, either side of the muzzle
   // and the path each rein takes back up the cheeks and over the crest beside the mane, where they meet for the one rein hand (clear of head and neck)
   function bitPoints(gait){
-    const k = 1.35, a = -0.55 - (gait.nod || 0), c = Math.cos(a), sn = Math.sin(a), B = gait.bob || 0, P0 = [ax(10, k), chh(-14 - B, k)];
+    const S = HORSE, q = S.rein, sl = S.slack(gait), k = S.k, a = S.tilt - (gait.nod || 0), c = Math.cos(a), sn = Math.sin(a), B = gait.bob || 0, P0 = [ax(S.poll[0], k), chh(S.poll[1] - B, k)];
     const head = (lx, ly) => [P0[0] + ar(lx, k) * c - ar(ly, k) * sn, P0[1] + ar(lx, k) * sn + ar(ly, k) * c];
-    return [-1, 1].map(z => ({ bit: [...head(5.3, -0.6), z * ar(2, k)], cheek: [...head(1.4, 0.8), z * ar(2.55, k)], neck: [ax(6.2, k), chh(-13.4 - B, k), z * ar(1.6, k)] }));
+    return [-1, 1].map(z => ({ bit: [...head(...q.bit), z * ar(q.bitZ, k)], cheek: head(...q.cheek).map((v, i) => i ? v - ar(sl, k) : v).concat(z * ar(q.cheekZ + 0.25 + 0.2 * Math.max(0, sl), k)), neck: [ax(q.crest[0], k), chh(q.crest[1] - B, k), z * ar(q.crestZ, k)] }));
   }
   function riderFig(tc, eq, kind, t, gait = {}, bare = false){ // bare: no sword or shield (dropped) // rider()'s seat and kit, with gear by age and an animated sword arm
     const r = new THREE.Group(), o = riderPose(kind, t, eq, gait), { hand, dir, edge } = o.weapon;   // (render-units: shared with the 2D)
@@ -4598,8 +4348,8 @@ if ( vShW.w > 0.5 ) {
     // each rein, taut: up the cheek and over the crest, then to the fist (two cubics sharing the tangent at the neck — straight back
     // along it, no sideways lean: that pulled the far rein into the head)
     if (bits) for (const b of bits) { const T = V3(fist).sub(V3(b.neck)).setZ(0).normalize(), L1 = V3(b.neck).distanceTo(V3(b.bit)) * 0.35, L2 = V3(fist).distanceTo(V3(b.neck)) * 0.35;
-      tube(r, REIN, b.bit, b.cheek, b.neck, ar(0.3), 0, 1, V3(b.neck).addScaledVector(T, -L1).toArray());
-      tube(r, REIN, b.neck, V3(b.neck).addScaledVector(T, L2).toArray(), fist, ar(0.3), 0, 1, V3(fist).addScaledVector(V3(fist).sub(V3(b.neck)).normalize(), -L2).toArray()); }
+      tube(r, REIN, b.bit, b.cheek, b.neck, ar(0.3), 0, 1, (q => q.setZ(q.z + Math.sign(q.z) * ar(0.55 * Math.max(0, HORSE.slack(gait)))))(V3(b.neck).addScaledVector(T, -L1)).toArray());   // (hanging loose it swings clear of the neck)
+      tube(r, REIN, b.neck, V3(b.neck).addScaledVector(T, L2).toArray(), fist, ar(0.3), 0, 1, V3(fist).addScaledVector(V3(fist).sub(V3(b.neck)).normalize(), -L2).setY(fist[1] - ar(1.6 * HORSE.slack(gait))).toArray()); }
     if (!bare) weaponTag(r, () => sword(r, at(...hand), eq.weapon, dir, edge));
     if (barShieldOn) weaponTag(r, () => barShield(r, eq.shield, at(...o.hands[0]), shieldFace(eq.shield, true), tc));
     r.position.set(ax(-0.8), (20 - 6) * UNIT_SCALE / PX, 0);
@@ -4607,37 +4357,30 @@ if ( vShW.w > 0.5 ) {
   }
   // The horse's bones (the bear's idiom, horse-long): a long skull on the neck
   // bones, the spine, three fat ribs, four long leg bones splayed flat.
-  function horseSkeleton(){ // lying on its side (the corpse's roll): legs out to one side, ribs over the flank, the long skull on its side
-    const g = new THREE.Group(), bone = '#e8e0cc', y = 0.06;
-    pole(g, bone, [-0.42, y, 0], [0.3, y + 0.02, 0], 0.04);                                                // spine
-    for (let i = 0; i < 3; i++) { const R = i === 1 ? 0.19 : 0.16, rib = new THREE.Mesh(own(new THREE.TorusGeometry(R, 0.035, 8, 14, Math.PI)), mat(bone));
-      rib.position.set(-0.18 + i * 0.14, y, R * 0.9); rib.rotation.y = Math.PI / 2; rib.userData.hullGeo = rib.geometry; g.add(rib); }
-    pole(g, bone, [0.3, y + 0.02, 0], [0.55, y + 0.04, 0.08], 0.035);                                     // neck bones
-    blob(g, bone, 0.68, 0.09, 0.1, 0.16, 0.085, 0.08); blob(g, bone, 0.83, 0.07, 0.12, 0.07, 0.05, 0.05); // the long skull on its side, the muzzle
-    blob(g, '#2a241c', 0.63, 0.165, 0.1, 0.04);                                                           // the upturned socket
-    for (const [x, dx] of [[-0.4, -0.08], [-0.3, 0.02], [0.14, 0.06], [0.24, 0.14]]) cartoonBone(g, [x, 0.035, 0.1], [x + dx, 0.035, 0.55], 0.026); // legs out to the belly side
+  function horseSkeleton(){ // (HORSE_BONES, render-units.js: both views')
+    const g = new THREE.Group(), bone = '#e8e0cc', B = HORSE_BONES;
+    for (const [a, b, r] of B.lines) pole(g, bone, a, b, r);
+    for (const [x, y, z, R, r] of B.ribs) { const rib = new THREE.Mesh(own(new THREE.TorusGeometry(R, r, 8, 14, Math.PI)), mat(bone));
+      rib.position.set(x, y, z); rib.rotation.y = Math.PI / 2; rib.userData.hullGeo = rib.geometry; g.add(rib); }
+    for (const q of B.skull) blob(g, bone, ...q);
+    blob(g, '#2a241c', ...B.socket);
+    for (const [a, b, r] of B.legs) cartoonBone(g, a, b, r);
     return g;
   }
   function cavalryFrame(g, ut, kind, t, eq, tc){
     const [coat, mane, legC, muzzle] = HORSE_COAT[ut];
     if (kind === 'die') { // the horse stumbles (fore legs buckling, head dropping), rolls onto its side and kicks; the rider is thrown clear
       const age = t * DIE_LAB.life, { skel, life } = DIE_LAB, cl = v => Math.max(0, Math.min(1, v));
-      const h = chh(-6.2, 1.35), rideY = (20 - 6) * UNIT_SCALE / PX, land = [ax(-0.8) + 0.25, -0.72];   // barrel centre height; where the rider ends up
+      const h = chh(-6.2, 1.35), rideY = (20 - 6) * UNIT_SCALE / PX, [on, , ac] = horseFall(skel).rider.at, land = [ax(-0.8) + on, ac];   // barrel centre height; where the rider ends up
       const tg = new THREE.Group(); tg.userData.fade = age < skel ? 1 : cl((life - age) / 1500); g.add(tg);
       droppedItem(tg, age, [6.5, -21, 6.8], it => sword(it, [0, ar(2.7), 0], eq.weapon, [0, 1, 0]), [0.2, 0, 0.98], 0.3);   // from the sword hand, the right
       if (eq.shield) { const F = [0.15, 0, -0.99]; droppedItem(tg, age, [1, -20.5, -9], it => { if (eq.shield === 'kite') kiteShield(it, [0, ar(8.5), 0], tc).rotation.y = Math.atan2(-F[0], -F[2]); else roundShield(it, [0, ar(4.8), 0], tc).rotation.y = Math.atan2(F[2], -F[0]); }, F, 0.35); }
       if (age < skel) {
-        const st = easeC(age / 300), u = cl((age - 250) / 550);
-        let rot = (Math.PI / 2.1) * u * u; if (age > 800 && age < 1100) rot *= 1 + 0.07 * Math.sin((age - 800) / 300 * Math.PI);
-        const kick = age > 900 && age < 1700 ? Math.max(0, Math.sin((age - 900) / 110 * Math.PI)) * (1 - (age - 900) / 800) : 0;
-        const roll = new THREE.Group(); g.add(roll); roll.rotation.set(-rot, 0, -0.2 * st * (1 - u));              // pitched nose-down in the stumble, then over onto its −z flank
-        const pose = { legs: [0, 1, 2, 3].map(i => i < 2 ? [-2.2 * u, 1.4 * kick * (i ? 0.6 : 1)] : [-1.8 * st * (1 - u) + 2.2 * u, 1.8 * st * (1 - u)]), bob: -1.4 * st * (1 - u) - 0.8 * u, nod: 0.5 * st, tail: 0.4 * kick };
-        horseKit(roll, coat, mane, legC, tc, muzzle || legC, pose);
-        roll.position.y = 0.12 * Math.sin(Math.min(rot, Math.PI / 2));
-        // The rider leaves the saddle as the horse goes down: an arc off its falling side, turning over to land on his back.
-        const v = cl((age - 150) / 650), rf = riderFig(tc, eq, 'die', v, {}, true); g.add(rf);
-        let lie = (Math.PI / 2) * v ** 1.3; if (age > 800 && age < 1050) lie *= 1 - 0.06 * Math.sin((age - 800) / 250 * Math.PI);
-        rf.position.set(ax(-0.8) + 0.25 * v, rideY * (1 - v) + 0.18 * Math.sin(Math.PI * v), land[1] * v); rf.rotation.x = -lie;
+        const F = horseFall(age), R = F.rider;
+        const roll = new THREE.Group(); g.add(roll); roll.rotation.set(-F.rot, 0, F.pitch);              // pitched nose-down in the stumble, then over onto its −z flank
+        horseKit(roll, coat, mane, legC, tc, muzzle || legC, F.pose); roll.position.y = F.lift;
+        const rf = riderFig(tc, eq, 'die', R.v, {}, true); g.add(rf);   // thrown clear as the horse goes down
+        rf.position.set(ax(-0.8) + R.at[0], rideY * R.seat + R.at[1], R.at[2]); rf.rotation.x = -R.lie;
       } else { // the bones where the bodies came to rest: the horse's spine at its rolled barrel, the rider's along his landing line
         const f = cl((life - age) / 1500), hs = horseSkeleton(), rs = humanSkeleton();
         hs.userData.fade = f; rs.userData.fade = f; hs.position.z = -h; rs.position.set(land[0], 0, land[1]); rs.rotation.y = -Math.PI / 2; g.add(hs); g.add(rs);
@@ -4820,8 +4563,7 @@ if ( vShW.w > 0.5 ) {
       const now = artNow(), dt = a.lastNow ? Math.min(0.05, (now - a.lastNow) / 1000) : 1 / 60; a.lastNow = now;
       if (a.action !== action) { a.action = action; a.dr = null; a.sleep = undefined; a.gait = walk ? 1 : 0; }
       a.roarT = action === 'roar' ? t : undefined; a.noRoar = action !== 'roar';             // (the lab plays one thing at a time)
-      if (action === 'breathe') { const rof = UNITS.dragon.rof;
-        if (t < 0.4) { e.atkCooldown = rof * 0.35 * (1 - t / 0.4); e.breathTick = undefined; } else { e.atkCooldown = rof; e.breathTick = tick - (t - 0.4) / 0.6 * T30(26); } }
+      if (action === 'breathe') { if (t < 0.3) { e.wind = DRAGON_WIND * (1 - t / 0.3); e.breathTick = undefined; } else e.breathTick = tick - (t - 0.3) / 0.45 * DRAGON_BLAST; }
       animateAnimal(g, e, a, dt);
     },
     // Buildings, centred on the origin, the first player's: labBuilt lays one out in g (a wall: a run of three, linked; a gate on its own).
@@ -7316,19 +7058,13 @@ if ( vShW.w > 0.5 ) {
     warmCompile(g).catch(() => {});
   }
   // The Sea Dragon (js/render-seadragon.js owns its pose and shape — SEADRAGON.pose, SEADRAGON.build — and draws its 2D
-  // twin): ONE mesh, laid again every frame from those parts; its outline the same mesh pushed out along its normals.
+  // twin): one live mesh (liveBody), laid again every frame from those parts.
   // Parts come as [x, y, h] in the sea dragon's own units about its head — here x, h, y (a mirror: triangles are wound the
   // other way). What lies under the sea, the sea hides.
-  const seadragons = new Map(); let seadragonMat = null, seadragonShadowMat = null;
+  const seadragons = new Map(); let seadragonShadowMat = null;
   function seadragonModel(){
-    const MAXV = 6000, P = new Float32Array(MAXV * 3), N = new Float32Array(MAXV * 3), C = new Float32Array(MAXV * 3), I = new Uint16Array(MAXV * 6);
-    const geo = own(new THREE.BufferGeometry()), attr = (n, A) => { const b = new THREE.BufferAttribute(A, 3); b.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(n, b); return b; };
-    const bp = attr('position', P), bn = attr('normal', N), bc = attr('color', C), bi = new THREE.BufferAttribute(I, 1); bi.setUsage(THREE.DynamicDrawUsage); geo.setIndex(bi);
-    seadragonMat = seadragonMat || new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-    // (the outline: the same points, its own list of triangles — the eyes are left out of it: ringed in ink they were two black blots)
-    const HI = new Uint16Array(MAXV * 6), hgeo = own(new THREE.BufferGeometry()), hi = new THREE.BufferAttribute(HI, 1); hi.setUsage(THREE.DynamicDrawUsage);
-    hgeo.setAttribute('position', bp); hgeo.setAttribute('normal', bn); hgeo.setIndex(hi);
-    const g = new THREE.Group(), body = new THREE.Mesh(geo, seadragonMat), hull = new THREE.Mesh(hgeo, hullMat);
+    const L = liveBody(6000, true), { add, cross, dot, norm, colOf, v, tri, tube, slab, geo, body, hull, P, I, bp } = L, MAXV = 6000;
+    const g = new THREE.Group();
     // Its shadow: its own shape thrown flat on the ground along the light (SHADOW_CAST, the buildings' — so far over for
     // each unit of height), from what of it is out of the sea (SI: those triangles). Darkens once, with the other shadows.
     const SI = new Uint16Array(MAXV * 6), sgeo = own(new THREE.BufferGeometry()), si = new THREE.BufferAttribute(SI, 1); si.setUsage(THREE.DynamicDrawUsage);
@@ -7337,25 +7073,8 @@ if ( vShW.w > 0.5 ) {
       stencilWrite: true, stencilRef: 4, stencilFuncMask: 4, stencilWriteMask: 4, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
     const cast = new THREE.Mesh(sgeo, seadragonShadowMat); cast.matrixAutoUpdate = false; cast.raycast = () => {};   // (a click on its shadow is not a click on it)
     cast.matrix.set(1, SHADOW_CAST[0], 0, 0,  0, 0, 0, 0.01,  0, SHADOW_CAST[1], 1, 0,  0, 0, 0, 1);
-    body.frustumCulled = hull.frustumCulled = cast.frustumCulled = false; g.add(body, hull, cast); g.scale.setScalar(SEADRAGON_SIZE);
-    let nv = 0, ni = 0, nh = 0, bare = false; const cols = new Map(), colOf = c => cols.get(c) || cols.set(c, new THREE.Color(c)).get(c), K = SEADRAGON.COL;
-    const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-    const v = (p, n, c) => { if (nv >= MAXV) return 0; const o = nv * 3; P[o] = p[0]; P[o + 1] = p[2]; P[o + 2] = p[1]; N[o] = n[0]; N[o + 1] = n[2]; N[o + 2] = n[1]; C[o] = c.r; C[o + 1] = c.g; C[o + 2] = c.b; return nv++; };
-    const tri = (a, b, c) => { if (ni + 3 > I.length) return; I[ni++] = a; I[ni++] = c; I[ni++] = b; if (!bare) { HI[nh++] = a; HI[nh++] = c; HI[nh++] = b; } };
-    // a tube round stations { c, t (toward its start), n, z, ry, rz, arc }, R-sided, a point closing each end
-    const tube = (st, R, col, colUnder) => { const c0 = colOf(col), c1 = colUnder && colOf(colUnder), base = nv;
-      for (const q of st) for (let k = 0; k < R; k++) { const a = k / R * Math.PI * 2, co = Math.cos(a), si = Math.sin(a);
-        v(add(add(q.c, q.n, co * q.ry), q.z, si * q.rz), norm(add([q.n[0] * co * q.rz, q.n[1] * co * q.rz, q.n[2] * co * q.rz], q.z, si * q.ry)), c1 && q.arc > 0 && -co > Math.cos(q.arc) ? c1 : c0); }
-      for (let i = 0; i < st.length - 1; i++) for (let k = 0; k < R; k++) { const A = base + i * R + k, B = base + i * R + (k + 1) % R, D = A + R, E = B + R; tri(A, D, B); tri(B, D, E); }
-      const f = st[0], l = st[st.length - 1], cf = v(f.c, f.t, c0), cl = v(l.c, [-l.t[0], -l.t[1], -l.t[2]], c0), lb = base + (st.length - 1) * R;
-      for (let k = 0; k < R; k++) { tri(cf, base + k, base + (k + 1) % R); tri(cl, lb + (k + 1) % R, lb + k); } };
-    // a flat shape with a little thickness, its rim's normals leaning outward (the outline grows round its edge)
-    const slab = (col, pts, th = 0.022) => { const c = colOf(col), n = pts.length; let m = [0, 0, 0], nr = [0, 0, 0];
-      for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; m = add(m, p, 1 / n); nr = add(nr, [(p[1] - q[1]) * (p[2] + q[2]), (p[2] - q[2]) * (p[0] + q[0]), (p[0] - q[0]) * (p[1] + q[1])]); }
-      nr = norm(nr); const dn = [-nr[0], -nr[1], -nr[2]], ct = v(add(m, nr, th), nr, c), cb = v(add(m, nr, -th), dn, c), b0 = nv;
-      for (const p of pts) { const r = norm(add(p, m, -1)); v(add(p, nr, th), norm(add(nr, r)), c); v(add(p, nr, -th), norm(add(dn, r)), c); }
-      for (let i = 0; i < n; i++) { const t0 = b0 + 2 * i, t1 = b0 + 2 * ((i + 1) % n); tri(ct, t0, t1); tri(cb, t1 + 1, t0 + 1); tri(t0, t0 + 1, t1 + 1); tri(t0, t1 + 1, t1); } };
+    cast.frustumCulled = false; g.add(body, hull, cast); g.scale.setScalar(SEADRAGON_SIZE);
+    const K = SEADRAGON.COL;
     const cord = (col, pts, w0, w1) => { const n = pts.length - 1; let pn = [0, 0, 1];
       tube(pts.map((c, i) => { const t = norm(add(pts[Math.max(0, i - 1)], pts[Math.min(n, i + 1)], -1)); let u = add(pn, t, -dot(pn, t)); if (Math.hypot(u[0], u[1], u[2]) < 0.2) u = add([1, 0, 0], t, -t[0]); u = norm(u); pn = u;
         const r = (w0 + (w1 - w0) * i / n) / 64; return { c, t, n: u, z: cross(t, u), ry: r, rz: r, arc: 0 }; }), 5, col); };
@@ -7385,18 +7104,17 @@ if ( vShW.w > 0.5 ) {
       cord,
       // (the eye: a thin dark rim of its own skin's shade under it, a fine brow — no ink outline)
       eye: (ec, ne, ax, ay, sd, blink) => { const ring = (ra, rb, up) => Array.from({ length: 10 }, (_, k) => add(add(add(ec, ax, Math.cos(k / 10 * Math.PI * 2) * ra), ay, Math.sin(k / 10 * Math.PI * 2) * rb), ne, up));
-        bare = true;
+        L.bare = true;
         if (blink) slab(K.dark, ring(0.1, 0.016, 0.006), 0.01);
         else { slab(K.dark, ring(0.112, 0.087, -0.004), 0.014); slab(K.eye, ring(0.095, 0.07, 0.004), 0.016); slab(K.ink, ring(0.026, 0.058, 0.022), 0.006);
           cord(K.dark, [[-0.13, -0.07], [0.02, -0.1], [0.14, -0.035]].map(([x, y]) => add(add(add(ec, ax, x), ay, sd * y), ne, 0.012)), 1.3, 1.3); }
-        bare = false; },
+        L.bare = false; },
       jet: pts => { if (pts.length > 2) { const n = pts.length - 1; let pn = [0, 0, 1];
         tube(pts.map((c, i) => { const t = norm(add(pts[Math.max(0, i - 1)], pts[Math.min(n, i + 1)], -1)); let u = add(pn, t, -dot(pn, t)); u = norm(u); pn = u; const r = (6 + 9 * Math.min(1, i / 9)) / 64; return { c, t, n: u, z: cross(t, u), ry: r, rz: r, arc: 0 }; }), 6, '#cfeaff'); } },
     };
     g.userData.body = body; g.userData.hull = hull;
-    g.userData.lay = (e, a) => { nv = ni = nh = 0; for (const U of UN) U.n = 0; SEADRAGON.build(e, a, V, a.dt); for (const U of UN) { U.ug.setDrawRange(0, U.n / 3); U.ub.needsUpdate = true; } geo.setDrawRange(0, ni); hgeo.setDrawRange(0, nh);
-      { let ns = 0; for (let t = 0; t < ni; t += 3) if (P[I[t] * 3 + 1] > 0.05 && P[I[t + 1] * 3 + 1] > 0.05 && P[I[t + 2] * 3 + 1] > 0.05) { SI[ns++] = I[t]; SI[ns++] = I[t + 1]; SI[ns++] = I[t + 2]; } sgeo.setDrawRange(0, ns); si.needsUpdate = true; }
-      bp.needsUpdate = bn.needsUpdate = bc.needsUpdate = bi.needsUpdate = hi.needsUpdate = true; };
+    g.userData.lay = (e, a) => { L.start(); for (const U of UN) U.n = 0; SEADRAGON.build(e, a, V, a.dt); for (const U of UN) { U.ug.setDrawRange(0, U.n / 3); U.ub.needsUpdate = true; } L.done(); const ni = L.ni;
+      { let ns = 0; for (let t = 0; t < ni; t += 3) if (P[I[t] * 3 + 1] > 0.05 && P[I[t + 1] * 3 + 1] > 0.05 && P[I[t + 2] * 3 + 1] > 0.05) { SI[ns++] = I[t]; SI[ns++] = I[t + 1]; SI[ns++] = I[t + 2]; } sgeo.setDrawRange(0, ns); si.needsUpdate = true; } };
     return g;
   }
   // In the labs and the icon studio (LAB.poseAnimal): one stand-in sea dragon, its head held at the model's origin — asleep,

@@ -29,6 +29,8 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `loop.js` | the per-tick `update()` orchestrator |
 | `init.js` | boot, menus, match start paths |
 | `render*.js`, `ui.js`, `audio.js` | viewer-only (never read by the sim) |
+| `render-dragon.js`, `render-seadragon.js` | the dragons: one pose and one shape each (`dragonAnim` → `dragonShape`), which the 2D art and the 3D model (`pov3d.js`) both draw — change a dragon's look here, never in one view |
+| `HORSE`, `horseGait`, `horseFall`, `HORSE_BONES` (`render-units.js`) | the cavalry horse for both views: its shape, gaits, fall and bones — `artHorseRig2D` paints them, `pov3d.js`'s `artHorseKit` builds them |
 | `lab-shell.js`, `lab2d.js`, `lab3d.js` | the animation lab (`lab.html`): its panel, its 2D and 3D views — see `tools/README.md` |
 | `pov3d.js` | Eye View / character mode: three.js — unit billboards of the 2D art; buildings and resources (trees, ore, berries) as simple 3D models; steering goes through `autopilot`/`possess` commands |
 
