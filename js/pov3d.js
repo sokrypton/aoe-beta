@@ -1348,7 +1348,7 @@ if ( vShW.w > 0.5 ) {
   // …a gable end's wall and its gable apart (mat: the gable's)
   function gabled(f, m){ const out = []; for (const k in f) { const q = f[k], L = q.loop; if (!FACES.includes(k) || L.length !== 5) { out.push(q); continue; } out.push({ ...q, loop: [L[0], L[1], L[2], L[4]] }, { ...q, loop: [L[2], L[3], L[4]], holes: [], mat: m }); } return out; }
   function mill3(g, e){
-    const a = ageOf(e), c = centerOf(e), bw = (e.w || 2) * HALF_TW, tc = teamColor(e.team), r0 = (a === 0 ? bw * 0.5 : bw * 0.46) / PX, r1 = (a === 0 ? bw * 0.27 : bw * 0.34) / PX, H = 48 / HPX, seg = a === 0 ? 6 : 20;
+    const a = ageOf(e), c = centerOf(e), bw = (e.w || 2) * HALF_TW, tc = teamColor(e.team), r0 = (a === 0 ? bw * 0.5 : bw * 0.46) / PX, r1 = (a === 0 ? bw * 0.27 : bw * 0.4) / PX, H = 48 / HPX, seg = a === 0 ? 6 : 20;
     const faces = frustumFaces(c.x, c.y, r0, r1, H, seg, Math.PI / 4, a > 0), mixp = (p, q, k) => p.map((v, i) => v + (q[i] - v) * k), sides = faces.slice(0, seg), ends = faces.slice(seg);
     if (a === 0) { const w = 0.13, out = []; for (const f of sides) { const [p, q, s, u] = f.loop; for (const [k0, k1, m] of [[0, w, 1], [w, 1 - w, 0], [1 - w, 1, 1]]) out.push({ ...f, mat: m, loop: [mixp(p, q, k0), mixp(p, q, k1), mixp(u, s, k1), mixp(u, s, k0)] }); }
       solid(g, [WOOD.plankL + '|planks', WPOST], [...out, ...ends], { T: 0.1, thresh: 70 }); }
@@ -1380,9 +1380,10 @@ if ( vShW.w > 0.5 ) {
   function sack3(g, x, z, w, h, col){ lathe3(g, col, [[0, 0], [0.85, 0], [1, 0.12], [0.98, 0.3], [0.78, 0.6], [0.42, 0.88], [0.22, 1], [0.42, 1.18], [0, 1.12]].map(([q, v]) => [q * w, v * h]), x, 0, z); round(g, '#6e4c2c', x, z, w * 0.27, w * 0.27, h * 0.96, h * 1.03, 12, false); }
   function crate3(g, x, z, a, h){ const F = [x - a, z - a, x + a, z + a], c = '#a87c48', b = a * 0.28 / 2 / a; boxAt(g, '#c0935a|planks', ...F, 0, h, 'hull'); for (const f of FACES) { for (const [u0, u1, v0, v1] of [[0, 1, 0, 0.16], [0, 1, 0.84, 1], [0, b, 0.16, 0.84], [1 - b, 1, 0.16, 0.84]]) onFace(g, c, f, ...F, u0, u1, v0 * h, v1 * h, 0.01); } }
   function log3(g, x, y, z, len, r, col = TREE_BARK){ rod3(g, col, [x - len / 2, y, z], [x + len / 2, y, z], r); for (const s of [-1, 1]) for (const [q, c, d] of [[0.92, TREE_CUT, 0.002], [0.62, '#c69a68', 0.003], [0.5, TREE_CUT, 0.004], [0.2, '#c69a68', 0.005]]) { const m = new THREE.Mesh(own(new THREE.CircleGeometry(r * q, 18).rotateY(s * Math.PI / 2)), mat(c)); m.position.set(x + s * (len / 2 + d), y, z); g.add(m); } }
-  function stump3(g, x, z, r, h){ lathe3(g, TREE_BARK, [[0, 0], [1.25, 0], [1.02, 0.3], [0.96, 1], [0, 1]].map(([q, v]) => [q * r, v * h]), x, 0, z); for (const [q, c, d] of [[0.88, TREE_CUT, 0.002], [0.6, '#c69a68', 0.003], [0.48, TREE_CUT, 0.004], [0.2, '#c69a68', 0.005]]) round(g, c, x, z, r * q, r * q, h, h + d, 18, false); }
   // a window's frame: four strips round its opening (u its middle along the face)
   function frame3(g, col, f, box, u, y0, w, h){ const len = f[0] === 'x' ? box[3] - box[1] : box[2] - box[0], b = 0.034, a = u - w / 2 / len, c = u + w / 2 / len, q = b / len; for (const [u0, u1, v0, v1] of [[a - q, c + q, y0 - b, y0], [a - q, c + q, y0 + h, y0 + h + b], [a - q, a, y0, y0 + h], [c, c + q, y0, y0 + h]]) onFace(g, col, f, ...box, u0, u1, v0, v1, 0.02); }
+  // yard gear made facing +x, turned about its spot as the 2D's stands: at the view (VIEW_TURN), or along the yard's front
+  const VIEW_TURN = -Math.PI / 4, turned3 = (g, x, z, turn, f) => { const o = new THREE.Group(); o.position.set(x, 0, z); o.rotation.y = turn; g.add(o); f(o, 0, 0); };
   function dummy3(g, x, z){ const Y = 0.41, tuft = (px, py, pz, ax_, s) => { const geo = own(new THREE.ConeGeometry(0.05, 0.1, 7)); if (ax_ === 'z') geo.rotateX(-s * Math.PI / 2); const m = new THREE.Mesh(geo, mat('#e3bd55')); m.userData.hullGeo = geo; m.position.set(px, py, pz); g.add(m); };
     rod3(g, '#8a6440', [x, 0, z], [x, Y, z], 0.032); tuft(x, 0.12, z, 'y'); for (const s of [-1, 1]) tuft(x, Y, z + s * 0.215, 'z', -s);
     lathe3(g, '#cbae7d', [[0, 0.13], [0.105, 0.13], [0.115, 0.22], [0.1, 0.36], [0.085, 0.45], [0.045, 0.49], [0, 0.49]], x, 0, z, 14).scale.x = 0.8; rod3(g, '#cbae7d', [x, Y, z - 0.2], [x, Y, z + 0.2], 0.05);
@@ -1397,8 +1398,8 @@ if ( vShW.w > 0.5 ) {
     solid(g, col, [{ loop: hi, out: [0, 1, 0] }, { loop: lo, out: [0, -1, 0] }, ...q.map((_, i) => { const n = (i + 1) % 4; return { loop: [lo[i], lo[n], hi[n], hi[i]], out: [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]][i] }; })], { line: soft3(shadeHex(col, 0.66)) }); }
   function dock3(g, e){
     const F = dockFrame(e), L = DOCK_LAY, Y = L.y, T = 0.075, a = ageOf(e), tc = teamColor(e.team), at = (u, v) => { const [x, z] = F.T(u, v); return [e.x + x, e.y + z]; }, o = q0 => { const q = F.R(q0); return [e.x + q[0], e.y + q[1], e.x + q[2], e.y + q[3]]; };
-    const pile = (u, v, y1, w, rope) => { const [x, z] = at(u, v); round(g, '#7a5838', x, z, w, w, -0.04, y1, 14, 'hull', '#a8845a'); if (rope) round(g, '#dcc28c', x, z, w + 0.012, w + 0.012, y1 - 0.095, y1 - 0.045, 14, false);
-      const ring = new THREE.Mesh(own(new THREE.RingGeometry(w + 0.035, w + 0.055, 24).rotateX(-Math.PI / 2)), new THREE.MeshBasicMaterial({ color: '#a9c9e2' })); ring.position.set(x, 0.004, z); g.add(ring); };
+    const pile = (u, v, y1, w, rope) => { const [x, z] = at(u, v), pg = propPost(g, e, dockPileWhen(u, v)); round(pg, '#7a5838', x, z, w, w, -0.04, y1, 14, 'hull', '#a8845a'); if (rope) round(pg, '#dcc28c', x, z, w + 0.012, w + 0.012, y1 - 0.095, y1 - 0.045, 14, false);
+      const ring = new THREE.Mesh(own(new THREE.RingGeometry(w + 0.035, w + 0.055, 24).rotateX(-Math.PI / 2)), new THREE.MeshBasicMaterial({ color: '#a9c9e2' })); ring.position.set(x, 0.004, z); const rg = prop(g, e, dockPileWhen(u, v)); if (rg !== g) rg.userData.flat = true; rg.add(ring); };   // (flat: its ripple is on the water, it doesn't fall)
     const hd = L.decks[2].r; for (const [u, v] of L.piles) if (v < 2.3) pile(u, v, Y - T, 0.05);
     for (const u of [hd[0] - 0.02, hd[2] + 0.02]) for (const v of [hd[1] - 0.02, hd[3] + 0.02]) pile(u, v, Y + 0.17, 0.052, true);
     // the decks one platform: its planks run out to sea, a beam round its edge
@@ -1901,7 +1902,11 @@ if ( vShW.w > 0.5 ) {
   const piece = g => { const p = new THREE.Group(); p.userData.piece = true; g.add(p); return p; };
   // A loose object (a barrel, a log pile, a rack): on a construction site it isn't built, it drops in whole at `when` of the
   // build (constructionSite). Standing or damaged it is simply part of g.
+  // a post part-grown, k of its height above its foot (stretched, not sunk: a buried end showed past a floor's edge)
+  const growPost = (o, k, y0, foot) => { k = Math.max(0.02, 1 - (1 - k) * (1 - k)); o.scale.y = k; o.position.y = y0 + foot * (1 - k); };
   const prop = (g, e, when) => { if (e.complete) return g; const p = piece(g); p.userData.prop = when; return p; };
+  // …a post: it grows out of the ground
+  const propPost = (g, e, when) => { const p = prop(g, e, when); if (p !== g) p.userData.grow = true; return p; };
   // A farm's crop — the standing sheaves and the stubble of the cut ones — as one mesh of its own: a sheaf cut
   // remakes this alone (refreshModel), not the field under it.
   // A farm's crop by its layout — its size and its seed mod 15 (every sheaf's jitter, lean and height is the seed mod 5
@@ -2050,14 +2055,15 @@ if ( vShW.w > 0.5 ) {
       const nAcc = g.children.length;   // (the parts laid over the keep's walls from here: siteCut)
       // a ring beam round the keep (its faces o thick: top and back the ring's; the underside, seen from below, its own) — a
       // piece, as the cloths: a site sets it in place whole once the walls reach it (a ruin's comes down with them)
-      // (topCol: its top and inside in another wood; inner: how far in past the keep's face it reaches)
-      const ringBeam = (col, y0, y1, o, topCol = null, inner = 0) => { const O = boxFaces(x - o, z - o, x + mid + o, z + mid + o, y0, y1); if (topCol) for (const f of FACES) O[f].lining = 1;
+      // (topCol: its top and inside in another wood; inner: how far in past the keep's face it reaches; still: a site sets it in place, not dropped)
+      const ringBeam = (col, y0, y1, o, topCol = null, inner = 0, still = false) => { const pc = piece(g), O = boxFaces(x - o, z - o, x + mid + o, z + mid + o, y0, y1); if (topCol) for (const f of FACES) O[f].lining = 1;
         const under = [[[x - o, y0, z - o], [x + mid + o, y0, z - o], [x + mid, y0, z], [x, y0, z]], [[x + mid + o, y0, z - o], [x + mid + o, y0, z + mid + o], [x + mid, y0, z + mid], [x + mid, y0, z]],
           [[x + mid + o, y0, z + mid + o], [x - o, y0, z + mid + o], [x, y0, z + mid], [x + mid, y0, z + mid]], [[x - o, y0, z + mid + o], [x - o, y0, z - o], [x, y0, z], [x, y0, z + mid]]];
-        solid(piece(g), topCol ? [col, topCol] : col, [...FACES.map(f => O[f]), ...under.map(loop => ({ loop, out: [0, -1, 0] }))], { depth: o + inner, top: topCol ? 1 : 0 }); };
+        if (still) pc.userData.flat = true;
+        solid(pc, topCol ? [col, topCol] : col, [...FACES.map(f => O[f]), ...under.map(loop => ({ loop, out: [0, -1, 0] }))], { depth: o + inner, top: topCol ? 1 : 0 }); };
       if (a === 1) for (const f of FACES) for (const [u0, u1] of [[0, 0.05], [0.475, 0.525], [0.95, 1]]) onFace(g, WOOD.beam, f, ...box, u0, u1, hK, keepH - 5 * k / HPX, 0.016);   // (the plaster storey's posts: its corners, and one between the windows)
       const beamH = 6 * k / HPX, beamO = 0.1;   // (the ring the cloths hang from: below)
-      if (a === 1) ringBeam('#5e4330', keepH - beamH, keepH, beamO, '#7a5a40|planks', rimW);   // Feudal: a plate round the plaster storey's top — one wooden ring, the rim and parapet round the deck
+      if (a === 1) ringBeam('#5e4330', keepH - beamH, keepH, beamO, '#7a5a40|planks', rimW, true);   // Feudal: a plate round the plaster storey's top — one wooden ring, the rim and parapet round the deck
       if (a >= 2) {   // Castle: a team shield between the windows
         // a shield: the team's colour, a gold quarter — a piece (hung, not built): a site hangs it whole once the wall is up
         const sh = (cx, cz, alongX, o) => { const w = 8 * k / HPX, h = 10 * k / HPX, y0 = (58 * k / HPX) - h / 2, sp = piece(g);
@@ -2079,8 +2085,8 @@ if ( vShW.w > 0.5 ) {
       // cloth it showed through)
       const pi = 0.09;
       {   // a post under each eave corner (the cloth's frame taken to run just under the cloth)
-        const ps = 0.045, P = (px, pz, h) => pole(g, '#5e4632', [px, 0, pz], [px, h, pz], ps, 'rod');
-        if (a >= 2) for (const [px, pz] of [[x + W - pi, z + pi], [x + W - pi, z + mid - pi], [x + pi, z + W - pi], [x + mid - pi, z + W - pi]]) boxAt(g, '#d6cdbb|rough', px - 0.08, pz - 0.08, px + 0.08, pz + 0.08, 0, 0.16, 'hull');   // (stone plinths, Castle)
+        const ps = 0.045, stand = new Map(), foot = (px, pz) => { const w = tcPostWhen(px - x, pz - z); if (!stand.has(w)) stand.set(w, propPost(g, e, w)); return stand.get(w); }, P = (px, pz, h) => pole(foot(px, pz), '#5e4632', [px, 0, pz], [px, h, pz], ps, 'rod');
+        if (a >= 2) for (const [px, pz] of [[x + W - pi, z + pi], [x + W - pi, z + mid - pi], [x + pi, z + W - pi], [x + mid - pi, z + W - pi]]) boxAt(foot(px, pz), '#d6cdbb|rough', px - 0.08, pz - 0.08, px + 0.08, pz + 0.08, 0, 0.16, 'hull');   // (stone plinths, Castle)
         for (const [px, pz] of [[x + W - pi, z + pi], [x + W - pi, z + mid - pi]]) P(px, pz, under(px - x - mid, pz - z));   // (each up into the cloth where it stands)
         for (const [px, pz] of [[x + pi, z + W - pi], [x + mid - pi, z + W - pi]]) P(px, pz, under(pz - z - mid, px - x));
         // goods under the cloth, a few and plain (no outlines): barrels and a sack; a woodpile (Dark) or crates (later); an anvil (Feudal on)
@@ -2142,28 +2148,31 @@ if ( vShW.w > 0.5 ) {
       // The fence stops a hand's width short of the hall (or its stone), so both keep their outlines.
       const gap = 0.035 + 0.05, backX = BP(0, 13).x + gap;
       const nearZ = BP(-30, 0).z, farZ = BP(30, 0).z, frontX = BP(0, 51).x;
+      // (going up: post by post, then rail by rail — rail i, far: the far end's)
+      const rl = (i, far) => prop(g, e, fenceRailWhen(i, far)), fg = (A, B) => propPost(g, e, fenceWhen(A, B));
       if (a === 0) { // the Dark stockade: sharpened stakes, one lashing rail behind them
         const sH = BA.stakeH * s / HPX, tip = 2.2 * s / HPX, r = 0.03, ry = BA.stakeRail * s / HPX;
         if (!stakeTip) stakeTip = new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0);
-        for (const [A, B] of BA.stakes) { const p = BP(A, B), px = B === 13 ? backX : p.x;
-          rod3(g, '#94693f', [px, 0, p.z], [px, sH - tip, p.z], r);
-          const tm = new THREE.Mesh(stakeTip, mat('#cfa873')); tm.position.set(px, sH - tip, p.z); tm.scale.set(r, tip, r); tm.userData.hullGeo = stakeTip; g.add(tm); }   // (a plain point: the outline only, no edge ink)
+        for (const [A, B] of BA.stakes) { const p = BP(A, B), px = B === 13 ? backX : p.x, o = fg(A, B);
+          rod3(o, '#94693f', [px, 0, p.z], [px, sH - tip, p.z], r);
+          const tm = new THREE.Mesh(stakeTip, mat('#cfa873')); tm.position.set(px, sH - tip, p.z); tm.scale.set(r, tip, r); tm.userData.hullGeo = stakeTip; o.add(tm); }   // (a plain point: the outline only, no edge ink)
         const back = r + 0.012;
-        pole(g, WOOD.post, [backX, ry, nearZ - back], [frontX, ry, nearZ - back], 0.016);
-        pole(g, WOOD.post, [frontX - back, ry, farZ], [frontX - back, ry, nearZ], 0.016);
-        pole(g, WOOD.post, [backX, ry, farZ - back], [frontX, ry, farZ - back], 0.016);
+        const near = rl(0, false);
+        pole(near, WOOD.post, [backX, ry, nearZ - back], [frontX, ry, nearZ - back], 0.016);
+        pole(near, WOOD.post, [frontX - back, ry, farZ], [frontX - back, ry, nearZ], 0.016);
+        pole(rl(0, true), WOOD.post, [backX, ry, farZ - back], [frontX, ry, farZ - back], 0.016);
       } else {
-        for (const [A, B] of posts) { const p = BP(A, B); { const px = B === 13 ? backX : p.x; rod3(g, '#8a6440', [px, 0, p.z], [px, fh * 1.05, p.z], 0.035); round(g, '#c9a172', px, p.z, 0.031, 0.031, fh * 1.05, fh * 1.05 + 0.003, 12, false); } }
+        for (const [A, B] of posts) { const p = BP(A, B); { const px = B === 13 ? backX : p.x, o = fg(A, B); rod3(o, '#8a6440', [px, 0, p.z], [px, fh * 1.05, p.z], 0.035); round(o, '#c9a172', px, p.z, 0.031, 0.031, fh * 1.05, fh * 1.05 + 0.003, 12, false); } }
         // Two rails along the near end (a=-30), the front (b=51) and the far end (a=+30).
-        for (const hy of [3.5 * s / HPX, 7 * s / HPX]) { // rails at 3.5px and 7px
-          pole(g, WOOD.post, [backX, hy, nearZ], [frontX, hy, nearZ], 0.018);
-          pole(g, WOOD.post, [frontX, hy, farZ], [frontX, hy, nearZ], 0.018);
-          pole(g, WOOD.post, [backX, hy, farZ], [frontX, hy, farZ], 0.018);
+        for (const [i, hy] of [3.5 * s / HPX, 7 * s / HPX].entries()) { const near = rl(i, false); // rails at 3.5px and 7px
+          pole(near, WOOD.post, [backX, hy, nearZ], [frontX, hy, nearZ], 0.018);
+          pole(near, WOOD.post, [frontX, hy, farZ], [frontX, hy, nearZ], 0.018);
+          pole(rl(i, true), WOOD.post, [backX, hy, farZ], [frontX, hy, farZ], 0.018);
         }
       }
       // (going up: the yard's gear drops in at the end; the horse and the flags arrive with the finished building)
       for (const [A, B] of barracksDummies(a)) { // straw dummy on a post: oval body, head, arm bar through the shoulders
-        { const q = BP(A, B); dummy3(prop(g, e, 0.86), q.x, q.z); continue; }
+        { const q = BP(A, B); turned3(prop(g, e, 0.86), q.x, q.z, VIEW_TURN, dummy3); continue; }
         const p = BP(A, B), bodyY = 0.37, bodyH = 0.126, headY = bodyY + bodyH + 0.06;
         pole(g, WOOD.beam, [p.x, 0, p.z], [p.x, headY, p.z], 0.02);
         pole(g, WOOD.beam, [p.x, bodyY + bodyH * 0.6, p.z - 0.17], [p.x, bodyY + bodyH * 0.6, p.z + 0.17], 0.02);
@@ -2173,9 +2182,9 @@ if ( vShW.w > 0.5 ) {
       if (a >= 1) {
         // Target: a straw butt, its rings painted on the face, leaning on a splayed A-frame.
         const tp = BP(-15, 40), ty = 0.36;
-        { target3(prop(g, e, 0.89), tp.x, tp.z); const q = BP(-15, 26); rack3(prop(g, e, 0.92), q.x, q.z); }
+        { turned3(prop(g, e, 0.89), tp.x, tp.z, VIEW_TURN, target3); const q = BP(-15, 26); turned3(prop(g, e, 0.92), q.x, q.z, -Math.PI / 2, rack3); }
         // Haystack and a grazing horse (bay at Feudal, white charger at Castle).
-        const hy = BP(20, 44);
+        const hy = BP(18, 42);
         lathe3(prop(g, e, 0.95), '#dfb84e|straw', [[0, 0], [0.19, 0], [0.18, 0.06], [0.13, 0.16], [0.06, 0.225], [0, 0.24]], hy.x, 0, hy.z, 14);
         if (e.complete) horse(g, BP(14, 33), a >= 2 ? '#e9e6de' : '#8b5a2b', a >= 2 ? '#9a948a' : '#3f2810', e.id * 0.37 % 1, tc);
       }
@@ -2189,7 +2198,7 @@ if ( vShW.w > 0.5 ) {
       return dock3(g, e);
     },
     // Hut with a door in its right face and a team pennant; in front, a log
-    // pile (three logs along SE) and a chopping stump (drawBuilding LCAMP).
+    // pile (three logs along SE) (drawBuilding LCAMP).
     // Laid out on the tile: the art's screen offsets overlap in plan.
     LCAMP(g, e){
       // Feudal on: a two-storey timber shed, its gable to the view — a loft door high in it, a hoist beam out over it with a
@@ -2221,8 +2230,6 @@ if ( vShW.w > 0.5 ) {
       if (ageOf(e) === 0) { for (const [dz, y] of [[-rr, rr], [rr, rr], [0, rr * (1 + Math.sqrt(3))]]) log3(prop(g, e, 0.87 + (dz + rr) * 0.2 + y * 0.2), e.x + 0.29, y, lz + dz, 0.5, rr); }
       else if (ageOf(e) === 0) { for (const dz of [-rr, rr]) log(g, TREE_BARK, e.x + 0.29, lz + dz, 0.5, rr, true, rr, TREE_CUT);
         log(g, TREE_BARK, e.x + 0.29, lz, 0.5, rr, true, rr * (1 + Math.sqrt(3)), TREE_CUT); } // resting in the two's groove
-      const st = ageOf(e) === 0 ? [0.8, 0.82] : [0.22, 0.8];   // (Feudal on: clear of the hoisted log's run)
-      stump3(prop(g, e, 0.97), e.x + st[0], e.y + st[1], 0.1, 9 / HPX); // stump with a pale cut top
       return hut;
     },
     // Dark Age: the hut in dark timber. Later a shaft house: an open shed on four posts round a fire pit, the hipped
@@ -2231,7 +2238,7 @@ if ( vShW.w > 0.5 ) {
     MCAMP(g, e){
       if (ageOf(e) === 0) campHut(g, e, '#7a6a55|planks', '#55483a|shingles');   // (the 2D art's dark timber mine shed)
       else shaftHouse(g, e);
-      const gold = prop(g, e, 0.89), stone = prop(g, e, 0.94);
+      const gold = prop(g, e, 0.3), stone = prop(g, e, 0.4);
       for (const [dx, dz, r, y, col] of [[0.24, 0.78, 0.06, 0, '#d1a017'], [0.34, 0.72, 0.055, 0, '#c99815'], [0.3, 0.88, 0.065, 0, '#e8b90f'], [0.4, 0.84, 0.05, 0, '#d1a017'], [0.32, 0.8, 0.05, 0.07, '#e8b90f']])
         rock(gold, col, e.x + dx, e.y + dz, r, r * 1.4).position.y = y;                                          // the gold heap (drawBuilding MCAMP's)
       if (ageOf(e) === 0) { for (const [x, z, r, col] of [[0.8, 0.8, 0.15, '#9d9d9d'], [0.6, 0.96, 0.07, '#8c8c8c']]) rock(stone, col, e.x + x, e.y + z, r); return; }
@@ -2275,7 +2282,7 @@ if ( vShW.w > 0.5 ) {
       for (const [tx, tz, good] of [[0, 0, 'sacks'], [0, W - 1, 'gold'], [W - 1, 0, 'stone']]) {
         const cx = x + tx + 0.5, cz = z + tz + 0.5;
         // its posts up into the tent's thick cloth (outlined, no ink ring round their tops: the TC's), the tent over them
-        for (const [px, pz] of [[-r, -r], [r, -r], [-r, r], [r, r]]) pole(g, WOOD.post, [cx + px, 0, cz + pz], [cx + px, H - MARKET_TENT.thick * 0.9 / HPX, cz + pz], 0.028, 'rod');
+        for (const [j, [px, pz]] of [[-r, -r], [r, -r], [-r, r], [r, r]].entries()) pole(propPost(g, e, marketPostWhen(good === 'sacks' ? 0 : good === 'gold' ? 1 : 2, j)), WOOD.post, [cx + px, 0, cz + pz], [cx + px, H - MARKET_TENT.thick * 0.9 / HPX, cz + pz], 0.028, 'rod');
         stallTent(piece(g), cx, cz, r + 0.045, H, tc);   // (its corners clear of the posts: they stand wholly under it)
         const gp = e.complete ? gd : prop(g, e, 0.55 + 0.1 * (tx / 2 + tz));                    // (a site: dropped in before their tents)
         // drawGood: plump grain sacks / a pyramid of gold bars / squared stone blocks
@@ -2379,7 +2386,7 @@ if ( vShW.w > 0.5 ) {
   // view (x → world (+x,-z)) and scaled to the art's ~0.7-tile horse.
   // The yard's horse is the cavalry's horse (horseKit), grazing (animateModels drives its neck, head and tail).
   function horse(g, p, coat, mane, seed, tc){
-    const hg = new THREE.Group(); hg.position.set(p.x, 0, p.z); hg.rotation.y = Math.PI / 4; g.add(hg);
+    const hg = new THREE.Group(); hg.position.set(p.x, 0, p.z); g.add(hg);   // (heading +x, as the 2D's)
     horseKit(hg, coat, mane, coat === '#e9e6de' ? '#b3ada1' : '#6e4520', tc, coat === '#e9e6de' ? '#b8b2a6' : undefined);
     hg.userData.horseSeed = seed;
   }
@@ -4071,26 +4078,7 @@ if ( vShW.w > 0.5 ) {
   const walkPose = villagerWalkPose;                                             // (render-units: one walk for both views)
   const easeC = u => (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, u)))) / 2;
   const mix = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u);
-  // drop-off: a throw — a dip at the knees, then both arms drive the load up and
-  // forward off the head; it flies on in an arc (tumbling) onto
-  // the pile while the arms follow through and come back down. It flies lengthwise,
-  // as carried (end-on to the body, never across it).
-  const DROP_X = 20, REL = 0.34, LAND = 0.66;
-  function dropPose(t, k = 'wood'){
-    const dip = t < 0.2 ? easeC(t / 0.2) : 1 - easeC((t - 0.2) / 0.14), push = easeC((t - 0.2) / (REL - 0.2));
-    const follow = easeC((t - REL) / 0.12), back = easeC((t - 0.5) / 0.35);
-    // H1: the release, arms driven up and forward past straight (a little stretch sells
-    // the snap); H2: the follow-through, straight arms carried on out forward.
-    const H0 = s => [0.4, -17.1 + 1.2 * dip, s * 5.6], H1 = s => [6.8, -18.2, s * 4.4], H2 = s => [8.4, -14.6, s * 4.4], R = s => [1, -2.4, s * 5.6];
-    const hand = s => t < REL ? mix(H0(s), H1(s), push) : t < 0.5 ? mix(H1(s), H2(s), follow) : mix(H2(s), R(s), back);
-    let ld;
-    if (t < REL) { const m = hand(1); ld = { x: m[0] - 0.1, y: m[1] - 1.1 - LOAD_SIT[k], pitch: 0 }; } // on the head, the hands under its edges
-    else { const u = Math.min(1, (t - REL) / (LAND - REL)), x0 = 6.7, y0 = -19.3 - LOAD_SIT[k], y1 = 5 - LOAD_SIT[k]; // lands on the ground, at the end of the row
-      ld = { x: x0 + (DROP_X - x0) * (1 - (1 - u) ** 2), y: y0 + (y1 - y0) * u - 28 * u * (1 - u), pitch: 0.3 * Math.sin(Math.PI * u) * (1 - u) }; }  // an arc: up, over, down, the front end dipping
-    const drive = t < REL ? push : t < 0.5 ? 1 : 1 - back;                                     // leaning into the throw, up onto the lead foot
-    return { hands: [hand(-1), hand(1)], load: ld, laden: t < REL, landed: t >= LAND, torso: { yaw: 0, lean: 0.3 * drive - 0.08 * dip, dip: 1.4 * dip },
-      feet: [[1.4 * drive + 0.2, 0], [-0.8, 0.9 * drive]] };
-  }
+  const REL = DROP_REL;                                                          // (dropPose: render-units — one throw for both views)
   // idle: breathing, the weight shifting, a slow look round.
   const idlePose = villagerIdlePose;
   // (runPose: render-units — the flee is shared with the 2D)
@@ -4504,7 +4492,7 @@ if ( vShW.w > 0.5 ) {
     // Buildings, centred on the origin, the first player's: labBuilt lays one out in g (a wall: a run of three, linked; a gate on its own).
     model: (btype, age = 0) => { const g = new THREE.Group(); MODELS[btype](g, labEnts(btype, age, {})[0]); return { g, hull: HULL_MATS }; },   // dev: a finished model, raw (overlap checks)
     // Going up, at progress p (the game's constructionSite): { obj, set(p) }; and broken down to health f: { obj, setHp(f), tick } (icons.html).
-    building: (btype, age = 0) => { const g = new THREE.Group(), sets = labBuilt(g, btype, age, { complete: false, buildProgress: 0 }).map(([o, p]) => { if (MODELS[btype]) addHulls(o); return constructionSite(o, p.x, p.y, p.w, p.h, !!MODELS[btype] && !OPEN_SITE.has(btype)).set; });
+    building: (btype, age = 0) => { const g = new THREE.Group(), sets = labBuilt(g, btype, age, { complete: false, buildProgress: 0 }).map(([o, p]) => { if (MODELS[btype]) addHulls(o); return constructionSite(o, p.x, p.y, p.w, p.h, !!MODELS[btype] && !openSite(btype, age)).set; });
       return { obj: g, set: v => sets.forEach(f => f(v)) }; },
     damaged: (btype, age = 0) => { const g = new THREE.Group(), ds = labBuilt(g, btype, age, { openTop: true }).map(([o, p]) => { addHulls(o); return buildingDamage(o, p.x, p.y, p.w, p.h); });
       return { obj: g, setHp: f => ds.forEach(d => d.set(f)), tick: dt => ds.forEach(d => d.tick(dt)) }; },
@@ -5025,13 +5013,14 @@ if ( vShW.w > 0.5 ) {
     const cx = e.x + SHAFT.cx, cz = e.y + SHAFT.cz, hw = SHAFT.hw, X0 = cx - hw, X1 = cx + hw, Z0 = cz - hw, Z1 = cz + hw;
     boxAt(g, '#a89f8e|rough', X0 - 0.03, Z0 - 0.03, X1 + 0.03, Z1 + 0.03, 0, b0);                       // the stone floor
     const pr = 0.022, bt = 0.044;   // open all round: four corner posts, a ring of beams under the eaves
-    for (const px of [X0 + pr, X1 - pr]) for (const pz of [Z0 + pr, Z1 - pr]) boxAt(g, TW, px - pr, pz - pr, px + pr, pz + pr, b0, wH - 0.04);
-    for (const [a0, c0, a1, c1] of [[X0, Z0, X1, Z0 + bt], [X0, Z1 - bt, X1, Z1], [X0, Z0 + bt, X0 + bt, Z1 - bt], [X1 - bt, Z0 + bt, X1, Z1 - bt]]) boxAt(g, TW, a0, c0, a1, c1, wH - 0.04, wH);
+    for (const px of [X0 + pr, X1 - pr]) for (const pz of [Z0 + pr, Z1 - pr]) boxAt(propPost(g, e, SHAFT_WHEN.post(+(px > cx), +(pz > cz))), TW, px - pr, pz - pr, px + pr, pz + pr, b0, wH - 0.04);
+    const part = when => e.complete ? piece(g) : prop(g, e, when), rf = part(SHAFT_WHEN.roof);   // (the beams come with the roof)
+    for (const [a0, c0, a1, c1] of [[X0, Z0, X1, Z0 + bt], [X0, Z1 - bt, X1, Z1], [X0, Z0 + bt, X0 + bt, Z1 - bt], [X1 - bt, Z0 + bt, X1, Z1 - bt]]) boxAt(e.complete ? g : rf, TW, a0, c0, a1, c1, wH - 0.04, wH);
     // the roof: hipped up to the collar, an open timber box round the shaft's way out
     const sk = frustumFaces(cx, cz, (hw + SHAFT.ov) * Math.SQRT2, rc * Math.SQRT2, Yr - wH, 4, 0, false).filter(q => Math.abs(q.out[1]) < 0.5);
     for (const q of sk) q.loop = q.loop.map(([px, py, pz]) => [px, py + wH, pz]);
-    solid(piece(g), teamColor(e.team) + '|shingles', sk);
-    const hd = piece(g), cf = boxFaces(cx - rc, cz - rc, cx + rc, cz + rc, Yr - 0.03, Yc);   // the head-frame: one drop-in
+    solid(rf, teamColor(e.team) + '|shingles', sk);
+    const hd = part(SHAFT_WHEN.tower), cf = boxFaces(cx - rc, cz - rc, cx + rc, cz + rc, Yr - 0.03, Yc);   // the winding tower: one drop-in
     solid(hd, TW + '|planks', [cf.x0, cf.x1, cf.z0, cf.z1], { T: rc - ho, depth: rc - ho, top: 0 });
     const lb = 0.105, lt = 0.07, leg = (sx, sz, y) => { const r = lb + (lt - lb) * (y - Yc) / (H - Yc); return [cx + sx * r, y, cz + sz * r]; };
     const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]], yb = (Yc + H) / 2;
@@ -5040,7 +5029,10 @@ if ( vShW.w > 0.5 ) {
     boxAt(hd, TW + '|planks', cx - 0.1, cz - 0.1, cx + 0.1, cz + 0.1, H, H + 0.035);                        // the cap
     for (const s of [-1, 1]) boxAt(hd, TW, cx - 0.025, cz + s * 0.035, cx + 0.025, cz + s * 0.065, H + 0.035, wy + 0.02);   // bearing blocks, the axle through them
     pole(hd, '#3a3027', [cx, wy, cz - 0.075], [cx, wy, cz + 0.075], 0.012);
-    if (!e.complete) return;
+    const wheel = wg => { wg.position.set(cx, wy, cz); hd.add(wg);   // (in the tower: they go with it)
+      const rim = new THREE.Mesh(own(new THREE.TorusGeometry(wr, 0.02, 6, 24)), mat('#86643f')); rim.userData.hullGeo = rim.geometry; wg.add(rim);
+      for (const an of [0, Math.PI / 2]) pole(wg, '#a5835a', [-Math.cos(an) * wr, -Math.sin(an) * wr, 0], [Math.cos(an) * wr, Math.sin(an) * wr, 0], 0.013); };
+    if (!e.complete) { wheel(grp()); return; }
     boxAt(g, '#14110e', cx - po, cz - po, cx + po, cz + po, b0, b0 + 0.003, false);      // the pit
     // its fire: a breathing glow, flames licking up, smoke rising through the tower
     const glow = new THREE.Mesh(own(new THREE.PlaneGeometry(po * 1.2, po * 1.2).rotateX(-Math.PI / 2)), new THREE.MeshBasicMaterial({ color: '#ff8a2a' }));
@@ -5051,9 +5043,7 @@ if ( vShW.w > 0.5 ) {
     }
     (g.userData.smoke = g.userData.smoke || []).push([cx - 0.1, wy + wr + 0.1, cz + 0.1]);   // (the 2D's: risen through the tower, clear of the wheel)
     // the wheel turns as its rope winds: the bucket up out of the pit to under the cap, a pause, back down
-    const wg = animPart(grp(), (o, t) => { o.rotation.z = -shaftLift(t) * (hi - lo) / wr; }); wg.position.set(cx, wy, cz); hd.add(wg);   // (in the head-frame: they go with it)
-    const rim = new THREE.Mesh(own(new THREE.TorusGeometry(wr, 0.02, 6, 24)), mat('#86643f')); rim.userData.hullGeo = rim.geometry; wg.add(rim);
-    for (const an of [0, Math.PI / 2]) pole(wg, '#a5835a', [-Math.cos(an) * wr, -Math.sin(an) * wr, 0], [Math.cos(an) * wr, Math.sin(an) * wr, 0], 0.013);
+    wheel(animPart(grp(), (o, t) => { o.rotation.z = -shaftLift(t) * (hi - lo) / wr; }));
     const lift = animPart(grp(), (o, t) => { const y = lo + shaftLift(t) * (hi - lo); o.children[0].position.y = y; o.children[1].position.y = y + 0.1; o.children[1].scale.y = wy - wr - y - 0.1; });
     lift.position.set(cx, 0, cz); hd.add(lift);
     const bk = grp(); lift.add(bk); round(bk, '#5c4430', 0, 0, 0.055, 0.062, 0, 0.1, 10, true, '#e8b90f');
@@ -5191,15 +5181,15 @@ if ( vShW.w > 0.5 ) {
       bldSpent += performance.now() - tb;
     }
   }
-  const OPEN_SITE = new Set(['MARKET', 'FARM']); // open ground (a plaza, a field): no scaffold, the stalls / crops just come up
+  // open ground (a plaza, a field), water, a shed on posts: no walls to scaffold
+  const openSite = (btype, age) => btype === 'MARKET' || btype === 'FARM' || btype === 'DOCK' || (btype === 'MCAMP' && age > 0);
   // a finished building hurt enough to show it (a farm is worn out, not broken)
   const isHurt = e => e.complete && e.btype !== 'FARM' && e.hp < e.maxHp * DMG_FROM;
   // ---- A construction site: the finished model rising from the ground (cut at the build height, never squashed — the
   // roof, windows and door keep their shape), inside a scaffold whose work deck rides
   // the cut. g: a finished, baked model; its footprint (x0, z0, w, h). Returns { set(progress 0..1) }.
-  let siteWood = null;
   const SITE_LIVE = new Set(['flag', 'flagPole', 'pennant', 'sails', 'millShaft', 'goods', 'plate', 'hoist', 'anim', 'ownEarth']); // a site's parts with their own life: never merged
-  const SITE_SHADE = 0.66; // how much light reaches inside a site's walls (their inner faces, and the ground they enclose)
+  const SITE_SHADE = 0.66; // how much light reaches inside a broken building's walls (their inner faces, and the ground they enclose)
   // Finished: the scaffold comes down in a ring of dust round the footprint.
   function siteDone(e){
     const b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h, n = Math.min(24, Math.round(2 * (w + h)));
@@ -5357,7 +5347,7 @@ if ( vShW.w > 0.5 ) {
     // its twin writes depth only, drawn first, over the walls' whole footprint: the ground blocks nothing, so without it an
     // outline shell's floor shows black through the open top
     _floorDepthMat = _floorDepthMat || new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
-    const m = new THREE.Mesh(geo, _floorMat);
+    const m = jag ? new THREE.Mesh(geo, _floorMat) : new THREE.Group();   // (going up: open to the sky, no shade)
     if (jag) { const d = new THREE.Mesh(under || geo, _floorDepthMat); d.renderOrder = -0.5; m.add(d); }   // (the twin: under the walls too; a damaged building's only — a site's walls start pressed flat onto it and fought it)
     return m;
   }
@@ -5412,7 +5402,7 @@ if ( vShW.w > 0.5 ) {
     let pd = sitePending.get(tk);
     if (!pd) { const g0 = new THREE.Group(), b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h; g0.userData.levelAs = e;
       gameModel(e.btype, g0, hurt ? { ...e, openTop: true } : e); footPlate(g0, e); addHulls(g0);
-      pd = { g: g0, e, look: hurt ? damageLook(g0) : null, it: constructionSiteGen(g0, e.x, e.y, w, h, !hurt && !OPEN_SITE.has(e.btype), hurt) }; sitePending.set(tk, pd);
+      pd = { g: g0, e, look: hurt ? damageLook(g0) : null, it: constructionSiteGen(g0, e.x, e.y, w, h, !hurt && !openSite(e.btype, ageOf(e)), hurt) }; sitePending.set(tk, pd);
       if (sitePending.size > 8) sitePending.delete(sitePending.keys().next().value);   // (one never asked for again — its building gone: dropped)
       if (over()) return null; }
     let r; for (;;) { r = pd.it.next(); if (r.done) break; if (over()) return null; }
@@ -5435,19 +5425,19 @@ if ( vShW.w > 0.5 ) {
     g.position.set(off[0], 0, off[1]); g.userData.bid = e.id; g.userData.tpl = tp;
     if (g.userData.smoke) g.userData.smoke = g.userData.smoke.map(([x, y, z]) => [x + off[0], y, z + off[1]]);
     // (the planes are world-space and level: moved along the ground they cut the same; the levelling centre moves with it)
-    const U = { siteY: { value: 0 }, siteJag: { value: 0 }, crumble: S0.crumble ? { value: 0 } : null, below: S0.below.clone(), lift: S0.lift ? S0.lift.clone() : null,
+    const U = { siteY: { value: 0 }, siteJag: { value: 0 }, crumble: S0.crumble ? { value: 0 } : null, below: S0.below.clone(),
       level: S0.level ? { value: S0.level.value.clone().add(new THREE.Vector2(off[0], off[1])) } : null };
     const uni = { siteY: U.siteY, siteJag: U.siteJag, crumble: U.crumble, hillAtU: U.level }, made = new Map();
     const cp = m => { if (!S0.mats.has(m)) return m; let c = made.get(m); if (c) return c;
       c = m.clone(); const ob = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; if (m.defines) c.defines = { ...m.defines };   // (clone() keeps a ShaderMaterial's defines only)
       c.onBeforeCompile = function(sh, r){ ob.call(this, sh, r); for (const k in uni) if (uni[k] && sh.uniforms[k]) sh.uniforms[k] = uni[k]; }; c.onBeforeCompile.fow = ob.fow;
-      if (m.clippingPlanes) c.clippingPlanes = m.clippingPlanes.map(q => q === S0.below ? U.below : q === S0.lift ? U.lift : q);
+      if (m.clippingPlanes) c.clippingPlanes = m.clippingPlanes.map(q => q === S0.below ? U.below : q);
       made.set(m, c); return c; };
     g.traverse(o => { if (!o.material) return; const ms = [].concat(o.material); o.material = Array.isArray(o.material) ? o.material.map(cp) : cp(o.material);
       o.userData.siteOwn = ms.every(m => S0.mats.has(m)); });
     const set0 = S0.set0.map(q => ({ ...q, obj: M(q.obj), at: null }));
     const S = { ...S0, ...U, off, set0, tops: S0.tops.map(q => set0[S0.set0.indexOf(q)]), later: S0.later.map(([o, y]) => [M(o), y]), floors: S0.floors.map(M),
-      flags: S0.flags.map(M), goods: S0.goods.map(M), sc: M(S0.sc), deck: M(S0.deck) };
+      flags: S0.flags.map(M), goods: S0.goods.map(M), sc: M(S0.sc), lifts: S0.lifts && S0.lifts.map(q => ({ ...q, obj: M(q.obj), at: null })) };
     const look = tp.look && { ...tp.look, box: tp.look.box.clone().translate(new THREE.Vector3(off[0], 0, off[1])) };
     return { obj: g, drive: siteDrive(S), look };
   }
@@ -5455,6 +5445,12 @@ if ( vShW.w > 0.5 ) {
   // be made over several frames (siteTemplate's budget): a Town Center's or a Castle's site was 130–200ms in one.
   // constructionSite runs it through at once.
   function constructionSite(...a){ const it = constructionSiteGen(...a); let r; do r = it.next(); while (!r.done); return r.value; }
+  // a flat board running all round a rectangle, mitred at its corners (scaffoldShape's deck)
+  function ringBoard(g, col, { o, i, y0, y1 }){
+    const C = ([a, b, c, d]) => [[a, b], [c, b], [c, d], [a, d]], O = C(o), I = C(i), N = [[0, -1], [1, 0], [0, 1], [-1, 0]], at = ([x, z], y) => [x, y, z];
+    solid(g, col, N.flatMap(([nx, nz], k) => { const n = (k + 1) % 4; return [{ loop: [at(O[k], y1), at(O[n], y1), at(I[n], y1), at(I[k], y1)], out: [0, 1, 0] }, { loop: [at(O[k], y0), at(O[n], y0), at(I[n], y0), at(I[k], y0)], out: [0, -1, 0] },
+      { loop: [at(O[k], y0), at(O[n], y0), at(O[n], y1), at(O[k], y1)], out: [nx, 0, nz] }, { loop: [at(I[k], y0), at(I[n], y0), at(I[n], y1), at(I[k], y1)], out: [-nx, 0, -nz] }]; }));
+  }
   function* constructionSiteGen(g, x0, z0, w, h, scaffold = true, jag = false){
     g.updateMatrixWorld(true);
     // Pieces (piece(): roofs, caps, awnings) are set in place whole once the walls reach them; the rest rises by the cut.
@@ -5519,7 +5515,7 @@ if ( vShW.w > 0.5 ) {
           if (lit) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  if (sitePressed) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);'); };
         c.onBeforeCompile.fow = !!(ob && ob.fow);                        // (a source already fog-patched: not patched again — a double patch won't compile)
         c.customProgramCacheKey = () => key + (jag ? ':siteJ' : ':site');
-        c.defines = { ...(c.defines || {}), SITE_SHADE: SITE_SHADE.toFixed(3) };
+        c.defines = { ...(c.defines || {}), SITE_SHADE: (jag ? SITE_SHADE : 1).toFixed(3) };   // (going up: no roof on it, so no shade inside)
         if (HULL_MATS.has(m)) c.defines.SITE_HULL = '';
         // a lintel pressed down faces down: from above it must still close its opening's slot
         if (!HULL_MATS.has(m)) c.side = THREE.DoubleSide; }
@@ -5539,7 +5535,7 @@ if ( vShW.w > 0.5 ) {
       if (Array.isArray(o.material) && o.material.length === 6) o.material = o.material.map((m, i) => i === 2 ? o.material[0] : m); // (a box: its body on top)
       o.material = Array.isArray(o.material) ? o.material.map(f) : f(o.material); o.userData.siteOwn = true; };
     const set0 = [];
-    for (const c of g.children) if (isPiece(c)) { const b = new THREE.Box3().setFromObject(c); set0.push({ obj: c, y0: c.position.y, base: b.min.y, top: b.max.y, at: null, prop: c.userData.prop, cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 });
+    for (const c of g.children) if (isPiece(c)) { const b = new THREE.Box3().setFromObject(c); set0.push({ obj: c, y0: c.position.y, base: b.min.y, top: b.max.y, at: null, prop: c.userData.prop, flat: c.userData.flat, grow: c.userData.grow, cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 });
       if (c.userData.prop) bakeStill(c); }
     const floors = [];
     const slabs = []; for (const c of g.children) walk(c, o => { if (o.isMesh && o.userData.slab) slabs.push(o); });
@@ -5596,30 +5592,13 @@ if ( vShW.w > 0.5 ) {
         own2.set(m, c); S.mats.add(c); return c; };
       for (const q of set0) q.obj.traverse(o => { if (o.material) { o.material = Array.isArray(o.material) ? o.material.map(crumbleMat) : crumbleMat(o.material); o.userData.siteOwn = true; } });
       g.traverse(o => { if (o.name === 'flag' || o.name === 'flagPole' || o.name === 'pennant' || o.name === 'sails' || o.name === 'millShaft') S.flags.push(o); else if (o.name === 'goods' || o.name === 'hoist') S.goods.push(o); });   // (a hoist: gone with the beam it hangs from)
-    } else if (scaffold) { // Scaffold: timber poles round the footprint, a tile apart, rails every ~0.3 up, a brace on each face; full height
-      siteWood = siteWood || '#9c7448';
-      // round the base (its walls), a plank's width out; up to the wall tops (the roof goes on from it)
+    } else if (scaffold) { // the scaffold (scaffoldShape, render-buildings: the 2D's too), a stage a group, round the base (its walls)
       const [p0, q0, p1, q1] = base.isEmpty() ? [x0, z0, x0 + w, z0 + h] : [base.min.x, base.min.z, base.max.x, base.max.z];
-      const sc = new THREE.Group(), o = 0.12, X0 = p0 - o, Z0 = q0 - o, X1 = p1 + o, Z1 = q1 + o, top = H + 0.04, r = 0.014;
-      const along = (a, b) => { const n = Math.max(1, Math.round(b - a)); return Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n); };
-      const xs = along(X0, X1), zs = along(Z0, Z1), posts = [];
-      for (const x of xs) posts.push([x, Z0], [x, Z1]);
-      for (const z of zs.slice(1, -1)) posts.push([X0, z], [X1, z]);
-      for (const [x, z] of posts) pole(sc, siteWood, [x, 0, z], [x, top, z], r, 'bare');
-      const rails = Math.max(1, Math.round(top / 0.5));
-      for (let i = 1; i <= rails; i++) { const y = top * i / (rails + 0.3);
-        for (const [a, b] of [[[X0, y, Z0], [X1, y, Z0]], [[X0, y, Z1], [X1, y, Z1]], [[X0, y, Z0], [X0, y, Z1]], [[X1, y, Z0], [X1, y, Z1]]]) pole(sc, siteWood, a, b, r * 0.7, 'bare'); }
-      bakeStill(sc); g.add(sc);
-      // it goes up with the walls, a lift ahead of them
-      const lift = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), scMats = new Map();
-      sc.traverse(o => { if (!o.material || Array.isArray(o.material)) return;
-        let c = scMats.get(o.material); if (!c) { c = o.material.clone(); c.onBeforeCompile = o.material.onBeforeCompile; c.customProgramCacheKey = o.material.customProgramCacheKey; c.clippingPlanes = [lift]; scMats.set(o.material, c); S.mats.add(c); }
-        o.material = c; o.userData.siteOwn = true; });
-      // the work deck: planks round the walls at the cut, climbing with it
-      const deck = new THREE.Group(), d = 0.08; // (clear of the outline shell, HULL out from the walls)
-      for (const [a0, b0, a1, b1] of [[X0, Z0, X1, Z0 + d], [X0, Z1 - d, X1, Z1], [X0, Z0 + d, X0 + d, Z1 - d], [X1 - d, Z0 + d, X1, Z1 - d]]) boxAt(deck, '#b88a52', a0, b0, a1, b1, 0, 0.018);
-      bakeStill(deck); g.add(deck);                                                 // (one piece: it only ever moves whole)
-      Object.assign(S, { sc, deck, posts, lift, top });
+      const { stages, posts } = scaffoldShape(p0, q0, p1, q1, H), sc = new THREE.Group();
+      S.lifts = []; for (const { y, parts, post } of stages) { yield; const o = new THREE.Group();
+        for (const q of parts) if (q.a) pole(o, SCAFFOLD[q.col], q.a, q.b, q.r); else ringBoard(o, SCAFFOLD.deck, q);
+        addHulls(o); bakeStill(o); sc.add(o); S.lifts.push({ obj: o, y, grow: post, foot: post && parts[0].a[1], at: null }); }
+      g.add(sc); Object.assign(S, { sc, posts });
     }
     return siteDrive(S);
   }
@@ -5630,9 +5609,10 @@ if ( vShW.w > 0.5 ) {
     const setPieces = p => { const now = artNow();
       for (const q of set0) { const on = p >= q.when - 1e-6;
         if (on && q.at == null) q.at = now; else if (!on) q.at = null;
-        const k = on ? Math.min(1, (now - q.at) / (q.prop ? 320 : 260)) : 0;
-        q.obj.visible = on;
+        const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : q.prop ? SITE_FALL_MS : SITE_DROP_MS)) : 0;
+        q.obj.visible = on; if (q.flat) continue;
         if (!q.prop) { q.obj.position.y = q.y0 + (1 - k) * (1 - k) * 0.22; continue; }
+        if (q.grow) { growPost(q.obj, k, q.y0, q.base); continue; }
         // (an object: falls as a thing does, with a puff where it lands — none for what was there before it came in view)
         q.obj.position.y = q.y0 + (1 - k * k) * 0.55;
         if (k < 1) q.down = false; else if (!q.down) { q.down = true; if (scene && p < q.when + 0.15) puffBurst(q.cx + S.off[0], q.base + 0.03, q.cz + S.off[1], 3); } } };
@@ -5656,10 +5636,11 @@ if ( vShW.w > 0.5 ) {
     }
     if (!S.sc) { const set = p => { const y = H * rise(p); below.constant = y; setRing(y); setPieces(p); }; set(0); return { set, S }; } // (a wall piece: too small for one)
     // the scaffold comes down as the roof goes on (the first piece crowning the walls), never through it
-    const { sc, deck, posts, lift, top, off } = S, down = tops.length ? tops[0].when : 1;
-    const set = p => { const y = H * rise(p); below.constant = y; lift.constant = Math.min(top + 0.01, y + 0.35); setRing(y); setPieces(p);
+    const { sc, lifts, posts, off } = S, down = tops.length ? tops[0].when : set0.length ? 0.85 : 1;
+    const set = p => { const y = H * rise(p); below.constant = y; setRing(y); setPieces(p); const now = artNow();
+      for (const q of lifts) { const on = y >= q.y; if (!on) q.at = null; else if (q.at == null) q.at = now; const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : SITE_DROP_MS)) : 0; q.obj.visible = on; if (q.grow) growPost(q.obj, k, 0, q.foot); else q.obj.position.y = (1 - k) * (1 - k) * 0.22; }
       if (sc.visible && p >= down && scene && p < 1) for (const [x, z] of posts) puffBurst(x + off[0], 0.04, z + off[1], 2); // (in the game: dust as it comes down)
-      sc.visible = p < down; deck.position.y = Math.max(0, y - 0.03); deck.visible = y > 0.12 && p < Math.min(0.9, down); };
+      sc.visible = p < down; };
     set(0);
     return { set, S };
   }
@@ -5744,7 +5725,7 @@ if ( vShW.w > 0.5 ) {
   const falls = [];
   const DMG_FROM = 0.95; // below this share of its health a building shows its damage (buildingDamage)
   window.onBuildingFell = e => {
-    if (!scene || !raf) return;                                                      // (the 3D view is running)
+    if (!scene || !raf) { buildingFell2D(e); return; }                              // (the 3D view isn't running)
     if (buildingFogLevel(e) !== 2) return;                                          // (fell unseen: nothing to show)
     const c = centerOf(e), b = BLDGS[e.btype];
     if (Math.abs(c.x - camAt.x) > RANGE || Math.abs(c.y - camAt.y) > RANGE) return;
@@ -6225,9 +6206,7 @@ if ( vShW.w > 0.5 ) {
     const tp = e.utype === 'villager' ? dropThrowPhase(e) : null;
     if (tp == null) v.throw = null;
     else if (!v.throw) {
-      let best = null, bd = 1.6;                                                    // measured to the footprint's edge, as the sim's drop-off contact (a TC corner is 3.5 tiles from its centre)
-      for (const b of entities) if (b.type === 'building' && b.team === e.team && b.complete !== false && dropAccepts(b, e.carryType)) {
-        const d = edgeDistToBuilding(e.x, e.y, b); if (d < bd) { bd = d; best = b; } }
+      const best = dropThrowAt(e);
       if (best) v.throw = { load: carriedLoad(e), b: best, flew: false };
     }
     let p = e.utype === 'villager' ? villagerPose(e, v) : soldierPose(e, v);

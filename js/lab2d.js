@@ -17,12 +17,14 @@
     change(S, was){ if (['unit', 'action', 'dir', 'all', 'load', 'female'].some(k => S[k] !== was[k]) || !specs.length) build(S.unit !== was.unit || S.action !== was.action); if (S.unit !== was.unit) S.zoom = 0; },
     seek(p){ T = (Math.floor(T / ticks()) + p) * ticks(); clock(); }, step(n){ T += n; clock(); } }), S = shell.S;
   const isB = () => labIsBuilding(S.unit), scale = () => S.zoom || Math.min(1, shell.view().w / 760, shell.view().h / 560) * (isB() ? isWallBtype(S.unit) || isGateBtype(S.unit) ? 1.9 : Math.min(5, 10 / (BLDGS[S.unit].w + 1)) : FIT[S.unit] || 6);
+  const DROP_IN = 1.3, walkRate = ut => (ut.speed || 1) * UNIT_PX_PER_TICK / TILE_PX;   // (drop: tiles walked in with the load, and out again)
   // ticks in one turn of the action: what the slider covers
   const ticks = () => { const u = S.unit, a = S.action, ut = UNITS[u];
     if (a === 'die') return LAB_BOATS.includes(u) ? (wreckEnd(u) + 800) / 1000 * TPS : 4.1 * TPS; if (isB()) return ({ 'going up': 10, open: 5 }[a] || 4) * TPS;
     if (u === 'seadragon') return ({ wake: 12, swim: 10, leap: SEADRAGON.LAB_LEAP, attack: SEADRAGON.LAB_ATTACK }[a] || 6) * TPS;
     if (u === 'dragon') return ({ wake: 12, roar: 3, breathe: 3.2 }[a] || 4) * TPS;
     if (a === 'setup') return 2 * TREB_SETUP + T30(60); if (a === 'attack') return ut.rof + 1;
+    if (a === 'drop') return 2 * DROP_IN / walkRate(ut) + DROP_THROW_TICKS;
     if (WALKS.includes(a)) return 2 / ((ut.speed || 1) * UNIT_PX_PER_TICK / TILE_PX); return 4 * TPS; };
   function build(fresh){
     labClear(LAB_BOATS.includes(S.unit) || S.unit === 'seadragon'); particles.length = 0; corpseImpactFxDone.clear();
@@ -64,6 +66,12 @@
       u.setup = a === 'walk' ? 0 : a === 'setup' ? Math.min(TREB_SETUP, c, Math.max(0, 2 * TREB_SETUP + T30(30) - c)) : TREB_SETUP; if (a !== 'attack') u.atkCooldown = 0; }
     u.task = 'gallery'; u.carrying = u.utype === 'tradecart' && S.cartLoad !== false ? 40 : 0; u.carryType = null; u.target = null; u.buildTarget = null; delete u.gatherX; delete u.gatherY;   // (S.cartLoad = false: an empty cart)
     if (a === 'carry') { u.task = 'return'; u.carrying = 10; const food = ['meat', 'wheat', 'berries'].includes(S.load); u.carryType = food ? 'food' : S.load; if (food) u.foodSrc = S.load; }
+    // drop: up to its drop-off with a load, the throw on the sim's own clock for it (dropThrowPhase), and off again
+    if (a === 'drop') { const v0 = walkRate(u), q = T % ticks(), t1 = DROP_IN / v0, t2 = t1 + DROP_THROW_TICKS, back = q < t1 ? DROP_IN - q * v0 : q < t2 ? 0 : (q - t2) * v0, ux = DIRV[d][0] / dl, uy = DIRV[d][1] / dl;
+      if (!u.__shed) { const kind = { wood: 'LCAMP', stone: 'MCAMP', gold: 'MCAMP' }[S.load] || 'MILL', o = (c, s) => Math.round(c) + (s > 0 ? 1 : s < 0 ? -BLDGS[kind].w : 0); u.__shed = createBuilding(kind, o(u.__home.x, DIRV[d][0]), o(u.__home.y, DIRV[d][1]), 0); }
+      u.x = u.__home.x - ux * back; u.y = u.__home.y - uy * back; const out = q >= t2, s = out ? -1 : 1; face(u, out ? (d + 4) % 8 : d); u.__lockDir = u.dir;
+      const food = ['meat', 'wheat', 'berries'].includes(S.load); u.carryType = food ? 'food' : S.load; if (food) u.foodSrc = S.load;
+      u.task = 'return'; u.carrying = out ? 0 : 10; u.path = back ? [{ x: u.x + ux * s * 3, y: u.y + uy * s * 3 }] : []; u.retry = q >= t1 && !out ? { [RETRY.DROP_THROW]: { n: 1, next: tick + Math.ceil(t2 - q) } } : null; }
     // the job on the tile it faces, stocked (a tree with wood left stands to be chopped, not split); butchering a real
     // carcass beside it (the harvest-range gate needs a live entity)
     // build / repair: a house beside it (a site, or standing); fight: a foe in reach — not drawn, the lab shows the worker
@@ -89,8 +97,11 @@
   // (the part of a tick run so far: the art's clock — artNow, js/core.js — runs smooth between ticks, as the game's)
   function clock(){ labClock(T); }
   // a building: finished, going up over the loop, or worn to its health (its smoke and fire: the game's own)
+  let fell = null;   // (collapse: its falling stand-in)
   function drawB(b, dt){
     labBuildingAt(S, b, (T % ticks()) / ticks());
+    if (S.action === 'collapse') { const p = (T % ticks()) / ticks(); if (p < 0.12) fell = null; else if (!fell) { buildingFell2D(b); fell = falls2D.pop() || null; }
+      if (dt) advanceParticles(dt); X.save(); if (!fell) drawBuilding(b); else if (_ruins2D.get(fell).shown > 0) drawBuilding(fell); X.restore(); X.save(); drawParticles(); X.restore(); return; }
     if (S.action === 'damaged' && dt) updateBuildingDamageFx(); if (dt) advanceParticles(dt);
     entities.filter(e => e.type === 'building').sort((p, q) => (p.x + p.y) - (q.x + q.y)).forEach(e => { X.save(); drawBuilding(e); X.restore(); }); X.save(); drawParticles(); X.restore();
   }
@@ -123,10 +134,13 @@
         if (u.utype === 'sheep_carcass') { const st = sheep2DState.get(u.id); if (st) st.deadAt = performance.now() - (S.deathAge != null ? S.deathAge : t); u.hp = S.food != null ? S.food : 100; u.maxHp = 100; drawUnit(u); }   // (S.food: the food left, 100 → 0)
         else drawCorpse({ type: 'corpse', utype: u.utype, x: u.x, y: u.y, team: u.team, id: LAB_BOATS.includes(S.unit) ? 0 : u.id, facing: u.facing, female: u.female, dir: u.__d, carrying: u.utype === 'tradecart' ? 40 : 0, ageMs: age });
       } else {
+        const shed = S.action === 'drop' && u.__shed, shedBack = shed && shed.x + shed.y + 1 < u.x + u.y + 0.25;
+        if (shedBack) { X.save(); drawBuilding(shed); X.restore(); }
         if (u.__carcass) drawUnit(u.__carcass);
         if (u.__boat && u.__prey) drawUnit(u.__boat);
         const job = u.gatherX != null && S.action !== 'farm' && !sea, behind = job && u.gatherX + u.gatherY < u.x + u.y;   // (what is worked: behind the worker, or in front)
         if (job && behind) worked(u.gatherX, u.gatherY); drawUnit(u); if (job && !behind) worked(u.gatherX, u.gatherY);
+        if (shed && !shedBack) { X.save(); drawBuilding(shed); X.restore(); }
         if (u.utype === 'archer' && S.action === 'attack') { labShot(u, T); drawProjectileShadows(); drawProjectiles(); projectiles.length = 0; }
       }
       X.restore();

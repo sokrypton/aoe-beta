@@ -16,14 +16,14 @@ const LAB_BOATS = ['fishingship', 'ferry', 'barge'], LAB_SOLDIERS = ['militia', 
 const labIsBuilding = u => u === u.toUpperCase();
 // [the actions both labs play], [2D only], [3D only]
 const LAB_ACTIONS = {
-  villager: [['idle', 'walk', 'flee', 'carry', 'chop', 'mine', 'farm', 'forage', 'butcher', 'build', 'repair', 'fight', 'die'], [], ['barrow', 'saw', 'plow', 'drop']],
+  villager: [['idle', 'walk', 'flee', 'carry', 'chop', 'mine', 'farm', 'forage', 'butcher', 'build', 'repair', 'fight', 'drop', 'die'], [], ['barrow', 'saw', 'plow']],
   militia: [['idle', 'walk', 'attack', 'die']], spearman: [['idle', 'walk', 'attack', 'die']], archer: [['idle', 'walk', 'attack', 'die']],
   scout: [['idle', 'gallop', 'attack', 'die']], knight: [['idle', 'gallop', 'attack', 'die']],
   ram: [['idle', 'walk', 'attack', 'die']], trebuchet: [['idle', 'walk', 'setup', 'attack', 'die']], tradecart: [['idle', 'walk', 'die']],
   fishingship: [['idle', 'sail', 'fish', 'die']], ferry: [['idle', 'sail', 'die']], barge: [['idle', 'sail', 'die']],
   sheep: [['idle', 'walk', 'graze', 'die']], bear: [['idle', 'walk', 'attack', 'die']],
   dragon: [['sleep', 'wake', 'idle', 'walk', 'roar', 'breathe', 'die']], seadragon: [['sleep', 'wake', 'swim', 'jet', 'leap', 'attack']],
-  building: [['finished', 'going up', 'damaged'], [], ['collapse']],
+  building: [['finished', 'going up', 'damaged', 'collapse']],
 };
 // (more a building does: a gate opens; a Town Center and a Castle with people inside, at rest and shooting)
 const LAB_BUILDING_MORE = { GATE: ['open'], SGATE: ['open'], TC: ['garrison', 'shoot'], CASTLE: ['garrison', 'shoot'] };

@@ -212,11 +212,11 @@ function updateBuildingDamageFx(){
     if (!rec) { rec = {smoke: -999, fire: -999}; buildingFxTick.set(e.id, rec); }
     if (e.hp < e.maxHp * 0.7 && t - rec.smoke >= 5) {
       rec.smoke = t;
-      spawnParticles(e.x + e.w/2 + (cosmeticRandom() - 0.5)*0.5, e.y + e.h/2 + (cosmeticRandom() - 0.5)*0.5, 'rgba(100,100,100,0.5)', 1, 0.015, 3);
+      spawnParticles(e.x + (e.w-1)/2 + (cosmeticRandom() - 0.5)*0.5, e.y + (e.h-1)/2 + (cosmeticRandom() - 0.5)*0.5, 'rgba(100,100,100,0.5)', 1, 0.015, 3);
     }
     if (e.hp < e.maxHp * 0.3 && t - rec.fire >= 3) {
       rec.fire = t;
-      spawnParticles(e.x + e.w/2 + (cosmeticRandom() - 0.5)*0.5, e.y + e.h/2 + (cosmeticRandom() - 0.5)*0.5, cosmeticRandom() < 0.4 ? '#ff4500' : '#ffd700', 1, 0.02, 2.5);
+      spawnParticles(e.x + (e.w-1)/2 + (cosmeticRandom() - 0.5)*0.5, e.y + (e.h-1)/2 + (cosmeticRandom() - 0.5)*0.5, cosmeticRandom() < 0.4 ? '#ff4500' : '#ffd700', 1, 0.02, 2.5);
     }
   });
 }

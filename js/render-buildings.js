@@ -68,7 +68,7 @@ function thatchSkin(ap, E, seed, tc, darken, o){
     for (let i = 0; i < c; i++) { const w = 0.7 + rnd(i, k + 20) * 1.2, u0 = cut(i), u1 = cut(i + 1), m = 0.3 + rnd(i, k + 30) * 0.4; for (const [f, h] of [[0, i ? 0.35 : 0], [m * 0.5, 0.8], [m, 1], [0.5 + m / 2, 0.8]]) pts.push(boff(S(u0 + (u1 - u0) * f, v), 0, w * h)); }
     pts.push(S(1, v)); return { pts, c }; };
   X.save(); X.lineCap = X.lineJoin = 'round'; let eave;
-  for (let i = n - 1; i >= 0; i--) { const v0 = i / n, v1 = (i + 1) / n, h = hem(v1, i); if (i === n - 1) { eave = h.pts; if (o.wall) bpoly([...eave, ...eave.map(q => boff(q, 0, 4)).reverse()], bsh(0.3), o.wall); } else bpoly([...h.pts, ...h.pts.map(q => boff(q, 0, 2)).reverse()], bsh(0.26));
+  for (let i = n - 1; i >= 0; i--) { const v0 = i / n, v1 = (i + 1) / n, h = hem(v1, i); if (i === n - 1) { eave = h.pts; if (o.wall) bpoly([...eave, ...eave.map(q => boff(q, 0, 4)).reverse()], eaveShade(0.3), o.wall); } else bpoly([...h.pts, ...h.pts.map(q => boff(q, 0, 2)).reverse()], bsh(0.26));
     bpoly([...skinEdge(S, 0, v0, v1), ...h.pts, ...skinEdge(S, 1, v1, v0)], dk(i === 0 ? '#e0be6c' : i === n - 1 ? '#c79e4a' : '#d2ac58'));
     X.strokeStyle = LINE; X.lineWidth = 0.7; X.beginPath(); const m = Math.round(h.c * 1.7); for (let j = 0; j < m; j++) { const u = (j + 0.2 + rnd(j, i + 40) * 0.6) / m, l = (v1 - v0) * (0.28 + rnd(j, i + 50) * 0.3), s = v0 + (v1 - v0) * 0.15 + ((v1 - v0) * 0.85 - l) * rnd(j, i + 60); if (s < 0.2) continue; X.moveTo(...S(u, s)); X.lineTo(...S(u, s + l)); } X.stroke(); }
   const body = [...skinEdge(S, 0, 0, 1), ...eave, ...skinEdge(S, 1, 1, 0)];
@@ -115,7 +115,7 @@ function millBody(at, age, seed, darken){
   const patch = (u0, u1, t0, t1) => [...row(u0, u1, t0), ...row(u0, u1, t1).reverse()], all = patch(-1, 1, 0, 1);
   const line = pts => pts.forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q)), rows = (ts, col, w) => { X.strokeStyle = col; X.lineWidth = w; X.beginPath(); for (const t of ts) line(row(-1, 1, t)); X.stroke(); };
   const post = (u, w, t0, t1, col) => bpoly([at(u - w, t0), at(u, t0), at(u + w, t0), at(u + w, t1), at(u, t1), at(u - w, t1)], dk(col));
-  const round = () => { for (const [u0, u1, c] of [[-1, -0.55, blt(0.22)], [-0.55, -0.15, blt(0.1)], [0.2, 0.5, bsh(0.09)], [0.5, 0.78, bsh(0.17)], [0.78, 1, bsh(0.27)]]) bpoly(patch(u0, u1, 0, 1), c); };
+  const round = () => { for (const [u0, u1, c] of [[-1, -0.37, blt(0.22)], [-0.37, -0.1, blt(0.1)], [0.13, 0.33, bsh(0.09)], [0.33, 0.57, bsh(0.17)], [0.57, 1, bsh(0.27)]]) bpoly(patch(u0, u1, 0, 1), c); };
   // stones in courses ts, their joints staggered, a few a shade off
   const stones = ts => { for (let i = 0; i + 1 < ts.length; i++) for (let j = 0; j < 7; j++) { const k = rnd(i * 7 + j, 1); if (k < 0.3) { const u = (j + (i % 2) * 0.5) / 7 * 2 - 1; bpoly(patch(Math.max(-1, u), Math.min(1, u + 2 / 7), ts[i], ts[i + 1]), k < 0.15 ? bsh(0.08) : blt(0.16)); } }
     rows(ts.slice(1, -1), 'rgba(60,45,30,0.2)', 0.9); X.beginPath(); for (let i = 0; i + 1 < ts.length; i++) for (let j = 0; j < 8; j++) { const u = (j + (i % 2) * 0.5) / 7 * 2 - 1; if (u > -0.97 && u < 0.97) line([at(u, ts[i]), at(u, ts[i + 1])]); } X.stroke(); };
@@ -126,22 +126,24 @@ function millBody(at, age, seed, darken){
     for (const q of T.slice(1, -1)) bpoly(patch(-1, 1, q, q + 0.028), bsh(0.2));   // (each board laps the one below)
     for (const u of [-0.4, 0.4]) post(u, 0.055, 0, 1, '#7d5a38'); }
   else if (age === 1) { const M = 0.42; bpoly(all, dk('#e2c8a4')); round();
-    for (const u of [-0.86, -0.36, 0.36, 0.86]) post(u, 0.05, 0, 1, WOOD.beam);
-    bpoly(patch(-1, 1, M, M + 0.075), dk(WOOD.beam)); bpoly(patch(0.5, 1, M, M + 0.075), bsh(0.18)); bpoly(patch(-1, 1, M - 0.05, M), bsh(0.2)); }
+    for (const u of [-0.7, -0.235, 0.235, 0.7]) post(u, 0.034, 0, 1, WOOD.beam);
+    bpoly(patch(-1, 1, M, M + 0.075), dk(WOOD.beam)); bpoly(patch(0.33, 1, M, M + 0.075), bsh(0.18)); bpoly(patch(-1, 1, M - 0.05, M), bsh(0.2)); }
   else { bpoly(all, dk('#d6cdb9')); stones([0, 0.12, 0.24, 0.36, 0.48, 0.6, 0.72, 0.84, 1]); round(); }
   X.strokeStyle = '#000'; X.lineWidth = 1.3; bpath(all); X.stroke(); X.restore();
 }
 // The mill above its body, by age: Dark — a straw cap; Feudal — wooden shingles; Castle — the owner's
 // tiles and a finial
-function millTop(e, sx, by, ty, at, age, W1, dip1, tc, darken, live){
-  const dk = c => darken ? darkenColor(c) : c, ow = age === 0 ? 5 : 3.4, capW = W1 + ow, sag = dip1 + 2, rise = age === 0 ? 27 : 24, ap = [sx, ty - rise], E = u => { const x = u * 2 - 1; return [sx + x * capW, ty + 1 + sag * (1 - x * x)]; };
+function millTop(e, sx, by, ty, at, age, W1, dip1, tc, darken, live, sailsOnly = false){
+  const dk = c => darken ? darkenColor(c) : c, ow = age === 0 ? 5 : 3.4, capW = W1 + ow, sag = age === 0 ? dip1 + 2 : capW * 0.5, rise = age === 0 ? 27 : 25, ap = [sx, ty - rise], E = u => { const x = u * 2 - 1, a = x * Math.PI / 2; return age === 0 ? [sx + x * capW, ty + 1 + sag * (1 - x * x)] : [sx + Math.sin(a) * capW, ty + 1 + sag * Math.cos(a)]; };
+  if (!sailsOnly) {
   X.save(); X.lineJoin = X.lineCap = 'round'; X.strokeStyle = '#000';
-  const bands = [[0, 0.26, blt(0.12)], [0.55, 0.8, bsh(0.13)], [0.8, 1, bsh(0.25)]];
+  const bands = age === 0 ? [[0, 0.26, blt(0.12)], [0.55, 0.8, bsh(0.13)], [0.8, 1, bsh(0.25)]] : [[0, 0.34, blt(0.12)], [0.53, 0.7, bsh(0.13)], [0.7, 1, bsh(0.25)]];
   if (age === 0) thatchSkin(ap, E, e.id, tc, darken, { bulge: 0.09, courses: 4, bands, knot: 3 });
   else { tileSkin(ap, E, age >= 2 ? tc : '#a8744a', darken, { bands });
     X.strokeStyle = '#000'; X.lineWidth = 1.1; if (age >= 2) { bpath([[sx - 0.9, ap[1] - 8.5], [sx + 0.9, ap[1] - 8.5], [sx + 1.3, ap[1] + 1], [sx - 1.3, ap[1] + 1]]); X.fillStyle = dk('#d9b04a'); X.fill(); X.stroke(); X.beginPath(); X.arc(sx, ap[1] - 3, 2.2, 0, 7); X.fill(); X.stroke(); }
     else { X.beginPath(); X.arc(sx, ap[1], 1.9, 0, 7); X.fillStyle = dk('#8a5c38'); X.fill(); X.stroke(); } }
-  X.restore(); if (!live) return;
+  X.restore(); }
+  if (!live) return;
   const S = skin(ap, E, 0), side = Array.from({ length: 13 }, (_, i) => at(i / 6 - 1, 0, 1)); millSails(sx, ty + W1 * 0.55, e.id, 47, dk(tc), [[at(-1, 0.98, 1), ...side, at(1, 0.98, 1)], [ap, ...skinRow(S, 0, 1, 1)]]);
 }
 // A flat wall face in the mill's look. P(u, v): a point on it, u 0..1 across, v 0..1 up; W, H: its size, px. Soft lines
@@ -319,8 +321,9 @@ function drawBuildingBlock(sx,sy,bw,bhh,bh,wallL,wallR,roofType,roofH,roofL,roof
 
 // A camp's shed (drawBuildingBlock's pyramid roof), as the 3D's: plank walls, rows of shingles across both roof faces;
 // thatch (the Dark Age): a straw pyramid, taller, strands down both faces
-function drawCampShed(sx,sy,bw,bhh,bh,roofH,wallL,wallR,roofL,roofR,darken,thatch=false,seed=0,tc=null){
-  if(thatch){ { const pl=wallL==='#b89868', len=Math.hypot(bw,bhh); faceBoards((u,v)=>[sx-bw+bw*u,sy+bhh+bhh*u-bh*v],len,bh,wallL,seed+1,darken,pl?BPOST[0]:'#574a3b'); faceBoards((u,v)=>[sx+bw*u,sy+bhh*2-bhh*u-bh*v],len,bh,wallR,seed+2,darken,pl?BPOST[1]:'#483d30'); bink([[sx-bw,sy+bhh-bh],[sx-bw,sy+bhh],[sx,sy+bhh*2],[sx+bw,sy+bhh],[sx+bw,sy+bhh-bh]]); }
+function drawCampShed(sx,sy,bw,bhh,bh,roofH,wallL,wallR,roofL,roofR,darken,thatch=false,seed=0,tc=null,part=null){   // (part: 'walls' or 'roof' alone, a thatched one's)
+  if(thatch){ if(part!=='roof'){ const pl=wallL==='#b89868', len=Math.hypot(bw,bhh); faceBoards((u,v)=>[sx-bw+bw*u,sy+bhh+bhh*u-bh*v],len,bh,wallL,seed+1,darken,pl?BPOST[0]:'#574a3b'); faceBoards((u,v)=>[sx+bw*u,sy+bhh*2-bhh*u-bh*v],len,bh,wallR,seed+2,darken,pl?BPOST[1]:'#483d30'); bink([[sx-bw,sy+bhh-bh],[sx-bw,sy+bhh],[sx,sy+bhh*2],[sx+bw,sy+bhh],[sx+bw,sy+bhh-bh]]); }
+    if(part==='walls') return;
     const L=[sx-bw-3,sy+bhh-bh+0.5], C=[sx,sy+bhh*2-bh+2.5], R=[sx+bw+3,sy+bhh-bh+0.5], E=u=>{ const x=Math.abs(u*2-1), k=x<0.24?(x*x/0.48+0.12):x; return bmix(C,u<0.5?L:R,k); };
     thatchSkin([sx,sy-bh-roofH-5],E,seed,tc,darken,{bulge:0.08,courses:3,bands:[[0,0.2,blt(0.1)],[0.5,1,bsh(0.17)]],knot:2.4,wall:[[sx-bw,sy+bhh-bh-3],[sx,sy+bhh*2-bh-3],[sx+bw,sy+bhh-bh-3],[sx+bw,sy+bhh],[sx,sy+bhh*2],[sx-bw,sy+bhh]]}); return; }
   if(thatch){ roofH+=4; roofL=darken?darkenColor(THATCH_2D):THATCH_2D; roofR=darken?darkenColor(THATCH_2D_DARK):THATCH_2D_DARK; }
@@ -329,6 +332,12 @@ function drawCampShed(sx,sy,bw,bhh,bh,roofH,wallL,wallR,roofL,roofR,darken,thatc
   if(thatch){ const pt=q=>({x:q[0],y:q[1]}); for(const E of [L,R]) drawThatch2D(pt(apex),pt(apex),pt(C),pt(E),seed+(E===L?0:7),null,darken,false,{lit:E===L}); return; }
 }
 
+// …and a Dark camp's whole: the shed (sx, sy: its own top corner), going up or done, and its pennant
+function darkCampShed(st, sx, sy, bh, roofH, cols, flagY, e, tc, darken){
+  const shed = part => drawCampShed(sx, sy, 20, 10, bh, roofH, ...cols, darken, true, e.id, tc, part), at = siteWhen(0, 1);
+  if (st) siteWalls(st, (x, z, h) => [sx + (x - z) * HALF_TW, sy + (x + z) * HALF_TH - h], [0, 0, 0.625, 0.625], { H: bh, L: cols[0], Rt: cols[1], cap: shadeHex(cols[0], 1.12), skin: 'wood' }, at, darken, () => shed('walls'));
+  sitePiece(st, at, () => { shed(st ? 'roof' : null); drawPennant(sx, flagY, tc, darken); });
+}
 // Worn dirt clearing a camp's footprint sits on, so an open-sided shelter
 // (no walls of its own to ground it) doesn't look like it's floating on
 // untouched grass.
@@ -500,11 +509,11 @@ function drawDoorLeft(sx,sy,bw,bhh,color,darken=false){
 // Post-and-rail fence for the barracks yard: round-capped posts plus two
 // rails strung along each polyline (drawn in two passes so props can
 // stand in front of the back edge but behind the front edges).
-function drawBarracksFence(posts, railPaths, darken, k = 1){ return gFence(posts, railPaths, [3.4 * k, 7 * k], 9.6 * k, 1.15 * k, k, darken);
+function drawBarracksFence(posts, railPaths, darken, k = 1, st = null){ return gFence(posts, railPaths, [3.4 * k, 7 * k], 9.6 * k, 1.15 * k, k, darken, false, st);
 }
 
 // The Dark barracks' stockade: sharpened stakes (back to front), one lashing rail across them.
-function drawBarracksStakes(pts, railPaths, h, railH, darken, k = 1){ return gFence(pts, railPaths, [railH], h, 1.35 * k, k, darken, true);
+function drawBarracksStakes(pts, railPaths, h, railH, darken, k = 1, st = null){ return gFence(pts, railPaths, [railH], h, 1.35 * k, k, darken, true, st);
 }
 
 
@@ -612,10 +621,209 @@ function drawTCAnnexRoof(sx, sy, side, tc, tcD, darken, { hK = 28, hO = 18, soft
 // phase, so neighbours don't move as one. Viewer-only (animTick).
 function clothWind(u, t, ph){ const C = TC_CANVAS, a = animTick * C.windRate + ph; return C.wind * t * t * Math.sin(Math.PI * u) * Math.sin(a - 1.2 * u); }
 const MARKET_TENT = { n: 3, rise: 9, sag: 1.5, fold: 1, drape: 3, thick: 2 };
-function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC, darken, afterWalls, noBackEave, seed = 0){
+// ---- A building going up in 2D (the 3D's siteDrive): its walls rise inside a scaffold over the first SITE_WALLS of the
+// work; its pieces (a roof, a chimney) come down onto them and its objects fall into place, each at its own point of it.
+const SITE_2D = new Set(['HOUSE', 'LCAMP', 'MCAMP', 'MILL', 'DOCK', 'BARRACKS', 'MARKET', 'TC', 'CASTLE', 'TOWER', 'PTOWER']);   // (the rest fade in)
+const SITE_WALLS = 0.85, SITE_DROP_MS = 260, SITE_FALL_MS = 320, SITE_GROW_MS = 450, SITE_HPX = HALF_TW * Math.sqrt(1.5), SITE_DROP = 0.22 * SITE_HPX, SITE_FALL = 0.55 * SITE_HPX, SITE_TH = 0.09;   // (SITE_HPX: a tile's height in the 2D's px, as TREE_HPX)
+const _sites2D = new WeakMap();
+// The shade a roof throws on the walls under it: none on a site's walls until it's on (bareWalls)
+let _bare = false;
+const eaveShade = k => _bare ? 'rgba(0,0,0,0)' : bsh(k);
+function bareWalls(bare, draw){ const was = _bare; _bare = bare; draw(); _bare = was; }
+const flagStands = st => !st || !!(st.ruin && st.ruin.left > 0.6);
+const siteWhen = (i, n) => SITE_WALLS + 0.12 * (i + 1) / n;
+// A site's scaffold, one shape for both views, in tiles: poles round the walls (x0, z0)–(x1, z1), H high, one board all round at
+// each working height, a guard rail on the far sides (a near one crossed the walls) → its stages, bottom up, each { y: the
+// wall height that calls for it, parts, post: a pole (it grows; the rest drops on) }. A part is a pole { a, b, r } or a board all round { o: its outer edge, i: its inner, y0, y1 }; far: on a
+// side away from the 2D view; col: its SCAFFOLD colour.
+const SCAFFOLD = { out: 0.15, gap: 0.02, rail: 0.24, pole: '#a9753f', deck: '#d2a463' };
+function scaffoldShape(x0, z0, x1, z1, H){
+  const small = Math.max(0.72, Math.min(1, x1 - x0, z1 - z0)), { gap, rail } = SCAFFOLD, o = SCAFFOLD.out * small, n = Math.max(1, Math.round(H / 0.55) - 1), s = H / (n + 1), X0 = x0 - o, Z0 = z0 - o, X1 = x1 + o, Z1 = z1 + o, R = 0.026 * small, stages = [];
+  const along = (a, b) => { const k = Math.max(1, Math.round((b - a) / 1.3)); return Array.from({ length: k + 1 }, (_, i) => a + (b - a) * i / k); }, xs = along(X0, X1), zs = along(Z0, Z1);
+  const posts = [...xs.flatMap(x => [[x, Z0, true], [x, Z1, false]]), ...zs.slice(1, -1).flatMap(z => [[X0, z, true], [X1, z, false]])];
+  const mx = (X0 + X1) / 2, mz = (Z0 + Z1) / 2, turn = ([x, z]) => (Math.atan2(z - mz, x - mx) + Math.PI * 2.75) % (Math.PI * 2);   // (round it from the back corner)
+  posts.sort((a, b) => turn(a) - turn(b));
+  for (let i = 1; i <= n; i++) { const y0 = (i - 1) * s, y = i * s, stage = (k, q, post = false) => stages.push({ y: y0 + s * k, parts: [q], post });   // (pole by pole, the board on them, its rails)
+    posts.forEach(([x, z, far], j) => { const top = far || x === X0 ? rail : 0.03;   // (up past the deck only where the rail needs it)
+      stage(0.4 * j / posts.length, { a: [x, i > 1 ? y0 + top : 0, z], b: [x, y + top, z], r: R, far, col: 'pole' }, true); });
+    stage(0.5, { o: [X0, Z0, X1, Z1], i: [x0 - gap, z0 - gap, x1 + gap, z1 + gap], y0: y - 0.035, y1: y });
+    [[X1, Z0], [X0, Z1]].forEach(([x, z], j) => stage(0.6 + 0.06 * j, { a: [X0, y + rail * 0.72, Z0], b: [x, y + rail * 0.72, z], r: R * 0.7, far: true, col: 'pole' })); }
+  return { stages, posts };
+}
+const _scaffolds = new Map();   // (kept by the walls' size, H in tiles)
+function scaffoldOf([x0, z0, x1, z1], H){ const k = [x0, z0, x1, z1, H].map(v => v.toFixed(3)).join(); let v = _scaffolds.get(k); if (!v) _scaffolds.set(k, v = scaffoldShape(x0, z0, x1, z1, H)); return v; }
+// ---- A damaged building in 2D (the 3D's buildingDamage): construction run backward. From RUIN_FROM of its health its
+// pieces (a roof, a cap, awnings) crumble, gone at RUIN_WALLS; then its walls break down to a jagged top; destroyed, the
+// last of it comes down (falls2D). Viewer-only: it reads hp, nothing more.
+const RUIN_FROM = 0.95, RUIN_WALLS = 0.55, RUIN_RATE = 0.5, RUIN_FALL = 1.4;   // (rates: shares of its health a second)
+const isHurt2D = e => !!(e.complete && !window._ghostDraw && SITE_2D.has(e.btype) && e.maxHp && (e.fell || e.hp < e.maxHp * RUIN_FROM));
+const _ruins2D = new WeakMap(), falls2D = [];
+function ruinStage(e){
+  const now = artNow(), target = e.fell ? 0 : e.hp / e.maxHp; let S = _ruins2D.get(e);
+  if (!S) { S = { shown: target, last: target, t: now, bakes: new Map() }; if (!window._maskDraw) _ruins2D.set(e, S); }
+  if (!window._maskDraw) { const d = Math.max(0, Math.min(200, now - S.t)) / 1000 * (e.fell ? RUIN_FALL : RUIN_RATE); S.t = now;
+    S.shown = target < S.shown ? Math.max(target, S.shown - d) : Math.min(target, S.shown + d);
+    if (S.shown > S.last) S.last = S.shown;
+    else if (S.shown < S.last - 0.04) { S.last = S.shown; if (buildingFogLevel(e) === 2) for (const c of ['#b8a27a', '#8d8172']) spawnParticles(e.x - 0.5 + cosmeticRandom() * e.w, e.y - 0.5 + cosmeticRandom() * e.h, c, 2, 0.025, 2); } }
+  const left = Math.max(0, Math.min(1, (S.shown - RUIN_WALLS) / (RUIN_FROM - RUIN_WALLS))), rise = Math.min(1, S.shown / RUIN_WALLS);   // (left: the share of its pieces still up)
+  return { p: left >= 1 ? 1 : SITE_WALLS, rise, up: () => 0, struck: () => true, bare: () => left < 1, ruin: { e, S, left }, jag: rise < 1 ? { k: rise, seed: (e.id | 0) % 997 } : null };
+}
+// smooth noise 0..1 over the plane
+function ruinNoise(x, y, seed){ const ix = Math.floor(x), iy = Math.floor(y), s = t => t * t * (3 - 2 * t), u = s(x - ix), v = s(y - iy), h = (i, j) => tileHash(ix + i + 500, iy + j + 500, seed); return (h(0, 0) * (1 - u) + h(1, 0) * u) * (1 - v) + (h(0, 1) * (1 - u) + h(1, 1) * u) * v; }
+// A piece crumbling: drawn, then holes eaten out of it, spreading till nothing's left, their edges inked. Baked a step at a time.
+function crumblePiece({ e, S, left }, when, draw){
+  const step = Math.ceil(left * 14); if (!step) return;
+  if (window._maskDraw) { if (left > 0.5) draw(); return; }
+  const w = e.w, h = e.h, c = groundToScreen(e.x + w / 2, e.y + h / 2), ax = Math.round(c.sx), ay = Math.round(c.sy), hw = (w + h) / 2 * HALF_TW + 24, up = (w + h) / 2 * HALF_TH + 110, dn = (w + h) / 2 * HALF_TH + 24, keep = step / 14;
+  let owner = S.bakes.get(when); if (!owner) S.bakes.set(when, owner = {});
+  drawBaked(owner, step + '|' + (teamAge && isPlayerTeam(e.team) ? teamAge[e.team] : 0) + '|' + e.team + '|' + buildingFogLevel(e), ax, ay, -hw, -up, hw * 2, up + dn, () => {
+    X.save(); X.translate(hw - ax, up - ay); draw(); X.restore();
+    const C = 7, sd = (e.id | 0) % 991 + Math.round(when * 100); X.save(); X.lineJoin = 'round'; X.beginPath();
+    for (let y = 0, j = 0; y < up + dn + C; y += C, j++) for (let x = 0, i = 0; x < hw * 2 + C; x += C, i++) {
+      const n = 1 / (1 + Math.exp(9 * (0.5 - ruinNoise(x / 34, y / 26, sd)))), q = 1 - keep - n * 0.93; if (q <= 0) continue;
+      const R = C * (0.55 + 0.6 * Math.min(1, q * 7)), cx = x + (tileHash(i, j, sd) - 0.5) * 4, cy = y + (tileHash(i, j, sd + 1) - 0.5) * 4;
+      for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3, d = R * (0.8 + 0.45 * tileHash(i * 6 + k, j, sd + 2)); k ? X.lineTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d) : X.moveTo(cx + d, cy); } X.closePath(); }
+    // (the edge: ink on what's left, a stroke's width out from the holes, then the holes cut)
+    X.globalCompositeOperation = 'source-atop'; X.strokeStyle = '#000'; X.lineWidth = 2.6; X.stroke();
+    X.globalCompositeOperation = 'destination-out'; X.fillStyle = '#000'; X.fill(); X.restore(); });
+}
+// A damaged wall piece or gate (no roof to lose): the art let down into its own foot, a ragged top all along, the share v
+// of it left. draw(ox, oy): it, its anchor there; H(x): how tall it stands x px off the anchor; col: its place along the
+// run, so neighbours' tops meet.
+const isHurtWall = e => !!(e.complete && !window._ghostDraw && (isWallBtype(e.btype) || isGateBtype(e.btype)) && e.maxHp && (e.fell || e.hp < e.maxHp * RUIN_FROM));
+const wallLeft = e => { ruinStage(e); return Math.ceil(Math.max(0, _ruins2D.get(e) ? _ruins2D.get(e).shown : e.hp / e.maxHp) / RUIN_FROM * 12) / 12; };
+function sinkArt(w, h, ax, ay, v, H, col, seed, draw){
+  const sc = X.getTransform().a, mk = () => { const c = document.createElement('canvas'); c.width = Math.ceil(w * sc); c.height = Math.ceil(h * sc); const x = c.getContext('2d', { willReadFrequently: true }); x.scale(sc, sc); return x; };
+  const whole = mk(), low = mk(), foot = mk(), loose = mk(), sv = X; X = whole; try { draw(ax, ay); } finally { X = sv; }
+  const cw = whole.canvas.width, ch = whole.canvas.height, px = whole.getImageData(0, 0, cw, ch).data, S = 1.5, put = (x, c, dy = 0) => x.drawImage(c.canvas, 0, dy, w, h);
+  const cols = [];
+  for (let x = 0; x < w; x += S) { const T = H(x - ax), k = Math.min(T - 1, (1 - v) * T * 0.8 + Math.min(4.5, (1 - v) * 14) * (0.65 * ruinNoise((x + col) / 13, 3, seed) + 0.35 * ruinNoise((x + col) / 4, 9, seed)));
+    const sx = Math.round(x * sc), sw = Math.max(1, Math.round((x + S) * sc) - sx), mx = Math.min(cw - 1, sx + (sw >> 1)); let n = 0, bot = 0; for (let y = 0; y < ch; y++) if (px[(y * cw + mx) * 4 + 3] > 128) { n++; bot = y + 1; }
+    cols.push({ sx, sw, k: k * sc, bot, full: n >= T * 0.9 * sc }); }
+  // (a column not its full height: past the piece's end — cut at the ground line run on from the nearest whole ones)
+  const F = cols.map((c, i) => i).filter(i => cols[i].full);
+  cols.forEach((c, i) => { if (c.full || !F.length) { low.drawImage(whole.canvas, c.sx, 0, c.sw, ch, c.sx / sc, c.k / sc, c.sw / sc, h); return; }
+    const a = F.reduce((p, q) => Math.abs(q - i) < Math.abs(p - i) ? q : p), d = Math.sign(a - i), b = a + 4 * d, m = cols[b] && cols[b].full ? (cols[a].bot - cols[b].bot) / 4 : 0;
+    const rows = Math.min(ch, Math.floor(cols[a].bot + m * Math.abs(a - i) - c.k)); if (rows > 0) loose.drawImage(whole.canvas, c.sx, 0, c.sw, rows, c.sx / sc, c.k / sc, c.sw / sc, rows / sc); });
+  low.globalCompositeOperation = 'destination-in'; put(low, whole);
+  put(foot, whole); foot.globalCompositeOperation = 'destination-out'; put(foot, whole, -1.3);   // (its foot's own line)
+  low.globalCompositeOperation = 'source-atop'; put(low, foot); put(X, loose); put(X, low);
+}
+// Destroyed (logic.js calls onBuildingFell): one seen falling comes down from where it stood — a stand-in the renderer
+// draws till it's gone
+function buildingFell2D(e){
+  if (!(SITE_2D.has(e.btype) || isWallBtype(e.btype) || isGateBtype(e.btype)) || buildingFogLevel(e) !== 2) return;
+  const c = { ...e, fell: true, hp: 0, garrison: [], queue: [], research: null }, S = _ruins2D.get(e) || { shown: RUIN_FROM, last: RUIN_FROM, bakes: new Map() };
+  S.t = artNow(); _ruins2D.set(c, S); falls2D.push(c);
+}
+window.onBuildingFell = buildingFell2D;
+const fallsStanding = () => { for (let i = falls2D.length - 1; i >= 0; i--) { const S = _ruins2D.get(falls2D[i]); if (S.shown <= 0 || artNow() - S.t > 3000 || artNow() < S.t - 1000) falls2D.splice(i, 1); } return falls2D; };
+// Where a site stands → { p: 0..1 of the work, rise: 0..1 of its walls, up(when, fall): px a piece due at that point still
+// hangs (null: not there yet; fall 'grow': the share of a post still in the ground) }, or null for a building to draw whole. What's there when a site is first seen just stands.
+function siteStage(e){
+  if (isHurt2D(e)) return ruinStage(e);
+  if (e.complete || window._ghostDraw || !SITE_2D.has(e.btype)) return null;
+  const p = Math.max(0, Math.min(1, (e.buildProgress || 0) / (e.buildTime || 1))), now = artNow(), mask = window._maskDraw;
+  let S = _sites2D.get(e); const fresh = !S; if (fresh) { S = { at: new Map(), n: 0 }; if (!mask) _sites2D.set(e, S); }
+  const up = (when, fall = false, on = p >= when - 1e-6, key = when) => {
+    if (!on) { if (!mask && S.at.delete(key) && key === when) S.n--; return null; }
+    if (mask) return 0;
+    if (!S.at.has(key)) { S.at.set(key, fresh ? -Infinity : now); if (key === when) S.n++; }
+    const k = Math.min(1, Math.max(0, (now - S.at.get(key)) / (fall === 'grow' ? SITE_GROW_MS : fall ? SITE_FALL_MS : SITE_DROP_MS))); return fall === 'grow' ? (1 - k) * (1 - k) : fall ? (1 - k * k) * SITE_FALL : (1 - k) * (1 - k) * SITE_DROP; };
+  // (dust as the scaffold comes down, at the first of the pieces crowning the walls)
+  const struck = when => { if (p < when) return false; if (!S.struck && !mask) { S.struck = true; if (!fresh && buildingFogLevel(e) === 2) for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) spawnParticles(e.x - 0.5 + x * e.w, e.y - 0.5 + y * e.h, '#b8a27a', 2, 0.02, 1.5); } return true; };
+  // (bare: the roof due then isn't down on its walls yet: they have no shade of it)
+  return { p, up, struck, bare: when => up(when) !== 0, rise: Math.min(1, p / SITE_WALLS) };
+}
+// (its outline's cache key: the walls' height in steps, how many pieces are on — not the scaffold's: it has no part in it)
+const siteKey = e => { if (isHurt2D(e)) { const S = _ruins2D.get(e); return '|r' + Math.round((S ? S.shown : e.hp / e.maxHp) * 16); } if (e.complete || !SITE_2D.has(e.btype)) return ''; const S = _sites2D.get(e); return '|' + Math.round(Math.min(1, (e.buildProgress || 0) / (e.buildTime || 1) / SITE_WALLS) * 12) + ',' + (S ? S.n : ''); };
+// When a post goes in, both views: the Town Center's awnings' (x, z: tiles from its corner), a Market stall's (stall 0..2,
+// corner 0..3), a Dock's pile (u, v: its frame)
+const tcPostWhen = (x, z) => 0.08 + (x < z ? 0.08 : 0) + (Math.min(x, z) > 1 ? 0.04 : 0), marketPostWhen = (stall, corner) => 0.06 + 0.03 * (stall * 4 + corner), dockPileWhen = (u, v) => 0.02 + 0.035 * v + 0.008 * u;
+// The shaft house's two parts, both views: the house, its posts then its roof; the winding tower, whole, on top
+const SHAFT_WHEN = { post: (i, j) => 0.1 + 0.08 * (i + 2 * j), roof: 0.5, tower: 0.8 };
+// A piece (or, fall: an object) of a building, due at `when` of the work: drawn in place on a finished one (st null)
+function sitePiece(st, when, draw, fall = false){ if (st && st.ruin) { if (fall || st.ruin.left >= 1) draw(); else crumblePiece(st.ruin, when, draw); return; } const up = st ? st.up(when, fall) : 0; if (up == null) return; if (!up) { draw(); return; } X.save(); X.translate(0, -up); bareWalls(true, draw); X.restore(); }   // (no shade on the walls till it's down)
+// …a post, h px tall, growing out of the ground at screen height foot
+function sitePost(st, when, foot, h, draw){ const left = st ? st.ruin ? 1 - st.rise : st.up(when, 'grow') : 0; if (left == null) return; if (!left) { draw(); return; } X.save(); X.beginPath(); X.rect(-1e5, -1e5, 2e5, 1e5 + foot); X.clip(); X.translate(0, left * h); draw(); X.restore(); }
+const siteInk = (pts, w = 1.2) => { if (!shapeOnly()) bink(pts, w); };
+const siteSoft = pts => { if (shapeOnly()) return; X.save(); X.strokeStyle = 'rgba(38,22,20,0.55)'; X.lineWidth = 0.8; X.lineJoin = 'round'; X.beginPath(); pts.forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q)); X.stroke(); X.restore(); };
+// The scaffold round a site's walls: P(x, z, h px) → screen; box: the walls, tiles; H: their height, px; till: the point of
+// the work it comes down at. → draw(far): its far sides (before the walls), its near ones (after them).
+function siteScaffold(st, P, box, H, till, darken, hp = SITE_HPX){
+  if (st.struck(till) || window._maskDraw) return () => {};
+  const dk = c => darken ? darkenColor(c) : c, y = H * st.rise, scaf = scaffoldOf(box, H / hp).stages.map((q, i) => ({ ...q, up: st.up(0, q.post ? 'grow' : false, y / hp >= q.y, 's' + i) })).filter(q => q.up != null);
+  return far => {   // (its poles stand outside its decks: behind them all on a far side, before them all on a near one)
+    const mine = scaf.map(({ parts, up, post }) => ({ up: post ? 0 : up, tall: post ? 1 - up : 1, parts: parts.filter(q => q.far === far) })), decks = scaf.flatMap(({ parts, up }) => parts.filter(q => q.o).map(deck => ({ deck, up })));
+    // (the board: its two far sides or its two near ones, their ends left uninked where they meet the others)
+    const boards = () => { for (const { deck, up } of decks) { const h1 = deck.y1 * hp + up, h0 = deck.y0 * hp + up, L = ([a, b, c, d], h) => (far ? [[c, b], [a, b], [a, d]] : [[c, b], [c, d], [a, d]]).map(([x, z]) => P(x, z, h));
+      const O = L(deck.o, h1), I = L(deck.i, h1), F = far ? I : O, G = L(far ? deck.i : deck.o, h0);   // (F, G: the edge that shows its thickness)
+      bpoly(F.concat(G.reverse()), dk('#8a6236')); G.reverse(); bpoly(O.concat(I.reverse()), dk(SCAFFOLD.deck)); I.reverse(); siteInk(far ? O : I, 1); siteInk(far ? I : [O[0], G[0], G[1], G[2], O[2]], 1); siteInk(far ? G : O, far ? 1 : 0.7); } };
+    const poles = () => { X.save(); X.lineCap = 'round'; for (const pass of [0, 1]) for (const { parts, up, tall } of mine) for (const q of parts) if (q.a) { const w = 2 * q.r * hp; X.strokeStyle = pass ? dk(SCAFFOLD[q.col]) : '#000'; X.lineWidth = Math.max(0.9, w) + (pass ? 0 : 1.2); X.beginPath(); X.moveTo(...P(q.a[0], q.a[2], q.a[1] * hp + up)); X.lineTo(...P(q.b[0], q.b[2], (q.a[1] + (q.b[1] - q.a[1]) * tall) * hp + up)); X.stroke(); } X.restore(); };
+    if (far) { poles(); boards(); } else { boards(); poles(); } };
+}
+// Four walls built up to y px, open at the top (no roof, so no shade inside): the far walls' inner faces, the wall tops,
+// the near walls (art(): the finished ones, cut at the build line). box: tiles; H: their height, R: the gable's over it (0: none),
+// end: the face the gable shows on ('x1' the right, 'z1' the left); L, Rt: the left and right faces' colours; cap: a wall top's.
+// skin: what the inner faces show ('wood', 'stone' or art(P, W px, H px); none: plain plaster); th: the walls' thickness, tiles; wins: openings through the far walls,
+// [u0, u1, v0, v1] of a face.
+function siteShell(P, [x0, z0, x1, z1], y, { H, R = 0, end = 'x1', L, Rt, cap, skin, wins = [], bare, th = SITE_TH, jag = null }, darken, art){
+  const dk = c => darken ? darkenColor(c) : c, ex = end === 'x1', G = ex ? (a, b, h) => P(x0 + (x1 - x0) * a, z0 + (z1 - z0) * b, h) : (a, b, h) => P(x0 + (x1 - x0) * b, z0 + (z1 - z0) * a, h);   // (a: along the ridge, toward the end shown; b: across it)
+  const la = ex ? x1 - x0 : z1 - z0, lb = ex ? z1 - z0 : x1 - x0, A = th / la, B = th / lb, long = ex ? L : Rt, gab = ex ? Rt : L; y = Math.max(1.6, y);
+  const low = Math.min(y, H), top = b => R ? Math.min(y, H + R * (1 - Math.abs(2 * b - 1))) : low;       // (a gable end's height across it)
+  const c = R ? Math.max(0, Math.min(0.5, 0.5 * (y - H) / R)) : 0, turned = c > 0 && (() => { const o = G(0, 0, H), u = G(1, 0, H), v = G(0, 0.5, H + R); return ((u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0])) * (ex ? 1 : -1) < 0; })();   // (c: where a gable's slope stops; turned: its far slope's top faces away from the view)
+  const bs = (b0, b1) => [b0, ...(c < 0.5 ? [c, 1 - c] : [c]).filter(b => b > b0 + 1e-6 && b < b1 - 1e-6), b1];   // (the bends between b0 and b1)
+  if (shapeOnly()) bpoly([G(0, 0, 0), G(1, 0, 0), G(1, 1, 0), G(0, 1, 0)], '#000');
+  // the far walls: inside, and their tops
+  const tops = (a0, a1) => { const q = bs(0, 1); for (let i = q.length - 2; i >= 0; i--) if (!turned || q[i + 1] > c + 1e-6) bpoly([G(a0, q[i], top(q[i])), G(a1, q[i], top(q[i])), G(a1, q[i + 1], top(q[i + 1])), G(a0, q[i + 1], top(q[i + 1]))], dk(cap)); };
+  // (d: the wall's thickness on screen, from its inner face out: an opening shows its sill and one side, and through the rest)
+  const inner = (q, F, len, col, d) => { if (shapeOnly()) { bpoly(q, '#000'); return; }
+    X.save(); bpath(q); X.clip(); const holes = wins.filter(w => w[2] * H < low).map(([u0, u1, v0, v1]) => { const o = F(0, 0), e = F(1, 0), t = d[0] / (e[0] - o[0]), k = (d[1] - t * (e[1] - o[1])) / (F(0, 1)[1] - o[1]);
+      return { all: facePatch(F, u0, u1, v0, v1), out: facePatch(F, u0 + t, u1 + t, v0 + k, v1 + k), thru: facePatch(F, Math.min(u1, u0 + t), u1, Math.min(v1, v0 + k), v1) }; });
+    if (holes.length) { X.beginPath(); X.rect(-1e5, -1e5, 2e5, 2e5); for (const { thru: h } of holes) { h.forEach((p, i) => i ? X.lineTo(...p) : X.moveTo(...p)); X.closePath(); } X.clip('evenodd'); }
+    bpoly(q, dk(col)); const W = len * HALF_TW * 1.12;
+    if (skin === 'stone') faceStones(F, W, H, null, len * 10 | 0, darken, 8, 13); else if (skin === 'wood') { const n = Math.max(2, Math.round(H / 7)); for (let i = 1; i < n; i++) bpoly(facePatch(F, 0, 1, i / n, i / n + 1.1 / H), bsh(0.2)); } else if (skin) skin(F, W, H);
+    for (const { all: a, out: b, thru: h } of holes) { bpoly([a[0], a[1], b[1], b[0]], dk(cap), a); bpoly([a[0], a[3], b[3], b[0]], dk(shadeHex(col, 0.8)), a); siteSoft([a[0], b[0]]); siteSoft([...h, h[0]]); siteSoft([...a, a[0]]); } X.restore(); };
+  const out2 = (p, q2) => [p[0] - q2[0], p[1] - q2[1]];
+  if (jag) {   // (broken down: each wall's top a ragged line, one noise over the plan so they meet at the corners)
+    const J = Math.min(y, 2 + 0.4 * (H + R) * (1 - jag.k)), at = (a, b, long) => G(a, b, Math.max(1.2, Math.min(long || !R ? H : H + R * (1 - Math.abs(2 * b - 1)), y - J * (0.7 * ruinNoise(a * la * 2.6, b * lb * 2.6, jag.seed) + 0.3 * ruinNoise(a * la * 8, b * lb * 8, jag.seed + 7)))));
+    const wall = (f, long) => { const n = Math.max(4, Math.ceil((long ? la : lb) / 0.09)), O = [], I = []; for (let i = 0; i <= n; i++) { const t = i / n, ti = k => k + (1 - 2 * k) * t; O.push(at(...f(t, 0), long)); I.push(at(...f(ti(long ? A : B), 1), long)); } return { O, I }; };
+    const bk = wall((t, i) => [t, i ? B : 0], true), en = wall((t, i) => [i ? A : 0, t]), fr = wall((t, i) => [t, i ? 1 - B : 1], true), nr = wall((t, i) => [i ? 1 - A : 1, t]);
+    const top = w => bpoly(w.O.concat(w.I.slice().reverse()), dk(cap));
+    top(bk); top(en); siteInk([...en.O.slice().reverse(), ...bk.O]);
+    inner([G(A, B, 0), ...bk.I, G(1 - A, B, 0)], (u, v) => G(u, B, v * H), la, long, out2(G(0, 0, 0), G(0, B, 0)));
+    inner([G(A, B, 0), at(A, 0), ...en.I, at(A, 1), G(A, 1, 0)], (u, v) => G(A, u, v * H), lb, gab, out2(G(0, 0, 0), G(A, 0, 0)));
+    siteSoft(bk.I); siteSoft(en.I); siteSoft([G(A, B, 0), bk.I[0]]);
+    const join = (o, p, q) => bpoly([o, p, q], dk(cap)), end = w => w.I[w.I.length - 1];   // (a gable's top stands over the long wall's at each corner)
+    join(at(0, 0), bk.I[0], en.I[0]); join(at(0, 1), end(en), fr.I[0]);
+    top(nr); top(fr); join(at(1, 0), nr.I[0], end(bk)); join(at(1, 1), end(fr), end(nr)); siteInk(fr.I, 0.9); siteInk(nr.I, 0.9);
+    const f = [G(0, 1, 0), ...fr.O, ...nr.O.slice().reverse().slice(1), G(1, 0, 0), G(1, 1, 0)];
+    X.save(); bpath(f); X.clip(); bareWalls(!!bare, art); X.restore(); siteInk(f.concat([f[0]])); return; }
+  const back = [G(A, B, 0), G(1, B, 0), G(1, B, low), G(A, B, low)];
+  inner(back, (u, v) => G(u, B, v * H), la, long, out2(G(0, 0, 0), G(0, B, 0))); bpoly([G(0, 0, low), G(1, 0, low), G(1, B, low), G(0, B, low)], dk(cap));
+  { const q = [G(A, B, 0), G(A, B, low), ...bs(0, 1).map(b => G(A, b, top(b))), G(A, 1, 0)],   // (its slope over the back wall's top too)
+      rim = bs(0, 1).map(b => G(0, b, top(b))); inner(q, (u, v) => G(A, u, v * H), lb, gab, out2(G(0, 0, 0), G(A, 0, 0))); tops(0, A);
+    siteInk(turned ? [G(0, 1, low), G(0, 1, 0)] : [...rim, G(0, 1, 0)]); siteInk(turned ? [G(1, 0, low), G(1, 0, 0)] : [G(0, 0, low), G(1, 0, low), G(1, 0, 0)]); siteSoft([G(A, B, 0), G(A, B, low), ...(c > 0 && turned ? [G(A, 0, low)] : [])]); }
+  const line = (a, b0, b1) => bs(b0, b1).map(b => G(a, b, top(b))), meet = (a, b) => {   // (where a gable's inner edge, seen, runs into the inner edge of the long wall at b)
+    const p = G(a, b, top(b)), q = G(a, Math.round(b), low), s = G(0, b, low), t = G(1, b, low), d = [q[0] - p[0], q[1] - p[1]], e = [t[0] - s[0], t[1] - s[1]], k = ((s[0] - p[0]) * e[1] - (s[1] - p[1]) * e[0]) / (d[0] * e[1] - d[1] * e[0]);
+    return [p[0] + d[0] * k, p[1] + d[1] * k]; }, sill = [meet(A, 1 - B), meet(1 - A, 1 - B)];
+  // the far walls' edges, then the near walls' tops over them, then the near ones' own
+  siteInk(turned ? [...line(A, 0, c).reverse(), G(1, 0, low)] : [G(1, 0, low), ...line(0, 0, 0.5)]); siteSoft([...line(A, turned ? c : B, 1 - B), sill[0]]); siteSoft([G(A, B, low), G(1, B, low)]);
+  bpoly([G(0, 1 - B, low), G(1, 1 - B, low), G(1, 1, low), G(0, 1, low)], dk(cap)); tops(1 - A, 1);
+  siteInk(turned ? [G(A, c, top(c)), ...line(0, c, 1)] : line(0, 0.5, 1)); siteInk([G(1 - A, turned ? c : 0, top(turned ? c : 0)), G(1, turned ? c : 0, top(turned ? c : 0))], turned ? 0.9 : 1.2);
+  siteSoft([...sill, ...line(1 - A, turned ? c : B, 1 - B).reverse().slice(1)]);
+  const face = [G(0, 1, 0), G(0, 1, low), G(1, 1, low), ...bs(0, 1).reverse().map(b => G(1, b, top(b))), G(1, 0, 0), G(1, 1, 0)];
+  X.save(); bpath(face); X.clip(); bareWalls(!!bare, art); X.restore(); siteInk(face.concat([face[0]]));
+}
+// …with its scaffold: base: px the walls stand off the ground
+function siteWalls(st, P, box, o, till, darken, art){
+  const { base = 0, H, R = 0 } = o, all = base + H + R, sc = siteScaffold(st, P, box, all, till, darken), y = all * st.rise - base;
+  sc(true); if (y > 0) siteShell(base ? (x, z, h) => P(x, z, h + base) : P, box, y, { ...o, bare: st.bare(till), jag: st.jag }, darken, art); sc(false);
+}
+// Its walls, then its roof (gableRoof: → the roof's corners): a site puts up the one and drops the other on.
+function gableWalls(sx, sy0, W, hh, wallH, roofH, wallL, wallR, beamC, darken, afterWalls){
   let wl=darken?darkenColor(wallL):wallL;
   let wr=darken?darkenColor(wallR):wallR;
-  let rl=darken?darkenColor(roofC):roofC;
   let beam=darken?darkenColor(beamC):beamC;
   X.strokeStyle='#000';X.lineWidth=1.3;X.lineJoin='round';
   // Walls
@@ -631,9 +839,17 @@ function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC
   if(afterWalls) afterWalls();
   const body = afterWalls;
   if (body) bink([[sx-W,sy0+hh-wallH],[sx-W,sy0+hh],[sx,sy0+hh*2],[sx+W,sy0+hh],[sx+W,sy0+hh-wallH]]);
-  { const TL=[sx-W,sy0+hh-wallH], TB=[sx,sy0+hh*2-wallH], TR=[sx+W,sy0+hh-wallH], GL=[sx-W,sy0+hh], GB=[sx,sy0+hh*2], GR=[sx+W,sy0+hh];
-    bpoly([boff(GL,0,-3),boff(GB,0,-3),GB,GL],bsh(0.12)); bpoly([boff(GB,0,-3),boff(GR,0,-3),GR,GB],bsh(0.12));
-    bpoly([TL,TB,boff(TB,0,6.6),boff(TL,0,6.6)],bsh(0.3)); }   // (the long eave's shade down the lit wall)
+  { const GL=[sx-W,sy0+hh], GB=[sx,sy0+hh*2], GR=[sx+W,sy0+hh];
+    bpoly([boff(GL,0,-3),boff(GB,0,-3),GB,GL],bsh(0.12)); bpoly([boff(GB,0,-3),boff(GR,0,-3),GR,GB],bsh(0.12)); }
+  const Rp={x:sx+W,y:sy0+hh-wallH}, Bp={x:sx,y:sy0+hh*2-wallH}, M1={x:sx+W*0.5,y:sy0+hh*1.5-wallH-roofH};
+  // Gable-end triangle above the front-right wall, with a center stud
+  X.fillStyle=wr;X.strokeStyle='#000';X.lineWidth=1.3;
+  X.beginPath();X.moveTo(Bp.x,Bp.y);X.lineTo(Rp.x,Rp.y);X.lineTo(M1.x,M1.y);X.closePath();X.fill();if(body){X.save();X.clip();afterWalls(true);X.restore();}else X.stroke();
+  X.strokeStyle=beam;X.lineWidth=1.6;
+  X.beginPath();X.moveTo((Bp.x+Rp.x)/2,(Bp.y+Rp.y)/2);X.lineTo(M1.x,M1.y);X.stroke();
+}
+function gableRoof(sx, sy0, W, hh, wallH, roofH, roofC, darken, noBackEave, seed = 0){
+  let rl=darken?darkenColor(roofC):roofC;
   // Roof anchor geometry (needed before the back panel below)
   let Rp={x:sx+W,y:sy0+hh-wallH}, Bp={x:sx,y:sy0+hh*2-wallH}, Lp={x:sx-W,y:sy0+hh-wallH};
   let M1={x:sx+W*0.5,y:sy0+hh*1.5-wallH-roofH};
@@ -645,13 +861,9 @@ function drawGableBlock(sx, sy0, W, hh, wallH, roofH, wallL, wallR, roofC, beamC
   let M1e={x:M1.x+vF.x, y:M1.y+vF.y};
   let EL={x:Lp.x+vR.x+vS.x, y:Lp.y+vR.y+vS.y};
   let EB={x:Bp.x+vF.x+vS.x, y:Bp.y+vF.y+vS.y};
-  // Gable-end triangle above the front-right wall, with a center stud
-  X.fillStyle=wr;X.strokeStyle='#000';X.lineWidth=1.3;
-  X.beginPath();X.moveTo(Bp.x,Bp.y);X.lineTo(Rp.x,Rp.y);X.lineTo(M1.x,M1.y);X.closePath();X.fill();if(body){X.save();X.clip();afterWalls(true);X.restore();}else X.stroke();
-  X.strokeStyle=beam;X.lineWidth=1.6;
-  X.beginPath();X.moveTo((Bp.x+Rp.x)/2,(Bp.y+Rp.y)/2);X.lineTo(M1.x,M1.y);X.stroke();
+  bpoly([Lp,Bp,boff(Bp,0,6.6),boff(Lp,0,6.6)],eaveShade(0.3));   // (the long eave's shade down the lit wall)
   // the gable under its overhanging roof edges: a band down each
-  { const F=[[sx,sy0+hh*2],[sx+W,sy0+hh],Rp,M1,Bp]; bpath(F); X.save(); X.clip(); bpath([M1e,EB,boff(EB,2.8,1.2),boff(M1e,2.6,3.6),boff(Rp,0,2.6),Rp,M1]); X.fillStyle=bsh(0.26); X.fill(); X.restore(); }
+  { const F=[[sx,sy0+hh*2],[sx+W,sy0+hh],Rp,M1,Bp]; bpath(F); X.save(); X.clip(); bpath([M1e,EB,boff(EB,2.8,1.2),boff(M1e,2.6,3.6),boff(Rp,0,2.6),Rp,M1]); X.fillStyle=eaveShade(0.26); X.fill(); X.restore(); }
   // BACK slope's overhanging eave: the strip of the far roof panel that
   // projects past the gable face, running down the gable's right edge
   // from the peak — darker team color (it faces away from the light).
@@ -723,6 +935,7 @@ function dockFrame(e){
   return { side, T, R, sea, ridgeX };
 }
 function drawDock2D(e, sx, sy, darken, tc, age = 1){
+  const st = siteStage(e), roofAt = siteWhen(0, 1), full = (DOCK_LAY.y + DOCK_LAY.wallH + DOCK_LAY.rise), yUp = st ? full * st.rise : 9;   // (going up: the piles, the decks on them, the hut's walls, the racks and casks, its roof)
   const F = dockFrame(e), L = DOCK_LAY, HP = TREE_HPX, dk = c => darken ? darkenColor(c) : c, Y = L.y;
   const W = (x, y, z) => [sx + (x - z) * HALF_TW, sy + (x + z) * HALF_TH - y * HP];
   const poly = (pts, col, line = true) => { X.fillStyle = dk(col); X.beginPath(); X.moveTo(...pts[0]); for (const q of pts.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); if (line) X.stroke(); };
@@ -739,52 +952,62 @@ function drawDock2D(e, sx, sy, darken, tc, age = 1){
   // back to front: the pilings under the decks, the planks, the hut, the racks, the barrels
   const depth = (u, v) => { const [x, z] = F.T(u, v); return x + z; };
   const piles = L.piles.slice().sort((a, b) => depth(...a) - depth(...b));
-  const pile = (u, v, y1, r, rope) => { const [x, z] = F.T(u, v), a = W(x, 0, z), w = r * HALF_TW * 1.2; X.save(); X.strokeStyle = 'rgba(225,240,250,0.5)'; X.lineWidth = 1; X.beginPath(); X.ellipse(a[0], a[1] + 0.6, w + 2.6, w * 0.5 + 1.5, 0, 0, Math.PI * 2); X.stroke(); X.restore();
+  const pile = (u, v, y1, r, rope) => { const [x, z] = F.T(u, v), a = W(x, 0, z), w = r * HALF_TW * 1.2, when = dockPileWhen(u, v); if (!st || st.p >= when) { X.save(); X.strokeStyle = 'rgba(225,240,250,0.5)'; X.lineWidth = 1; X.beginPath(); X.ellipse(a[0], a[1] + 0.6, w + 2.6, w * 0.5 + 1.5, 0, 0, Math.PI * 2); X.stroke(); X.restore(); }
+    sitePost(st, when, a[1] + w * 0.6, (y1 + 0.05) * HP, () => {
     post(u, v, -0.02, y1, r, '#7a5838', false); bpoly([[a[0] + w * 0.2, a[1] + w * 0.4], [a[0] + w * 0.8, a[1] + w * 0.2], [a[0] + w * 0.8, W(x, y1, z)[1] + w * 0.45], [a[0] + w * 0.2, W(x, y1, z)[1] + w * 0.6]], bsh(0.25));
-    if (rope) { const q = W(x, y1 - 0.075, z); bpoly([[q[0] - w, q[1] - 1.2], [q[0], q[1] - 0.6], [q[0] + w, q[1] - 1.2], [q[0] + w, q[1] + 1.4], [q[0], q[1] + 2.1], [q[0] - w, q[1] + 1.4]], dk('#dcc28c')); } };
+    if (rope) { const q = W(x, y1 - 0.075, z); bpoly([[q[0] - w, q[1] - 1.2], [q[0], q[1] - 0.6], [q[0] + w, q[1] - 1.2], [q[0] + w, q[1] + 1.4], [q[0], q[1] + 2.1], [q[0] - w, q[1] + 1.4]], dk('#dcc28c')); } }); };
   // the head's corner piles stand up past the deck to moor at: the far one behind it, the others in front
   const head = L.decks[2].r, moor = [[head[0], head[1]], [head[2], head[1]], [head[0], head[3]], [head[2], head[3]]].map(([u, v]) => [u + (u < 1.5 ? -0.02 : 0.02), v + (v < 2.6 ? -0.02 : 0.02)]).sort((a, b) => depth(...a) - depth(...b)), MH = Y + 0.17;
   { const T = 0.075, D = L.decks.map(d => ({ d, b: F.R(d.r) }));
-    for (const [u, v] of piles) if (v < 2.3) pile(u, v, Y - T, 0.05); if (e.complete) pile(...moor[0], MH, 0.052, true);
+    for (const [u, v] of piles) if (v < 2.3) pile(u, v, Y - T, 0.05); pile(...moor[0], MH, 0.052, true);
+    sitePiece(st && st.ruin ? { ruin: { ...st.ruin, left: st.rise } } : st, Y / full * SITE_WALLS, () => {
     const hull = ([a, b, c, g]) => [W(a, Y, b), W(c, Y, b), W(c, Y - T, b), W(c, Y - T, g), W(a, Y - T, g), W(a, Y, g)];
     X.save(); X.lineWidth = 2.6; X.strokeStyle = '#000'; for (const q of D) { bpath(hull(q.b)); X.stroke(); } X.restore();
     for (const { b: [a, b, c, g] } of D) { bpoly([W(a, Y, g), W(c, Y, g), W(c, Y - T, g), W(a, Y - T, g)], dk('#8f6a43')); bpoly([W(c, Y, b), W(c, Y, g), W(c, Y - T, g), W(c, Y - T, b)], dk('#73522f')); }
     for (const { d, b } of D) { const [u0, v0, u1, v1] = d.r, n = Math.round((u1 - u0) / d.w), P = (u, v) => { const [x, z] = F.T(u, v); return W(x, Y, z); };
       bpoly([P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)], dk('#b48e5c'));
       for (let i = 0; i < n; i++) { const k = tileHash(e.id, i, 210 + n), a = u0 + (u1 - u0) * i / n, c = u0 + (u1 - u0) * (i + 1) / n; if (k < 0.6) bpoly([P(a, v0), P(c, v0), P(c, v1), P(a, v1)], k < 0.3 ? bsh(0.09) : blt(0.13)); }
-      X.save(); X.strokeStyle = 'rgba(60,35,15,0.34)'; X.lineWidth = 0.9; X.beginPath(); for (let i = 1; i < n; i++) { const a = u0 + (u1 - u0) * i / n; X.moveTo(...P(a, v0)); X.lineTo(...P(a, v1)); } X.stroke(); X.restore(); } }
+      X.save(); X.strokeStyle = 'rgba(60,35,15,0.34)'; X.lineWidth = 0.9; X.beginPath(); for (let i = 1; i < n; i++) { const a = u0 + (u1 - u0) * i / n; X.moveTo(...P(a, v0)); X.lineTo(...P(a, v1)); } X.stroke(); X.restore(); } }); }
   // the hut on its stilts: walls, the roof (far slope, the gable the view sees, the near slope), the door to the sea
   const hb = F.R(L.house), H = L.wallH, [hx0, hz0, hx1, hz1] = hb, top = Y + H, R = top + L.rise, ov = 0.06;
   // its walls (no top face or top edge: ink there showed under the gable), horizontal boards as the 3D's '|planks', in light seams
+  const hutUp = () => {
   X.save(); X.beginPath(); for (const d of L.decks) { const [a, b, c, g] = F.R(d.r); [W(a, Y, b), W(c, Y, b), W(c, Y, g), W(a, Y, g)].forEach((q, i) => i ? X.lineTo(...q) : X.moveTo(...q)); X.closePath(); }
     X.clip(); bpoly([W(hx1, Y, hz1), W(hx1 + 0.2, Y, hz1 - 0.05), W(hx1 + 0.2, Y, hz0 - 0.05), W(hx1, Y, hz0)], bsh(0.26)); X.restore();
+  walls(); };
   const faceL = [W(hx0, Y, hz1), W(hx1, Y, hz1), W(hx1, top, hz1), W(hx0, top, hz1)], faceR = [W(hx1, Y, hz0), W(hx1, Y, hz1), W(hx1, top, hz1), W(hx1, top, hz0)];
-  if (age >= 2) { const beam = '#57432e', PL = (u, v) => W(hx0 + (hx1 - hx0) * u, Y + H * v, hz1), PR = (u, v) => W(hx1, Y + H * v, hz1 - (hz1 - hz0) * u);
+  const walls = () => { if (age >= 2) { const beam = '#57432e', PL = (u, v) => W(hx0 + (hx1 - hx0) * u, Y + H * v, hz1), PR = (u, v) => W(hx1, Y + H * v, hz1 - (hz1 - hz0) * u);
     for (const [P, col] of [[PL, AGE_WALLS[2].gl], [PR, AGE_WALLS[2].gr]]) { facePlaster(P, col, darken); for (const u of [0, 0.31, 0.62, 0.93]) bpoly(facePatch(P, u, u + 0.07, 0, 1), dk(beam)); bpoly(facePatch(P, 0, 1, 0, 0.1), dk(beam)); bpoly(facePatch(P, 0, 1, 0.9, 1), dk(beam)); }
     bink([faceL[3], faceL[0], faceL[1], faceR[0], faceR[3]], 1.1); }
   else { faceBoards((u, v) => W(hx0 + (hx1 - hx0) * u, Y + H * v, hz1), (hx1 - hx0) * HALF_TW * 1.12, H * HP, WOOD.plankL, e.id + 1, darken, BPOST[0]); faceBoards((u, v) => W(hx1, Y + H * v, hz1 - (hz1 - hz0) * u), (hz1 - hz0) * HALF_TW * 1.12, H * HP, WOOD.plankR, e.id + 2, darken, BPOST[1]); bink([faceL[3], faceL[0], faceL[1], faceR[0], faceR[3]], 1.1); }
   for (const f of [faceL, faceR]) bpoly([f[0], f[1], boff(f[1], 0, -2.6), boff(f[0], 0, -2.6)], bsh(0.12));
-  { const f = F.ridgeX ? faceL : faceR; bpoly([f[3], f[2], boff(f[2], 0, 5), boff(f[3], 0, 5)], bsh(0.3)); }
+  { const f = F.ridgeX ? faceL : faceR; bpoly([f[3], f[2], boff(f[2], 0, 5), boff(f[3], 0, 5)], eaveShade(0.3)); } };
   // a gable end: the boards run on up it; inked only along its slopes (its foot is the wall's top, no seam there)
-  const bh = H / 5 * HP, gable = ([p, q, r], col) => { if (age >= 2) { bpoly([p, q, r], dk(AGE_WALLS[2][col === WOOD.plankL ? 'gl' : 'gr'])); const m = bmix(p, r, 0.5); bpoly([boff(m, -1.2, 0), boff(m, 1.2, 0), boff(q, 1.2, 0), boff(q, -1.2, 0)], dk('#57432e')); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], bsh(0.28)); return; }
+  const bh = H / 5 * HP, gable = ([p, q, r], col) => { if (age >= 2) { bpoly([p, q, r], dk(AGE_WALLS[2][col === WOOD.plankL ? 'gl' : 'gr'])); const m = bmix(p, r, 0.5); bpoly([boff(m, -1.2, 0), boff(m, 1.2, 0), boff(q, 1.2, 0), boff(q, -1.2, 0)], dk('#57432e')); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], eaveShade(0.28)); return; }
     poly([p, q, r], col, false);
-    { const k = L.rise * HP, n = Math.max(2, Math.round(k * 1.3 / 5.6)); X.save(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.closePath(); X.clip(); faceBoards((u, v) => [p[0] + (r[0] - p[0]) * u, p[1] + (r[1] - p[1]) * u - v * n * 5.6], Math.abs(r[0] - p[0]) * 1.12, n * 5.6, col, e.id + 4, darken, null); X.restore(); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], bsh(0.28)); return; }
+    { const k = L.rise * HP, n = Math.max(2, Math.round(k * 1.3 / 5.6)); X.save(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.closePath(); X.clip(); faceBoards((u, v) => [p[0] + (r[0] - p[0]) * u, p[1] + (r[1] - p[1]) * u - v * n * 5.6], Math.abs(r[0] - p[0]) * 1.12, n * 5.6, col, e.id + 4, darken, null); X.restore(); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], eaveShade(0.28)); return; }
     X.save(); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.closePath(); X.clip(); X.strokeStyle = 'rgba(0,0,0,0.2)'; X.lineWidth = 0.8; X.beginPath();
     for (let y = p[1] - bh; y > q[1] - 2 * bh; y -= bh) { X.moveTo(p[0], y); X.lineTo(r[0], y + (r[1] - p[1])); }
     X.stroke(); X.restore(); bpoly([p, q, r, boff(r, 0, 3.4), boff(q, 0, 4.6), boff(p, 0, 3.4)], bsh(0.28)); X.beginPath(); X.moveTo(...p); X.lineTo(...q); X.lineTo(...r); X.stroke(); };
+  const plL = age >= 2 ? AGE_WALLS[2].gl : WOOD.plankL, plR = age >= 2 ? AGE_WALLS[2].gr : WOOD.plankR;
+  if (!st) hutUp(); else if (yUp > Y) siteShell((x, z, h) => W(x, Y + h / HP, z), hb, (yUp - Y) * HP, { H: H * HP, R: L.rise * HP, end: F.ridgeX ? 'x1' : 'z1', L: plL, Rt: plR, cap: age >= 2 ? '#efe6d4' : '#c9a26c', skin: age >= 2 ? null : 'wood', bare: st.bare(roofAt), jag: st.jag }, darken,
+    () => { walls(); if (F.ridgeX) gable([W(hx1, top, hz0), W(hx1, R, (hz0 + hz1) / 2), W(hx1, top, hz1)], WOOD.plankR); else gable([W(hx0, top, hz1), W((hx0 + hx1) / 2, R, hz1), W(hx1, top, hz1)], WOOD.plankL); });
   const thatch = age === 0, far = thatch ? THATCH_2D_DARK : shadeHex(tc, 0.72), pt = q => ({ x: q[0], y: q[1] });
   const near = (r0, r1, e1, e0, col) => { if (!(thatch)) poly([e0, e1, r1, r0], thatch ? THATCH_2D : col); if (!(thatch)) { broof(r0, r1, e1, e0); bpath([e0, e1, r1, r0]); X.stroke(); }
     if (thatch) { drawThatch2D(pt(r0), pt(r1), pt(e1), pt(e0), e.id, tc, darken, true, {cut:'b'}); X.strokeStyle = '#000'; X.lineWidth = 1.1; } else drawShingles2D(r0, r1, e1, e0); };   // (the ridge roll leaves its colour on the pen)
-  const door = () => { };
+  const drop = f => sitePiece(st, roofAt, f);   // (going up, only its slopes come down: the gable is the wall's, and stands)
   if (F.ridgeX) { const zm = (hz0 + hz1) / 2, a = hx0 - ov, b = hx1 + ov;
-    const back  = thatch; if (!back) poly([W(a, top, hz0 - ov), W(b, top, hz0 - ov), W(b, R, zm), W(a, R, zm)], far);
-    X.strokeStyle = '#000'; X.lineWidth = 1.1; gable([W(hx1, top, hz0), W(hx1, R, zm), W(hx1, top, hz1)], WOOD.plankR); door(); if (back) thatchArt(W(a, R, zm), W(b, R, zm), W(b, top, hz0 - ov), W(a, top, hz0 - ov), e.id + 5, tc, darken, false, { lit: false, far: true, cut: 'b' }); if (back) thatchVerge(W(b, top, hz1 + ov), W(b, R, zm), W(b, top, hz0 - ov), e.id + 6, darken, W(hx1, Y, hz1)[0], W(hx1, Y, hz0)[0], true);
-    near(W(a, R, zm), W(b, R, zm), W(b, top, hz1 + ov), W(a, top, hz1 + ov), tc);
+    const back = thatch; drop(() => { if (!back) poly([W(a, top, hz0 - ov), W(b, top, hz0 - ov), W(b, R, zm), W(a, R, zm)], far); });
+    if (!st || st.p >= roofAt) {   // (over the far slope)
+      X.strokeStyle = '#000'; X.lineWidth = 1.1; bareWalls(!!st && st.bare(roofAt), () => gable([W(hx1, top, hz0), W(hx1, R, zm), W(hx1, top, hz1)], WOOD.plankR)); }
+    drop(() => { if (back) thatchArt(W(a, R, zm), W(b, R, zm), W(b, top, hz0 - ov), W(a, top, hz0 - ov), e.id + 5, tc, darken, false, { lit: false, far: true, cut: 'b' }); if (back) thatchVerge(W(b, top, hz1 + ov), W(b, R, zm), W(b, top, hz0 - ov), e.id + 6, darken, W(hx1, Y, hz1)[0], W(hx1, Y, hz0)[0], true);
+    near(W(a, R, zm), W(b, R, zm), W(b, top, hz1 + ov), W(a, top, hz1 + ov), tc); });
   } else { const xm = (hx0 + hx1) / 2, a = hz0 - ov, b = hz1 + ov;
-    const back  = thatch; if (!back) poly([W(hx0 - ov, top, a), W(hx0 - ov, top, b), W(xm, R, b), W(xm, R, a)], far);
-    X.strokeStyle = '#000'; X.lineWidth = 1.1; gable([W(hx0, top, hz1), W(xm, R, hz1), W(hx1, top, hz1)], WOOD.plankL); door(); if (back) thatchArt(W(xm, R, a), W(xm, R, b), W(hx0 - ov, top, b), W(hx0 - ov, top, a), e.id + 5, tc, darken, false, { lit: false, far: true, cut: 'b' }); if (back) thatchVerge(W(hx1 + ov, top, b), W(xm, R, b), W(hx0 - ov, top, b), e.id + 6, darken, W(hx0, Y, hz1)[0], W(hx1, Y, hz1)[0], true);
-    near(W(xm, R, a), W(xm, R, b), W(hx1 + ov, top, b), W(hx1 + ov, top, a), shadeHex(tc, 0.85)); }
-  if (!e.complete) return;
+    const back = thatch; drop(() => { if (!back) poly([W(hx0 - ov, top, a), W(hx0 - ov, top, b), W(xm, R, b), W(xm, R, a)], far); });
+    if (!st || st.p >= roofAt) {   // (over the far slope)
+      X.strokeStyle = '#000'; X.lineWidth = 1.1; bareWalls(!!st && st.bare(roofAt), () => gable([W(hx0, top, hz1), W(xm, R, hz1), W(hx1, top, hz1)], WOOD.plankL)); }
+    drop(() => { if (back) thatchArt(W(xm, R, a), W(xm, R, b), W(hx0 - ov, top, b), W(hx0 - ov, top, a), e.id + 5, tc, darken, false, { lit: false, far: true, cut: 'b' }); if (back) thatchVerge(W(hx1 + ov, top, b), W(xm, R, b), W(hx0 - ov, top, b), e.id + 6, darken, W(hx0, Y, hz1)[0], W(hx1, Y, hz1)[0], true);
+    near(W(xm, R, a), W(xm, R, b), W(hx1 + ov, top, b), W(hx1 + ov, top, a), shadeHex(tc, 0.85)); }); }
   // the drying racks: two posts and a bar, the fish hung from it head down, each on its string
   const rack = ([u0, v, u1]) => {
     // back to front: the far post, the bar, the fish far to near, the near post
@@ -810,7 +1033,7 @@ function drawDock2D(e, sx, sy, darken, tc, age = 1){
   const cask = ([u, v, r]) => { const [x, z] = F.T(u, v), c = W(x, Y, z), w = r * HALF_TW * 1.6, h = r * HP * 2.5, B = () => { X.beginPath(); X.moveTo(c[0] - w * 0.86, c[1] - h); X.quadraticCurveTo(c[0] - w * 1.16, c[1] - h * 0.5, c[0] - w * 0.86, c[1]); X.ellipse(c[0], c[1], w * 0.86, w * 0.43, 0, Math.PI, 0, true); X.quadraticCurveTo(c[0] + w * 1.16, c[1] - h * 0.5, c[0] + w * 0.86, c[1] - h); X.closePath(); };
     X.save(); X.fillStyle = bsh(0.2); X.beginPath(); X.ellipse(c[0] + w * 0.8, c[1] + 0.3, w * 1.1, w * 0.5, 0, 0, 7); X.fill(); B(); X.fillStyle = dk('#9a7045'); X.fill(); X.save(); X.clip(); X.fillStyle = bsh(0.22); X.fillRect(c[0] + w * 0.3, c[1] - h - w, w * 2, h + 2 * w); X.strokeStyle = dk('#4d4238'); X.lineWidth = 1.2; for (const k of [0.26, 0.74]) { X.beginPath(); X.ellipse(c[0], c[1] - h * k, w * 1.02, w * 0.48, 0, 0, Math.PI); X.stroke(); } X.restore();
     X.strokeStyle = '#000'; X.lineWidth = 1.1; B(); X.stroke(); X.beginPath(); X.ellipse(c[0], c[1] - h, w * 0.86, w * 0.43, 0, 0, Math.PI * 2); X.fillStyle = dk('#bd9562'); X.fill(); X.stroke(); X.restore(); };
-  { X.strokeStyle = '#000'; X.lineWidth = 1.1; const q = L.racks.map(r => ({ d: depth((r[0] + r[2]) / 2, r[1]), draw: () => rack2(r) })).concat([[1.12, 2.62, 0.075], [1.34, 2.52, 0.06]].map(b => ({ d: depth(b[0], b[1]), draw: () => cask(b) })), moor.slice(1).map(m => ({ d: depth(...m), draw: () => pile(...m, MH, 0.052, true) })));
+  { X.strokeStyle = '#000'; X.lineWidth = 1.1; const q = L.racks.map(r => ({ d: depth((r[0] + r[2]) / 2, r[1]), draw: () => sitePiece(st, 0.5 + 0.1 * (r[0] > 1.5), () => rack2(r), true) })).concat([[1.12, 2.62, 0.075], [1.34, 2.52, 0.06]].map(b => ({ d: depth(b[0], b[1]), draw: () => sitePiece(st, 0.7 + (b[0] - 1.12) * 0.3, () => cask(b), true) })), moor.slice(1).map(m => ({ d: depth(...m), draw: () => pile(...m, MH, 0.052, true) })));
     for (const s of q.sort((a, b) => a.d - b.d)) s.draw(); return; }
   const props = L.racks.map(r => ({ d: depth((r[0] + r[2]) / 2, r[1]), draw: () => rack(r) })).concat(L.barrels.map(b => ({ d: depth(b[0], b[1]), draw: () => barrel(b) })));
   for (const q of props.sort((a, b) => a.d - b.d)) q.draw();
@@ -1078,7 +1301,7 @@ function fortBlock(sx, cy, hw, ph, mat, cap, darken, seed, lift = null, crown = 
 function fortCrown(sx, cy, hw, ph, darken){ const w = 4.4, d = hw - w; for (const [ox, oy] of [[0, -d / 2], [-d, 0], [d, 0], [0, d / 2]]) drawMerlonBlock(sx + ox, cy + oy - ph - w / 2, w, w / 2, 6, FORT.stone[0], FORT.stone[1], FORT.stone[2], FORT.stone[2], darken, true); }
 // …or its roof: four tiled slopes out over the walls, a lip along the eave, their shade on the walls
 function fortRoof(sx, cy, hw, ph, rise, tc, tcD, darken){ const dk = c => darken ? darkenColor(c) : c, o = hw + 3, y = cy - ph + 1.5, A = [sx, y - rise], L = [sx - o, y], B = [sx, y + o / 2], R = [sx + o, y], lip = q => [q[0], q[1] + 1.8], hd = hw / 2;
-  bpoly([[sx - hw, cy - ph], [sx, cy + hd - ph], [sx + hw, cy - ph], [sx + hw, cy - ph + 7], [sx, cy + hd - ph + 7], [sx - hw, cy - ph + 7]], bsh(0.28));
+  bpoly([[sx - hw, cy - ph], [sx, cy + hd - ph], [sx + hw, cy - ph], [sx + hw, cy - ph + 7], [sx, cy + hd - ph + 7], [sx - hw, cy - ph + 7]], eaveShade(0.28));
   bpoly([L, B, lip(B), lip(L)], dk(shadeHex2(tc, 0.72))); bpoly([B, R, lip(R), lip(B)], dk(shadeHex2(tcD, 0.72)));
   for (const [c, E] of [[tc, L], [tcD, R]]) { bpoly([A, B, E], dk(c)); broof(A, A, B, E, 4); drawShingles2D(A, A, B, E, 4); }
   softEdge(A, B); bink([A, L, lip(L), lip(B), lip(R), R, A]); }
@@ -1185,7 +1408,7 @@ function drawIsoBox(at, u0, v0, u1, v1, y0, y1, cL, cR, cT, darken, under = 0){
   X.beginPath(); X.moveTo(...W1); X.lineTo(...S1); X.lineTo(...E1); X.stroke();
   const band = (ya, yb, fill) => { X.fillStyle = fill; X.beginPath(); X.moveTo(...P(u0, v1, yb)); X.lineTo(...P(u1, v1, yb)); X.lineTo(...P(u1, v0, yb)); X.lineTo(...P(u1, v0, ya)); X.lineTo(...P(u1, v1, ya)); X.lineTo(...P(u0, v1, ya)); X.closePath(); X.fill(); };
   if (h > 10) band(y0, y0 + h * 0.2, 'rgba(0,0,0,0.10)');   // (drawBuildingBlock's: the foot of the wall a little darker)
-  if (under) band(y1 - under, y1, bsh(0.3));
+  if (under) band(y1 - under, y1, eaveShade(0.3));
   else { X.strokeStyle = 'rgba(255,255,255,0.18)'; X.beginPath(); X.moveTo(...P(u0, v1, y1 - 1.5)); X.lineTo(...P(u1, v1, y1 - 1.5)); X.lineTo(...P(u1, v0, y1 - 1.5)); X.stroke(); }
   X.restore();
   X.strokeStyle = '#000'; X.lineWidth = 1.3; X.lineJoin = 'round';   // (the hard outline: the silhouette and the near corner)
@@ -1202,12 +1425,29 @@ function castleMerlonSpots(q){
   for (let i = 0; i <= nv; i++) { const vv = v0 + s + (v1 - v0 - 2 * s) * i / nv; if (on('u0')) add(u0 + s, vv); if (on('u1')) add(u1 - s, vv); }
   return out.sort((a, b) => (a[0] + a[1]) - (b[0] + b[1]));
 }
-const CASTLE_MERLON = 0.2;
+const CASTLE_MERLON = 0.2, CASTLE_SUNK = 2;
+// A tower's floor, CASTLE_SUNK px down inside its battlements: the far walls' inner faces, the floor
+function castleFloor(q, at, cL, cR, darken){
+  const m = CASTLE_MERLON + 0.02, [u0, v0, u1, v1] = [q.b[0] + m, q.b[1] + m, q.b[2] - m, q.b[3] - m], dk = c => darken ? darkenColor(c) : c, P = (u, v, h = 0) => { const [x, y] = at(u, v); return [x, y - q.y1 + h]; }, D = CASTLE_SUNK;
+  X.save(); bpath([P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)]); X.clip();
+  bpoly([P(u0, v0, D), P(u1, v0, D), P(u1, v1, D), P(u0, v1, D)], dk('#e0d7c4'));
+  bpoly([P(u0, v0), P(u1, v0), P(u1, v0, D), P(u0, v0, D)], dk(shadeHex(cL, 0.88))); bpoly([P(u0, v0), P(u0, v1), P(u0, v1, D), P(u0, v0, D)], dk(shadeHex(cR, 0.88)));
+  X.restore();
+}
+// The shadows its merlons throw across the top, away from the light (along +u, as the chimneys'), in one tone where they meet
+const castleMerlonsLeft = (q, left) => left >= 1 ? castleMerlonSpots(q) : castleMerlonSpots(q).filter(([u, v]) => tileHash(Math.round(u * 20), Math.round(v * 20), 5) * 0.98 < left);   // (a damaged Castle's fall one by one)
+function castleMerlonShade(q, at, left = 1){
+  if (shapeOnly()) return;
+  const [u0, v0, u1, v1] = q.b, s = CASTLE_MERLON / 2, L = 0.3, P = (u, v) => { const [x, y] = at(u, v); return [x, y - q.y1]; };
+  X.save(); bpath([P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)]); X.clip(); X.beginPath();
+  for (const [u, v] of castleMerlonsLeft(q, left)) { [P(u - s, v - s), P(u + s + L, v - s), P(u + s + L, v + s), P(u - s, v + s)].forEach((p, i) => i ? X.lineTo(...p) : X.moveTo(...p)); X.closePath(); }
+  X.fillStyle = bsh(0.28); X.fill(); X.restore();
+}
 // near: null all of them, false only the far half (behind its middle), true only the near half; crew: who stands among
 // them ([u, v, draw]), each drawn in its place back to front
-function castleMerlons(q, at, cL, cR, cT, darken, near = null, crew = []){
+function castleMerlons(q, at, cL, cR, cT, darken, near = null, crew = [], left = 1){
   const w = CASTLE_MERLON * HALF_TW, mid = (q.b[0] + q.b[1] + q.b[2] + q.b[3]) / 2;   // (a square s tiles across: s × HALF_TW either side on screen)
-  const items = castleMerlonSpots(q).filter(([u, v]) => near === null || (u + v >= mid) === near).concat(crew).sort((a, b) => a[0] + a[1] - b[0] - b[1]);
+  const items = castleMerlonsLeft(q, left).filter(([u, v]) => near === null || (u + v >= mid) === near).concat(crew).sort((a, b) => a[0] + a[1] - b[0] - b[1]);
   for (const [u, v, draw] of items) { if (draw) { draw(); continue; } const [mx, my] = at(u, v); drawMerlonBlock(mx, my - q.y1 - w / 2, w, w / 2, 7, cL, cR, cT, cT, darken); }
 }
 // One merlon block: two wall faces + a two-tone cap. Hard-outlined on
@@ -1296,6 +1536,10 @@ const CASTLE_PARTS = [
 // b = 51), heights as fractions of the hall wall. Two storeys split by a timber rail (railV): windows in the upper one,
 // the shields hung low on the studs between them.
 // Dark: planks under thatch, a stake stockade; Feudal: plaster and half-timber; Castle: the lower storey stone, flush.
+// (going up, both views: when its fence's post at (a, b) goes in — round the yard from the hall's near end; hard
+// by the hall, once the scaffold is out of its way — and its rail i, far: the far end's)
+const fenceRailWhen = (i, far) => 0.98 + 0.006 * i + (far ? 0.003 : 0);
+const fenceWhen = (a, b) => b < 20 ? 0.974 : 0.06 + 0.4 / 136 * (a === -30 ? b - 13 : a === 30 ? 149 - b : 68 + a);
 const BARRACKS_ART = {
   windows: [-20, 0, 20], winV: [0.62, 0.18], winW: 4.8,
   shields: [-10, 10], shieldV: 0.27, shieldR: 3,
@@ -1417,7 +1661,7 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
   const Q = (x, h, z) => [sx + (x - z) * s, sy + (x + z) * s / 2 - h];
   const dk = c => darken ? darkenColor(c) : c, wood = a === 0;
   const cOut = a >= 1 ? 0.1 : 0;   // (the cloths hang from under the beam round the keep: from its outer face, Feudal on)
-  const keepH = 74, hK = a === 1 ? 40 : 36, hO = 30, rimW = mid * 10 / 96 * (a === 1 ? 0.6 : 1), rimD = 5, F = keepH - rimD;
+  const st = siteStage(e), keepH = 74, hK = a === 1 ? 40 : 36, hO = 30, rimW = mid * 10 / 96 * (a === 1 ? 0.6 : 1), rimD = 5, F = keepH - rimD;
   const path = (pts, closed = true) => { X.beginPath(); pts.forEach((p, i) => i ? X.lineTo(p[0], p[1]) : X.moveTo(p[0], p[1])); if (closed) X.closePath(); };
   const fill = (pts, c) => { path(pts); X.fillStyle = c; X.fill(); };
   const ink = (pts, closed = true, c = '#000', w = 1.3) => { path(pts, closed); X.strokeStyle = c; X.lineWidth = w; X.lineJoin = 'round'; X.stroke(); };
@@ -1509,11 +1753,14 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
   // the garrison up on the deck: drawn after it, before the near parapet (logs, merlons) that stands in front of them
   const crew = () => { if (e.complete && e.garrison && e.garrison.length) drawRoofArchers2D(e, sx, sy, tcS, { top: keepH, inset: (mid - 2 * rimW) / mid, depth: rimD, hp: 5 }); };
   if (part !== 'front') {
-    fill([Q(0, 0, 0), Q(mid, 0, 0), Q(mid, 0, mid), Q(0, 0, mid)], dk('#b7ad97')); ink([Q(0, 0, 0), Q(mid, 0, 0), Q(mid, 0, mid), Q(0, 0, mid)]);   // the keep's paving
+    if (!st) fill([Q(0, 0, 0), Q(mid, 0, 0), Q(mid, 0, mid), Q(0, 0, mid)], dk('#b7ad97')); ink([Q(0, 0, 0), Q(mid, 0, 0), Q(mid, 0, mid), Q(0, 0, mid)]);   // the keep's paving
 
-    {
+    { // (going up: its walls in a scaffold at their full thickness, their deck in them at the top — nothing dropped on — the cloths once they reach the beam)
+      const sc = st ? siteScaffold(st, (x, z, h) => Q(x, h, z), [0, 0, mid, mid], keepH, SITE_WALLS, darken, U) : null, yT = (keepH + (a >= 2 ? 7 : 0)) * (st ? st.rise : 1), y = Math.min(keepH, yT), up = y >= keepH && !(st && st.ruin);   // (yT: with the Castle's merlons)
       const sY = hK - 0.02 * U, stoneAge = a >= 2;
       const wL = wood ? WOOD.plankL : stoneAge ? '#c7bea9' : '#f0e4c6', wR = wood ? WOOD.plankR : stoneAge ? '#a9a18f' : '#d6c9a8';
+      const winU = wood ? [0.5] : stoneAge ? [0.27, 0.73] : [0.28, 0.72], winV = a === 1 ? 0.75 : 0.68, winW = (wood ? 8 : 6) / 32 * W / 3;
+      const walls = () => {
       fill(quad('L', 0, mid, 0, keepH), dk(wL)); fill(quad('R', 0, mid, 0, keepH), dk(wR));
       if (!stoneAge) for (const f of ['L', 'R']) { const L = f === 'L', P = (u, v) => onF(f, L ? mid * u : mid - mid * u, keepH * v);
         if (wood) {   // (a big wall, kept plain: a few wide even boards, a post at each end)
@@ -1522,7 +1769,7 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
         else { facePlaster(P, L ? AGE_WALLS[1].gl : AGE_WALLS[1].gr, darken); const y0 = sY, y1 = keepH - 5; for (const [u0, u1] of [[0, 0.05], [0.475, 0.525], [0.95, 1]]) fill(quad(f, mid * u0, mid * u1, y0, y1), dk(L ? WOOD.beam : shadeHex(WOOD.beam, 0.88))); } }
       if (stoneAge) { stone('L', 0, mid, 0, keepH); stone('R', 0, mid, 0, keepH); }
       
-      { const s0 = bsh(0.26), pq = rimW;
+      { const s0 = eaveShade(0.26), pq = rimW;
         if (a === 1) for (const f of ['L', 'R']) fill(quad(f, 0, mid, keepH - 11.5, keepH - 6), s0);   // (under the top plate)
         if (a >= 2) { fill(quad('L', pq, pq + 0.1, hK + 6, keepH), s0); fill(quad('R', mid - pq - 0.1, mid - pq, hK + 6, keepH), s0); } }
       if (a === 1) {   // the stone ground storey, a hair proud, up to where the cloths meet the keep
@@ -1531,35 +1778,41 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
         stone('L', -d, mid + d, 0, sY, 7, 0.42, d); stone('R', -d, mid + d, 0, sY, 7, 0.42, d);
       }
       // the windows: two a face (Dark: one, between its studs)
-      for (const f of ['L', 'R']) for (const u of wood ? [0.5] : stoneAge ? [0.27, 0.73] : [0.28, 0.72]) win(f, mid * u, keepH * (a === 1 ? 0.75 : 0.68), (wood ? 8 : 6) / 32 * W / 3, 14);
+      for (const f of ['L', 'R']) for (const u of winU) win(f, mid * u, keepH * winV, winW, 14);
       // the outline of the walls (the box's silhouette and its front corner)
       ink([Q(0, 0, mid), Q(mid, 0, mid), Q(mid, 0, 0), Q(mid, keepH, 0), Q(0, keepH, 0), Q(0, keepH, mid)]);
       softEdge(Q(mid, 0, mid), Q(mid, keepH, mid));
-      if (a === 1) ringBand(keepH - 6, keepH, ['#5e4330', '#4d3727', '#7a5a40'], true);   // (its top the rim's planks: one band round the deck)   // Feudal: the storey framed by a plate round its top (the 3D's)
       if (stoneAge) {   // a team shield centred on each face: the team's colour, gold quarters
         const w = 8 / U, h = 10, y0 = (WIN_H[2]) - h / 2;
         for (const f of ['L', 'R']) { const c = mid / 2, o = 0.012;
           fill(quad(f, c - w / 2, c + w / 2, y0, y0 + h, o), dk(f === 'L' ? tc : tcD));
           fill(quad(f, c, c + w / 2, y0 + h / 2, y0 + h, o), dk(f === 'L' ? '#e6c34a' : '#c9a838')); fill(quad(f, c - w / 2, c, y0, y0 + h / 2, o), dk(f === 'L' ? '#e6c34a' : '#c9a838')); }
       }
-      // the top: the rim round the recessed deck (Feudal planks, Castle plain stone)
-      const mH = 7, q = rimW - 0.03, pd = 0.025;
+      };
+      if (sc) sc(true);
+      if (!up) siteShell((x, z, h) => Q(x, h, z), [0, 0, mid, mid], y, { H: keepH, th: rimW, L: wL, Rt: wR, cap: wood ? '#c8a878' : stoneAge ? '#cdc4b0' : '#e6dcc6',
+        skin: wood ? 'wood' : stoneAge ? 'stone' : (P, W, H) => { const k = sY / H, S = (u, v) => P(u, v * k); bpoly(facePatch(S, 0, 1, 0, 1), dk('#c4bba8')); faceStones(S, W, sY, null, 5, darken, 8, 13); bpoly(facePatch(P, 0, 1, k, 1), dk('#6e5040')); for (let i = 1; i < 4; i++) bpoly(facePatch(P, 0, 1, k + (1 - k) * i / 4, k + (1 - k) * i / 4 + 1.1 / H), bsh(0.2)); },
+        wins: winU.map(u => { const w = winW / mid / 2, h = keepH * winV; return [u - w, u + w, (h - 7) / keepH, (h + 7) / keepH]; }), bare: true, jag: st.jag }, darken, walls); else walls();
+      // the top: a plate round it (Feudal), the rim round the recessed deck (Castle plain stone)
+      const mH = yT - keepH, q = rimW - 0.03, pd = 0.025, foot = Math.min(keepH, yT);
       const pier = (cx, cz) => { const ux = cx ? -1 : 1, uz = cz ? -1 : 1;   // a corner pier, a little proud of both walls, up through the corner merlon
         const x0 = Math.min(cx - ux * pd, cx + ux * q), x1 = Math.max(cx - ux * pd, cx + ux * q), z0 = Math.min(cz - uz * pd, cz + uz * q), z1 = Math.max(cz - uz * pd, cz + uz * q);
         // its faces as far as they show: a side face turned inward runs inside the keep below the rim, so only its
         // proud sliver shows there (above the rim, beside the merlons, all of it)
-        const top = keepH + mH, inX = x1 < mid - 1e-6, inZ = z1 < mid - 1e-6, cL = '#e4ddcc', cR = '#c6bfae';
-        const back = inX && inZ, h0 = back ? keepH : 0;   // (the far pier: only its top, above the rim)
-        const fL = inZ && !back ? [Q(mid, 0, z1), Q(x1, 0, z1), Q(x1, top, z1), Q(x0, top, z1), Q(x0, keepH, z1), Q(mid, keepH, z1)] : [Q(x0, h0, z1), Q(x1, h0, z1), Q(x1, top, z1), Q(x0, top, z1)];
-        const fR = inX && !back ? [Q(x1, 0, mid), Q(x1, 0, z1), Q(x1, top, z1), Q(x1, top, z0), Q(x1, keepH, z0), Q(x1, keepH, mid)] : [Q(x1, h0, z1), Q(x1, h0, z0), Q(x1, top, z0), Q(x1, top, z1)];
+        const top = yT, inX = x1 < mid - 1e-6, inZ = z1 < mid - 1e-6, cL = '#e4ddcc', cR = '#c6bfae';
+        const back = inX && inZ, h0 = back ? foot : 0;   // (the far pier: only its top, above the rim)
+        const fL = inZ && !back ? [Q(mid, 0, z1), Q(x1, 0, z1), Q(x1, top, z1), Q(x0, top, z1), Q(x0, foot, z1), Q(mid, foot, z1)] : [Q(x0, h0, z1), Q(x1, h0, z1), Q(x1, top, z1), Q(x0, top, z1)];
+        const fR = inX && !back ? [Q(x1, 0, mid), Q(x1, 0, z1), Q(x1, top, z1), Q(x1, top, z0), Q(x1, foot, z0), Q(x1, foot, mid)] : [Q(x1, h0, z1), Q(x1, h0, z0), Q(x1, top, z0), Q(x1, top, z1)];
         const sil = back ? [Q(x0, h0, z1), Q(x1, h0, z1), Q(x1, h0, z0), Q(x1, top, z0), Q(x0, top, z0), Q(x0, top, z1)]
-          : inX ? [Q(x0, 0, z1), Q(x1, 0, z1), Q(x1, 0, mid), Q(x1, keepH, mid), Q(x1, keepH, z0), Q(x1, top, z0), Q(x0, top, z0), Q(x0, top, z1)]
-          : inZ ? [Q(mid, 0, z1), Q(x1, 0, z1), Q(x1, 0, z0), Q(x1, top, z0), Q(x0, top, z0), Q(x0, top, z1), Q(x0, keepH, z1), Q(mid, keepH, z1)]
+          : inX ? [Q(x0, 0, z1), Q(x1, 0, z1), Q(x1, 0, mid), Q(x1, foot, mid), Q(x1, foot, z0), Q(x1, top, z0), Q(x0, top, z0), Q(x0, top, z1)]
+          : inZ ? [Q(mid, 0, z1), Q(x1, 0, z1), Q(x1, 0, z0), Q(x1, top, z0), Q(x0, top, z0), Q(x0, top, z1), Q(x0, foot, z1), Q(mid, foot, z1)]
           : [Q(x0, 0, z1), Q(x1, 0, z1), Q(x1, 0, z0), Q(x1, top, z0), Q(x0, top, z0), Q(x0, top, z1)];
         return { k: x0 + z0 + q, f: () => { fill(fL, dk(cL)); fill(fR, dk(cR)); fill([Q(x0, top, z1), Q(x1, top, z1), Q(x1, top, z0), Q(x0, top, z0)], dk('#ece6d8'));
           if (!inZ) { X.save(); path(fL); X.clip(); stone('L', x0, x1, 0, top, 9, 0.3, z1 - mid); X.restore(); }
           if (!inX) { X.save(); path(fR); X.clip(); stone('R', z0, z1, 0, top, 9, 0.3, x1 - mid); X.restore(); }
           ink(sil, true, '#000', 1.1); } }; };
+      const crown = () => {
+      if (a === 1) ringBand(keepH - 6, keepH, ['#5e4330', '#4d3727', '#7a5a40'], true);   // (its top the rim's planks: one band round the deck)   // Feudal: the storey framed by a plate round its top (the 3D's)
       if (stoneAge) pier(0, 0).f();   // (the far one: the deck hides all but its top)
       if (stoneAge) deckTop('#cdc4b0', '#cdc4b0', '#b3ab98'); else if (wood) deckTop('#c8a878', WOOD.plankL, WOOD.plankR); else deckTop('#7a5a40', '#7a5a40', '#664a34');
       crew();
@@ -1567,7 +1820,7 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
       if (stoneAge) {   // merlons on the rim, one piece with the walls (no seam at their foot), and the corner piers rising through
         // the corner ones; drawn back to front
         const parts = [];
-        for (const m of [1, 2]) { const t = (mid - rimW) * m / 3; parts.push([t, 0], [0, t], [t, mid - rimW], [mid - rimW, t]); }
+        if (mH > 0.5) for (const m of [1, 2]) { const t = (mid - rimW) * m / 3; parts.push([t, 0], [0, t], [t, mid - rimW], [mid - rimW, t]); }
         const all = parts.map(([x0, z0]) => ({ k: x0 + z0 + rimW, f: () => {
           const x1 = x0 + rimW, z1 = z0 + rimW, a0 = Q(x0, keepH, z1), b0 = Q(x1, keepH, z1), c0 = Q(x1, keepH, z0), a1 = Q(x0, keepH + mH, z1), b1 = Q(x1, keepH + mH, z1), c1 = Q(x1, keepH + mH, z0), d1 = Q(x0, keepH + mH, z0);
           const lC = z1 >= mid - 1e-6 ? wL : '#cdc4b0', rC = x1 >= mid - 1e-6 ? wR : '#b3ab98';   // (an outer face is the wall's own)
@@ -1575,13 +1828,16 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
           ink([a0, a1, d1, c1, c0], false); ink([a1, b1, c1], false); ink([b0, b1], false); } }));
         for (const [cx, cz] of [[mid, 0], [0, mid], [mid, mid]]) all.push(pier(cx, cz));
         all.sort((p, q2) => p.k - q2.k).forEach(p => p.f());
-      }
+      } };
+      if (up) crown(); else if (st.ruin) crumblePiece(st.ruin, 0.99, crown); else if (stoneAge) for (const [cx, cz] of [[0, 0], [mid, 0], [0, mid], [mid, mid]]) pier(cx, cz).f();
       { const d = a >= 2 ? 0.025 : a === 1 ? 0.012 : 0, front = h => [Q(-d, 0, mid + d), Q(mid + d, 0, mid + d), Q(mid + d, 0, -d), Q(mid + d, h, -d), Q(mid + d, h, mid + d), Q(-d, h, mid + d)];
-        fill(front(hK - 1.75), bsh(0.24)); fill(front(6), bsh(0.12)); }
+        if (!st || (wood ? !st.bare(0.47) : y >= hK + 6)) fill(front(hK - 1.75), bsh(0.24));   // (under the cloths, or the beam they hang from)
+         if (y >= 6) fill(front(6), bsh(0.12)); }
       // the beam each cloth hangs from, along the wall (Feudal a timber, Castle a stone ledge)
-      if (!wood) {
+      if (!wood && y >= hK + 6) {
       ringBand(hK, hK + 6, a === 1 ? ['#5e4330', '#4d3727', '#6e5040'] : ['#d8d0bd', '#bab29f', '#e2dbca'], false);
       }
+      if (sc) sc(false);
     }
 
     // Under each cloth: posts at its eave corners (its frame taken to run just under the cloth), the goods
@@ -1592,14 +1848,14 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
     const items = [];
     for (const side of [0, 1]) {   // 0: the right cloth (x past the keep), 1: the left (z past it); P(along the eave, out from the keep)
       const P = (v, w2) => side ? [v, w2] : [w2, v], L = mid - 2 * pi - 0.5, G = t => P(pi + 0.25 + L * t, W - 0.32);
-      const add = (xz, f) => items.push({ k: xz[0] + xz[1], f });
-      if (a >= 2) for (const v of [pi, mid - pi]) { const [px, pz] = P(v, W - pi); add([px, pz - 0.01], () => box(px - 0.08, pz - 0.08, px + 0.08, pz + 0.08, 0, 0.16 * U, '#d6cdbb', '#b8b0a0', '#e0d8c8', 'hull')); }
-      for (const v of [pi, mid - pi]) { const [px, pz] = P(v, W - pi); add([px, pz], () => round(px, pz, ps, ps, a >= 2 ? 0.16 * U : 0, under(W - mid - pi, v) + 1, postC, null)); }   // (each up into the cloth where it stands; Castle: from its plinth's top)
+      const add = (xz, f) => items.push({ k: xz[0] + xz[1], f }), stand = (xz, h, f) => add(xz, () => sitePost(st, tcPostWhen(...xz), Q(xz[0], 0, xz[1])[1] + 4, h, f));   // (stand: a post, h px tall)
+      if (a >= 2) for (const v of [pi, mid - pi]) { const [px, pz] = P(v, W - pi); stand([px, pz - 0.01], hO, () => box(px - 0.08, pz - 0.08, px + 0.08, pz + 0.08, 0, 0.16 * U, '#d6cdbb', '#b8b0a0', '#e0d8c8', 'hull')); }
+      for (const v of [pi, mid - pi]) { const [px, pz] = P(v, W - pi); stand([px, pz], hO, () => round(px, pz, ps, ps, a >= 2 ? 0.16 * U : 0, under(W - mid - pi, v) + 1, postC, null)); }   // (each up into the cloth where it stands; Castle: from its plinth's top)
       // the goods
       const barrel = t => { const [x, z] = G(t); add([x, z], () => round(x, z, 0.13, 0.13, 0, 0.31 * U, '#a9804e', '#c9a273')); };
       const sack = (t, col) => { const [x, z] = G(t); add([x, z], () => round(x, z, 0.14, 0.075, 0, 0.24 * U, col, shadeHex(col, 1.05))); };
       const crate = (t, h = 0.27) => { const [x, z] = G(t); add([x, z], () => box(x - h / 2, z - h / 2, x + h / 2, z + h / 2, 0, h * U, '#c9a26e', '#a8834f', '#dbb987', 'hull')); };
-      { const put = (v, f) => { const [x, z] = P(v, W - 0.4); add([x, z], () => f(...Q(x, 0, z), x, z)); };
+      { const put = (v, f) => { const [x, z] = P(v, W - 0.4); add([x, z], () => sitePiece(st, 0.22 + v * 0.17, () => f(...Q(x, 0, z), x, z), true)); };
         if (!side) { put(0.34, (x, y) => gCask(x, y, 7, 14.5, darken)); put(0.76, (x, y) => gCask(x, y, 7, 14.5, darken)); put(1.18, (x, y) => wood ? gSack(x, y, 7, 11, '#e3d3a8', darken) : gAnvil(x, y, darken)); }
         else { if (wood) put(0.44, (X0, Y0, x, z) => { const r = 4.2, R = r / U; for (const [dz, h] of [[-R, r], [R, r], [0, r * (1 + Math.sqrt(3))]]) gLog(Q(x - 0.27, h, z + dz), Q(x + 0.27, h, z + dz), r, darken, '#8a5a3a'); });
           else { put(0.38, (x, y) => gCrate(x, y, 5.8, 5.8, 11, darken)); put(0.82, (x, y) => gCrate(x, y, 4.6, 4.6, 8.6, darken)); }
@@ -1615,9 +1871,8 @@ function drawTC2D(e, sx, sy, tcS, part, a, tc, tcD, darken){
     items.sort((p, q2) => p.k - q2.k).forEach(it => it.f());
   }
   if (part !== 'back') {
-    drawTCAnnexRoof(sx, sy, -1, tc, tcD, darken, { hK, hO, soft: 0.45, out: [-s * cOut, s * cOut / 2] });
-    drawTCAnnexRoof(sx, sy, +1, tc, tcD, darken, { hK, hO, soft: 0.45, out: [s * cOut, s * cOut / 2] });
-    if (e.complete) drawWavingFlag(sx, sy, F - 26, dk(tc), dk(tcD), a >= 2 ? keepH + 28 - F : 42);
+    for (const o of [-1, 1]) sitePiece(st, 0.47 + (o > 0 ? 0.03 : 0), () => drawTCAnnexRoof(sx, sy, o, tc, tcD, darken, { hK, hO, soft: 0.45, out: [o * s * cOut, s * cOut / 2] }));
+    if (e.complete && flagStands(st)) drawWavingFlag(sx, sy, F - 26, dk(tc), dk(tcD), a >= 2 ? keepH + 28 - F : 42);
   }
 }
 // A TC's garrisoned villagers up on its keep (render-units' roofCrew: where each stands, walking, aiming), as
@@ -1743,7 +1998,7 @@ function buildingCullMargin(fw, fh){ return (fw + fh) / 2 * HALF_TW + 60 + 18 * 
 // pov3d's shaftHouse, projected (tile-local → screen; SHAFT), back to front: the floor, the pit and its fire, the far
 // post, the bucket below the eaves, the other posts, the beam ring, the roof, the collar, the head-frame (far legs, the
 // bucket in it, near legs, braces), its cap, the wheel between its bearing blocks. A site: the frame, no fire or wheel.
-function drawShaftHouse2D(sx, sy, e, tc, darken){
+function drawShaftHouse2D(sx, sy, e, tc, darken, st = null){   // (st: siteStage, going up: SHAFT_WHEN)
   const S=SHAFT, W=(x,y,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH-y*TREE_HPX], dk=c=>darken?darkenColor(c):c, done=e.complete;
   const poly=(pts,col,line=true)=>{X.fillStyle=col;X.beginPath();X.moveTo(...pts[0]);for(const q of pts.slice(1))X.lineTo(...q);X.closePath();X.fill();if(line)X.stroke();};
   // a box: its three faces filled, one outline round the silhouette (per-face strokes swamp thin posts in black)
@@ -1753,7 +2008,8 @@ function drawShaftHouse2D(sx, sy, e, tc, darken){
   const seam=dk('#2e2216'), up=shaftLift(animTick), by=S.lo+up*(S.hi-S.lo);
   X.strokeStyle='#000';X.lineWidth=1.2;X.lineJoin='round';
   box(X0-0.03,Z0-0.03,X1+0.03,Z1+0.03,0,b0,dk('#b3ab9b'),dk('#a39a89'),dk('#8f8778'));                        // the stone floor
-  bpoly([W(X0-0.03,b0,Z0-0.03),W(X1+0.03,b0,Z0-0.03),W(X1+0.03,b0,Z1+0.03),W(X0-0.03,b0,Z1+0.03)],bsh(0.24));
+  const N=SHAFT_WHEN, roofed=!st||st.p>=N.roof;   // (its shade on what stands under it)
+  if(roofed) bpoly([W(X0-0.03,b0,Z0-0.03),W(X1+0.03,b0,Z0-0.03),W(X1+0.03,b0,Z1+0.03),W(X0-0.03,b0,Z1+0.03)],bsh(0.24));
   if(done){ poly([W(cx-po,b0,cz-po),W(cx+po,b0,cz-po),W(cx+po,b0,cz+po),W(cx-po,b0,cz+po)],'#14110e',false);            // the pit, its glow and flames
     const k=0.6+0.4*Math.sin(animTick*0.08)*Math.sin(animTick*0.031), g=po*0.6;
     poly([W(cx-g,b0,cz-g),W(cx+g,b0,cz-g),W(cx+g,b0,cz+g),W(cx-g,b0,cz+g)],dk(`rgb(255,${Math.round(77+77*k)},${Math.round(15*k)})`),false); }
@@ -1761,33 +2017,38 @@ function drawShaftHouse2D(sx, sy, e, tc, darken){
     for(const [dx,dz,fh,col,ph] of [[-0.05,-0.03,0.09,'#ff7a1a',0],[0.05,0.04,0.11,'#ffb02e',2],[0,0,0.15,'#ffd44a',4],[-0.03,0.05,0.08,'#ff7a1a',1],[0.05,-0.05,0.08,'#ff7a1a',3]]){
       const h=fh*(0.75+0.25*Math.sin(animTick*0.21+ph)+0.12*Math.sin(animTick*0.47+ph*2)), [fx,fy]=W(cx+dx,b0,cz+dz), [,ty]=W(cx+dx,b0+h,cz+dz);
       X.fillStyle=dk(col);X.beginPath();X.moveTo(fx-2.6,fy);X.lineTo(fx+2.6,fy);X.lineTo(fx,ty);X.closePath();X.fill(); } };
-  const pr=0.022, post=(px,pz)=>{ box(px-pr,pz-pr,px+pr,pz+pr,b0,wH-0.04,TL,TW,TD,0.9); bpoly([W(px-pr,wH-0.12,pz+pr),W(px+pr,wH-0.12,pz+pr),W(px+pr,wH-0.12,pz-pr),W(px+pr,wH-0.04,pz-pr),W(px+pr,wH-0.04,pz+pr),W(px-pr,wH-0.04,pz+pr)],bsh(0.3)); };
+  const pr=0.022, post=(px,pz)=>sitePost(st,N.post(+(px>cx),+(pz>cz)),W(px+pr,b0,pz+pr)[1],(wH-b0)*SITE_HPX,()=>{ box(px-pr,pz-pr,px+pr,pz+pr,b0,wH-0.04,TL,TW,TD,0.9); if(roofed) bpoly([W(px-pr,wH-0.12,pz+pr),W(px+pr,wH-0.12,pz+pr),W(px+pr,wH-0.12,pz-pr),W(px+pr,wH-0.04,pz-pr),W(px+pr,wH-0.04,pz+pr),W(px-pr,wH-0.04,pz+pr)],bsh(0.3)); });
   const bucket=()=>{ const [rx,ry]=W(cx,by+0.1,cz), [,ty]=W(cx,wy-wr,cz); X.strokeStyle=dk('#3a3027');X.lineWidth=1;X.beginPath();X.moveTo(rx,ry);X.lineTo(rx,ty);X.stroke();
     const r0=0.055, r1=0.062, [bx,b1]=W(cx,by,cz), [,b2]=W(cx,by+0.1,cz), e0=r0*HALF_TW*Math.SQRT2, e1=r1*HALF_TW*Math.SQRT2;
     X.strokeStyle='#000';X.lineWidth=1.2;X.fillStyle=dk('#5c4430');X.beginPath();X.moveTo(bx-e1,b2);X.lineTo(bx-e0,b1);X.ellipse(bx,b1,e0,e0/2,0,Math.PI,0,true);X.lineTo(bx+e1,b2);X.closePath();X.fill();X.stroke();
     X.fillStyle=dk('#e8b90f');X.beginPath();X.ellipse(bx,b2,e1,e1/2,0,0,Math.PI*2);X.fill();X.stroke(); };
   post(X0+pr,Z0+pr);
   // the bucket down the pit: seen only through its mouth (above the floor, or within the opening), the fire over it
-  if(done){ const sunk=by<b0;
+  if(done&&!st){ const sunk=by<b0;
     if(sunk){ const [,fy]=W(cx,b0,cz), m=[W(cx-po,b0,cz-po),W(cx+po,b0,cz-po),W(cx+po,b0,cz+po),W(cx-po,b0,cz+po)];
       X.save();X.beginPath();X.moveTo(-1e5,-1e5);X.lineTo(1e5,-1e5);X.lineTo(1e5,fy);X.lineTo(-1e5,fy);X.closePath();   // (both clockwise: their union)
       X.moveTo(...m[0]);for(const q of m.slice(1))X.lineTo(...q);X.closePath();X.clip(); }
     bucket(); if(sunk) X.restore(); flames(); }                                                                 // (the roof hides it up there)
   post(X1-pr,Z0+pr); post(X0+pr,Z1-pr); post(X1-pr,Z1-pr);
-  const bt=0.044, y0=wH-0.04;   // the beam ring: the far beams' inner faces, the near beams' outer
-  poly([W(X0,y0,Z0+bt),W(X1,y0,Z0+bt),W(X1,wH,Z0+bt),W(X0,wH,Z0+bt)],TD); poly([W(X0+bt,y0,Z0),W(X0+bt,y0,Z1),W(X0+bt,wH,Z1),W(X0+bt,wH,Z0)],TD);
+  const mouth=(y,dp)=>{   // the shaft's way out, at height y
+    const hole=[W(cx-ho,y,cz-ho),W(cx+ho,y,cz-ho),W(cx+ho,y,cz+ho),W(cx-ho,y,cz+ho)];   // the opening: dark, its far inner walls
+    X.save(); poly(hole,'#14110e',false); X.clip();
+    poly([W(cx-ho,y,cz-ho),W(cx+ho,y,cz-ho),W(cx+ho,y-dp,cz-ho),W(cx-ho,y-dp,cz-ho)],TD,false); poly([W(cx-ho,y,cz-ho),W(cx-ho,y,cz+ho),W(cx-ho,y-dp,cz+ho),W(cx-ho,y-dp,cz-ho)],TW,false);
+    X.restore(); X.beginPath();X.moveTo(...hole[0]);for(const q of hole.slice(1))X.lineTo(...q);X.closePath();X.strokeStyle=seam;X.lineWidth=0.7;X.stroke();X.strokeStyle='#000';X.lineWidth=1.2; };
+  sitePiece(st, N.roof, ()=>{
+  const bt=0.044, y0=wH-0.04;   // the beam ring under it: the far beams' inner faces, the near beams' outer
+  poly([W(X0+bt,y0,Z0+bt),W(X1,y0,Z0+bt),W(X1,wH,Z0+bt),W(X0+bt,wH,Z0+bt)],TD); poly([W(X0+bt,y0,Z0+bt),W(X0+bt,y0,Z1),W(X0+bt,wH,Z1),W(X0+bt,wH,Z0+bt)],TW);
   poly([W(X0,y0,Z1),W(X1,y0,Z1),W(X1,wH,Z1),W(X0,wH,Z1)],TW); poly([W(X1,y0,Z0),W(X1,y0,Z1),W(X1,wH,Z1),W(X1,wH,Z0)],TD);
   // the roof: four hipped faces, the far two first — lit from the upper left (top > left > right)
   const R=hw+S.ov, base=[[cx-R,cz-R],[cx+R,cz-R],[cx+R,cz+R],[cx-R,cz+R]], tip=[[cx-rc,cz-rc],[cx+rc,cz-rc],[cx+rc,cz+rc],[cx-rc,cz+rc]], rl=dk(tc);
   for(const [i,shade] of [[0,0.1],[3,0],[1,0.28],[2,0.14]]){ const j=(i+1)%4, q=[W(base[i][0],wH,base[i][1]),W(base[j][0],wH,base[j][1]),W(tip[j][0],Yr,tip[j][1]),W(tip[i][0],Yr,tip[i][1])];
     poly(q,rl); if(shade){X.fillStyle=`rgba(0,0,0,${shade})`;X.beginPath();X.moveTo(...q[0]);for(const p of q.slice(1))X.lineTo(...p);X.closePath();X.fill();}
     broof(q[3],q[2],q[1],q[0],3); drawShingles2D(q[3],q[2],q[1],q[0],3); X.strokeStyle='#000';X.lineWidth=1.2;X.beginPath();X.moveTo(...q[0]);for(const p of q.slice(1))X.lineTo(...p);X.closePath();X.stroke(); }
+  }, !(st&&st.ruin));   // (its top left open, till the tower stands over it)
+  sitePiece(st, N.tower, ()=>{
   // the collar: a box round the shaft, open on top
   box(cx-rc,cz-rc,cx+rc,cz+rc,Yr-0.03,Yc,TL,TW,TD,0.9);
-  const hole=[W(cx-ho,Yc,cz-ho),W(cx+ho,Yc,cz-ho),W(cx+ho,Yc,cz+ho),W(cx-ho,Yc,cz+ho)], dp=0.08;   // the opening: dark, its far inner walls
-  X.save(); poly(hole,'#14110e',false); X.clip();
-  poly([W(cx-ho,Yc,cz-ho),W(cx+ho,Yc,cz-ho),W(cx+ho,Yc-dp,cz-ho),W(cx-ho,Yc-dp,cz-ho)],TD,false); poly([W(cx-ho,Yc,cz-ho),W(cx-ho,Yc,cz+ho),W(cx-ho,Yc-dp,cz+ho),W(cx-ho,Yc-dp,cz-ho)],TW,false);
-  X.restore(); X.beginPath();X.moveTo(...hole[0]);for(const q of hole.slice(1))X.lineTo(...q);X.closePath();X.strokeStyle=seam;X.lineWidth=0.7;X.stroke();X.strokeStyle='#000';X.lineWidth=1.2;
+  mouth(Yc,0.08);
   // the head-frame: legs from the collar's corners, tapering to the cap
   const lb=0.105, lt=0.07, leg=(sx_,sz_,y)=>{ const r=lb+(lt-lb)*(y-Yc)/(H-Yc); return W(cx+sx_*r,y,cz+sz_*r); }, ym=(Yc+H)/2;
   // the timbers at the 3D's own girth (poles 0.022, braces 0.014 — a hair's breadth of black each), so the tower stays
@@ -1797,20 +2058,20 @@ function drawShaftHouse2D(sx, sy, e, tc, darken){
     X.lineWidth=0.9;X.beginPath();X.moveTo(...q[0]);X.lineTo(...q[1]);X.moveTo(...q[2]);X.lineTo(...q[3]);X.stroke();X.lineWidth=1.2; };   // (its ends butt into other timber: un-inked)
   const gw=HALF_TW*Math.SQRT2*2, Leg=(i,j)=>beam(leg(i,j,Yc),leg(i,j,H),0.022*gw,0.022*gw,TW), brace=(a,b)=>beam(leg(...a,ym),leg(...b,ym),0.014*gw,0.014*gw,TL);
   Leg(-1,-1); brace([-1,-1],[1,-1]); brace([-1,-1],[-1,1]);                                                      // back to front: the far leg and its braces,
-  if(done&&by+0.1>Yc-0.1){ const A=W(cx-rc,Yc,cz+rc), B=W(cx+rc,Yc,cz+rc), C=W(cx+rc,Yc,cz-rc);   // the bucket up in it: only above the collar's near rim
+  if(done&&!st&&by+0.1>Yc-0.1){ const A=W(cx-rc,Yc,cz+rc), B=W(cx+rc,Yc,cz+rc), C=W(cx+rc,Yc,cz-rc);   // the bucket up in it: only above the collar's near rim
     X.save();X.beginPath();X.moveTo(...A);X.lineTo(...B);X.lineTo(...C);X.lineTo(C[0],C[1]-400);X.lineTo(A[0],A[1]-400);X.closePath();X.clip(); bucket(); X.restore(); }
   brace([1,-1],[1,1]); brace([-1,1],[1,1]); Leg(1,-1); Leg(-1,1); Leg(1,1);                                     // the near braces, the legs over their ends
   box(cx-0.1,cz-0.1,cx+0.1,cz+0.1,H,H+0.035,TL,TW,TD,0.9);                                                          // the cap
   const blk=s_=>box(cx-0.025,cz+s_*0.035-(s_<0?0.03:0),cx+0.025,cz+s_*0.035+(s_>0?0.03:0),H+0.035,wy+0.02,TL,TW,TD,0.9);
   blk(-1);                                                                                                      // the far bearing block, the wheel, the near one
-  if(done){ const ang=-up*(S.hi-S.lo)/wr, ring=Array.from({length:28},(_,i)=>{const a=i/28*Math.PI*2;return W(cx+Math.cos(a)*wr,wy+Math.sin(a)*wr,cz);});
+  { const ang=done?-up*(S.hi-S.lo)/wr:0, ring=Array.from({length:28},(_,i)=>{const a=i/28*Math.PI*2;return W(cx+Math.cos(a)*wr,wy+Math.sin(a)*wr,cz);});
     X.lineCap='round';X.beginPath();
     for(const a of [ang,ang+Math.PI/2]){X.moveTo(...W(cx-Math.cos(a)*wr,wy-Math.sin(a)*wr,cz));X.lineTo(...W(cx+Math.cos(a)*wr,wy+Math.sin(a)*wr,cz));}
     X.strokeStyle='#000';X.lineWidth=2.8;X.stroke();X.strokeStyle=dk('#a5835a');X.lineWidth=1.5;X.stroke();
     X.strokeStyle='#000';X.lineWidth=3.2;X.beginPath();ring.forEach((q,i)=>i?X.lineTo(...q):X.moveTo(...q));X.closePath();X.stroke();X.strokeStyle=dk('#86643f');X.lineWidth=1.9;X.stroke();X.lineCap='butt'; }
   X.strokeStyle='#000';X.lineWidth=1.2; blk(1);
-  X.fillStyle=dk('#3a3027');X.beginPath();X.arc(...W(cx,wy,cz+0.065),1,0,Math.PI*2);X.fill();                 // the axle's end
-  if(done){ const [mx,my]=W(cx-0.1,wy+wr,cz+0.1); drawChimneySmoke(mx,my-4); }                              // smoke risen through the tower, clear of the wheel
+  X.fillStyle=dk('#3a3027');X.beginPath();X.arc(...W(cx,wy,cz+0.065),1,0,Math.PI*2);X.fill(); }, !(st&&st.ruin));                 // the axle's end
+  if(done&&!st){ const [mx,my]=W(cx-0.1,wy+wr,cz+0.1); drawChimneySmoke(mx,my-4); }                              // smoke risen through the tower, clear of the wheel
 }
 const yardHorseCache = new Map();
 function drawBuilding(e, part = null){
@@ -1843,8 +2104,8 @@ function drawBuilding(e, part = null){
   // Foundation scaffold fade — skipped in the occluder-mask pass (_maskDraw):
   // the behind-building outline needs FULL footprint coverage to clip a crisp
   // ring, even while the building itself renders translucent under construction.
-  // (a site fades in as it's built — not a farm: its field is the finished one's, its sheaves coming up show the progress)
-  if(!e.complete && e.btype!=='FARM' && !window._ghostDraw && !window._maskDraw) X.globalAlpha=0.5+e.buildProgress/e.buildTime*0.5;
+  // (a wall's or gate's site fades in as it's built; SITE_2D's rise in stages — a farm: its field is the finished one's, its sheaves coming up show the progress)
+  if(!e.complete && e.btype!=='FARM' && !SITE_2D.has(e.btype) && !window._ghostDraw && !window._maskDraw) X.globalAlpha=0.5+e.buildProgress/e.buildTime*0.5;
   let tc=teamColor(e.team);
   let tcD=teamColorDark(e.team);
   let bh=10;
@@ -1905,8 +2166,8 @@ function drawBuilding(e, part = null){
     const HL = houseLayout(e), thatch = ownerAge === 0;   // (every Dark building is thatched, as the 3D)
     const FP = { z1: (u, v) => [sx - W + W * u, sy0 + hh + hh * u - wallH * v], x1: (u, v) => [sx + W * (1 - u), sy0 + hh * 2 - hh * (1 - u) - wallH * v] };
     const quad = (f, u0, u1, v0, v1, col) => { const P = FP[f]; X.fillStyle = col; X.beginPath(); X.moveTo(...P(u0, v0)); X.lineTo(...P(u1, v0)); X.lineTo(...P(u1, v1)); X.lineTo(...P(u0, v1)); X.closePath(); X.fill(); };
-    let {M1,M2,M1e,M2e,EL,EB} = drawGableBlock(sx, sy0, W, hh, wallH, roofH,
-      hwL, hwR, thatch ? THATCH_2D : tc, beamCol, darken, gable=>{
+    const st = siteStage(e), roofAt = siteWhen(0, thatch ? 1 : 2);
+    const walls = () => gableWalls(sx, sy0, W, hh, wallH, roofH, hwL, hwR, beamCol, darken, gable=>{
         { const L = Math.hypot(W, hh), G = (u, v) => FP.x1(u, 1 + v * roofH / wallH);
           if (gable) { if (thatch) faceBoards(G, L, roofH, hwR, e.id + 3, darken, null); else { bpoly(facePatch(G, 0, 1, 0, 0.07), beam); bpoly(facePatch(G, 0, 1, -0.06, 0), bsh(0.2)); } return; }
           for (const f of ['z1', 'x1']) { const s = e.id + (f === 'z1' ? 1 : 2), z = f === 'z1' ? 0 : 1;
@@ -1926,15 +2187,18 @@ function drawBuilding(e, part = null){
             X.beginPath(); X.moveTo(...FP[f](ua, 0.09)); X.lineTo(...FP[f](ub, 0.91)); X.stroke();
           }
         }
-      }, false, e.id);
-    if (thatch) drawThatch2D(M2e, M1e, EB, EL, e.id, tc, darken, true, {cut:'b'});
-    if (!window._maskDraw && !window._ghostDraw) houseRoof2D.set(e, [M2e, M1e, EB, EL]);   // (a wall run into it redraws this over its end)
+      });
+    if (st) siteWalls(st, (x, z, h) => [sx + (x - z) * W, sy0 + (x + z) * hh - h], [0, 0, 1, 1], { H: wallH, R: roofH, L: hwL, Rt: hwR, cap: ownerAge ? '#efe2c8' : '#c9a26c', skin: ownerAge ? null : 'wood' }, roofAt, darken, walls); else walls();
+    if (st) houseRoof2D.delete(e);
+    if (!st || st.ruin || st.p >= roofAt) { let M1, M2, M1e, M2e, EL, EB; sitePiece(st, roofAt, () => { ({ M1, M2, M1e, M2e, EL, EB } = gableRoof(sx, sy0, W, hh, wallH, roofH, thatch ? THATCH_2D : tc, darken, false, e.id));
+    if (thatch) drawThatch2D(M2e, M1e, EB, EL, e.id, tc, darken, true, {cut:'b'}); });
+    if (!st && !window._maskDraw && !window._ghostDraw) houseRoof2D.set(e, [M2e, M1e, EB, EL]);   // (a wall run into it redraws this over its end)
     // (no pennant — the house stays clean)
     // Big 3D brick chimney poking through the roof slope: an iso block
     // with two shaded faces, a wider cap slab, and a dark flue opening.
     // FEUDAL+ only — the Dark-age cottage has a bare roof (a brick
     // chimney is part of the town growing up).
-    if (ownerAge >= 1) {
+    if (ownerAge >= 1) sitePiece(st, siteWhen(1, 2), () => {
       let cru={x:M2.x+(M1.x-M2.x)*HL.chimney, y:M2.y+(M1.y-M2.y)*HL.chimney};
       let cre={x:EL.x+(EB.x-EL.x)*HL.chimney, y:EL.y+(EB.y-EL.y)*HL.chimney};
       let bx=cru.x+(cre.x-cru.x)*0.3, by=cru.y+(cre.y-cru.y)*0.3;
@@ -1945,7 +2209,7 @@ function drawBuilding(e, part = null){
       let capR=darken?darkenColor('#6f675c'):'#6f675c';
       X.strokeStyle='#000';X.lineWidth=1.2;X.lineJoin='round';
       { const up = (M1e.y - EB.y) / (M1e.x - EB.x) * w, A = [bx - w, by + hh2], B = [bx, by + hh2 * 2], C = [bx + w, B[1] + up], v = [(EB.x - EL.x) * 0.17, (EB.y - EL.y) * 0.17];   // (up: how far the slope climbs across its side)
-        bpoly([B, C, boff(C, ...v), boff(B, ...v)], bsh(0.3), [M2e, M1e, EB, EL]);
+        bpoly([B, C, boff(C, ...v), boff(B, ...v)], eaveShade(0.3), [M2e, M1e, EB, EL]);
         const Lf = [A, B, [bx, topY + hh2 * 2], [bx - w, topY + hh2]], Rf = [B, C, [bx + w, topY + hh2], [bx, topY + hh2 * 2]]; bpoly(Lf, brickL); bpoly(Rf, brickR);
         X.save(); bpath([A, B, C, Rf[2], Rf[3], Lf[3]]); X.clip(); X.strokeStyle = 'rgba(30,10,5,0.3)'; X.lineWidth = 0.8; X.beginPath();
         for (let i = 1; i < 4; i++) { const y = topY + 1 + i * 5; X.moveTo(bx - w, y + hh2); X.lineTo(bx, y + hh2 * 2); X.lineTo(bx + w, y + hh2); }
@@ -1963,8 +2227,8 @@ function drawBuilding(e, part = null){
       // Dark flue opening in the middle of the cap
       X.fillStyle=darken?darkenColor('#1c1208'):'#1c1208';X.beginPath();
       X.moveTo(bx,capY+chh-1.6);X.lineTo(bx+3,capY+chh);X.lineTo(bx,capY+chh+1.6);X.lineTo(bx-3,capY+chh);X.closePath();X.fill();X.stroke();
-      if(e.complete && visible) drawChimneySmoke(bx,capY-4);
-    }
+      if(e.complete && visible && !st) drawChimneySmoke(bx,capY-4);
+    }); }
   }
   else if(e.btype==='BARRACKS'){
     // Drawn at the screen's own scale. The compound is laid out on a grid authored in units of a 2×2 footprint
@@ -2043,14 +2307,15 @@ function drawBuilding(e, part = null){
       // BACK roof slope first: it recedes NW at screen slope 0.19/unit
       // while the ridge climbs 0.5/unit, so it shows as a strip above the
       // ridge. Eave at v=-(D+2).
-      {
+      const st=siteStage(e), roofAt=siteWhen(0,1), backRoof=()=>{
         let bo={x:-(D+2)*k, y:(D+2)*(12/D-0.5)*k};
         let rd=dk(thatchB ? THATCH_2D_DARK : tcD);
         X.fillStyle=rd;X.beginPath();
         X.moveTo(R1e.x,R1e.y);X.lineTo(R2e.x,R2e.y);
         X.lineTo(R2e.x+bo.x,R2e.y+bo.y);X.lineTo(R1e.x+bo.x,R1e.y+bo.y);
         X.closePath();if(thatchB){X.fillStyle=dk('#b8964a');X.fill();X.beginPath();X.moveTo(R1e.x+bo.x,R1e.y+bo.y);X.lineTo(R2e.x+bo.x,R2e.y+bo.y);X.lineTo(R2e.x,R2e.y);X.stroke();}else{X.fill();X.stroke();}
-      }
+      };
+      if(!st) backRoof();
       // the two faces, each with its wall's own texture clipped to it
       const gablePath=()=>{X.beginPath();X.moveTo(Wc.x,Wc.y);X.lineTo(Sc.x,Sc.y);X.lineTo(Sc.x,Sc.y-wallH);X.lineTo(R1.x,R1.y);X.lineTo(Wc.x,Wc.y-wallH);X.closePath();};
       const longPath=()=>{X.beginPath();X.moveTo(Sc.x,Sc.y);X.lineTo(Ec.x,Ec.y);X.lineTo(Ec.x,Ec.y-wallH);X.lineTo(Sc.x,Sc.y-wallH);X.closePath();};
@@ -2079,10 +2344,11 @@ function drawBuilding(e, part = null){
         }
         X.restore();
       };
+      const hall=()=>{
       X.fillStyle=wl;gablePath();X.fill();faceTex(gablePath,GF,-D,D,[],dk('#ded5c2'));X.strokeStyle='#000';X.lineWidth=1.3;
       X.fillStyle=wr;longPath();X.fill();faceTex(longPath,LF,-L,L,BA.studs,dk('#bcb29b'));X.strokeStyle='#000';X.lineWidth=1.3;
       quad(LF,-L,L,0,0.12,bsh(0.12)); quad(GF,-D,D,0,0.12,bsh(0.12));
-      { quad(LF,-L,L,0.71,1,bsh(0.3)); const S1=[Sc.x,Sc.y-wallH],W1=[Wc.x,Wc.y-wallH],h=2.6*k; bpoly([W1,R1,S1,boff(S1,0,h),boff(R1,0,h*1.25),boff(W1,0,h)],bsh(0.24),[Wc,Sc,S1,R1,W1]);
+      { quad(LF,-L,L,0.71,1,eaveShade(0.3)); const S1=[Sc.x,Sc.y-wallH],W1=[Wc.x,Wc.y-wallH],h=2.6*k; bpoly([W1,R1,S1,boff(S1,0,h),boff(R1,0,h*1.25),boff(W1,0,h)],eaveShade(0.24),[Wc,Sc,S1,R1,W1]);
         X.strokeStyle='#000';X.lineWidth=1.3; }
       softEdge([Sc.x,Sc.y-(stone?wallH*rv0:wallH)],[Sc.x,Sc.y]); if(!wood) quad(LF,-L,L,rv0-0.05,rv0,bsh(0.2)); bink([[Wc.x,Wc.y-wallH],[Wc.x,Wc.y],[Sc.x,Sc.y],[Ec.x,Ec.y],[Ec.x,Ec.y-wallH]]);
       // Windows facing the yard (the hall sleeps the garrison)
@@ -2103,6 +2369,9 @@ function drawBuilding(e, part = null){
           X.restore();
         }
       }
+      };
+      if(st) siteWalls(st, (x,z,h)=>[bkCx-20*k+(x-z)*HALF_TW, bkCy-9*k+(x+z)*HALF_TH-h], [-D*k/32,-L*k/32,D*k/32,L*k/32], {H:wallH, R:roofH, end:'z1', L:wood?WOOD.plankL:aw.gl, Rt:wood?WOOD.plankR:aw.gr, cap:wood?'#c9a26c':'#efe2c8', skin:wood?'wood':null}, roofAt, darken, hall); else hall();
+      sitePiece(st, roofAt, ()=>{ if(st) backRoof();
       if(thatchB) thatchVerge(up(P(-L-g,D+2), wallH-1.2*k), R1e, [R1e.x-(D+2)*k, R1e.y+(D+2)*(12/D-0.5)*k], e.id+3, darken, Wc.x, Sc.x, true);
       // Roof: the visible front slope, eaves overhanging
       let Se=up(P(-L-g,D+2), wallH-1.2*k), Ee=up(P(L+g,D+2), wallH-1.2*k);
@@ -2111,21 +2380,23 @@ function drawBuilding(e, part = null){
       X.lineTo(Ee.x,Ee.y);X.lineTo(Se.x,Se.y);X.closePath();X.fill();broof(R1e,R2e,Ee,Se);bpath([R1e,R2e,Ee,Se]);X.strokeStyle='#000';X.stroke();
       drawShingles2D(R1e, R2e, Ee, Se); }   // (a thatch is laid over them)
       if (thatchB) drawThatch2D(R1e, R2e, Ee, Se, e.id, tc, darken, true, {cut:'a'});
+      });
       // the team flag on the ridge's far end
-      if(e.complete && visible) drawWavingFlag(R2e.x, bkCy-60*k+28, 26, tc, tcD, 22*k);   // (its pole's foot at the ridge's far end)
+      if(e.complete && visible && flagStands(st)) drawWavingFlag(R2e.x, bkCy-60*k+28, 26, tc, tcD, 22*k);   // (its pole's foot at the ridge's far end)
     }
 
     // Right-end fence edge FIRST so the yard props (horse especially)
     // stand in front of its rails
     // (Dark: a stockade of sharpened stakes; from Feudal the post-and-rail fence)
+    const FP=(a,b)=>({...BP(a,b),when:fenceWhen(a,b)}), st=siteStage(e);   // (going up: its fence, its gear at the end, the horse with the finished yard)
     const yardFence=(far)=>{
       if(ownerAge>0){
-        if(far) drawBarracksFence([BP(bL,26),BP(bL,38.5)],[[BP(bL,bD),BP(bL,bYF)]],darken,k);
-        else drawBarracksFence([BP(-bL,bD),BP(-bL,26),BP(-bL,38.5),BP(-bL,bYF),BP(-15,bYF),BP(0,bYF),BP(15,bYF),BP(bL,bYF)],[[BP(-bL,bD),BP(-bL,bYF),BP(bL,bYF)]],darken,k);
+        if(far) drawBarracksFence([FP(bL,26),FP(bL,38.5)],[[BP(bL,bD),BP(bL,bYF)]],darken,k,st);
+        else drawBarracksFence([FP(-bL,bD),FP(-bL,26),FP(-bL,38.5),FP(-bL,bYF),FP(-15,bYF),FP(0,bYF),FP(15,bYF),FP(bL,bYF)],[[BP(-bL,bD),BP(-bL,bYF),BP(bL,bYF)]],darken,k,st);
         return;
       }
-      const BA=BARRACKS_ART, pts=BA.stakes.filter(([A])=>(A===bL)===far).map(([A,B])=>BP(A,B)).sort((p,q)=>p.y-q.y||p.x-q.x);
-      drawBarracksStakes(pts, far?[[BP(bL,bD),BP(bL,bYF)]]:[[BP(-bL,bD),BP(-bL,bYF),BP(bL,bYF)]], BA.stakeH*k, BA.stakeRail*k, darken, k);
+      const BA=BARRACKS_ART, pts=BA.stakes.filter(([A])=>(A===bL)===far).map(([A,B])=>FP(A,B)).sort((p,q)=>p.y-q.y||p.x-q.x);
+      drawBarracksStakes(pts, far?[[BP(bL,bD),BP(bL,bYF)]]:[[BP(-bL,bD),BP(-bL,bYF),BP(bL,bYF)]], BA.stakeH*k, BA.stakeRail*k, darken, k, st);
     };
     yardFence(true);
 
@@ -2137,8 +2408,8 @@ function drawBuilding(e, part = null){
       // the haystack under its muzzle (drawn first: the horse's lowered head is over it, eating), its near rails over it
       let hpH=BP(18,42);
       let hx2=hpH.x, hy2=hpH.y;
-      gHay(hx2, hy2, k, darken);
-      drawYardHorse(hp0.x, hp0.y, ownerAge >= 2, true); // grazing at the haystack
+      sitePiece(st, 0.95, ()=>gHay(hx2, hy2, k, darken), true);
+      if(!st) drawYardHorse(hp0.x, hp0.y, ownerAge >= 2, true); // grazing at the haystack
     }
 
     // Straw training dummies. Dark age (militia only) drills at TWO
@@ -2147,11 +2418,11 @@ function drawBuilding(e, part = null){
     let drawDummy=(pt)=>{
       return gDummy(pt.x, pt.y, k, darken);
     };
-    for(const [A,B] of barracksDummies(ownerAge)) drawDummy(BP(A,B));
+    for(const [A,B] of barracksDummies(ownerAge)) sitePiece(st, 0.86, ()=>drawDummy(BP(A,B)), true);
 
     // Archery target: round straw butt on an A-frame stand — the ARCHER
     // tell, so it only appears once archers unlock at Feudal
-    if(ownerAge >= 1){ const p=BP(-15,26), q=BP(-15,40); gRack(p.x, p.y, k, darken); gTarget(q.x, q.y, k, darken); }
+    if(ownerAge >= 1){ const p=BP(-15,26), q=BP(-15,40); sitePiece(st, 0.92, ()=>gRack(p.x, p.y, k, darken), true); sitePiece(st, 0.89, ()=>gTarget(q.x, q.y, k, darken), true); }
     else if(ownerAge >= 1){
       let tp0=BP(-15,40); // open front-left ground, nothing crowding it
       let tgx=tp0.x, tgy=tp0.y;
@@ -2189,7 +2460,7 @@ function drawBuilding(e, part = null){
     // (the right end was drawn earlier, behind the props): posts at
     // corners and evenly along the run, two rails between.
     // its yard's spearmen (barracksCrew: drilling, or out at a foe), before the front fence
-    if (e.complete && !darken && !window._ghostDraw && !window._maskDraw) { const c = barracksCrew(e);
+    if (e.complete && !e.fell && !darken && !window._ghostDraw && !window._maskDraw) { const c = barracksCrew(e);
       for (const f of c.figs.filter(f => !f.out).sort((a, b) => (a.x + a.z) - (b.x + b.z))) drawYardSpear2D(c, f); }
     yardFence(false);
   }
@@ -2205,13 +2476,14 @@ function drawBuilding(e, part = null){
     // between the stalls correctly. `part` selects one piece; part===null
     // (outlines, pixel-hit, construction site) draws everything back→front.
     bh=44;
+    const st = siteStage(e);   // (going up: the paving, each stall's posts, the goods, then the tents)
     let only = p => part === null || part === p;
     if(only('ground')){
       drawMarketPlaza(sx, sy, bw, bhh, e.id, darken);
       // Soft prop shadows on the pavement, in the ground layer so plaza
       // walkers draw over them. Shadow, not shape — skip in the mask pass
       // (the union building-shadow pass skips MARKET entirely).
-      if(!window._maskDraw){
+      if(!window._maskDraw && !st){
         X.fillStyle=SHADOW_FILL;
         { const [ox,oz]=SHADOW_CAST, W=(x,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH]; X.save(); bpath([W(0,0),W(3,0),W(3,3),W(0,3)]); X.clip(); X.beginPath();   // (on the paving: the grass beside it has the plaza's own)
           // a box's shade: its foot and its top's, h tiles up, joined
@@ -2341,17 +2613,20 @@ function drawBuilding(e, part = null){
 
     // One market stall: a little peaked tent (MARKET_TENT — the TC's canvas): four striped faces from a centre peak down to
     // the eaves, sagging and folded, draped between the four round posts; its goods underneath.
-    let stall=(cx,cyc,good)=>{
+    let stall=(cx,cyc,good,i)=>{
       const w=21,h=10.5,H=24,T=MARKET_TENT,n=T.n,pin=q=>[cx+(q[0]-cx)*0.86,cyc+(q[1]-cyc)*0.86];
       let corners={T:[cx,cyc-h],R:[cx+w,cyc],B:[cx,cyc+h],L:[cx-w,cyc]};
       // a round post (the TC's), up to just under the eave corner
       let post=(g)=>{ const r=1.6, top=g[1]-H+1;
-        X.fillStyle=postC; X.fillRect(g[0]-r,top,r,g[1]-top); X.fillStyle=darken?darkenColor('#7c5f40'):'#7c5f40'; X.fillRect(g[0],top,r,g[1]-top); X.fillStyle=bsh(0.3); X.fillRect(g[0]-r,top,2*r,5);
-        X.strokeStyle='#000'; X.lineWidth=1; X.beginPath(); X.moveTo(g[0]-r,top); X.lineTo(g[0]-r,g[1]); X.ellipse(g[0],g[1],r,r/2,0,Math.PI,0,true); X.lineTo(g[0]+r,top); X.stroke(); };
+        X.fillStyle=postC; X.fillRect(g[0]-r,top,r,g[1]-top); X.fillStyle=darken?darkenColor('#7c5f40'):'#7c5f40'; X.fillRect(g[0],top,r,g[1]-top); const under=!st||st.p>=siteWhen(i,3); if(under){ X.fillStyle=bsh(0.3); X.fillRect(g[0]-r,top,2*r,5); }   // (the tent's shade)
+        X.strokeStyle='#000'; X.lineWidth=1; X.beginPath(); X.moveTo(g[0]-r,top); X.lineTo(g[0]-r,g[1]); X.ellipse(g[0],g[1],r,r/2,0,Math.PI,0,true); X.lineTo(g[0]+r,top); X.stroke();
+        if(!under){ X.beginPath(); X.ellipse(g[0],top,r,r/2,0,0,7); X.fillStyle=darken?darkenColor('#b08a5c'):'#b08a5c'; X.fill(); X.stroke(); } };
       // back + side posts, then goods, then the near (front) post over them; the tent over all
-      post(pin(corners.T));post(pin(corners.L));post(pin(corners.R));
-      drawGood(cx,cyc,good);
-      post(pin(corners.B));
+      const stand=(p,j)=>sitePost(st, marketPostWhen(i,j), pin(p)[1]+1, H, ()=>post(pin(p)));
+      stand(corners.T,0);stand(corners.L,2);stand(corners.R,1);
+      sitePiece(st, 0.55+0.1*i, ()=>drawGood(cx,cyc,good), true);
+      stand(corners.B,3);
+      sitePiece(st, siteWhen(i,3), ()=>{
       const up=p=>[p[0],p[1]-H], apex=[cx,cyc-H-T.rise], L2=(p,q,t)=>[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
       // a face from eave corner a to b (u 0..1), t from the peak (0) down to the eave (1)
       const face=(a,b,lit)=>{
@@ -2368,7 +2643,7 @@ function drawBuilding(e, part = null){
       };
       // back faces first, then the front two (lit: those turned to the upper-left light)
       face(corners.T,corners.L,true); face(corners.R,corners.T,false);
-      face(corners.L,corners.B,true); face(corners.B,corners.R,false);
+      face(corners.L,corners.B,true); face(corners.B,corners.R,false); });
     };
 
     // Parts painted back → front (in the proxy path each `only()` hits one).
@@ -2376,12 +2651,12 @@ function drawBuilding(e, part = null){
     // one stall per back/side corner TILE (the market's trade goods — grain,
     // gold, stone), wood pile + crate on the front corner. Corner tile
     // centers: (±64, bhh) sides, (0, bhh/3) back, (0, bhh*5/3) front.
-    if(only('stall_b')) stall(sx,    sy+bhh/3,   'sacks'); // back corner: grain
-    if(only('stall_l')) stall(sx-64, sy+bhh,     'gold');  // left corner: gold
-    if(only('stall_r')) stall(sx+64, sy+bhh,     'stone'); // right corner: stone
+    if(only('stall_b')) stall(sx,    sy+bhh/3,   'sacks', 0); // back corner: grain
+    if(only('stall_l')) stall(sx-64, sy+bhh,     'gold', 1);  // left corner: gold
+    if(only('stall_r')) stall(sx+64, sy+bhh,     'stone', 2); // right corner: stone
     if(only('wares')){ // open-ground wares on the front corner: crate
       // tucked BEHIND the log pile (drawn first, logs lap over it)
-      { const at=(x,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH]; drawGood(...at(2.5,2.2),'crate'); drawGood(...at(2.52,2.68),'logs'); }
+      { const at=(x,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH]; sitePiece(st, 0.8, ()=>drawGood(...at(2.5,2.2),'crate'), true); sitePiece(st, 0.88, ()=>drawGood(...at(2.52,2.68),'logs'), true); }
     }
     // Only the last-sorted part (wares) falls through to the shared tail
     // (HP/progress bars), so those draw once per market, on top.
@@ -2393,10 +2668,10 @@ function drawBuilding(e, part = null){
     // Worn dirt clearing, enlarged past the tile so the oversized props
     // (log pile / ore cart) still sit on worked ground
     if(!inWorld) drawCampClearing(sx, sy, bw, bhh, darken);   // (in the game: the ground's own worn earth)
-    // pov3d's LCAMP, projected (tile-local tiles → screen). Dark: a small plank shack in the back-right quadrant, a log pile
-    // and a chopping stump. Feudal on: a two-storey shed, its gable to the view — a loft door high in it, a hoist beam out
-    // over it hauling a log up and down (hoistLength); sawn planks stacked beside it, the stump front-left; Castle on a plinth.
-    // Drawn back to front: planks, plinth, walls, the beam (under the roof's overhang), roof, the stump, the hanging log.
+    // pov3d's LCAMP, projected (tile-local tiles → screen). Dark: a small plank shack in the back-right quadrant, a log pile.
+    // Feudal on: a two-storey shed, its gable to the view — a loft door high in it, a hoist beam out
+    // over it hauling a log up and down (hoistLength); sawn planks stacked beside it; Castle on a plinth.
+    // Drawn back to front: planks, plinth, walls, the beam (under the roof's overhang), roof, the hanging log.
     const W=(x,y,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH-y*TREE_HPX], dk=c=>darken?darkenColor(c):c, N=28;
     const poly=(pts,col,line=true)=>{X.fillStyle=col;X.beginPath();X.moveTo(...pts[0]);for(const q of pts.slice(1))X.lineTo(...q);X.closePath();X.fill();if(line)X.stroke();};
     const path=pts=>{X.beginPath();X.moveTo(...pts[0]);for(const q of pts.slice(1))X.lineTo(...q);X.closePath();};
@@ -2406,36 +2681,35 @@ function drawBuilding(e, part = null){
       return lo.slice(0,-1).concat(hi.slice(0,-1)); };
     const bark=dk(TREE_BARK), cut=dk(TREE_CUT);
     const log=(cx,y,cz,len,r)=>{ return gLog(W(cx-len/2+r*0.4,y,cz), W(cx+len/2,y,cz), r*TREE_HPX*1.06, darken); };
-    const stump=(cx,cz)=>{ return gStump(...W(cx,0,cz), 4.8, 8.4, darken); };
     X.strokeStyle='#000';X.lineWidth=1.2;X.lineJoin='round';
+    const st=siteStage(e), roofAt=siteWhen(0,1);
     if(ownerAge===0){
-      drawCampShed(sx+14, sy+8, 20, 10, 14, 8, '#b89868','#987848','#8a6a48','#715539', darken, true, e.id, tc);
-      
-      drawPennant(sx+14, sy-(21), tc, darken);
-      if(e.complete){
+      darkCampShed(st, sx+14, sy+8, 14, 8, ['#b89868','#987848','#8a6a48','#715539'], sy-21, e, tc, darken);
+      {
         const rr=0.075*1.3, ll=0.5*1.3, lz=0.81;                                                       // (1.3× the 3D's: a pile to read at the 2D's scale)
-        log(0.29,rr,lz-rr,ll,rr); log(0.29,rr,lz+rr,ll,rr); log(0.29,rr*(1+Math.sqrt(3)),lz,ll,rr);    // far ground log, near one, the one in their groove
-        stump(0.8,0.82);
+        for(const [y,z,at] of [[rr,lz-rr,0.87],[rr,lz+rr,0.9],[rr*(1+Math.sqrt(3)),lz,0.93]]) sitePiece(st, at, ()=>log(0.29,y,z,ll,rr), true);    // far ground log, near one, the one in their groove
       }
     } else {
       const b0=ownerAge>=2?0.12:0, x0=0.36, z0=0.1, x1=0.94, z1=0.6, wallH=0.58, rise=0.28, xm=(x0+x1)/2, wt=b0+wallH, R=b0+wallH+rise;
       const top=R-0.05, bz=z1+0.17, lr=0.07;
-      if(e.complete){   // the sawn planks stacked beside it
+      sitePiece(st, 0.92, ()=>{   // the sawn planks stacked beside it
         const a=0.06,b=0.28,c=0.1,d=0.56,h=0.14;
         poly([W(a,0,d),W(b,0,d),W(b,h,d),W(a,h,d)],dk('#d6b588')); poly([W(b,0,c),W(b,0,d),W(b,h,d),W(b,h,c)],dk('#b8956a')); poly([W(a,h,c),W(b,h,c),W(b,h,d),W(a,h,d)],dk('#e2c49a'));
-        X.save();X.strokeStyle='rgba(0,0,0,0.25)';X.lineWidth=0.8;X.beginPath();for(let j=1;j<4;j++){const y=h*j/4;X.moveTo(...W(a,y,d));X.lineTo(...W(b,y,d));X.lineTo(...W(b,y,c));}X.stroke();X.restore(); }
+        X.save();X.strokeStyle='rgba(0,0,0,0.25)';X.lineWidth=0.8;X.beginPath();for(let j=1;j<4;j++){const y=h*j/4;X.moveTo(...W(a,y,d));X.lineTo(...W(b,y,d));X.lineTo(...W(b,y,c));}X.stroke();X.restore(); }, true);
       if(b0){ const a=x0-0.02,b=x1+0.02,c=z0-0.02,d=z1+0.02;   // the stone plinth
-        poly([W(a,0,d),W(b,0,d),W(b,b0,d),W(a,b0,d)],dk('#c9c1af')); poly([W(b,0,c),W(b,0,d),W(b,b0,d),W(b,b0,c)],dk('#a9a190')); }
-      { const PX=TREE_HPX, G=[W(x0,b0,z1),W(x1,b0,z1),W(x1,wt,z1),W(xm,R,z1),W(x0,wt,z1)], gH=R-b0;
+        poly([W(a,0,d),W(b,0,d),W(b,b0,d),W(a,b0,d)],dk('#c9c1af')); poly([W(b,0,c),W(b,0,d),W(b,b0,d),W(b,b0,c)],dk('#a9a190')); if(st) poly([W(a,b0,c),W(b,b0,c),W(b,b0,d),W(a,b0,d)],dk('#d8d0bd')); }
+      const walls=()=>{ { const PX=TREE_HPX, G=[W(x0,b0,z1),W(x1,b0,z1),W(x1,wt,z1),W(xm,R,z1),W(x0,wt,z1)], gH=R-b0;
         X.save(); path(G); X.clip(); faceBoards((u,v)=>W(x0+(x1-x0)*u,b0+gH*v,z1),(x1-x0)*HALF_TW*1.12,gH*PX,'#b89868',e.id+1,darken,BPOST[0]); X.restore();
         faceBoards((u,v)=>W(x1,b0+wallH*v,z1-(z1-z0)*u),(z1-z0)*HALF_TW*1.12,wallH*PX,'#987848',e.id+2,darken,BPOST[1]);
         bink([W(x0,wt,z1),W(x0,b0,z1),W(x1,b0,z1),W(x1,b0,z0),W(x1,wt,z0)],1.2); X.strokeStyle='#000'; X.lineWidth=1.2; }
       bpoly([W(x0,b0,z1),W(x1,b0,z1),W(x1,b0+0.05,z1),W(x0,b0+0.05,z1)],bsh(0.12)); bpoly([W(x1,b0,z0),W(x1,b0,z1),W(x1,b0+0.05,z1),W(x1,b0+0.05,z0)],bsh(0.12));
-      bpoly([W(x1,wt,z0),W(x1,wt,z1),W(x1,wt-0.12,z1),W(x1,wt-0.12,z0)],bsh(0.3));
-        bpoly([W(x0,wt,z1),W(xm,R,z1),W(x1,wt,z1),W(x1,wt-0.09,z1),W(xm,R-0.13,z1),W(x0,wt-0.09,z1)],bsh(0.28));
+      bpoly([W(x1,wt,z0),W(x1,wt,z1),W(x1,wt-0.12,z1),W(x1,wt-0.12,z0)],eaveShade(0.3));
+        bpoly([W(x0,wt,z1),W(xm,R,z1),W(x1,wt,z1),W(x1,wt-0.09,z1),W(xm,R-0.13,z1),W(x0,wt-0.09,z1)],eaveShade(0.28));
          // the loft door
-      { const c=(z0+z1)/2, w=0.09, y=b0+0.26, h=0.09; poly([W(x1,y,c-w/2),W(x1,y,c+w/2),W(x1,y+h,c+w/2),W(x1,y+h,c-w/2)],dk('#3e2a1a')); }   // a window
-      if(e.complete){ const [a1,b1]=W(xm,top,z1-0.05), [a2,b2]=W(xm,top,bz); X.lineCap='round';   // the hoist beam (under the roof's overhang: drawn before it)
+      { const c=(z0+z1)/2, w=0.09, y=b0+0.26, h=0.09; poly([W(x1,y,c-w/2),W(x1,y,c+w/2),W(x1,y+h,c+w/2),W(x1,y+h,c-w/2)],dk('#3e2a1a')); } };   // a window
+      if(st) siteWalls(st, (x,z,h)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH-h], [x0,z0,x1,z1], { base:b0*TREE_HPX, H:wallH*TREE_HPX, R:rise*TREE_HPX, end:'z1', L:'#b89868', Rt:'#987848', cap:'#c9a26c', skin:'wood' }, roofAt, darken, walls); else walls();
+      sitePiece(st, roofAt, ()=>{
+      { const [a1,b1]=W(xm,top,z1-0.05), [a2,b2]=W(xm,top,bz); X.lineCap='round';   // the hoist beam (under the roof's overhang: drawn before it)
         X.strokeStyle='#000';X.lineWidth=4.2;X.beginPath();X.moveTo(a1,b1);X.lineTo(a2,b2);X.stroke();X.strokeStyle=dk('#6e5138');X.lineWidth=2.2;X.stroke();X.lineCap='butt';X.lineWidth=1.2; }
       // the roof (pov3d's roofOn): eaves 0.05 out past the side walls, 0.08 past each gable — its two slopes, inked once at each
       // edge (no drawn thickness: as the house's, drawGableBlock — a thickness strip doubled the line)
@@ -2443,13 +2717,12 @@ function drawBuilding(e, part = null){
       X.strokeStyle='#000';X.lineWidth=1.2;
       for(const [xe,shade] of [[x0-se,0],[x1+se,0.14]]){ const q=[W(xe,ev,za),W(xe,ev,zb),W(xm,R+t,zb),W(xm,R+t,za)];   // team shingles, the right slope shaded
         poly(q,dk(tc),false); if(shade){path(q);X.fillStyle=`rgba(0,0,0,${shade})`;X.fill();}
-        broof(W(xm,R+t,za),W(xm,R+t,zb),W(xe,ev,zb),W(xe,ev,za)); drawShingles2D(W(xm,R+t,za),W(xm,R+t,zb),W(xe,ev,zb),W(xe,ev,za)); X.strokeStyle='#000';X.lineWidth=1.2; path(q); X.stroke(); }
-      if(e.complete){   // the stump (behind the load), then the rope from the beam's end and the log on it, hauled up and down (hoistLength, as the 3D's)
-        stump(0.22,0.8);
+        broof(W(xm,R+t,za),W(xm,R+t,zb),W(xe,ev,zb),W(xe,ev,za)); drawShingles2D(W(xm,R+t,za),W(xm,R+t,zb),W(xe,ev,zb),W(xe,ev,za)); X.strokeStyle='#000';X.lineWidth=1.2; path(q); X.stroke(); } });
+      if(e.complete && !st){   // the rope from the beam's end and the log on it, hauled up and down (hoistLength, as the 3D's)
         const hy=top-0.02, L=hoistLength({lo:hy-(b0+lr+0.02), hi:0.12, phase:(e.x*3.1+e.y*1.7)%1}, animTick);
         X.strokeStyle=dk('#3a3027');X.lineWidth=1;X.beginPath();X.moveTo(...W(xm,hy,bz-0.02));X.lineTo(...W(xm,hy-L,bz-0.02));X.stroke();
         log(xm,hy-L,bz-0.02,0.4,lr);
-        const [a1,b1]=W(xm,top,zb), [a2,b2]=W(xm,top,bz); X.lineCap='round';   // the beam's end past the roof, over the log (it hangs from under it)
+        const [a1,b1]=W(xm,top,z1+0.08), [a2,b2]=W(xm,top,bz); X.lineCap='round';   // the beam's end past the roof, over the log (it hangs from under it)
         X.strokeStyle='#000';X.lineWidth=4.2;X.beginPath();X.moveTo(a1,b1);X.lineTo(a2,b2);X.stroke();X.strokeStyle=dk('#6e5138');X.lineWidth=2.2;X.stroke();X.lineCap='butt';X.lineWidth=1.2; }
     }
   }
@@ -2458,19 +2731,18 @@ function drawBuilding(e, part = null){
     // Worn dirt clearing, enlarged past the tile so the oversized props
     // (log pile / ore heaps) still sit on worked ground
     if(!inWorld) drawCampClearing(sx, sy, bw, bhh, darken);   // (in the game: the ground's own worn earth)
+    const st=siteStage(e);
     if(ownerAge===0){   // Dark timber mine shed in the back-right quadrant
-      drawCampShed(sx+14, sy+8, 20, 10, 12, 7, '#7a6a55','#635546','#55483a','#463b2f', darken, true, e.id, tc);
-      
-      drawPennant(sx+14, sy-(18), tc, darken);
-    } else drawShaftHouse2D(sx, sy, e, tc, darken);
-    if(e.complete){
+      darkCampShed(st, sx+14, sy+8, 12, 7, ['#7a6a55','#635546','#55483a','#463b2f'], sy-18, e, tc, darken);
+    } else drawShaftHouse2D(sx, sy, e, tc, darken, st);
+    {
       const W=(x,y,z)=>[sx+(x-z)*HALF_TW, sy+(x+z)*HALF_TH-y*TREE_HPX], dk=c=>darken?darkenColor(c):c;
-      for (const [x,z,r,y,col] of [[0.24,0.78,0.06,0,'#d1a017'],[0.34,0.72,0.055,0,'#c99815'],[0.3,0.88,0.065,0,'#e8b90f'],[0.4,0.84,0.05,0,'#d1a017'],[0.32,0.8,0.05,0.07,'#e8b90f']].sort((p,q)=>(p[0]+p[1])-(q[0]+q[1]))) {   // the gold heap (pov3d's)
-        X.save();X.translate(...W(x,y,z));oreBoulder({bx:0,bz:0,ax:r,ay:r*1.4,az:r,rot:(e.x+x)*5.3+(e.y+z)*2.9,col:dk(col)},2);X.restore(); }
-      if(ownerAge===0) for (const [x,z,r,col] of [[0.6,0.96,0.07,'#8c8c8c'],[0.8,0.8,0.15,'#9d9d9d']]) {      // the boulders, far to near
+      sitePiece(st, 0.3, ()=>{ for (const [x,z,r,y,col] of [[0.24,0.78,0.06,0,'#d1a017'],[0.34,0.72,0.055,0,'#c99815'],[0.3,0.88,0.065,0,'#e8b90f'],[0.4,0.84,0.05,0,'#d1a017'],[0.32,0.8,0.05,0.07,'#e8b90f']].sort((p,q)=>(p[0]+p[1])-(q[0]+q[1]))) {   // the gold heap (pov3d's)
+        X.save();X.translate(...W(x,y,z));oreBoulder({bx:0,bz:0,ax:r,ay:r*1.4,az:r,rot:(e.x+x)*5.3+(e.y+z)*2.9,col:dk(col)},2);X.restore(); } }, true);
+      sitePiece(st, 0.4, ()=>{ if(ownerAge===0) for (const [x,z,r,col] of [[0.6,0.96,0.07,'#8c8c8c'],[0.8,0.8,0.15,'#9d9d9d']]) {      // the boulders, far to near
         X.save();X.translate(...W(x,0,z));oreBoulder({bx:0,bz:0,ax:r,ay:r*1.7,az:r,rot:(e.x+x)*7.1+(e.y+z)*3.3,col:dk(col)},2.4);X.restore(); }
       else for (const [x,z,r,y] of [[0.84,0.9,0.06,0],[0.9,0.76,0.055,0],[0.73,0.88,0.045,0],[0.8,0.8,0.07,0],[0.85,0.82,0.05,0.07]].sort((p,q)=>(p[0]+p[1])-(q[0]+q[1]))) {   // the stone heap (pov3d's)
-        X.save();X.translate(...W(x,y,z));oreBoulder({bx:0,bz:0,ax:r,ay:r*1.4,az:r,rot:(e.x+x)*7.1+(e.y+z)*3.3,col:dk('#9d9d9d')},2);X.restore(); }
+        X.save();X.translate(...W(x,y,z));oreBoulder({bx:0,bz:0,ax:r,ay:r*1.4,az:r,rot:(e.x+x)*7.1+(e.y+z)*3.3,col:dk('#9d9d9d')},2);X.restore(); } }, true);
       X.strokeStyle='#000000';X.lineWidth=1.2;
     }
   }
@@ -2483,22 +2755,37 @@ function drawBuilding(e, part = null){
     let by = sy + bhh;                 // tower centered on the 2x2 footprint
     // Dark's hex smock tapers hard; the stone tower keeps a gentler taper
     // so it reads as a CYLINDER with a slight batter, not a cone
-    let W0=ownerAge===0 ? bw*0.52 : bw*0.46, W1=ownerAge===0 ? bw*0.27 : bw*0.36;
+    let W0=ownerAge===0 ? bw*0.52 : bw*0.46, W1=ownerAge===0 ? bw*0.27 : bw*0.4;
     let H=48, ty=by-H;
     const lerp=(a,b,t)=>a+(b-a)*t;
     const wAt=t=>lerp(W0,W1,t);        // half-width at height-fraction t (0=base,1=top)
     const yAt=t=>lerp(by,ty,t);
-    const dip=t=>wAt(t)*0.40;          // how far the front of the ring bulges below the side corners
+    const dip=t=>wAt(t)*(ownerAge===0 ? 0.40 : 0.5);   // how far the front of the ring bulges below the side corners (a circle's, seen: half its width)
     X.lineJoin='round';
-    // front surface bottom at height t — the round body's bottom curve has
-    // control depth dip*2.2, so the CURVE itself sits at dip*1.1 mid-front
-
-    const millAt = (u, q) => [sx + u * wAt(q), yAt(q) + (ownerAge === 0 ? dip(q) * Math.min(1, (1 - Math.abs(u)) / 0.6) : dip(q) * 1.1 * (1 - u * u))];
-    millBody(millAt, ownerAge, e.id, darken);
-    { const rim = (t, x, y) => ownerAge === 0 ? [[x - wAt(t), y], [x - wAt(t) * 0.4, y + dip(t)], [x + wAt(t) * 0.4, y + dip(t)], [x + wAt(t), y]] : Array.from({ length: 17 }, (_, i) => { const u = i / 8 - 1; return [x + u * wAt(t), y + dip(t) * 1.1 * (1 - u * u)]; });
-      const ringBand = (t0, t1, a) => bpoly(rim(t0, sx, yAt(t0)).concat(rim(t1, sx, yAt(t1)).reverse()), bsh(a));
-      ringBand(0.8, 1, 0.3); ringBand(0, 0.08, 0.12); }
-    millTop(e, sx, by, ty, millAt, ownerAge, W1, dip(1), tc, darken, e.complete && visible);
+    // a point on the wall: u -1..1 round its front (Dark: across its three facets; else by angle), q up it
+    const millAt = (u, q) => ownerAge === 0 ? [sx + u * wAt(q), yAt(q) + dip(q) * Math.min(1, (1 - Math.abs(u)) / 0.6)] : [sx + Math.sin(u * Math.PI / 2) * wAt(q), yAt(q) + Math.cos(u * Math.PI / 2) * dip(q)];
+    const st = siteStage(e), us = ownerAge === 0 && !(st && st.jag) ? [-1, -0.4, 0.4, 1] : Array.from({ length: 25 }, (_, i) => i / 12 - 1), wallK = t => 1 - (ownerAge ? SITE_TH : 0.12) * HALF_TW * Math.SQRT2 / wAt(t),   // (wallK: how far in the inner face stands, as the 3D's)
+      near = (t, k = 1, far = false) => us.map((u, i) => { const s = typeof t === 'function' ? t(u, far) : t, K = typeof k === 'function' ? k(s) : k, p = millAt(u, s); return [sx + (p[0] - sx) * K, yAt(s) + (far ? -1 : 1) * (p[1] - yAt(s)) * K]; });
+    const capAt = siteWhen(0, 2);
+    const body = () => { millBody(millAt, ownerAge, e.id, darken);
+      const ringBand = (t0, t1, a) => bpoly(near(t0).concat(near(t1).reverse()), a);
+      ringBand(0.8, 1, eaveShade(0.3)); ringBand(0, 0.08, bsh(0.12)); };
+    if (st && st.bare(capAt)) { // open at the top till its cap is down: its wall's rim, the far side's inner face, then the near side, cut at the build line
+      const q = st.jag ? (u, far) => { const a = u * Math.PI / 2; return Math.max(0.03, st.rise - Math.min(st.rise, 0.03 + 0.4 * (1 - st.rise)) * ruinNoise(3 + 2.4 * Math.sin(a), 3 + (far ? -2.4 : 2.4) * Math.cos(a), st.jag.seed)); } : Math.max(0.03, st.rise), r = W0 / (HALF_TW * Math.SQRT2), cols = [['#ab875b', '#d0ac76'], ['#d9c3a0', '#f0e2c6'], ['#c9c0ab', '#e8e0cf']][ownerAge], sc = siteScaffold(st, (x, z, h) => [sx + (x - z) * HALF_TW, sy + (x + z) * HALF_TH - h], [1 - r, 1 - r, 1 + r, 1 + r], H, capAt, darken);
+      const far = (t, k = 1) => near(t, k, true), ring = (t, k) => near(t, k).concat(far(t, k).reverse());
+      const dk = c => darken ? darkenColor(c) : c, rim = ring(q, 1), hole = ring(q, wallK), sub = pts => { pts.forEach((p, i) => i ? X.lineTo(...p) : X.moveTo(...p)); X.closePath(); };
+      sc(true); siteInk([...far(q)]);
+      if (shapeOnly()) bpoly(rim, '#000'); else {   // (the far wall inside, the ground left clear in the middle; then the wall's top)
+        X.save(); bpath(hole); X.clip(); X.beginPath(); X.rect(-1e5, -1e5, 2e5, 2e5); sub(ring(0, wallK(0))); X.clip('evenodd'); bpoly(hole, dk(cols[0]));
+        const back = far(0, wallK(0)), up2 = far(1, wallK(1)), P = (u, v) => { const i = u * (back.length - 1), a = Math.floor(i), k = i - a, n = Math.min(a + 1, back.length - 1), at = R => bmix(R[a], R[n], k); return bmix(at(back), at(up2), v); };
+        if (ownerAge === 1) { for (const u of [0.18, 0.5, 0.82]) bpoly(facePatch(P, u - 0.025, u + 0.025, 0, 1), dk(WOOD.beam)); for (let i = 0; i < 24; i++) bpoly(facePatch(P, i / 24, (i + 1) / 24 + 0.004, 0.42, 0.495), dk(WOOD.beam)); }
+        else { const n = 8; X.strokeStyle = 'rgba(60,45,30,0.25)'; X.lineWidth = 0.9; X.beginPath(); for (let i = 1; i < n; i++) { for (let j = 0; j <= 24; j++) j ? X.lineTo(...P(j / 24, i / n)) : X.moveTo(...P(0, i / n)); } if (ownerAge) for (let i = 0; i < n; i++) for (let j = 1; j < 7; j++) { const u = (j + (i % 2) * 0.5) / 7; X.moveTo(...P(u, i / n)); X.lineTo(...P(u, (i + 1) / n)); } X.stroke(); }
+        X.restore();
+        X.beginPath(); sub(rim); sub(hole); X.fillStyle = dk(cols[1]); X.fill('evenodd'); siteSoft(hole.concat([hole[0]])); }
+      const cut = near(0).concat(near(q).reverse()); X.save(); bpath(cut); X.clip(); bareWalls(true, body); X.restore(); siteInk(cut.concat([cut[0]])); sc(false); }
+    else body();
+    sitePiece(st, capAt, () => millTop(e, sx, by, ty, millAt, ownerAge, W1, dip(1), tc, darken, e.complete && visible));
+    if (st) sitePiece(st, siteWhen(1, 2), () => millTop(e, sx, by, ty, millAt, ownerAge, W1, dip(1), tc, darken, visible, true));
   }
   else if(e.btype==='CASTLE'){
     // CASTLE_PARTS, back to front: stone blocks (the TC keep's masonry, lit the same), merlons the TC's size round every
@@ -2510,37 +2797,46 @@ function drawBuilding(e, part = null){
     let front = null;   // (a crown under a spire: its far merlons go before the spire, its near ones after)
     // the garrison in its yard (render-units' castleYard), each drawn before the first part standing in front of it;
     // round the back, out of sight
-    const Y = e.complete && visible ? castleYard(e) : null;
+    const Y = e.complete && visible && !e.fell ? castleYard(e) : null;
+    // (going up: every part rises together, in one scaffold, the towers and the keep open at the top; the spire last)
+    const st = siteStage(e), top = CASTLE_PARTS[3][1].y1 + 7, up = st ? top * st.rise : 1e3, roofAt = siteWhen(0, 1), sc = st ? siteScaffold(st, (x, z, h) => { const [X0, Y0] = at(x, z); return [X0, Y0 - h]; }, [0, 0, 4, 4], top, roofAt, darken) : null;
+    if (sc) sc(true);
     const hidden = f => f.u < 0.08 || (f.v < 0.08 && f.u < 3.92);
     let yard = Y ? Y.list.filter(f => !f.top && !hidden(f)) : [];
     // a tower's crew, among its crown's merlons ([u, v, draw] for castleMerlons)
     const towerCrew = q => Y ? Y.list.filter(f => { const T = f.top && CASTLE_TOWERS[CASTLE_POSTS[f.post].t]; return T && T.tu === Math.round(q.b[0]) && T.tv === Math.round(q.b[1]); })
-      .map(f => [f.u, f.v, () => { const [px, py] = at(f.u, f.v); X.save(); X.translate(px, py - CASTLE_TOP); X.scale(UNIT_SCALE, UNIT_SCALE); drawPerson2D(castleYardFig2D(e, f, Y)); X.restore(); }]) : [];
+      .map(f => [f.u, f.v, () => { const [px, py] = at(f.u, f.v); X.save(); X.translate(px, py - CASTLE_TOP + CASTLE_SUNK); X.scale(UNIT_SCALE, UNIT_SCALE); drawPerson2D(castleYardFig2D(e, f, Y)); X.restore(); }]) : [];
     const yardFig = f => { const [px, py] = at(f.u, f.v); X.save(); X.translate(px, py); X.scale(UNIT_SCALE, UNIT_SCALE); drawPerson2D(castleYardFig2D(e, f, Y)); X.restore(); };
     const yardBefore = grp => { const now = yard.filter(f => grp.some(q => (q.b[0] >= f.u && q.b[3] > f.v) || (q.b[1] >= f.v && q.b[2] > f.u)));
       if (now.length) { now.sort((a, b) => a.u + a.v - b.u - b.v).forEach(yardFig); yard = yard.filter(f => !now.includes(f)); } };
     for (const grp of CASTLE_PARTS) { yardBefore(grp); for (const q of grp) {
       const [u0, v0, u1, v1] = q.b, n = u1 - u0, [tx, ty] = at(u0, v0), um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
-      if (q.kind === 'roof') { const w = n * HALF_TW, y = ty - q.y0 + w / 2, A = [tx, y - w / 2 - q.rise + n * HALF_TH], B = [tx, y + w / 2]; for (const [c, E] of [[tc, [tx - w, y]], [tcD, [tx + w, y]]]) { bpoly([A, B, E], darken ? darkenColor(c) : c); broof(A, A, B, E); drawShingles2D(A, A, B, E, 7); } softEdge(A, B); bink([A, [tx - w, y], B, [tx + w, y], A]);
-        if (front) { castleMerlons(front, at, cL, cR, cT, darken, true); front = null; } continue; }
-      if (q.kind === 'roof') { drawBuildingBlock(tx, ty - q.y0, n * HALF_TW, n * HALF_TH, 0, tc, tcD, 'conical', q.rise - n * HALF_TH, tc, tcD, darken, false, true);
-        if (front) { castleMerlons(front, at, cL, cR, cT, darken, true); front = null; } continue; }
+      if (up <= q.y0 + 1 || (st && st.jag && q.kind === 'crown')) continue;
+      if (q.kind === 'roof') { sitePiece(st, roofAt, () => { const w = n * HALF_TW, y = ty - q.y0 + w / 2, A = [tx, y - w / 2 - q.rise + n * HALF_TH], B = [tx, y + w / 2]; for (const [c, E] of [[tc, [tx - w, y]], [tcD, [tx + w, y]]]) { bpoly([A, B, E], darken ? darkenColor(c) : c); broof(A, A, B, E); drawShingles2D(A, A, B, E, 7); } softEdge(A, B); bink([A, [tx - w, y], B, [tx + w, y], A]); });
+        if (front) { castleMerlons(front, at, cL, cR, cT, darken, true, [], st && st.ruin ? st.ruin.left : 1); front = null; } continue; }
       const over = grp[grp.indexOf(q) + 1];   // (a crown overhanging it: its shade along the top)
-      drawIsoBox(at, u0, v0, u1, v1, q.y0, q.y1, cL, cR, cT, darken, over && over.kind === 'crown' ? 6 : 0);
-      if (q.kind === 'wall') { const up = (u, v, h) => { const [x, y] = at(u, v); return [x, y - h]; }, H = q.y1;
+      const y1 = st && st.ruin ? q.y1 * st.rise : Math.min(q.y1, up), art = () => {
+      drawIsoBox(at, u0, v0, u1, v1, q.y0, q.kind === 'shaft' || q.kind === 'keep' ? q.y1 : y1, cL, cR, cT, darken, over && over.kind === 'crown' ? 6 : 0);
+      if (q.kind === 'wall') { const up = (u, v, h) => { const [x, y] = at(u, v); return [x, y - h]; }, H = y1;
         if (q.edge === 'v1') bpoly([up(u0, v1, 0), up(u0 + 0.13, v1, 0), up(u0 + 0.13, v1, H), up(u0, v1, H)], bsh(0.26));
         if (q.edge === 'u1') bpoly([up(u1, v1, 0), up(u1, v1 - 0.13, 0), up(u1, v1 - 0.13, H), up(u1, v1, H)], bsh(0.26)); }
       // (its two seen faces: the left, along u at v1 — slope +½ — and the right, along v at u1 — slope −½)
       if (q.kind === 'shaft') { if (q.out.includes('z1')) onFace(um, v1, 0.5, () => slit(20, 10, 2.6)); if (q.out.includes('x1')) onFace(u1, vm, -0.5, () => slit(20, 10, 2.6)); }
       if (q.kind === 'keep') for (const [fu, fv, m] of [[um, v1, 0.5], [u1, vm, -0.5]]) onFace(fu, fv, m, () => { { const A = (w, h, b) => { X.beginPath(); X.moveTo(-w, -36 + b); X.lineTo(-w, -44); X.arc(0, -44, w, Math.PI, 0); X.lineTo(w, -36 + b); X.closePath(); }; A(5.1, 0, 1.6); X.fillStyle = darken ? darkenColor('#efe8d8') : '#efe8d8'; X.fill(); X.strokeStyle = 'rgba(60,45,30,0.35)'; X.lineWidth = 0.8; X.stroke(); A(3.4, 0, 0); X.fillStyle = darken ? '#0c0c0c' : '#2a211c'; X.fill(); return; } X.fillStyle = ink; X.beginPath(); X.moveTo(-3.5, -36); X.lineTo(-3.5, -44); X.arc(0, -44, 3.5, Math.PI, 0); X.lineTo(3.5, -36); X.closePath(); X.fill(); });
+      };
+      if (y1 < q.y1 && (q.kind === 'shaft' || q.kind === 'keep' || st.ruin)) siteShell((x, z, h) => { const [px, py] = at(x, z); return [px, py - h]; }, q.b, y1, { H: q.y1, L: cL, Rt: cR, cap: cT, skin: 'stone', bare: true, jag: st.jag, th: q.kind === 'wall' ? 0.21 : SITE_TH }, darken, art); else art();
+      if (up < q.y1 + 3 || (st && st.jag)) continue;   // (its merlons once it's up)
       if (q.kind === 'wall' || q.kind === 'crown') { const up = (u, v) => { const [x, y] = at(u, v); return [x, y - q.y1]; }; bink(q.edge === 'u1' ? [up(u1, v0), up(u1, v1)] : q.edge === 'v1' ? [up(u0, v1), up(u1, v1)] : q.edge ? [up(u0, v1), up(u1, v1), up(u1, v0)] : [up(u0, v1), up(u1, v1), up(u1, v0)]); }
       const spired = q.kind === 'crown' && grp[grp.indexOf(q) + 1] && grp[grp.indexOf(q) + 1].kind === 'roof';
-      if (q.kind === 'wall' || q.kind === 'crown') castleMerlons(q, at, cL, cR, cT, darken, spired ? false : null, grp[0].kind === 'shaft' ? towerCrew(q) : []);
+      if (q.kind === 'crown' && !spired) castleFloor(q, at, cL, cR, darken);
+      if (q.kind === 'wall' || q.kind === 'crown') castleMerlonShade(q, at, st && st.ruin ? st.ruin.left : 1);
+      if (q.kind === 'wall' || q.kind === 'crown') castleMerlons(q, at, cL, cR, cT, darken, spired ? false : null, grp[0].kind === 'shaft' ? towerCrew(q) : [], st && st.ruin ? st.ruin.left : 1);
       if (spired) front = q;
     } }
     yardBefore([{ b: [99, 99, 99, 99] }]);   // (the rest: out in front)
+    if (sc) sc(false);
     const [kx, ky] = at(2, 2); bh = 92;
-    if (e.complete && visible) drawWavingFlag(kx, ky - 95, 0, tc, tcD, 30);   // (flying clear over the keep's merlons)
+    if (e.complete && visible && flagStands(st)) drawWavingFlag(kx, ky - 95, 0, tc, tcD, 30);   // (flying clear over the keep's merlons)
   }
   else if(isTowerBtype(e.btype)){
     // TOWER and its dark-age wooden kin PTOWER share one body: PTOWER is a
@@ -2570,8 +2866,10 @@ function drawBuilding(e, part = null){
     // topLight at every age: the crown's front rim edges take the light
     // seam stroke — a hard black diamond outline showed as a dark ring
     // around the base of the Feudal peaked cap (which is 12 wide vs 14).
-    { const cren = !isP && ownerAge >= 2, sd = e.x * 7 + e.y * 13; fortBlock(sx, linkY, 14, towerH, isP ? 'boards' : 'stone', isP ? '#c8a878' : FORT.stone[2], darken, sd, null, cren);
-      if (cren) fortCrown(sx, linkY, 14, towerH, darken); else fortRoof(sx, linkY, 14, towerH, isP ? 16 : 18, tc, tcD, darken); }
+    { const cren = !isP && ownerAge >= 2, sd = e.x * 7 + e.y * 13, st = siteStage(e), topAt = siteWhen(0, 1), h = 14 / HALF_TW / 2, F = FORT[isP ? 'boards' : 'stone'];
+      const shaft = () => fortBlock(sx, linkY, 14, towerH, isP ? 'boards' : 'stone', isP ? '#c8a878' : FORT.stone[2], darken, sd, null, cren);
+      if (st) siteWalls(st, (x, z, y) => [sx + (x - z) * HALF_TW, linkY + (x + z) * HALF_TH - y], [-h, -h, h, h], { H: towerH, L: F[0], Rt: F[1], cap: isP ? '#c8a878' : FORT.stone[2], skin: isP ? 'wood' : 'stone' }, topAt, darken, shaft); if (!st || (cren && st.p >= topAt)) shaft();   // (its top closed over as the merlons go on)
+      sitePiece(st, topAt, () => { if (cren) fortCrown(sx, linkY, 14, towerH, darken); else fortRoof(sx, linkY, 14, towerH, isP ? 16 : 18, tc, tcD, darken); }); }
 
     // South and East links can both originate from this same corner
     // point, same as GATE's front post (which also has two links
@@ -2600,7 +2898,7 @@ function drawBuilding(e, part = null){
 
     // Castle: pole planted on the back merlon's cap (sy-40), matching the
     // TC. Feudal / palisade: pole rises from the peaked cap's apex (sy-42).
-    if (e.complete && visible) drawWavingFlag(sx, sy, ((!isP && ownerAge < 2) ? 40 : 32) - (isP ? 4 : ownerAge < 2 ? 2 : 0), tc, tcD);
+    if (e.complete && visible && flagStands(siteStage(e))) drawWavingFlag(sx, sy, ((!isP && ownerAge < 2) ? 40 : 32) - (isP ? 4 : ownerAge < 2 ? 2 : 0), tc, tcD);
   }
   else if(isWallBtype(e.btype)){
     bh=14;
@@ -2621,6 +2919,9 @@ function drawBuilding(e, part = null){
     // the image the frame's own draw baked)
     const sil = window._maskDraw && part === null && !window._ghostDraw ? _bakes.get(e) : null;
     if (sil) X.drawImage(sil.c, sx - 48, sy + sub - 24 - slack, 96, 66 + 2 * slack);
+    else if (part === null && !window._maskDraw && !window._selOutline && isHurtWall(e)) { const v = wallLeft(e), q = mat === 'wood' ? 7 : 9, cap = mat === 'wood' ? '#c8a878' : FORT.stone[2];   // (broken: its top bare)
+      drawBaked(e, mat + '|r' + v + '|' + tc + '|' + (darken ? 1 : 0) + '|' + W.key + '|' + lay, sx, sy + sub, -48, -24 - slack, 96, 66 + 2 * slack, (ax, ay) =>
+        sinkArt(96, 66 + 2 * slack, ax, ay, v, x => Math.abs(x) <= q + 1 && !_wlBare(e.x, e.y) ? 22 : 14, (e.x - e.y) * 32, 77, (ox, oy) => W.art(ox, oy, cap, darken, lift))); }
     else if (part === null && !window._ghostDraw && !window._maskDraw && !window._selOutline)
       drawBaked(e, mat + '|' + tc + '|' + (darken ? 1 : 0) + '|' + W.key + '|' + lay, sx, sy + sub, -48, -24 - slack, 96, 66 + 2 * slack, (ax, ay) => W.art(ax, ay, tc, darken, lift));
     else W.art(sx, sy, tc, darken, lift, part !== 'link', part !== 'body');
@@ -2671,6 +2972,10 @@ function drawBuilding(e, part = null){
     let dx = t2sx - t1sx, dy = t2sy - t1sy;
     let gp = visible ? gateDrawn(e) : 0; // frozen closed in shroud
     let slideY = gp * 26;
+    // (damaged: its posts let down as the walls are, their tops bare; the door stands)
+    const hurtV = !window._maskDraw && !window._selOutline && isHurtWall(e) ? wallLeft(e) : 1, topC = hurtV < 1 ? (mat === 'wood' ? '#c8a878' : FORT.stone[2]) : tc;
+    const gatePost = (k, px, py, draw) => { if (hurtV >= 1) { draw(px, py); return; } const S = _ruins2D.get(e); let o = S.bakes.get(k); if (!o) S.bakes.set(k, o = {});
+      drawBaked(o, hurtV + '|' + ownerAge + '|' + (darken ? 1 : 0), Math.round(px), Math.round(py), -20, -48, 40, 62, (ax, ay) => sinkArt(40, 62, ax, ay, hurtV, () => pillarH, k * 40, 77, draw)); };
 
     // part 'body' (hit test, input.js): the posts + door WITHOUT the wall
     // stubs, which visually belong to the adjoining run — so a click on a stub
@@ -2682,7 +2987,7 @@ function drawBuilding(e, part = null){
       let postTop = ownerAge >= 2 ? pf[2] : tc;
       // (on a diagonal run the posts stand turned, square to it)
       if (dg) drawWallPostTurned(t1sx, t1sy, 14 * Math.SQRT1_2, 7 * Math.SQRT1_2, pillarH, mixHex(pf[0], pf[1]), postTop, darken, null);
-      else { const cr = mat !== 'wood' && ownerAge >= 2; fortBlock(t1sx, t1sy, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : tc, darken, e.x * 7 + e.y * 13 + 1, null, cr); if (cr) fortCrown(t1sx, t1sy, 14, pillarH, darken); }
+      else { const cr = mat !== 'wood' && ownerAge >= 2 && hurtV >= 1; gatePost(1, t1sx, t1sy, (px, py) => { fortBlock(px, py, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : topC, darken, e.x * 7 + e.y * 13 + 1, null, cr); if (cr) fortCrown(px, py, 14, pillarH, darken); }); }
 
       // Battlements only on the STONE gate — a timber palisade gate has
       // plain post tops; the merlons are part of the Feudal upgrade look.
@@ -2736,7 +3041,7 @@ function drawBuilding(e, part = null){
       // 2. Draw front post (Tower 2 - larger bastion centered at t2sy-7)
       let postTop2 = ownerAge >= 2 ? pf[2] : tc;
       if (dg) drawWallPostTurned(t2sx, t2sy, 14 * Math.SQRT1_2, 7 * Math.SQRT1_2, pillarH, mixHex(pf[0], pf[1]), postTop2, darken, null);
-      else { const cr = mat !== 'wood' && ownerAge >= 2; fortBlock(t2sx, t2sy, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : tc, darken, e.x * 7 + e.y * 13 + 2, null, cr); if (cr) fortCrown(t2sx, t2sy, 14, pillarH, darken); }
+      else { const cr = mat !== 'wood' && ownerAge >= 2 && hurtV >= 1; gatePost(2, t2sx, t2sy, (px, py) => { fortBlock(px, py, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : topC, darken, e.x * 7 + e.y * 13 + 2, null, cr); if (cr) fortCrown(px, py, 14, pillarH, darken); }); }
 
       // Battlements only on the STONE gate (see back post above).
       
@@ -3008,8 +3313,6 @@ function gLog(a, b, r, d, bark = TREE_BARK){ const th = Math.atan2(b[1] - a[1], 
   gPart(() => { X.beginPath(); X.arc(...a, r, th + Math.PI / 2, th + Math.PI * 1.5); X.arc(...b, r, th - Math.PI / 2, th + Math.PI / 2); X.closePath(); }, bark, d, () => { X.lineCap = 'butt'; X.strokeStyle = blt(0.2); X.lineWidth = r * 0.42; X.beginPath(); along(-0.6, -0.2, 1.2); X.stroke(); X.strokeStyle = bsh(0.26); X.lineWidth = r * 0.8; X.beginPath(); along(0.68, -0.3, 1.3); X.stroke();
     X.strokeStyle = bsh(0.4); X.lineWidth = 0.9; X.lineCap = 'round'; X.beginPath(); along(-0.22, 0.08, 0.36); along(-0.1, 0.5, 0.72); along(0.2, 0.22, 0.55); X.stroke(); });
   gPart(() => { X.beginPath(); X.ellipse(...b, r * 0.84, r, 0, 0, 7); }, TREE_CUT, d, () => { X.strokeStyle = 'rgba(120,75,35,0.6)'; X.lineWidth = 0.9; for (const k of [0.66, 0.3]) { X.beginPath(); X.ellipse(...b, r * 0.84 * k, r * k, 0, 0, 7); X.stroke(); } }, 1); }
-function gStump(x, y, w, h, d){ const T = [x, y - h]; gPart(() => { X.beginPath(); X.moveTo(x - w * 0.94, y - h); X.quadraticCurveTo(x - w * 0.94, y - h * 0.3, x - w * 1.18, y + 0.4); X.quadraticCurveTo(x - w * 0.4, y + w * 0.42, x, y + w * 0.56); X.quadraticCurveTo(x + w * 0.4, y + w * 0.42, x + w * 1.18, y + 0.4); X.quadraticCurveTo(x + w * 0.94, y - h * 0.3, x + w * 0.94, y - h); X.closePath(); }, TREE_BARK, d, () => { X.fillStyle = bsh(0.24); X.fillRect(x + w * 0.25, y - h - w, w * 2, h + 2 * w); X.strokeStyle = bsh(0.4); X.lineWidth = 0.9; X.beginPath(); for (const k of [-0.5, -0.1]) { X.moveTo(x + w * k, y - h * 0.62); X.lineTo(x + w * k * 1.1, y + w * 0.1); } X.stroke(); });
-  gPart(() => { X.beginPath(); X.ellipse(...T, w * 0.94, w * 0.47, 0, 0, 7); }, TREE_CUT, d, () => { X.strokeStyle = 'rgba(120,75,35,0.6)'; X.lineWidth = 0.9; for (const k of [0.66, 0.3]) { X.beginPath(); X.ellipse(...T, w * 0.94 * k, w * 0.47 * k, 0, 0, 7); X.stroke(); } }); }
 // a tuft of straw at p, pointing along `an`
 function gTuft(p, an, l, w, d){ const c = Math.cos(an), s = Math.sin(an), q = (u, v) => [p[0] + c * u - s * v, p[1] + s * u + c * v]; gPart(() => bpath([q(-1, -w * 0.5), q(l * 0.8, -w), q(l * 0.75, -w * 0.45), q(l * 1.1, -w * 0.1), q(l * 0.8, w * 0.35), q(l * 0.95, w * 0.95), q(-1, w * 0.5)]), '#e3bd55', d, () => { X.strokeStyle = 'rgba(130,90,25,0.55)'; X.lineWidth = 0.7; X.beginPath(); for (const v of [-0.3, 0.25]) { X.moveTo(...q(0, w * v)); X.lineTo(...q(l * 0.7, w * v * 1.7)); } X.stroke(); }, 1); }
 // a drill dummy: a stuffed sackcloth coat on a cross, straw at its cuffs and hem, a sack for a head
@@ -3032,6 +3335,7 @@ function gRack(x, y, k, d){ const U = [0.894, 0.447], at = (u, h) => [x + U[0] *
 function gHay(x, y, k, d){ const w = 5.6 * k, h = 6.4 * k; gPart(() => { X.beginPath(); X.moveTo(x - w, y + 0.4 * k); X.quadraticCurveTo(x - w * 0.9, y - h * 0.55, x - w * 0.35, y - h * 0.9); X.quadraticCurveTo(x, y - h * 1.12, x + w * 0.35, y - h * 0.9); X.quadraticCurveTo(x + w * 0.9, y - h * 0.55, x + w, y + 0.4 * k); for (let i = 0; i <= 8; i++) { const u = 1 - i / 4; X.lineTo(x + w * u, y + (1 - u * u) * 1.7 * k + (i % 2 ? 0.9 : 0) * k); } X.closePath(); }, '#dfb84e', d, () => { X.fillStyle = bsh(0.17); X.beginPath(); X.moveTo(x + w * 0.15, y - h * 1.2); X.quadraticCurveTo(x + w * 0.45, y - h * 0.3, x - w * 0.5, y + 3 * k); X.lineTo(x + w * 2, y + 3 * k); X.lineTo(x + w * 2, y - h * 1.2); X.closePath(); X.fill();
   X.strokeStyle = 'rgba(130,90,25,0.55)'; X.lineWidth = 0.9; X.lineCap = 'round'; X.beginPath(); for (const [u, v, l] of [[-0.62, 0.12, 0.2], [-0.34, 0.5, 0.2], [-0.12, 0.2, 0.24], [0.14, 0.62, 0.2], [0.34, 0.22, 0.24], [0.62, 0.1, 0.18], [-0.05, 0.86, 0.12]]) { X.moveTo(x + w * u, y - h * v); X.lineTo(x + w * u * 0.86, y - h * (v + l)); } X.stroke(); }); }
 // a run of fence: round posts with pale sawn tops, the rails behind them one with their run
-function gFence(posts, rails, hs, h, w, k, d, sharp){ for (const y of hs) for (const r of rails) { const q = r.map(p => [p.x, p.y - y]), L = q.slice(1).map((b, i) => [q[i], b]); gRods(L, 1.05 * k, '#8a6440', d); }
-  for (const p of posts.slice().sort((a, b) => a.y - b.y || a.x - b.x)) { const T = p.y - h, r = w; if (sharp) { gPart(() => { X.beginPath(); X.moveTo(p.x - r, p.y); X.quadraticCurveTo(p.x, p.y + r * 1.1, p.x + r, p.y); X.lineTo(p.x + r, T + 2.5 * k); X.lineTo(p.x, T); X.lineTo(p.x - r, T + 2.5 * k); X.closePath(); }, '#94693f', d, () => { bpoly([[p.x - r, T + 2.5 * k], [p.x, T - 1], [p.x + r, T + 2.5 * k], [p.x, T + 3.4 * k]], gdk('#cfa873', d)); X.fillStyle = bsh(0.24); X.fillRect(p.x + r * 0.2, T, r * 2, h + r); }, 1); continue; }
-    gPart(() => { X.beginPath(); X.moveTo(p.x - r, T); X.lineTo(p.x - r, p.y); X.ellipse(p.x, p.y, r, r * 0.5, 0, Math.PI, 0, true); X.lineTo(p.x + r, T); X.ellipse(p.x, T, r, r * 0.5, 0, 0, Math.PI, true); X.closePath(); }, '#8a6440', d, () => { X.fillStyle = bsh(0.24); X.fillRect(p.x + r * 0.2, T, r * 2, h + r); X.beginPath(); X.ellipse(p.x, T, r, r * 0.5, 0, 0, 7); X.fillStyle = gdk('#c9a172', d); X.fill(); }, 1); } }
+function gFence(posts, rails, hs, h, w, k, d, sharp, st = null){   // (st: going up, post by post — each its own `when` — then rail by rail)
+  hs.forEach((y, i) => rails.forEach(r => sitePiece(st, fenceRailWhen(i, r.length < 3), () => { const q = r.map(p => [p.x, p.y - y]), L = q.slice(1).map((b, i) => [q[i], b]); gRods(L, 1.05 * k, '#8a6440', d); }, true)));
+  for (const p of posts.slice().sort((a, b) => a.y - b.y || a.x - b.x)) sitePost(st, p.when, p.y + w * 0.55, h + w, () => { const T = p.y - h, r = w; if (sharp) { gPart(() => { X.beginPath(); X.moveTo(p.x - r, p.y); X.quadraticCurveTo(p.x, p.y + r * 1.1, p.x + r, p.y); X.lineTo(p.x + r, T + 2.5 * k); X.lineTo(p.x, T); X.lineTo(p.x - r, T + 2.5 * k); X.closePath(); }, '#94693f', d, () => { bpoly([[p.x - r, T + 2.5 * k], [p.x, T - 1], [p.x + r, T + 2.5 * k], [p.x, T + 3.4 * k]], gdk('#cfa873', d)); X.fillStyle = bsh(0.24); X.fillRect(p.x + r * 0.2, T, r * 2, h + r); }, 1); return; }
+    gPart(() => { X.beginPath(); X.moveTo(p.x - r, T); X.lineTo(p.x - r, p.y); X.ellipse(p.x, p.y, r, r * 0.5, 0, Math.PI, 0, true); X.lineTo(p.x + r, T); X.ellipse(p.x, T, r, r * 0.5, 0, 0, Math.PI, true); X.closePath(); }, '#8a6440', d, () => { X.fillStyle = bsh(0.24); X.fillRect(p.x + r * 0.2, T, r * 2, h + r); X.beginPath(); X.ellipse(p.x, T, r, r * 0.5, 0, 0, 7); X.fillStyle = gdk('#c9a172', d); X.fill(); }, 1); }); }

@@ -271,7 +271,7 @@ const _bldgSilCache = new Map();
 function _bldgSil(en, part){
   const b = BLDGS[en.btype];
   const age = (typeof teamAge!=='undefined' && teamAge && isPlayerTeam(en.team)) ? (teamAge[en.team]||0) : 0;
-  const key = en.btype+'|'+(part||'')+'|'+b.w+'|'+b.h+'|'+(en.h===undefined?'':en.h)+'|'+age+'|'+(en.complete?1:0)+(en.btype==='DOCK'?'|'+dockSide(en.x,en.y):'');
+  const key = en.btype+'|'+(part||'')+'|'+b.w+'|'+b.h+'|'+(en.h===undefined?'':en.h)+'|'+age+'|'+(en.complete?1:0)+siteKey(en)+(en.btype==='DOCK'?'|'+dockSide(en.x,en.y):'');
   let a = _bldgSilCache.get(key);
   if(a) return a;
   // Extents about the footprint-top corner — same generous box the candidate

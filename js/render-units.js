@@ -2270,6 +2270,53 @@ function fightPose(t){
     torso: { yaw: -0.25 + 0.5 * jb, lean: 0.08 + 0.22 * jb, dip: 0.4 + 0.4 * jb }, headYaw: 0.2 - 0.3 * jb, feet: [[1.8 + 1.4 * jb, 0], [-1.6, 0]] };
 }
 
+// drop-off: a throw — a dip at the knees, then both arms drive the load up and
+// forward off the head; it flies on in an arc (tumbling) onto
+// the pile while the arms follow through and come back down. It flies lengthwise,
+// as carried (end-on to the body, never across it).
+const DROP_X = 20, DROP_REL = 0.34, DROP_LAND = 0.66;
+function dropPose(t, k = 'wood'){
+  const REL = DROP_REL, LAND = DROP_LAND, mix = lerpV;
+  const dip = t < 0.2 ? easeC(t / 0.2) : 1 - easeC((t - 0.2) / 0.14), push = easeC((t - 0.2) / (REL - 0.2));
+  const follow = easeC((t - REL) / 0.12), back = easeC((t - 0.5) / 0.35);
+  // H1: the release, arms driven up and forward past straight (a little stretch sells
+  // the snap); H2: the follow-through, straight arms carried on out forward.
+  const H0 = s => [0.4, -17.1 + 1.2 * dip, s * 5.6], H1 = s => [6.8, -18.2, s * 4.4], H2 = s => [8.4, -14.6, s * 4.4], R = s => [1, -2.4, s * 5.6];
+  const hand = s => t < REL ? mix(H0(s), H1(s), push) : t < 0.5 ? mix(H1(s), H2(s), follow) : mix(H2(s), R(s), back);
+  let ld;
+  if (t < REL) { const m = hand(1); ld = { x: m[0] - 0.1, y: m[1] - 1.1 - LOAD_SIT[k], pitch: 0 }; } // on the head, the hands under its edges
+  else { const u = Math.min(1, (t - REL) / (LAND - REL)), x0 = 6.7, y0 = -19.3 - LOAD_SIT[k], y1 = 5 - LOAD_SIT[k]; // lands on the ground, at the end of the row
+    ld = { x: x0 + (DROP_X - x0) * (1 - (1 - u) ** 2), y: y0 + (y1 - y0) * u - 28 * u * (1 - u), pitch: 0.3 * Math.sin(Math.PI * u) * (1 - u) }; }  // an arc: up, over, down, the front end dipping
+  const drive = t < REL ? push : t < 0.5 ? 1 : 1 - back;                                     // leaning into the throw, up onto the lead foot
+  return { hands: [hand(-1), hand(1)], load: ld, laden: t < REL, landed: t >= LAND, torso: { yaw: 0, lean: 0.3 * drive - 0.08 * dip, dip: 1.4 * dip },
+    feet: [[1.4 * drive + 0.2, 0], [-0.8, 0.9 * drive]] };
+}
+// The part of the throw a villager plays at a drop-off, over the sim's hold there (dropThrowPhase, 0..1): the knee dip
+// through the follow-through; and the building it throws into: the nearest that takes its load, measured to its
+// footprint's edge, as the sim's drop-off contact (a TC corner is 3.5 tiles from its centre).
+const dropThrowT = u => 0.12 + 0.38 * u;
+function dropThrowAt(e){
+  let best = null, bd = 1.6;
+  for (const b of entities) if (b.type === 'building' && b.team === e.team && b.complete !== false && dropAccepts(b, e.carryType)) {
+    const d = edgeDistToBuilding(e.x, e.y, b); if (d < bd) { bd = d; best = b; } }
+  return best;
+}
+// Its load in the air in 2D (S.fly: thrown at t0 from (x, y) along heading h, dist tiles into the building): drawn with
+// the villager, as it turns and walks off — behind the building when it stands behind it. An arc from the hands' height to
+// the pile, its front end dipping, as the 3D's.
+const LOAD_FLY_MS = 500, LOAD_FLY_H = 0.35;
+function drawLoadFlight(e, S){
+  const f = S.fly, u = (artNow() - f.t0) / LOAD_FLY_MS;
+  if (u >= 1 || u < 0) { S.fly = null; if (u >= 1 && u < 2) spawnParticles(f.x + Math.cos(f.h) * f.dist, f.y + Math.sin(f.h) * f.dist, '#b8a27a', 4, 0.02, 1.5); return; }
+  const x0 = 6.7, y0 = 24.3 + LOAD_SIT[f.load], x1 = f.dist * HORSE_TILE, y1 = 5 + LOAD_SIT[f.load], x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u + LOAD_FLY_H * HORSE_TILE * 4 * u * (1 - u);
+  const hq = Math.round(f.h / (2 * Math.PI) * 64), dip = Math.round(u * 6), key = 'fly|' + f.load + '|' + hq + '|' + dip;
+  let parts = lruGet(personCache, key);
+  if (!parts) { const K = projKit(hq * Math.PI / 32), a = -0.1 * dip, c = Math.cos(a), s = Math.sin(a), k = 1.5;
+    VIL_LOADS[f.load]({ ...K, k, L: (lx, ly, lz) => [(lx * c - ly * s) * k, (lx * s + ly * c) * k, lz * k], ld3: q => 0.01 * K.depth(q[0], q[2]) }); lruSet(personCache, key, parts = K.parts, PERSON_CACHE); }
+  const q = projKit(hq * Math.PI / 32).P(x, y, 0), dx = f.x - e.x, dy = f.y - e.y;
+  X.save(); if (e.facing === -1) X.scale(-1, 1); X.translate((dx - dy) * HALF_TW / UNIT_SCALE + q[0], (dx + dy) * HALF_TH / UNIT_SCALE + 5 + q[1]); paintParts(parts); X.restore();
+}
+
 const VIL_TOOL = { chop: 'axe', mine_gold: 'pick', mine_stone: 'pick', build: 'mallet', farm: 'scythe' };
 function villagerLoad(e){
   if (e.carryType !== 'food') return e.carryType;
@@ -2791,6 +2838,7 @@ const vil2DState = new Map();
 const VIL2D_POSE = { idle: villagerIdlePose, walk: villagerWalkPose, chop: chopPose, split: splitPose, mine: minePose, build: buildPose, haul: haulPose, row: rowPose,
   farm: mowPose, forage: foragePose, butcher: butcherPose, fight: fightPose, repair: repairPose,
   carry: t => ({ ...villagerWalkPose(t), hands: CARRY_HANDS }),
+  drop: t => dropPose(dropThrowT(Math.max(0, Math.min(1, (t * PERSON_STEPS - 1) / (PERSON_STEPS - 2))))),   // (drawPerson2D's phase: a step in from either end of the cycle)
   flee: runPose, saw: sawPose,
   barrow: t => ({ ...villagerWalkPose(t), hands: BARROW_GRIPS }), plow: t => ({ ...villagerWalkPose(t), hands: BARROW_GRIPS, torso: { lean: 0.14 } }) };
 // Pushing the wheelbarrow / the Heavy Plow (pov3d's barrowRig): both fists on the grips out in front of the belly
@@ -2923,6 +2971,13 @@ function drawPerson2D(e){
   if (mark) { const c = mark.type === 'building' ? centerOf(mark) : mark; if (c.x !== e.x || c.y !== e.y) hd = Math.atan2(c.y - e.y, c.x - e.x); }
   // (__ride: a figure something carries — a fishing ship's crew — drawn exactly where it's put, never easing into a work spot of its own)
   if (!soldier && !dying && !e.__ride) { const spot = villagerWorkSpot(e, act, S); if (spot) { act = spot.act; hd = spot.hd; } }
+  // (at a drop-off: the throw, on the sim's hold there, turned to the building; let go, the load flies on by itself)
+  const tp = !soldier && !dying && !e.__ride && !e.__act ? dropThrowPhase(e) : null;
+  if (tp == null) S.throw = null;
+  else { if (!S.throw) { const b = dropThrowAt(e); if (b) S.throw = { b, load: villagerLoad(e) }; }
+    if (S.throw) { const b = S.throw.b, x = S.wx ?? e.x, y = S.wy ?? e.y, c = footprintCenter(b), D = Math.hypot(c.x - x, c.y - y);
+      act = { kind: 'drop', t: (1 + (PERSON_STEPS - 2) * tp) / PERSON_STEPS, opt: { load: S.throw.load } }; hd = Math.atan2(c.y - y, c.x - x);
+      if (!S.throw.flew && !window._maskDraw && dropThrowT(tp) >= DROP_REL) { S.throw.flew = true; S.fly = { t0: artNow(), x, y, h: hd, load: S.throw.load, dist: Math.min(D, edgeDistToBuilding(x, y, b) + 0.6) }; } } }
   if (!dying && !e.__ride && !e.__act) hd = artTurn(e, hd / Math.PI * 4) * Math.PI / 4;
   // (phases snap to PERSON_STEPS a cycle: each pose is built once and cached — the 3D's pose cache, in 2D)
   if (!dying) { act.t = (Math.round(act.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; if (act.legs) act.legs.t = (Math.round(act.legs.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; }
@@ -2949,7 +3004,7 @@ function drawPerson2D(e){
   if (sameBuild && !openTally) { const k = tkey + '@' + Math.round(act.t * PERSON_STEPS) % PERSON_STEPS, b = tallyBuilt.get(k);
     if (b && b.tc === teamColor(e.team)) { tallyBuilt.delete(k); if (b.settle) settleOrder(b.nodes, loop); return b.parts.sort((p, q) => p.d - q.d); } }
   const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : act.kind === 'row' ? t => rowPose(t, false, !!act.opt.aft) : VIL2D_POSE[act.kind];
-  const o = pose(act.t), tool = !soldier && (VIL2D_TOOL[act.kind] || (act.kind === 'walk' && act.opt.tool)), up = act.opt.up || {};
+  const o = pose(act.t), laden = act.opt.load && (act.kind === 'carry' || o.laden), tool = !soldier && (VIL2D_TOOL[act.kind] || (act.kind === 'walk' && act.opt.tool)), up = act.opt.up || {};
   if (act.kind === 'walk' && tool) o.hands = [o.hands[0], VIL_SHOULDER];              // a work tool on the shoulder, the other arm swinging
   const kit = soldier && !eq.civ, C = HUMAN_COL, dress = !kit && !!e.female, tc = teamColor(e.team), bob = o.bob || 0, TAU = Math.PI * 2;
   const { P, depth, faces, view, parts, add, blob, tube } = projKit(hq * Math.PI / 32);
@@ -3122,7 +3177,7 @@ function drawPerson2D(e){
       add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); X.moveTo(...fp[0]); for (const q of fp.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); }
   }
   if (!kit) { // the straw hat: the brim, the crown standing on it (seen from below, behind it), a band round its foot
-    const hat = act.kind === 'carry' && act.opt.load ? STRAW_HAT_LADEN : STRAW_HAT, ct = Math.cos(hat.tip), st = Math.sin(hat.tip), M = (x, y, z) => mH(x * ct + (y + 14) * st, -14 - x * st + (y + 14) * ct, z);
+    const hat = laden ? STRAW_HAT_LADEN : STRAW_HAT, ct = Math.cos(hat.tip), st = Math.sin(hat.tip), M = (x, y, z) => mH(x * ct + (y + 14) * st, -14 - x * st + (y + 14) * ct, z);
     const o0 = M(0, -14, 0), above = faces(M(0, -15, 0).map((v, i) => v - o0[i])) > 0, [bR, bY, droop] = hat.brim, [cR, cY] = hat.crown[0];
     const ring = (r, y) => Array.from({ length: 36 }, (_, k) => P(...M(r * Math.cos(k / 36 * TAU), y, r * Math.sin(k / 36 * TAU))));
     // (the half of a ring nearer us, left to right)
@@ -3234,8 +3289,8 @@ function drawPerson2D(e){
   if (sawK) mark('saw', steps(sawK(4.5, -10), sawK(18.5, -10), 10), 0.9, 0.7);
   if (rigK) barrowRig2D({ ...rigK, tube, blob, add, P, depth, faces, quadPts, d: toolFront ? FRONT_TOOL : BACK_TOOL, kind: act.kind, load: act.opt.load });
   // the load overhead (pov3d's load(): its own frame — x forward, y up, z across — ×1.5, rocking a little with the step)
-  if (act.kind === 'carry' && act.opt.load) { const k = 1.5, ld = act.opt.load, tilt = 0.08 * Math.sin(4 * Math.PI * act.t), ct = Math.cos(tilt), st = Math.sin(tilt);
-    const L = (x, y, z) => { const y1 = y * ct - z * st, z1 = y * st + z * ct; return mG(0.3 + x * k, -18.1 - LOAD_SIT[ld] - y1 * k, z1 * k); };
+  if (laden) { const k = 1.5, ld = act.opt.load, tilt = o.load ? 0 : 0.08 * Math.sin(4 * Math.PI * act.t), lx = o.load ? o.load.x : 0.3, ly = o.load ? o.load.y : -18.1 - LOAD_SIT[ld], ct = Math.cos(tilt), st = Math.sin(tilt);
+    const L = (x, y, z) => { const y1 = y * ct - z * st, z1 = y * st + z * ct; return mG(lx + x * k, ly - y1 * k, z1 * k); };
     const LOAD = 205, ld3 = q => LOAD + 0.01 * depth(q[0], q[2]);
     VIL_LOADS[ld]({ L, k, tube, blob, add, P, faces, ld3 }); }
   if (act.kind === 'forage' && o.berry && !e.__ride) blob('#cc3344', mG, o.berry[0] + 0.8, o.berry[1] - 0.6, o.berry[2], 1.1, 1.1, 1.1, 'tool').pt.d = RAISED_ARM + 0.003;
@@ -3841,6 +3896,7 @@ function drawUnit(e){
     drawSeaDragonBody(e);
   } else if(e.utype!=='sheep'){
     drawPerson2D(e);
+    if (e.utype === 'villager' && !window._maskDraw) { const S = vil2DState.get(e.id); if (S && S.fly) drawLoadFlight(e, S); }
   } else {
     drawSheep2D(e); sheepGrazePuffs(e);
   }

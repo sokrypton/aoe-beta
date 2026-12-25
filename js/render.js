@@ -508,6 +508,7 @@ function renderFrame(){
   yardCrewsStep();
   for (const c of yardCrews.values()) if (c.fellAt != null) for (const f of c.figs) { const fy = fog[Math.floor(f.z)];
     if (!f.out && (window.fogDisabled || (fy && fy[Math.floor(f.x)] === 2))) allDrawable.push({ type: 'yardFig', crew: c, fig: f, team: c.team, x: f.x - 0.5, y: f.z - 0.5, sortVal: f.x + f.z - 1 + 0.25 }); }   // (x, y: the draw loop's fog test)
+  for (const e of fallsStanding()) { e.sortVal = e.y + e.x + (e.h + e.w) / 2 - 1; allDrawable.push(e); }   // (destroyed, coming down)
   allDrawable.sort((a, b) => a.sortVal - b.sortVal);
   wheatWalkersFrame(allDrawable);   // (who stands in the wheat: its stalks part round them, and come over their legs)
 
