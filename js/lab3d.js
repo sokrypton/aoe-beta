@@ -194,7 +194,8 @@
   function stagePose(){
     dropAnimal(); const o = poseOpts();
     // as played: the game's own rig — poses sampled in steps and blended, bones moving a mesh built once
-    if (S.detail === 'game' && RIGGED()) { dropPose(); const r = window.__povRigLab(kindOf(), t, o, undefined, S.female && S.unit === 'villager', null, rig); if (r !== rigRoot) { dropRig(); rigRoot = r; if (r) scene.add(r); } return r; }
+    // (not the bones of the dead: a part of the rig can't fade alone)
+    if (S.detail === 'game' && RIGGED() && !(S.action === 'die' && t >= KIT.die.skel)) { dropPose(); const r = window.__povRigLab(kindOf(), t, o, undefined, S.female && S.unit === 'villager', null, rig); if (r !== rigRoot) { dropRig(); rigRoot = r; if (r) scene.add(r); } return r; }
     dropRig(); const q = Math.round(t * 120) / 120, k2 = JSON.stringify([S.unit, S.action, S.female, o, q, poly()]);   // (built anew only as the pose changes)
     if (k2 !== key) { dropPose(); current = KIT.framePoly(poly(), kindOf(), q, S.female && S.unit === 'villager', o); scene.add(current); key = k2; }
     return current;

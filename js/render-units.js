@@ -233,9 +233,9 @@ function drawCorpse(c){
   if (bp > 0) {
     const rider = isMountedUnit(c.utype), spread = (1 - (1 - bp) * (1 - bp)) * (big && !rider ? 1.4 : 1); // ease-out growth
     // under the body: the villager rig falls backward; a thrown rider lies where he landed (drawPerson2D), not under his horse
-    const at = rider ? projKit((c.dir || 0) * Math.PI / 4).P(-0.8 + 0.25 * HORSE_TILE, 0, -0.72 * HORSE_TILE - 13).map(v => v * UNIT_SCALE)
-      : c.utype === 'bear' ? projKit((c.dir || 0) * Math.PI / 4).P(0, 0, -0.38 * HORSE_TILE).map(v => v * UNIT_SCALE)   // (the bear rolled a body-height onto its side)
-      : [c.utype === 'villager' || FOOT_SOLDIERS.has(c.utype) ? -9 * UNIT_SCALE * c.facing : 0, 0];
+    const Pd = projKit((c.dir || 0) * Math.PI / 4).P, at = (rider ? Pd(-0.8 + 0.25 * HORSE_TILE, 0, -0.72 * HORSE_TILE - 13)
+      : c.utype === 'bear' ? Pd(0, 0, -0.38 * HORSE_TILE)                                                           // (rolled a body-height onto its side)
+      : c.utype === 'villager' || FOOT_SOLDIERS.has(c.utype) ? Pd(-12, 0, 0) : [0, 0]).map(v => v * UNIT_SCALE);   // (under his back: he falls backward)
     let dry = Math.max(0, Math.min(1, (age - 8000) / 8000));
     let poolA = 0.7 * Math.min(1, bp * 3) * (1 - dry * 0.55);
     X.fillStyle = 'rgba(' + Math.round(120 - 40*dry) + ', ' + Math.round(25*dry) + ', ' + Math.round(10*dry) + ', ' + poolA.toFixed(3) + ')';
@@ -1461,13 +1461,10 @@ function drawTradeCartBody(e){
     }
   }
   const t = a.stride / CART_STRIDE, ti = ((animTick * VIL_RATE.idle + (e.id || 0) * 0.37) % 1 + 1) % 1;
-  const pose = rolling ? { load: e.carrying > 0, roll: 2 * Math.PI * t / 6, step: ((t % 1) + 1) % 1, tail: 0.35 * Math.sin(4 * Math.PI * t) }
-    : { load: e.carrying > 0, roll: 2 * Math.PI * t / 6, tail: 0.7 * Math.sin(2 * Math.PI * ti) * Math.max(0, Math.sin(Math.PI * ti)) + 0.25 * Math.sin(6 * Math.PI * ti) };   // (a lazy swish, now and then a flick)
-  // (cached by pose, snapped: the walk to PERSON_STEPS, the wheel to its spokes' repeat — a sixth of a turn — the tail)
-  const Q = (v, n) => Math.round(v * n) / n, spoke = Math.PI / 3;
-  if (pose.step != null) pose.step = Q(pose.step, PERSON_STEPS) % 1;
-  pose.roll = Q((((pose.roll % spoke) + spoke) % spoke) / spoke, 8) * spoke; pose.tail = Q(pose.tail, 20);
-  const dir = artTurn(e), key = [dir, pose.load ? 1 : 0, pose.step, pose.roll.toFixed(3), pose.tail, teamColor(e.team)].join('|');
+  // (cached by pose, snapped: the walk to PERSON_STEPS, the wheel to its spokes' repeat — a sixth of a turn — standing to 24ths)
+  const Q = (v, n) => Math.round(v * n) / n, spoke = Math.PI / 3, wrap = v => ((v % 1) + 1) % 1, load = e.carrying > 0, roll = Q(wrap(t), 8) * spoke;
+  const pose = rolling ? { load, roll, step: Q(wrap(t), PERSON_STEPS) % 1 } : { load, roll, idle: Q(ti, 24) % 1 };
+  const dir = artTurn(e), key = [dir, load ? 1 : 0, pose.step, pose.idle, roll.toFixed(3), teamColor(e.team)].join('|');
   let parts = lruGet(cartCache, key);
   if (!parts) parts = lruSet(cartCache, key, cartRig2D(dir * Math.PI / 4, pose, teamColor(e.team)), 500);
   X.save(); if (e.facing === -1) X.scale(-1, 1); paintParts(parts); X.restore();   // (it draws its own heading: undo drawUnit's mirror)
@@ -1770,12 +1767,38 @@ function horseFall(age){
     pose: { legs: [0, 1, 2, 3].map(i => i < 2 ? [-2.2 * u, 1.4 * kick * (i ? 0.6 : 1)] : [-1.8 * st * (1 - u) + 2.2 * u, 1.8 * st * (1 - u)]), bob: -1.4 * st * (1 - u) - 0.8 * u, nod: 0.5 * st, tail: 0.4 * kick },
     rider: { v, at: [0.25 * v, 0.18 * Math.sin(Math.PI * v), -0.72 * v], seat: 1 - v, lie } };
 }
-// Its bones, for both views (tiles: x forward, y up, z across), lying on its side as the body did: legs out to one side,
-// ribs over the flank. Lines [from, to, r]; ribs [x, y, z, R, r]; blobs [centre, radii], the eye's socket last; legs [from, to, r].
-const HORSE_BONES = { lines: [[[-0.42, 0.06, 0], [0.3, 0.08, 0], 0.04], [[0.3, 0.08, 0], [0.55, 0.1, 0.08], 0.035]],
-  ribs: [0.16, 0.19, 0.16].map((R, i) => [-0.18 + i * 0.14, 0.06, R * 0.9, R, 0.035]),
-  skull: [[0.68, 0.09, 0.1, 0.16, 0.085, 0.08], [0.83, 0.07, 0.12, 0.07, 0.05, 0.05]], socket: [0.63, 0.165, 0.1, 0.04, 0.04, 0.04],
-  legs: [[-0.4, -0.08], [-0.3, 0.02], [0.14, 0.06], [0.24, 0.14]].map(([x, dx]) => [[x, 0.035, 0.1], [x + dx, 0.035, 0.55], 0.026]) };
+// ---- The bones of the dead: one list a creature, for both views (paintBones here, pov3d's bonesModel) ----
+// In art px (x forward, y up, z across), on the ground: ['line', points, r (or one each), colour?], ['bone', a, b, r] a shaft with
+// knobbed ends, ['ball', x, y, z, rx, ry, rz], ['hole', x, y, z, r] an eye socket.
+// An animal's is written as it stood — S: x forward, up from the ground, z across, in its own units ×k — and laid down as
+// its body falls: onto its −z flank, its back out to −z, its feet where it stood, settled nearly flat.
+// One leg, len long: the four fan out, a hind pair (s −1) back and a fore pair (s 1) on, the upper leg (z > 0) the wider (turn: all of it wider, or narrower)
+const legLaid = (x, up, z, s, len, turn = 0) => { const a = (z > 0 ? 0.62 : 0.14) + turn; return [x + s * (z > 0 ? 0.05 : -0.05) * len, up, x + s * Math.sin(a) * len, up - Math.cos(a) * len, z]; };
+function layBones(k, S){
+  const r = S.r, at = (x, up, z = 0) => [x * k, (r + (z + S.w) * 0.42) * k, -up * k], [px, pu, a] = S.turn || [0, 0, 0], c = Math.cos(a), s = Math.sin(a);
+  const hd = (x, up) => [px + (x - px) * c - (up - pu) * s, pu + (x - px) * s + (up - pu) * c], out = [];         // (its head hanging, as it lay)
+  const flat = (x, up) => { const q = at(x, up); q[1] = r * k; return q; };
+  out.push(['line', S.spine.map(q => flat(...q)), r * k]);
+  for (const [x, top, low, h] of S.ribs) out.push(['line', Array.from({ length: 7 }, (_, i) => { const t = i / 6 * Math.PI, q = flat(x, (top + low) / 2 + (top - low) / 2 * Math.cos(t)); q[1] += h * k * Math.sin(t); return q; }), S.rib * k]);
+  const [hx, hu, ...hr] = S.hip; { const q = flat(hx, hu); out.push(['ball', q[0], q[1] + r * k * 0.4, q[2], hr[0] * k, r * 1.5 * k, hr[1] * k]); }
+  for (const [x, up, fx, fu, z] of S.legs) out.push(['bone', at(x, up, z), at(fx, fu, z), S.leg * k]);
+  const sit = (x, up, ry) => { const q = at(...hd(x, up)); q[1] = ry * k; return q; };                                   // (its skull on the ground, whatever its width)
+  out.push(['line', S.neck.map(([x, up], i) => i === S.neck.length - 1 ? sit(x, up, S.skull[4] * 0.7) : flat(x, up)), r * 0.9 * k]);
+  { const [x, up, a, b, w] = S.skull; out.push(['ball', ...sit(x, up, w), a * k, w * k, b * k]); }                          // (half its length, height, width)
+  { const [r0, r1] = S.snoutR; out.push(['line', S.snout.map(([x, up], i) => sit(x, up, i ? r1 : r0)), [r0 * k, r1 * k]]); }
+  { const [x, up, e] = S.socket, q = sit(x, up, S.skull[4]); out.push(['hole', q[0], q[1] + S.skull[4] * 0.86 * k, q[2], e * k]); }
+  for (const h of S.horns || []) out.push(['line', h.map(([x, up, z]) => { const q = at(...hd(x, up), z); q[1] = Math.max(q[1], S.horn * k); return q; }), S.horn * k, S.hornCol]);
+  return out;
+}
+// A man lies on his back along −x from his heels: a big skull with big sockets looking up, a spine, two fat ribs arching
+// over it, a pelvis, arms flung out, legs — the fewest bones that read.
+const ribArch = (x, y, zc, R) => Array.from({ length: 9 }, (_, i) => { const a = i / 8 * Math.PI; return [x, y + R * Math.sin(a), zc - R * Math.cos(a)]; });
+const HUMAN_BONES = [['line', [[-19, 0.9, 0], [-9.5, 0.9, 0]], 0.9], ['line', ribArch(-15.5, 0.9, 0, 3.2), 0.8], ['line', ribArch(-12.6, 0.9, 0, 3.2), 0.8], ['ball', -9.5, 0.9, 0, 2, 1.1, 3],
+  ['ball', -22, 3, -0.6, 3.6, 3.2, 3.4], ...[-1, 1].map(z => ['hole', -22.4, 5.4, z * 1.4 - 0.6, 1.05]),
+  ...[-1, 1].flatMap(s => [['bone', [-17.5, 0.9, s * 3.6], [-19.5, 0.9, s * 10.5], 0.7], ['bone', [-9.5, 0.9, s * 2], [-1.5, 0.9, s * 2.6], 0.8]])];
+const HORSE_BONES = layBones(HORSE.k, { r: 0.75, w: 3, spine: [[-8.8, 12.6], [-6.4, 14.6], [-1, 14.4], [4.8, 14.8]], rib: 0.6, ribs: [[-2.2, 14.3, 7.8, 3], [0.6, 14.3, 7.2, 3.4], [3.4, 14.4, 7.6, 3]], hip: [-6, 13.4, 1.9, 1.9],
+  leg: 0.6, legs: HORSE.legs.map(([x, z], i) => legLaid(x + (i < 2 ? -1 : 1.2), i < 2 ? 11.4 : 10, z, i < 2 ? -1 : 1, 13)), turn: [4.5, 12.5, -0.3],
+  neck: [[4.8, 14.8], [7.6, 15.6], [9.8, 18]], skull: [11, 18, 2, 1.8, 1.7], snout: [[12, 17.4], [15.4, 14.9]], snoutR: [1.4, 0.95], socket: [11.4, 18.1, 0.8] });
 // A dead rider's horse (pov3d's cavalryFrame die): it stumbles — nose down, the fore legs buckling — then rolls onto
 // its −z flank, accelerating, with a bounce as it lands and a last kick. age: ms since the death. A painter in
 // drawUnit's frame (the ground at y 5), as horse2D's.
@@ -1838,15 +1861,11 @@ function drawSheep2D(e){
   }
   return artSheep2D(e, a, dead);
 }
-// The harvested sheep's bones (pov3d's sheepBones), in the body frame bd and the neck frame nk (tiles): the fewest that
-// read — a spine, two fat ribs arching up over it once it lies on its side (+z up), a big skull with big sockets
-function sheepBones2D(k, bd, nk){
-  const S = (bd(1, 0, 0)[0] - bd(0, 0, 0)[0]);
-  k.tube(BONE, [bd(-0.16, 0.3, 0), bd(0.15, 0.31, 0)], 0.026 * S, 'body');
-  for (const x of [-0.07, 0.06]) k.tube(BONE, Array.from({ length: 9 }, (_, i) => { const a = i / 8 * Math.PI; return bd(x, 0.3 + 0.1 * Math.cos(a), 0.1 * Math.sin(a)); }), 0.026 * S, 'body');
-  const sk = k.blob(BONE, nk, 0.12, 0.04, 0, 0.095, 0.1, 0.08, 'head'); k.blob(BONE, nk, 0.21, 0.01, 0, 0.05, 0.045, 0.045, 'head');
-  for (const z of [-1, 1]) k.blob(BONE_HOLE, nk, 0.17, 0.07, z * 0.045, 0.03, 0.03, 0.03, 'head', 0, false).pt.d = sk.pt.d + 0.001;
-}
+// The harvested sheep's bones, for both views: its body's and its head's, each in that part's frame (tiles) — the fewest
+// that read: a spine along its back, two fat ribs over the flank it doesn't lie on (+z up then), a big skull with big sockets
+const SHEEP_BONES = { body: [['line', [[-0.2, 0.33, 0], [-0.05, 0.37, 0], [0.16, 0.35, 0]], 0.026], ...[-0.08, 0.06].map(x => ['line', ribArch(0, 0, 0, 0.115).map(([, a, b]) => [x, 0.26 - b, a]), 0.026])],
+  head: [['ball', 0.12, 0.04, 0, 0.095, 0.1, 0.08], ['ball', 0.21, 0.01, 0, 0.05, 0.045, 0.045], ...[-1, 1].map(z => ['hole', 0.17, 0.07, z * 0.045, 0.03])] };
+function sheepBones2D(k, bd, nk){ const s = Math.hypot(...bd(1, 0, 0).map((v, i) => v - bd(0, 0, 0)[i])); paintBones(k, bd, SHEEP_BONES.body, s, 'body'); paintBones(k, nk, SHEEP_BONES.head, s, 'head'); }
 // ---- The villager: pov3d's human() projected at its heading ----
 // (one piece, as the 3D: a single outer outline, no lines inside it — inner lines carved it into a muscled look)
 // The same build (art px: x forward, y down to the ground at 5, z across) and the same poses as the 3D view: two-bone
@@ -2854,17 +2873,19 @@ function drawPerson2D(e){
   // front faces us (so hair frames a face head-on, shows behind it in profile, and covers the head from behind); eyes
   const head = blob(C.skin, mH, 0, -14, 0, 4, 4, 4, 'head'); head.pt.d = HEAD;
   const hc = head.o, H0 = HEAD, fw = mH(4, -14, 0), front = faces([fw[0] - hc[0], fw[1] - hc[1], fw[2] - hc[2]]);
+  // (what stands on a helmet: over it while its top faces us, behind it once he has fallen with it turned away)
+  const hatUp = faces(mH(0, -15, 0).map((v, i) => v - hc[i])) > 0, onTop = d => H0 + (hatUp ? d : 0.05);
   if (kit && eq.helmet === 'great') {
     // the knight's great helm (pov3d's): a flat-topped steel pail over the whole head, a T of cuts to see and breathe,
     // eyes peering out, a team plume on top
     const rings = []; for (const y of [-19, -10.2]) for (let k = 0; k < 24; k++) { const a = k / 24 * TAU, r = y < -15 ? 4.3 : 4.5; rings.push(P(...mH(r * Math.cos(a), y, r * Math.sin(a)))); }
     const hl = loadHull(rings); add('#c6cdd8', H0 + 0.1, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'head');
     const topRing = Array.from({ length: 24 }, (_, k) => { const a = k / 24 * TAU; return P(...mH(4.3 * Math.cos(a), -19, 4.3 * Math.sin(a))); });
-    if (faces([0, 1, 0]) > 0) add('#d6dce5', H0 + 0.11, () => { X.moveTo(...topRing[0]); for (const q of topRing.slice(1)) X.lineTo(...q); X.closePath(); }, 'head', false); // the flat top
+    if (hatUp) add('#d6dce5', H0 + 0.11, () => { X.moveTo(...topRing[0]); for (const q of topRing.slice(1)) X.lineTo(...q); X.closePath(); }, 'head', false); // the flat top
     if (front > 0.15) { const slit = (z0, z1, y0, y1) => { const ps = [[z0, y0], [z1, y0], [z1, y1], [z0, y1]].map(([z, y]) => P(...mH(4.4, y, z))); add('#1c1c1c', H0 + 0.2, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, 'head', false); };
       slit(-3.2, 3.2, -14.6, -16); slit(-0.55, 0.55, -11.5, -15);                                                         // the eye slit and the breathing slit
       for (const z of [-1.5, 1.5]) blob('#ffffff', mH, 4.55, -15.3, z, 0.5, 0.45, 0.6, 'head', 0, false).pt.d = H0 + 0.21; }   // eyes peering out
-    blob(tc, mH, 0, -20.5, 0, 1.8, 2.6, 1.2, 'head').pt.d = H0 + 0.3;                                                     // the team plume
+    blob(tc, mH, 0, -20.5, 0, 1.8, 2.6, 1.2, 'head').pt.d = onTop(0.3);                                                     // the team plume
   } else if (kit) {
     // the helmet (pov3d's human() hats: hood, kettle, Norman, spiked) over the head, the face traced in front of it
     const hm = SOLDIER_HELM[eq.helmet] || SOLDIER_HELM.hood, hcol = eq.helmet === 'hood' ? tc : hm[6];
@@ -2899,8 +2920,8 @@ function drawPerson2D(e){
       for (const o of arc) { if (o.near) cur.push(o.q); else if (cur.length) { runs.push(cur); cur = []; } } if (cur.length) runs.push(cur);
       for (const r of runs) if (r.length > 1) tube('#daa520', r, 0.5, 'head').d = H0 + 0.4;
       if (front > 0) tube(hm[6], [mH(4.2, -16, 0), mH(4.3, -12.5, 0)], 0.7, 'head').d = H0 + 0.5; }           // the nasal, down the face
-    if (eq.helmet === 'spiked') tube(hm[6], [mH(-0.3, -18.9, 0), mH(-0.3, -22.3, 0)], [0.9, 0.1], 'head').d = H0 + 0.4;
-    if (eq.feather) tube(teamColorLight(e.team), quadPts([-1.2, -18.2, 0], [-1.6, -22, 0], [-3.2, -25.4, 0], 5).map(q => mH(...q)), [0.7, 1.1, 1.3, 1.1, 0.7, 0.2], 'head').d = H0 + 0.35; // Fletching's plume
+    if (eq.helmet === 'spiked') tube(hm[6], [mH(-0.3, -18.9, 0), mH(-0.3, -22.3, 0)], [0.9, 0.1], 'head').d = onTop(0.4);
+    if (eq.feather) tube(teamColorLight(e.team), quadPts([-1.2, -18.2, 0], [-1.6, -22, 0], [-3.2, -25.4, 0], 5).map(q => mH(...q)), [0.7, 1.1, 1.3, 1.1, 0.7, 0.2], 'head').d = onTop(0.35); // Fletching's plume
   } else if (dress) {
     // straight long hair (as the 3D): a cap over the crown to a flat fringe at the brow, and a curtain falling straight
     // from it to the shoulders all round, open at the front — the face shows through the opening
@@ -3285,54 +3306,14 @@ function soldierDrops2D(e, eq, age, k){
   drawShield2D({ ...k, mG: (x, y, z) => mGround(...sx([x, y - sy, z])), shieldL: k.nearer(mGround(...sx([0, -sy, 0]))) ? FRONT_TOOL - 1 : BACK_TOOL - 1 },
     { c: [0, 0, 0], th: eq.shield === 'kite' ? Math.atan2(-F[0], -F[2]) : Math.atan2(F[2], -F[0]), n: [0, 0, 1] }, eq.shield);
 }
-// The bones (pov3d's humanSkeleton / horseSkeleton), into projKit k through m: the skeleton's frame (art px: x fwd, y up,
-// z across) → the kit's. A man lies on his back along −x from his heels: a big skull with big sockets looking up, a
-// spine, two fat ribs arching over it, a pelvis, arms flung out, legs — the fewest bones that read.
-function bone2D(k, m, a, b, r){   // a cartoon bone: a shaft with a double knob at each end
-  k.tube(BONE, [m(...a), m(...b)], r, 'bone'); const dx = b[0] - a[0], dz = b[2] - a[2], L = Math.hypot(dx, dz) || 1, n = [-dz / L * r * 1.05, dx / L * r * 1.05];
-  for (const e of [a, b]) for (const s of [-1, 1]) k.blob(BONE, m, e[0] + n[0] * s, e[1], e[2] + n[1] * s, r * 1.55, r * 1.55, r * 1.55, 'bone');
-}
-const ribArch2D = (k, m, x, y, zc, R, r) => k.tube(BONE, Array.from({ length: 9 }, (_, i) => { const a = i / 8 * Math.PI; return m(x, y + R * Math.sin(a), zc - R * Math.cos(a)); }), r, 'bone');
-function humanBones2D(k, m){
-  k.tube(BONE, [m(-19, 0.9, 0), m(-9.5, 0.9, 0)], 0.9, 'bone');                                    // spine
-  for (const x of [-15.5, -12.6]) ribArch2D(k, m, x, 0.9, 0, 3.2, 0.8);                             // two fat ribs
-  k.blob(BONE, m, -9.5, 0.9, 0, 2, 1.1, 3, 'bone');                                                 // pelvis
-  const sk = k.blob(BONE, m, -22, 3, -0.6, 3.6, 3.2, 3.4, 'bone');                                  // big skull, rolled a little to one side
-  for (const z of [-1, 1]) k.blob(BONE_HOLE, m, -22.4, 5.4, z * 1.4 - 0.6, 1.05, 1.05, 1.05, 'bone', 0, false).pt.d = sk.pt.d + 0.001;   // sockets, looking up
-  for (const s of [-1, 1]) { bone2D(k, m, [-17.5, 0.9, s * 3.6], [-19.5, 0.9, s * 10.5], 0.7); bone2D(k, m, [-9.5, 0.9, s * 2], [-1.5, 0.9, s * 2.6], 0.8); }   // arms; legs
-}
-// lying on its side (the corpse's roll), in tiles (pov3d's world units): legs out to the belly side, ribs over the flank,
-// the long skull on its side
-function horseBones2D(k, m){
-  const T = HORSE_TILE, S = q => q.map(v => v * T), B = HORSE_BONES;
-  for (const [a, b, r] of B.lines) k.tube(BONE, [m(...S(a)), m(...S(b))], r * T, 'bone');
-  for (const q of B.ribs) ribArch2D(k, m, ...S(q));
-  const [sk] = B.skull.map(q => k.blob(BONE, m, ...S(q), 'bone'));
-  k.blob(BONE_HOLE, m, ...S(B.socket), 'bone', 0, false).pt.d = sk.pt.d + 0.001;
-  for (const [a, b, r] of B.legs) bone2D(k, m, S(a), S(b), r * T);
-}
-// the bear's (pov3d's bearSkeleton), lying on its side as the corpse did: legs out to the belly side, the ribs arching
-// over the upturned flank, a big skull on its side
-function bearBones2D(k, m){
-  const T = HORSE_TILE, S = (...q) => q.map(v => v * T), y = 0.05;
-  k.tube(BONE, [m(...S(-0.34, y, 0)), m(...S(0.24, y + 0.02, 0))], 0.035 * T, 'bone');               // spine
-  for (let i = 0; i < 3; i++) { const R = i === 1 ? 0.17 : 0.14; ribArch2D(k, m, ...S(-0.1 + i * 0.12, y, R * 0.9, R, 0.032)); }
-  const sk = k.blob(BONE, m, ...S(0.38, 0.09, 0.02, 0.15, 0.1, 0.12), 'bone'); k.blob(BONE, m, ...S(0.52, 0.06, 0.03, 0.08, 0.05, 0.065), 'bone');   // skull, snout
-  k.blob(BONE_HOLE, m, ...S(0.43, 0.17, 0.03, 0.045, 0.045, 0.045), 'bone', 0, false).pt.d = sk.pt.d + 0.001;   // the upturned socket
-  for (const [x, dx] of [[-0.3, -0.06], [-0.22, 0.02], [0.1, 0.05], [0.18, 0.12]]) bone2D(k, m, S(x, 0.03, 0.08), S(x + dx, 0.03, 0.42), 0.022 * T);
-}
-// the ox's (pov3d's oxSkeleton), sized from the ox (×1.2), lying on its side as the rolled body did: legs out toward
-// +z, ribs over the flank, the horned skull
-function oxBones2D(k, m){
-  const S = (...q) => q.map(v => v * 1.2), y = 1.4;
-  k.tube(BONE, [m(...S(-8.5, y, 0)), m(...S(8, y + 0.3, 0))], 1.2, 'bone');                          // spine
-  for (const x of [-4, 0, 4]) { const R = x ? 4.3 : 4.8; ribArch2D(k, m, ...S(x, y, R * 0.9, R, 0.9)); }
-  k.tube(BONE, [m(...S(8, y + 0.3, 0)), m(...S(11, y + 0.5, 1))], 0.9 * 1.2, 'bone');               // neck bones
-  const sk = k.blob(BONE, m, ...S(12.6, y + 1.2, 1.2, 3, 2.3, 2.4), 'bone'); k.blob(BONE, m, ...S(15, y + 0.8, 1.4, 1.6, 1.4, 1.6), 'bone');   // skull, muzzle
-  k.blob(BONE_HOLE, m, ...S(12.8, y + 3.1, 1.2, 0.9, 0.9, 0.9), 'bone', 0, false).pt.d = sk.pt.d + 0.001;   // the upturned socket
-  for (const h of [[[11.6, y + 1.8, -0.5], [11, y + 2, -4.5], [10.2, y + 5.5, -5.5]], [[11.6, y + 2.8, 2.5], [11.2, y + 6, 4.5], [10.4, y + 8.5, 3.5]]])
-    k.tube('#ece4cf', h.map(q => m(...S(...q))), 0.75 * 1.2, 'bone');                                 // the horns, still on
-  for (const [x, dx] of [[-5, -1.5], [-4.4, 0.8], [4.4, 1], [5, 2.6]]) bone2D(k, m, S(x, 1, 2.5), S(x + dx, 1, 11), 0.8 * 1.2);
+// A creature's bones painted into projKit k through m (their frame → the kit's); s: the kit's px in one of theirs
+function paintBones(k, m, bones, s = 1, grp = 'bone'){ let last = null;
+  for (const b of bones) { const [t] = b;
+    if (t === 'line') { const ps = b[1].map(q => m(...q)), r = Array.isArray(b[2]) ? b[2].map(v => v * s) : b[2] * s, p = k.tube(b[3] || BONE, ps, r, grp); artTube(k, ps, r, p.d + 1e-4, grp, 0.9, null, ART_HIDE); }
+    else if (t === 'ball') { last = k.blob(BONE, m, ...b.slice(1), grp); artCrescent(k, last, last.pt.d + 1e-4, grp, 0.5, ART_HIDE); }
+    else if (t === 'hole') k.blob(BONE_HOLE, m, b[1], b[2], b[3], b[4], b[4], b[4], grp, 0, false).pt.d = last.pt.d + 0.001;
+    else { const [, p, q, r] = b, dx = q[0] - p[0], dz = q[2] - p[2], L = Math.hypot(dx, dz) || 1, n = [-dz / L * r * 1.05, dx / L * r * 1.05];
+      k.tube(BONE, [m(...p), m(...q)], r * s, grp); for (const e of [p, q]) for (const g of [-1, 1]) k.blob(BONE, m, e[0] + n[0] * g, e[1], e[2] + n[1] * g, r * 1.55, r * 1.55, r * 1.55, grp); } }
 }
 // A rigged corpse's skeleton stage (villager, foot soldier, rider), in drawUnit's frame at the corpse (sx, sy): the bones
 // where the body came to rest, facing the way it died — a rider's beside his horse's, where he was thrown — and his
@@ -3349,12 +3330,11 @@ function drawBones2D(c, sx, sy, age){
 function buildBones2D(c, age){
   const h = (c.dir || 0) * Math.PI / 4, k = projKit(h), soldier = FOOT_SOLDIERS.has(c.utype) || isMountedUnit(c.utype);
   let mid = [-14, 0];
-  if (RIG_BEASTS.has(c.utype)) { const sc = c.utype === 'dragon' ? 2.2 : 1, zc = c.utype === 'bear' ? -0.38 * HORSE_TILE : 0;   // (the spine where the body lay: the rolled bear's a body-height to the side; the dragon's, the bear's ×2.2, where it sank)
-    bearBones2D(k, (x, y, z) => [x * sc, y * sc, z * sc + zc]); }
-  else if (isMountedUnit(c.utype)) { const T = HORSE_TILE, [on, , ac] = horseFall(CORPSE_SKEL).rider.at, lx = -0.8 + on * T, lz = ac * T, hz = 11.2 * 1.35;   // (his landing spot; the barrel's height: the rolled horse's offset)
-    horseBones2D(k, (x, y, z) => [x, y, z - hz]);
-    humanBones2D(k, (x, y, z) => [lx - z, y, lz + x]); mid = [0, -hz]; }                                // (turned so his head lies toward −z, as he rolled)
-  else humanBones2D(k, (x, y, z) => [x, y, z]);
+  if (RIG_BEASTS.has(c.utype)) { const s = c.utype === 'dragon' ? 2.2 : 1; paintBones(k, (x, y, z) => [x * s, y * s, z * s], BEAR_BONES, s); }
+  else if (isMountedUnit(c.utype)) { const T = HORSE_TILE, [on, , ac] = horseFall(CORPSE_SKEL).rider.at, lx = -0.8 + on * T, lz = ac * T;   // (his landing spot)
+    paintBones(k, k.ID, HORSE_BONES);
+    paintBones(k, (x, y, z) => [lx - z, y, lz + x], HUMAN_BONES); mid = [0, -11.2 * HORSE.k]; }                                // (turned so his head lies toward −z, as he rolled)
+  else paintBones(k, k.ID, HUMAN_BONES);
   if (soldier) soldierDrops2D(c, soldierGear(c), age, { ...k, tc: teamColor(c.team), nearer: q => k.depth(q[0], q[2]) > k.depth(...mid) });
   return k.parts;
 }
@@ -3520,11 +3500,14 @@ function bearAnim(e, a, dt, moved){
 // dead (pov3d's deathPose): it rolls onto its −z flank, accelerating, with an impact recoil, lifted by its half-width;
 // the legs splay, the head drops, the jaw falls slack. age: ms since the death.
 const BEAR_DEAD_HALF = 0.27;
+const BEAR_BONES = layBones(HORSE_TILE, { r: 0.034, w: 0.24, spine: [[-0.42, 0.44], [-0.28, 0.64], [0, 0.7], [0.25, 0.56]], rib: 0.03, ribs: [[-0.13, 0.67, 0.22, 0.18], [0.02, 0.69, 0.19, 0.21], [0.17, 0.62, 0.22, 0.18]], hip: [-0.3, 0.55, 0.085, 0.09],
+    leg: 0.029, legs: BEAR.hips.map(([x, z], i) => legLaid(x + (i < 2 ? -0.09 : 0.09), i < 2 ? 0.44 : 0.38, z, i < 2 ? -1 : 1, 0.4)), turn: [0.32, 0.46, -0.35], neck: [[0.25, 0.56], [0.36, 0.5]],
+    skull: [0.45, 0.5, 0.145, 0.14, 0.12], snout: [[0.52, 0.48], [0.67, 0.45]], snoutR: [0.085, 0.06], socket: [0.5, 0.53, 0.045] });
 function bearDeathPose(age){
   const p = Math.min(1, age / 600); let rot = (Math.PI / 2.1) * p * p;
   if (age > 600 && age < 900) rot *= 1 + 0.07 * Math.sin((age - 600) / 300 * Math.PI);
   return { g: 0, pitch: 0, lunge: 0, bob: BEAR_DEAD_HALF * Math.sin(Math.min(rot, Math.PI / 2)), roll: -rot, breath: 0, neckYaw: 0, neckPitch: -0.35 * p, shake: 0,
-    jaw: 0.36 * p, reach: 0, legs: [0, 1, 2, 3].map(i => ({ ang: (i < 2 ? -0.45 : 0.45) * p, len: 1 })), att: false };
+    jaw: 0.36 * p, reach: 0, legs: [0, 1, 2, 3].map(i => ({ ang: (i < 2 ? -1 : 1) * (i % 2 ? 0.12 : 0.62) * p, len: 1 })), att: false };
 }
 const bear2D = new Map();
 function drawBearBody(e){
@@ -3593,7 +3576,10 @@ function drawUnit(e){
     // diagonal facings (SE/SW/NW/NE) a properly TILTED one. (The villager rig's corpse lies down: no standing shadow
     // once it goes over.)
     // (the sea dragon lays its own, under what stands out of the sea: drawSeaDragonBody)
-    if (!(e.__deathAge > DIE.buckle) && !ah && e.utype !== 'seadragon' && !(e.utype === 'dragon')) { const f = unitFootScreen(e); drawUnitShadow(e, f.x, f.y); }
+    if (!(e.__deathAge > DIE.buckle) && !ah && e.utype !== 'seadragon' && !(e.utype === 'dragon')) { const f = unitFootScreen(e);
+      // (a bear rolling onto its flank takes its shadow along)
+      if (e.utype === 'bear' && e.__deathAge != null) { const h = (e.dir || 0) * Math.PI / 4, u = 0.38 * Math.sin(-bearDeathPose(e.__deathAge).roll); f.x += u * (Math.sin(h) + Math.cos(h)) * HALF_TW; f.y += u * (Math.sin(h) - Math.cos(h)) * HALF_TH; }
+      drawUnitShadow(e, f.x, f.y); }
   }
 
   // Smart Face Direction: defaults to right, automatically flips based on movement or target location

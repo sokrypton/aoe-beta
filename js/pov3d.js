@@ -3883,84 +3883,27 @@ if ( vShW.w > 0.5 ) {
     return g;
   }
 
+  // render-rigs' cartShape, built: each frame a group, its parts in it
   function cartModel(tc, pose = {}){
-    const g = new THREE.Group(), k = 1.32, X = x => ax(x, k), Yh = y => chh(-y + 5, k) - chh(5, k), R = r => ar(r, k);
-    const Wr = pose.wreck, age = Wr ? Wr.age : 0, grey = !!(Wr && Wr.weathered), cl = v => Math.max(0, Math.min(1, v));
-    const fall = (a, d) => Wr ? (grey ? 1 : cl((age - a) / d) ** 2) : 0;
-    const bump = (a, d, amp) => Wr && !grey && age > a && age < a + d ? amp * Math.sin((age - a) / d * Math.PI) : 0;
-    const G = c => grey ? '#8a826f' : c, TC = grey ? '#8f877a' : tc;
-    const WR = 7.4, y0 = Yh(WR - 1.2), y1 = Yh(WR - 1.2 + 7.6), w = 5, L = 9, t = 0.5, jog = pose.step != null ? R(0.25) * Math.abs(Math.sin(2 * Math.PI * pose.step * 2)) : 0;
-    const bed = new THREE.Group(); g.add(bed); bed.position.y = jog - (y0 - R(0.6)) * fall(280, 300) + bump(580, 220, R(0.5)); // the bed rides the axle; drops when the wheels go
-    bed.rotation.x = 0.06 * fall(280, 300);
-    boxAt(bed, G('#3a2c1c'), X(-L), R(-w), X(L), R(w), y0 - R(0.6), y0);                                 // floor
-    const tw = (Math.PI / 2) * fall(600, 450) - bump(1050, 200, 0.07);                                   // the walls fall open about their bottom edges
-    for (const [a0, b0, a1, b1, ax_, sg] of [[-L, -w, L, -w + t, 'x', -1], [-L, w - t, L, w, 'x', 1], [-L, -w, -L + t, w, 'z', -1], [L - t, -w, L, w, 'z', 1]]) {
-      const pv = new THREE.Group(); bed.add(pv);
-      if (ax_ === 'x') { pv.position.set(0, y0, R(sg > 0 ? w : -w)); pv.rotation.x = sg * tw; }
-      else { pv.position.set(X(sg > 0 ? L : -L), y0, 0); pv.rotation.z = -sg * tw; }
-      const o = pv.position; boxAt(pv, topped(TC, G('#b48c58')), X(a0) - o.x, R(b0) - o.z, X(a1) - o.x, R(b1) - o.z, 0, y1 - y0, 'hull');
-    }
-    if (pose.load) { // a big fat sack heaped high over the rim (cartoon-big, as the loads), its neck tied off on top; it slumps out as the walls fall
-      const sf = cl((age - 650) / 500), sk = new THREE.Group(); bed.add(sk);
-      // widest at the rim, no wider than the bed's inside (so it only narrows below, clear of the walls), resting on the floor, heaped tall above
-      const iL = L - t - 0.35, iW = w - t - 0.3, up = 7.4;
-      sk.position.set(X(0) + X(7) * sf, y1 - (y1 - y0 - R(4)) * sf, R(3.5) * sf); sk.rotation.z = -0.5 * sf;
-      blob(sk, G('#cdb98c'), 0, 0, 0, X(iL), R(up) * (1 - 0.2 * sf), R(iW));                           // the belly
-      blob(sk, G('#cdb98c'), -R(0.5), R(up - 0.2), 0, R(2), R(2), R(1.8));                             // the gathered neck
-      const tie = new THREE.Mesh(own(new THREE.TorusGeometry(R(1.7), R(0.45), 6, 14).rotateX(Math.PI / 2)), mat(G('#8b5a2b')));
-      tie.position.set(-R(0.4), R(up - 1.2), 0); tie.userData.hullGeo = tie.geometry; sk.add(tie);      // the cord round it
-      blob(sk, G('#cdb98c'), -R(0.7), R(up + 1.7), 0, R(1.4), R(1.3), R(1.5));                         // the tuft above the tie
-    }
-    for (const s of [-1, 1]) { // spoked wheels, each hinged at its outer rim: rolling alive, tipping off in the wreck
-      const kk = s > 0 ? 1 : 0, tw2 = (Math.PI / 2) * fall(600 + kk * 70, 320) - bump(920 + kk * 70, 180, 0.08);
-      const cz = s * R(w + 1.2), cy = R(WR), pv = new THREE.Group(); pv.position.set(0, 0, cz + s * R(0.6)); pv.rotation.x = s * tw2; g.add(pv);
-      const wg = new THREE.Group(); wg.position.set(0, cy, -s * R(0.6)); wg.rotation.z = -(pose.roll || 0); pv.add(wg);
-      const rim = new THREE.Mesh(own(new THREE.TorusGeometry(R(WR - 0.5), R(0.75), 6, 24)), mat(G('#5a4630'))); rim.userData.hullGeo = rim.geometry; wg.add(rim);
-      wheel(wg, 0, 0, 0, R(1.6), R(1.5), G('#5a4630'), G('#74593a'));
-      for (let i = 0; i < 3; i++) { const a = i * Math.PI / 3, dx = Math.cos(a) * R(WR - 0.8), dy = Math.sin(a) * R(WR - 0.8); pole(wg, G('#74593a'), [-dx, -dy, 0], [dx, dy, 0], R(0.45)); }
-    }
-    // The ox (×1.2): heavy barrel, shoulder hump, stocky tube legs stepping
-    // with the walk, the head low on a thick neck nodding, big horns, the yoke.
-    const oxRoot = new THREE.Group(); oxRoot.position.set(X(L + 13), 0, 0); g.add(oxRoot);
-    const K = 1.2, O = (x, y, z = 0) => [ax(x, K), chh(y, K), ar(z, K)], q = v => ar(v, K), coat = G('#8d6b47');
-    const of = cl((age - 350) / 700), orot = Wr ? (Math.PI / 2.1) * (grey ? 1 : of * of) * (age > 1050 && age < 1350 && !grey ? 1 + 0.07 * Math.sin((age - 1050) / 300 * Math.PI) : 1) : 0;
-    const ox = new THREE.Group(); oxRoot.add(ox); ox.rotation.x = -orot; ox.position.y = q(5.4) * Math.sin(Math.min(orot, Math.PI / 2)) * 0.9;
-    // the ox's bones where its body came to rest: the roll onto its −z flank carries the barrel a body-height sideways (bearSkeleton's legs lie toward +z, as the rolled ox's)
-    if (grey && Wr) { const sk = oxSkeleton(); sk.position.z = -chh(-6.5, K); oxRoot.add(sk); ox.visible = false; }
-    const gait = pose.step != null ? horseGait('walk', pose.step) : { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, nod: 0 };
-    const B = gait.bob * 0.6, OB = (x, y, z = 0) => O(x, y - B, z);
-    blob(ox, coat, ...OB(0, -6.5), q(8), q(5.4), q(5));                                  // heavy barrel
-    blob(ox, coat, ...OB(3.5, -9.8), q(3.8), q(2.6), q(3.6));                            // shoulder hump
-    [[-5, -2.6], [-4.4, 2.6], [4.4, -2.6], [5, 2.6]].forEach(([x, z], i) => { const [dx, lift] = gait.legs[i]; const d = dx * 1.3, hy = 3.6 - lift * 0.7; // a stride of ≈0.28 tiles a cycle: the hooves plant as the cart rolls
-      // the leg (r 1.25) ends a little up inside the hoof, which is tall enough (±1) to hold its rounded end
-      tube(ox, G('#705232'), OB(x, -5, z), O(x + 0.3 + d * 0.5, (-5 - B + hy) / 2, z), O(x + 0.3 + d, hy - 0.2, z), q(1.25));
-      blob(ox, G('#241408'), ...O(x + 0.3 + d, hy + 0.35, z), q(1.55), q(1), q(1.4)); });
-    const hd = new THREE.Group(); ox.add(hd); const pivot = OB(6, -8); hd.position.set(...pivot); hd.rotation.z = -(gait.nod || 0) - 0.3 * (Wr ? of : 0);
-    const H = (x, y, z = 0) => { const p = OB(x, y, z); return [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]]; };
-    tube(hd, coat, H(6, -8), H(9, -8.8), H(10.5, -6.5), q(2.6));                                     // thick neck sloping down
-    blob(hd, coat, ...H(12, -5.8), q(3.4), q(3), q(3));                                             // head, low
-    blob(hd, G('#5a3f28'), ...H(14.6, -4.3), q(1.9), q(1.7), q(2.2));                               // broad muzzle
-    eyes(hd, ...H(12, -5.8), q(3.4), q(3), q(3), 0.55, 0.45, 0.75, q(0.5));
-    for (const s of [-1, 1]) {
-      tube(hd, G('#ece4cf'), H(11.2, -8.4, s * 1.8), H(11, -9.6, s * 5.8), H(10.6, -12.8, s * 6.6), q(0.75)); // horns: out, then up
-      const e = blob(hd, coat, ...H(10.2, -7.2, s * 3.6), q(1.6), q(0.6), q(1)); e.rotation.x = s * 0.4;     // droopy ears
-    }
-    const sw = pose.tail || 0, tl = new THREE.Group(), root = OB(-7.6, -8); tl.position.set(...root); tl.rotation.set(0.5 * sw, 0, 0.15 * Math.abs(sw)); ox.add(tl); // the tail swishes from its root
-    const T = (x, y) => { const p = OB(x, y); return [p[0] - root[0], p[1] - root[1], p[2] - root[2]]; };
-    tube(tl, G('#5a3f28'), T(-7.6, -8), T(-9.2, -4), T(-8.6, -1), q(0.8)); blob(tl, G('#3a2818'), ...T(-8.6, -0.6), q(1), q(1.3), q(1)); // tail and its tuft
-    // the yoke: a round rod lying on the neck's crest, forward of the hump (not through it), its bows down either side to the shafts
-    const YX = 8.4, YY = -11.8;
-    pole(ox, G(WOOD.beam), [ax(YX, K), chh(YY + B, K), -q(5.6)], [ax(YX, K), chh(YY + B, K), q(5.6)], q(0.8));
-    for (const s of [-1, 1]) pole(ox, G(WOOD.beam), [ax(YX, K), chh(YY + B, K), s * q(5)], [ax(YX, K), chh(-6.2 + B, K), s * q(5)], q(0.5));
-    // The shafts: from the bed's front corners to the foot of each bow, wherever the ox is (walking, falling).
-    g.updateMatrixWorld(true);
-    for (const s of [-1, 1]) {
-      const a = bed.localToWorld(new THREE.Vector3(X(L), y0 + R(2.5), s * R(5))), b = ox.localToWorld(new THREE.Vector3(ax(YX, K), chh(-6.2 + B, K), s * q(5)));
-      pole(g, G('#6e5138'), a.toArray(), b.toArray(), R(0.6));
-    }
-    // recentred on its anchor as the 2D's rig (CART_RECENTER: half its span, bed's rear to the ox's muzzle) — the two views
-    // stand it on the same ground, and its walking body (pathfinding.js WALK_BODY) is that span about the anchor
-    for (const c of g.children) c.position.x -= X(CART_RECENTER / k);
+    const g = new THREE.Group(), S = cartShape(pose), u = UNIT_SCALE / PX, C = CART.col, G = c => S.grey ? CART_GREY : c, TC = S.grey ? CART_GREY_TC : tc, at = new Map(), sc = p => p.map(v => v * u);
+    const frame = m => { let f = at.get(m); if (!f) { const o = m(0, 0, 0), [x, y, z] = [m(1, 0, 0), m(0, 1, 0), m(0, 0, 1)].map(q => new THREE.Vector3(...q.map((v, i) => v - o[i])).normalize());
+        f = new THREE.Group(); f.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)); f.position.set(...sc(o)); g.add(f); at.set(m, f); } return f; };
+    const ball = (m, col, b) => blob(frame(m), col, ...sc(b)), box = (m, col, [x0, y0, z0, x1, y1, z1], ink) => boxAt(frame(m), col, x0 * u, z0 * u, x1 * u, z1 * u, y0 * u, y1 * u, ink);
+    const limb = (col, pts, r, light) => artLimb(g, col, pts.map(sc), Array.isArray(r) ? sc(r) : pts.map(() => r * u), 1, light), rod = (col, a, b, r) => pole(g, col, sc(a), sc(b), r * u);
+    const ring = (m, col, x, y, R, r, flat) => { const t = new THREE.TorusGeometry(R * u, r * u, flat ? 6 : 8, flat ? 14 : 28); if (flat) t.rotateX(Math.PI / 2); const o = new THREE.Mesh(own(t), mat(col)); o.position.set(x * u, y * u, 0); o.userData.hullGeo = t; frame(m).add(o); };
+    box(S.bed, topped(G(C.floor), G(C.floorTop)), S.floor); for (const w of S.walls) box(w.m, topped(TC, G(C.rail)), w.box, 'hull');
+    if (S.sack) { const { m, belly, neck, cord: [x, y, R, r], tuft } = S.sack; for (const b of [belly, neck, tuft]) ball(m, S.grey ? CART_GREY_SACK : C.sack, b); ring(m, G(C.cord), x, y, R, r, true); }
+    for (const { m } of S.wheels) { const R = (CART.wheel - CART.rim) * CART.k, f = frame(m); ring(m, G(C.rim), 0, 0, R, CART.rim * CART.k); ball(m, G(C.spoke), [0, 0, 0, ...CART.hub.map((v, i) => v * CART.k * (i === 2 ? 1.5 : 1))]);
+      for (let i = 0; i < 3; i++) { const a = i * Math.PI / 3, x = Math.cos(a) * R * u, y = Math.sin(a) * R * u; pole(f, G(C.spoke), [-x, -y, 0], [x, y, 0], CART.spoke * CART.k * u); } }
+    for (const s of S.shafts) rod(G(C.shaft), s[0], s[2], CART.shaft * CART.k);
+    if (S.bones) { frame(S.bones).add(bonesModel(OX_BONES)); return g; }
+    const o = S.ox, c = OX.col;
+    for (const b of o.body.balls) ball(o.body.m, c.coat, b);
+    for (const l of o.legs) { limb(c.leg, l.pts, l.r); ball(l.m, c.hoof, l.hoof); }
+    limb(c.coat, o.neck.pts, o.neck.r); ball(o.headM, c.coat, o.head); ball(o.headM, c.muzzle, o.muzzle);
+    o.eyes.forEach((e, i) => { artDab(frame(o.headM), c.eye, ...sc(e)); limb(c.horn, o.horns[i], o.hornR); ball(o.ears[i].m, c.coat, o.ears[i].ball); });
+    limb(c.muzzle, o.tail, o.tailR); ball(o.tuft.m, c.tuft, o.tuft.ball);
+    rod(C.shaft, o.yoke.rod[0], o.yoke.rod[2], o.yoke.r); for (const b of o.yoke.bows) rod(C.shaft, b[0], b[2], o.yoke.bowR);
     return g;
   }
   // ---- Villager tools and loads (the 2D work tools: axe, pick, mallet, scythe) ----
@@ -4155,20 +4098,13 @@ if ( vShW.w > 0.5 ) {
   // The villager's bones, lying on his back where the body fell (along −x from
   // the heels): a big skull with big sockets, a spine, two fat ribs, a pelvis,
   // arms flung out, legs — the fewest bones that read (the bear's idiom).
-  function humanSkeleton(){
-    const g = new THREE.Group(), bone = '#e8e0cc', y = ar(0.9), P = (x, z) => [ax(x), y, ar(z)];
-    pole(g, bone, P(-19, 0), P(-9.5, 0), ar(0.9));                                              // spine
-    for (const x of [-15.5, -12.6]) { // two fat ribs arching over it
-      const rib = new THREE.Mesh(own(new THREE.TorusGeometry(ar(3.2), ar(0.8), 8, 14, Math.PI).rotateY(Math.PI / 2)), mat(bone));
-      rib.position.set(ax(x), y, 0); rib.userData.hullGeo = rib.geometry; g.add(rib);
-    }
-    blob(g, bone, ax(-9.5), y, 0, ar(2), ar(1.1), ar(3));                                       // pelvis
-    blob(g, bone, ax(-22), ar(3), ar(-0.6), ar(3.6), ar(3.2), ar(3.4));                         // big skull, rolled a little to one side
-    for (const z of [-1, 1]) blob(g, '#2a241c', ax(-22.4), ar(5.4), ar(z * 1.4 - 0.6), ar(1.05)); // big eye sockets, looking up
-    for (const s of [-1, 1]) {
-      cartoonBone(g, P(-17.5, s * 3.6), P(-19.5, s * 10.5), ar(0.7));                           // arms, flung out
-      cartoonBone(g, P(-9.5, s * 2), P(-1.5, s * 2.6), ar(0.8));                                // legs
-    }
+  // The bones of the dead (render-units' lists: HUMAN_BONES and the rest), built; u: tiles in one of their units
+  function bonesModel(bones, u = UNIT_SCALE / PX, g = new THREE.Group()){
+    const col = '#e8e0cc', S = q => q.map(v => v * u);
+    for (const b of bones) { const [t] = b;
+      if (t === 'line') { if (b[1].length > 2 || Array.isArray(b[2])) artLimb(g, b[3] || col, b[1].map(S), b[1].map((_, i) => (b[2][i] || b[2]) * u), 1, true); else pole(g, b[3] || col, S(b[1][0]), S(b[1][1]), b[2] * u); }
+      else if (t === 'bone') cartoonBone(g, S(b[1]), S(b[2]), b[3] * u);
+      else blob(g, t === 'hole' ? '#2a241c' : col, ...S(b.slice(1))); }
     return g; // outlined by the caller, once (a second union pass would re-order the first's outlines over the bones)
   }
   const DIE_LAB = { skel: 4800, life: 8000 };
@@ -4307,7 +4243,7 @@ if ( vShW.w > 0.5 ) {
         droppedItem(tg, age, [4, -7, -6], it => { if (eq.shield === 'kite') kiteShield(it, [0, ar(8.5), 0], tc).rotation.y = Math.atan2(-F[0], -F[2]); else roundShield(it, [0, ar(4.8), 0], tc).rotation.y = Math.atan2(F[2], -F[0]); }, F, 0.2); }
       if (age < skel) { const p = villagerDeathPose(age); const pv = new THREE.Group(); pv.position.set(ax(-2.4), 0, 0); g.add(pv); pv.add(body); body.position.x = -ax(-2.4);
         pv.rotation.z = p.fall; human(body, tc, { ...dress, hands: p.hands, torso: p.torso, headYaw: p.headYaw, feet: p.feet }); }
-      else { const sk = humanSkeleton(); sk.userData.fade = Math.max(0, Math.min(1, (life - age) / 1500)); g.add(sk); }
+      else { const sk = bonesModel(HUMAN_BONES); sk.userData.fade = Math.max(0, Math.min(1, (life - age) / 1500)); g.add(sk); }
       return;
     }
     if (kind === 'row') { const p = rowPose(t, true, !!opt.aft); human(body, tc, { ...dress, hands: p.hands, elbows: p.elbows, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds: p.grips }); return; }   // (at a boat's oars: the villager's stroke, his arms stowed)
@@ -4357,16 +4293,6 @@ if ( vShW.w > 0.5 ) {
   }
   // The horse's bones (the bear's idiom, horse-long): a long skull on the neck
   // bones, the spine, three fat ribs, four long leg bones splayed flat.
-  function horseSkeleton(){ // (HORSE_BONES, render-units.js: both views')
-    const g = new THREE.Group(), bone = '#e8e0cc', B = HORSE_BONES;
-    for (const [a, b, r] of B.lines) pole(g, bone, a, b, r);
-    for (const [x, y, z, R, r] of B.ribs) { const rib = new THREE.Mesh(own(new THREE.TorusGeometry(R, r, 8, 14, Math.PI)), mat(bone));
-      rib.position.set(x, y, z); rib.rotation.y = Math.PI / 2; rib.userData.hullGeo = rib.geometry; g.add(rib); }
-    for (const q of B.skull) blob(g, bone, ...q);
-    blob(g, '#2a241c', ...B.socket);
-    for (const [a, b, r] of B.legs) cartoonBone(g, a, b, r);
-    return g;
-  }
   function cavalryFrame(g, ut, kind, t, eq, tc){
     const [coat, mane, legC, muzzle] = HORSE_COAT[ut];
     if (kind === 'die') { // the horse stumbles (fore legs buckling, head dropping), rolls onto its side and kicks; the rider is thrown clear
@@ -4382,8 +4308,8 @@ if ( vShW.w > 0.5 ) {
         const rf = riderFig(tc, eq, 'die', R.v, {}, true); g.add(rf);   // thrown clear as the horse goes down
         rf.position.set(ax(-0.8) + R.at[0], rideY * R.seat + R.at[1], R.at[2]); rf.rotation.x = -R.lie;
       } else { // the bones where the bodies came to rest: the horse's spine at its rolled barrel, the rider's along his landing line
-        const f = cl((life - age) / 1500), hs = horseSkeleton(), rs = humanSkeleton();
-        hs.userData.fade = f; rs.userData.fade = f; hs.position.z = -h; rs.position.set(land[0], 0, land[1]); rs.rotation.y = -Math.PI / 2; g.add(hs); g.add(rs);
+        const f = cl((life - age) / 1500), hs = bonesModel(HORSE_BONES), rs = bonesModel(HUMAN_BONES);
+        hs.userData.fade = f; rs.userData.fade = f; rs.position.set(land[0], 0, land[1]); rs.rotation.y = -Math.PI / 2; g.add(hs); g.add(rs);
       }
       return;
     }
@@ -4448,9 +4374,8 @@ if ( vShW.w > 0.5 ) {
     { const k = opt.id != null ? artLook(opt.id) : HUMAN_COL; SKIN = k.skin; HAIR = k.hair; }   // (in the game a pose is everyone's: each one's own are tinted on — rigTint)
     const LD = opt.load || 'wood', HELD = opt.tool, UP = opt.up || {};   // options: the load carried, the tool in hand, tool upgrades (double, bright)
     const g = new THREE.Group(), body = new THREE.Group(), tc = opt.tc || '#2d6bd1', who = female ? { hat: 'long', dress: 'tunic' } : { hat: 'hair' }; g.add(body);
-    if (opt.unit === 'tradecart') { const cl = v => Math.max(0, Math.min(1, v)); let pose = { load: opt.load !== false };
-      pose.tail = 0.7 * Math.sin(2 * Math.PI * t) * Math.max(0, Math.sin(Math.PI * t * 1)) + 0.25 * Math.sin(6 * Math.PI * t); // a lazy swish, now and then a flick
-      if (kind === 'walk') pose = { ...pose, roll: 2 * Math.PI * t / 6, step: t, tail: 0.35 * Math.sin(4 * Math.PI * t) }; // one ox stride = a sixth of a wheel turn (its three spokes repeat every 60°)
+    if (opt.unit === 'tradecart') { const cl = v => Math.max(0, Math.min(1, v)); let pose = { load: opt.load !== false, idle: t };
+      if (kind === 'walk') pose = { load: pose.load, roll: 2 * Math.PI * t / 6, step: t }; // one ox stride = a sixth of a wheel turn (its three spokes repeat every 60°)
       if (kind === 'die') { const age = t * DIE_LAB.life; g.add(cartModel(tc, { load: opt.load !== false, wreck: { age, weathered: age >= DIE_LAB.skel } })); g.userData.fade = age < DIE_LAB.skel ? 1 : cl((DIE_LAB.life - age) / 1500); // the sack spills only if it died loaded
         addHulls(g, true); fadeTo(g, g.userData.fade); return g; }
       g.add(cartModel(tc, pose)); addHulls(g, true); return g; }
@@ -4527,7 +4452,7 @@ if ( vShW.w > 0.5 ) {
       if (age < skel) { const p = villagerDeathPose(age);
         const pv = new THREE.Group(); pv.position.set(ax(-2.4), 0, 0); g.add(pv); pv.add(body); body.position.x = -ax(-2.4);
         pv.rotation.z = p.fall; person(p); }
-      else { const sk = humanSkeleton(); sk.userData.fade = Math.max(0, Math.min(1, (life - age) / 1500)); g.add(sk); } // faded once outlined (below)
+      else { const sk = bonesModel(HUMAN_BONES); sk.userData.fade = Math.max(0, Math.min(1, (life - age) / 1500)); g.add(sk); } // faded once outlined (below)
     }
     addHulls(g, true);
     g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); });
@@ -4548,7 +4473,12 @@ if ( vShW.w > 0.5 ) {
     animal: (kind, tc = VIL_TC, poly = 1) => { if (kind === 'seadragon') return seadragonModel(); const p0 = POLY; POLY = poly; try { const g = ANIMAL_MODELS[kind](tc); addHulls(g, true); return g; } finally { POLY = p0; } },
     poseAnimal: (g, kind, action, t) => {
       g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); if (kind === 'seadragon') { seadragonLab(g, action, t); return; }
-      if (action === 'die') { if (kind === 'dragon') dragonDeath(g, t * 3000); else deathPose(g, kind, t * 3000); return; }
+      if (kind !== 'dragon' && (action === 'die' || g.userData.bones)) { // the fall, then: a bear's bones, a sheep butchered down to its own
+        const age = action === 'die' ? t * DIE_LAB.life : 0, late = age - DIE_LAB.skel;
+        if (kind === 'sheep') { if (action === 'die') { const b = g.userData.bones || (g.userData.bones = sheepBones(g)); deathPose(g, kind, age); harvestPose(g, b, 1 - Math.max(0, late) / 2000); return; } }
+        else { if (late >= 0 && !g.userData.bones) { const b = g.userData.bones = bonesModel(BEAR_BONES); addHulls(b, true); g.add(b); }
+          for (const o of g.children) o.visible = (o === g.userData.bones) === (late >= 0); if (late >= 0) return; } }
+      if (action === 'die') { if (kind === 'dragon') dragonDeath(g, t * 3000); else deathPose(g, kind, t * DIE_LAB.life); return; }
       const walk = action === 'walk', att = action === 'attack' || action === 'roar' || action === 'breathe';
       // (wake: asleep, woken, and settling again, on a loop)
       const e = { utype: kind, id: 1, awake: action === 'wake' ? t > 0.2 && t < 0.8 : action !== 'sleep', path: walk ? [{ x: 0, y: 0 }] : [], target: att ? -1 : null, eatingGrass: action === 'graze',
@@ -4781,17 +4711,8 @@ if ( vShW.w > 0.5 ) {
   // frame, so they roll with the fallen sheep.
   const carcassBones = new WeakMap();   // (a kept carcass model keeps its bones: made once a model)
   function sheepBones(model){
-    const body = model.getObjectByName('body'), neck = model.getObjectByName('neck'), bone = '#e8e0cc', sy = 0.3;
-    const sk = new THREE.Group(), skull = new THREE.Group();
-    // Cartoon bones, the fewest that read: a spine, two fat ribs, a big skull.
-    pole(sk, bone, [-0.16, sy, 0], [0.15, sy + 0.01, 0], 0.026, 'post');                 // spine
-    for (const x of [-0.07, 0.06]) { // two ribs, arching over the spine once the sheep lies on its side (body +z is up then)
-      const geo = own(new THREE.TorusGeometry(0.1, 0.026, 8, 12, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2));
-      const rib = new THREE.Mesh(geo, mat(bone)); rib.position.set(x, sy, 0); rib.userData.hullGeo = geo; sk.add(rib);
-    }
-    blob(skull, bone, 0.12, 0.04, 0, 0.095, 0.1, 0.08);                                  // big skull, where the face was
-    blob(skull, bone, 0.21, 0.01, 0, 0.05, 0.045, 0.045);
-    for (const z of [-1, 1]) blob(skull, '#2a241c', 0.17, 0.07, z * 0.045, 0.03);       // big eye sockets
+    const body = model.getObjectByName('body'), neck = model.getObjectByName('neck');
+    const sk = bonesModel(SHEEP_BONES.body, 1), skull = bonesModel(SHEEP_BONES.head, 1);
     addHulls(sk, true); addHulls(skull, true);
     body.add(sk); neck.add(skull);
     const face = neck.children.filter(o => o !== skull), legs = [0, 1, 2, 3].map(i => model.getObjectByName('leg' + i));
@@ -4814,36 +4735,6 @@ if ( vShW.w > 0.5 ) {
     pole(g, col, a, b, r);
     const d = V3(b).sub(V3(a)), n = new THREE.Vector3(-d.z, 0, d.x).normalize().multiplyScalar(r * 1.05);
     for (const e of [a, b]) for (const k of [-1, 1]) blob(g, col, e[0] + n.x * k, e[1], e[2] + n.z * k, r * 1.55);
-  }
-  // The ox's bones, sized from the ox itself (×1.2: barrel ±8px long,
-  // 5.4 tall; legs at ±4.4–5px; the head 12px ahead), lying on its side as the
-  // rolled body did: legs out toward +z, ribs over the flank, the horned skull.
-  function oxSkeleton(){
-    const g = new THREE.Group(), bone = '#e8e0cc', K = 1.2, X = v => ax(v, K), Z = v => ar(v, K), y = Z(1.4);
-    pole(g, bone, [X(-8.5), y, 0], [X(8), y + Z(0.3), 0], Z(1));                                      // spine
-    for (const x of [-4, 0, 4]) { const R = Z(x ? 4.3 : 4.8), rib = new THREE.Mesh(own(new THREE.TorusGeometry(R, Z(0.9), 8, 14, Math.PI)), mat(bone));
-      rib.position.set(X(x), y, R * 0.9); rib.rotation.y = Math.PI / 2; rib.userData.hullGeo = rib.geometry; g.add(rib); }
-    pole(g, bone, [X(8), y + Z(0.3), 0], [X(11), y + Z(0.5), Z(1)], Z(0.9));                          // neck bones
-    blob(g, bone, X(12.6), y + Z(1.2), Z(1.2), Z(3), Z(2.3), Z(2.4)); blob(g, bone, X(15), y + Z(0.8), Z(1.4), Z(1.6), Z(1.4), Z(1.6)); // skull, muzzle
-    blob(g, '#2a241c', X(12.8), y + Z(3.1), Z(1.2), Z(0.9));                                        // the upturned socket
-    tube(g, '#ece4cf', [X(11.6), y + Z(1.8), Z(-0.5)], [X(11), y + Z(2), Z(-4.5)], [X(10.2), y + Z(5.5), Z(-5.5)], Z(0.75)); // the horns, still on
-    tube(g, '#ece4cf', [X(11.6), y + Z(2.8), Z(2.5)], [X(11.2), y + Z(6), Z(4.5)], [X(10.4), y + Z(8.5), Z(3.5)], Z(0.75));
-    for (const [x, dx] of [[-5, -1.5], [-4.4, 0.8], [4.4, 1], [5, 2.6]]) cartoonBone(g, [X(x), Z(1), Z(2.5)], [X(x + dx), Z(1), Z(11)], Z(0.8)); // four legs, out to the belly side
-    return g;
-  }
-  // A bear's bones, lying on the ground (drawCorpse's skeleton stage): skull,
-  // spine, a row of rib arches over it, and the leg bones splayed flat.
-  function bearSkeleton(){ // lying on its side, as the corpse did: legs out to one side, the ribs arching over the upturned flank
-    const g = new THREE.Group(), bone = '#e8e0cc', y = 0.05;
-    pole(g, bone, [-0.34, y, 0], [0.24, y + 0.02, 0], 0.035);                            // spine
-    for (let i = 0; i < 3; i++) { const R = i === 1 ? 0.17 : 0.14;
-      const rib = new THREE.Mesh(own(new THREE.TorusGeometry(R, 0.032, 8, 14, Math.PI)), mat(bone));
-      rib.position.set(-0.1 + i * 0.12, y, R * 0.9); rib.rotation.y = Math.PI / 2; rib.userData.hullGeo = rib.geometry; g.add(rib); } // from the spine up and over to the belly side
-    blob(g, bone, 0.38, 0.09, 0.02, 0.15, 0.1, 0.12);                                   // big skull, on its side
-    blob(g, bone, 0.52, 0.06, 0.03, 0.08, 0.05, 0.065);                                 // snout
-    blob(g, '#2a241c', 0.43, 0.17, 0.03, 0.045);                                         // the upturned eye socket
-    for (const [x, dx] of [[-0.3, -0.06], [-0.22, 0.02], [0.1, 0.05], [0.18, 0.12]]) cartoonBone(g, [x, 0.03, 0.08], [x + dx, 0.03, 0.42], 0.022); // four legs, out to the belly side
-    return g;
   }
   // Bear corpses (the sim's cosmetic corpse list): the toppled model, a blood
   // pool spreading from under it and drying brown, then — past CORPSE_SKEL —
@@ -4883,15 +4774,14 @@ if ( vShW.w > 0.5 ) {
       }
       r.obj.position.set(c.x + 0.5, 0, c.y + 0.5); r.obj.rotation.y = r.yaw;
       if (c.utype === 'dragon') dragonDeath(r.obj, age); else deathPose(r.obj, c.utype, age);
-      r.blood.position.set(c.x + 0.5, -HULL * 1.5, c.y + 0.5); bloodPool(r.blood, age, 400, c.utype === 'dragon' ? 0.9 : 0.45);
+      { const s = c.utype === 'bear' ? 0.38 : 0; r.blood.position.set(c.x + 0.5 + Math.sin(-r.yaw) * s, -HULL * 1.5, c.y + 0.5 - Math.cos(-r.yaw) * s); } bloodPool(r.blood, age, 400, c.utype === 'dragon' ? 0.9 : 0.45);
       // Skeleton stage: the body gives way to its bones, which fade over the last 3s, as the 2D art does.
       const bones = age >= CORPSE_SKEL;
       r.obj.visible = !bones;
-      if (bones && !r.skel) { r.skel = bearSkeleton(); if (c.utype === 'dragon') r.skel.scale.setScalar(2.2); addHulls(r.skel); scene.add(r.skel); // its spine where the rolled body lay (a roll carries the body a body-height sideways)
-        const b = r.obj.getObjectByName('body'), at = new THREE.Vector3(); (b && b.children[0] || r.obj).getWorldPosition(at); r.skelAt = [at.x, at.z]; }
+      if (bones && !r.skel) { r.skel = bonesModel(BEAR_BONES); if (c.utype === 'dragon') r.skel.scale.setScalar(2.2); addHulls(r.skel); scene.add(r.skel); }
       if (r.skel) {
         const fade = Math.max(0, Math.min(1, (CORPSE_LIFE - age) / 3000));
-        r.skel.position.set(r.skelAt[0], 0, r.skelAt[1]); r.skel.rotation.y = r.yaw; fadeTo(r.skel, fade);
+        r.skel.position.set(c.x + 0.5, 0, c.y + 0.5); r.skel.rotation.y = r.yaw; fadeTo(r.skel, fade);
       }
     }
     for (const [id, r] of corpseModels) if (!used.has('c' + id)) { dropCorpse(r); corpseModels.delete(id); }
@@ -4921,13 +4811,14 @@ if ( vShW.w > 0.5 ) {
     const cav = ut === 'scout' || ut === 'knight', side = [Math.sin(-r.yaw), -Math.cos(-r.yaw)];               // the model's −z in world
     const back = ax(12), hz = chh(-6.2, 1.35);
     r.blood.position.set(cav ? cx + side[0] * hz : cx - fw[0] * back, -HULL * 1.5, cav ? cz + side[1] * hz : cz - fw[1] * back);
-    bloodPool(r.blood, age, cav ? 900 : DIE.land * 0.8, ar(cav ? 12 : 8.5)); if (isWoodVehicle(c)) r.blood.visible = false; // wrecks don't bleed
+    bloodPool(r.blood, age, cav ? 900 : DIE.land * 0.8, ar(cav ? 12 : 8.5)); if (ut === 'tradecart') { const a = ax(OX.at * CART.k - CART_RECENTER), z = ar(13.8 * 0.6); r.blood.position.set(cx + fw[0] * a + side[0] * z, -HULL * 1.5, cz + fw[1] * a + side[1] * z); bloodPool(r.blood, age, 900, ar(10)); }   // (its ox's)
+    else if (isWoodVehicle(c)) r.blood.visible = false; // wrecks don't bleed
   }
   // Dev check: an animal posed (idle | walk | graze | rear | bite, walk at stride
   // phase ph), rendered front three-quarter and side-on.
   window.__povAnimalShot = (kind, pose, ph = 0) => {
     if (pose === 'carcass' || pose === 'bones') { // ph: the food left (sheep); bones: the bear skeleton
-      const g = pose === 'bones' ? bearSkeleton() : ANIMAL_MODELS.sheep('#2d6bd1');
+      const g = pose === 'bones' ? bonesModel(BEAR_BONES) : ANIMAL_MODELS.sheep('#2d6bd1');
       if (pose === 'carcass') { deathPose(g, 'sheep', 2000); harvestPose(g, sheepBones(g), ph); }
       addHulls(g, true);
       return shoot(g, kind);
