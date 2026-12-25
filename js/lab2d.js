@@ -127,6 +127,7 @@
         if (u.__boat && u.__prey) drawUnit(u.__boat);
         const job = u.gatherX != null && S.action !== 'farm' && !sea, behind = job && u.gatherX + u.gatherY < u.x + u.y;   // (what is worked: behind the worker, or in front)
         if (job && behind) worked(u.gatherX, u.gatherY); drawUnit(u); if (job && !behind) worked(u.gatherX, u.gatherY);
+        if (u.utype === 'archer' && S.action === 'attack') { labShot(u, T); drawProjectileShadows(); drawProjectiles(); projectiles.length = 0; }
       }
       X.restore();
       if (many) { X.setTransform(dpr, 0, 0, dpr, 0, 0); X.fillStyle = 'rgba(255,255,255,0.75)'; X.font = '12px system-ui, sans-serif'; X.textAlign = 'center'; X.fillText(DIRL[u.__d], cx, cy + ch * 0.3); }

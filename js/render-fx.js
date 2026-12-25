@@ -480,8 +480,10 @@ function drawProjectiles() {
     const isoG = toIso(o.gx, o.gy), screenAngle = Math.atan2(isoG.iy - o.dh, isoG.ix), ca = Math.cos(screenAngle), sa = Math.sin(screenAngle), px2 = -sa, py2 = ca;
     // the air it parts: a short trail back along the arc it came by, fading (a stone's wider, dustier); an arrow's from
     // its nock, the 14px shaft back along the path in prog (by the tangent's screen length a unit)
-    const stone = isStoneShot(p), D = Math.max(0.5, p.totalDist), step = (stone ? 0.32 : 0.28) / D, n = stone ? 6 : 4, tail = stone ? 0 : ARROW_LEN_2D / Math.max(1, Math.hypot(isoG.ix, isoG.iy - o.dh));
-    let prev = [sx - ca * (stone ? 0 : ARROW_LEN_2D), sy - sa * (stone ? 0 : ARROW_LEN_2D)];
+    const stone = isStoneShot(p), D = Math.max(0.5, p.totalDist), step = (stone ? 0.32 : 0.28) / D, n = stone ? 6 : 4, scrLen = Math.hypot(isoG.ix, isoG.iy - o.dh), T1 = HALF_TW * Math.SQRT2,
+      // (as long as it looks from here: shorter flying up or down the screen)
+      LEN = ARROW_LEN_2D * Math.max(0.35, Math.min(1, scrLen / (Math.hypot(o.gx * T1, o.gy * T1, o.dh) || 1))), tail = stone ? 0 : LEN / Math.max(1, scrLen);
+    let prev = [sx - ca * (stone ? 0 : LEN), sy - sa * (stone ? 0 : LEN)];
     X.lineCap = 'round';
     for (let i = 1; i <= n; i++) { const pr = prog - tail - i * step; if (pr <= 0) break;
       projAt(p, pr, PROJ_2D, q); const pt = scr(q), f = 1 - i / (n + 1);
@@ -489,38 +491,11 @@ function drawProjectiles() {
       X.beginPath(); X.moveTo(prev[0], prev[1]); X.lineTo(pt[0], pt[1]); X.stroke(); prev = pt; }
     if (stone) { drawStoneShot(p, sx, sy, prog); return; }
 
-    const L = ARROW_LEN_2D;
-    // Thick shaft
-    X.strokeStyle = '#000'; X.lineWidth = 3.2;
-    X.beginPath(); X.moveTo(sx - ca*L, sy - sa*L); X.lineTo(sx, sy); X.stroke();
-    X.strokeStyle = ARROW_SHAFT; X.lineWidth = 1.4;
-    X.beginPath(); X.moveTo(sx - ca*L, sy - sa*L); X.lineTo(sx, sy); X.stroke();
-    X.lineCap='butt';
-    // Big steel head
-    X.fillStyle = '#dde3ea'; X.strokeStyle='#000'; X.lineWidth=1;
-    X.beginPath();
-    X.moveTo(sx + ca*3.4, sy + sa*3.4);
-    X.lineTo(sx - ca*1.5 + px2*2.3, sy - sa*1.5 + py2*2.3);
-    X.lineTo(sx - ca*1.5 - px2*2.3, sy - sa*1.5 - py2*2.3);
-    X.closePath(); X.fill(); X.stroke();
-    // Fletching is LITERAL: bare shafts until the shooter's team has the
-    // tech, TEAM-COLOR feather vanes after (archer arrows only; tower/TC
-    // bolts always fly bare). attackerSnap rides every projectile,
-    // render-only read.
-    if (p.attackerSnap && p.attackerSnap.utype === 'archer' &&
-        hasUpgrade(p.attackerSnap.team, 'fletching')) {
-      let tx2 = sx - ca*L, ty2 = sy - sa*L;
-      X.fillStyle = teamColorLight(p.attackerSnap.team);
-      X.strokeStyle = '#000'; X.lineWidth = 1; X.lineJoin = 'round';
-      for (const sgn of [-1, 1]) {
-        X.beginPath();
-        X.moveTo(tx2 + ca*5.2 + px2*sgn*0.6, ty2 + sa*5.2 + py2*sgn*0.6); // front, hugging the shaft
-        X.lineTo(tx2 + ca*1.4 + px2*sgn*3.1, ty2 + sa*1.4 + py2*sgn*3.1); // swept outer edge
-        X.lineTo(tx2 - ca*2.6 + px2*sgn*3.1, ty2 - sa*2.6 + py2*sgn*3.1); // feather back edge
-        X.lineTo(tx2 - ca*0.8 + px2*sgn*0.6, ty2 - sa*0.8 + py2*sgn*0.6); // notch into the nock
-        X.closePath(); X.fill(); X.stroke();
-      }
-    }
+    // (its feathers: an archer's, once the team has Fletching; a tower's or Town Center's fly bare)
+    const sn = p.attackerSnap, fl = sn && sn.utype === 'archer' && hasUpgrade(sn.team, 'fletching'), k = UNIT_SCALE, R = arrowParts([-ca * LEN / k, -sa * LEN / k], [0, 0], fl), ol = 2.2 / k;
+    X.save(); X.translate(sx, sy); X.scale(k, k); X.lineJoin = X.lineCap = 'round'; X.strokeStyle = '#000';
+    const line = (w, c) => { X.lineWidth = w; X.strokeStyle = c; X.beginPath(); X.moveTo(...R.shaft[0]); X.lineTo(...R.shaft[1]); X.stroke(); }, shape = (ps, c, w = ol) => { X.beginPath(); trace(ps)(); X.strokeStyle = '#000'; X.lineWidth = w; X.stroke(); X.fillStyle = c; X.fill(); };
+    line(2 * R.r + ol, '#000'); for (const v of R.vanes) shape(v, teamColorLight(sn.team), 1.3); line(2 * R.r + 0.25, ARROW_SHAFT); shape(R.head, '#dde3ea'); X.restore();
   });
   X.restore();
 }

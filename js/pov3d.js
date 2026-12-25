@@ -2560,11 +2560,10 @@ if ( vShW.w > 0.5 ) {
     // crossed team-color vanes at the tail.
     const L = 20 / PX, thin = new THREE.Vector3(1, 1, 1); // (bigger than the 2D art's 14px: thinner reads as nothing at a 3D distance)
     part('shaft', new THREE.CylinderGeometry(0.017, 0.017, L, 6).translate(0, -L / 2, 0), new THREE.MeshLambertMaterial({ color: ARROW_SHAFT }), thin, 0.008);
-    part('head', new THREE.ConeGeometry(0.035, 0.1, 6).translate(0, -0.01, 0), new THREE.MeshLambertMaterial({ color: '#dde3ea' }), thin, 0.008);
-    const vane = new THREE.BufferGeometry();
-    vane.setAttribute('position', new THREE.Float32BufferAttribute([0, -L + 0.11, 0, 0.04, -L + 0.02, 0, 0, -L + 0.02, 0, 0, -L + 0.11, 0, 0, -L + 0.02, 0.04, 0, -L + 0.02, 0,
-      0, -L + 0.11, 0, -0.04, -L + 0.02, 0, 0, -L + 0.02, 0, 0, -L + 0.11, 0, 0, -L + 0.02, -0.04, 0, -L + 0.02, 0], 3));
-    vane.computeVertexNormals();
+    part('head', leafGeo(ARROW_ART.head, 0.9, L / ARROW_ART.len * PX / UNIT_SCALE).translate(0, -L, 0), new THREE.MeshLambertMaterial({ color: '#dde3ea' }), thin, 0.008);
+    const vane = new THREE.BufferGeometry(), k = L / ARROW_ART.len, V = [];
+    for (let i = 0; i < 4; i++) { const c = Math.cos(i * Math.PI / 2), s = Math.sin(i * Math.PI / 2), q = ARROW_ART.vane.map(([v, u]) => [v * k * c, (u - ARROW_ART.len) * k, v * k * s]); V.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3]); }
+    vane.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); vane.computeVertexNormals();
     part('vane', vane, new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide }), null);
     // the air an arrow parts: a faint streak back from its nock (its matrix: the arrow's)
     part('streak', new THREE.CylinderGeometry(0.006, 0.014, 0.42, 5).translate(0, -L - 0.21, 0), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.32, depthWrite: false }), null);
@@ -3258,7 +3257,7 @@ if ( vShW.w > 0.5 ) {
         const v = d.ang === null || !dt ? 0 : (carry.ang - d.ang) / dt; d.ang = carry.ang; d.lag += (Math.max(-0.35, Math.min(0.35, v * 0.12)) - d.lag) * Math.min(1, dt * 7);
         w.rotation.set(-sd * carry.ang, 0, carry.pitch); poseDragonWing(w, carry.fd, P.sl, d.lag, P.open); }
       const fl = namedPart(model, 'flame');   // (the mouth: where the fire leaves it)
-      dragonFire(model, fl, P.flame, fxDt, P.fly || 0, typeof dragonFireAim === 'function' ? dragonFireAim(e) : null);
+      dragonFire(model, fl, P.flame, a.lab ? dt : fxDt, P.fly || 0, typeof dragonFireAim === 'function' ? dragonFireAim(e) : null);
       if (!a.lab) {
         for (const i of P.ev.steps) { const f = legs[i].getWorldPosition(_dv || (_dv = new THREE.Vector3())); puffBurst(f.x, 0.04, f.z, 3, '#b7a27a'); shakeFrom(f.x, f.z, 0.03); }
         if (P.ev.slam) { for (const l of [legs[2], legs[3]]) { const f = l.getWorldPosition(_dv || (_dv = new THREE.Vector3())); puffBurst(f.x, 0.04, f.z, 7, '#b7a27a'); } shakeFrom(a.x, a.z, 0.12); }
@@ -3338,6 +3337,12 @@ if ( vShW.w > 0.5 ) {
   // the feet stay planted as the heavy body sinks and rolls over them. The foot rolls: heel up at toe-off, toes down
   // through the swing. Rearing, the fore feet paw the air; lying (a.lie) the legs blend to a resting pose splayed
   // beside the body — forelegs out in front like a sphinx's, hind legs folded knee-forward.
+  // Lying, in the round: the splay tips each leg over, so its joints are solved with it — knee, elbow and ankle all
+  // DRAGON_FOOT over the ground, their own thickness (the 2D's DRAGON_TUCK is flat: tipped, it sank them). swing: how far
+  // the hind shin turns out round the knee.
+  const LEG_TUCK = (() => { const drop = 0.235 - DRAGON_FOOT, F = DRAGON_TUCK.fore, H = DRAGON_TUCK.hind, s = 0.3, c = Math.cos, n = Math.sin;
+    const hf = -Math.acos(drop / c(F.out) / DRAGON_LEG.fore.th), hh = Math.acos(drop / c(H.out) / DRAGON_LEG.hind.th);
+    return { fore: { ...F, hip: hf, knee: Math.PI / 2 - hf, swing: 0 }, hind: { ...H, hip: hh, knee: Math.atan((c(H.out) * c(hh) * c(s) - n(s) * n(H.out)) / (c(H.out) * n(hh))) - Math.PI, swing: s } }; })();
   let _lw = null, _qa = null, _qb = null, _qc = null, _ea = null;
   function dragonLegs(model, a, legs, reach, G, lie = a.lie || 0, i0 = 0){
     const body = model.getObjectByName('body'), ck = a.dr ? a.dr.ck : 0; model.updateMatrixWorld(true);
@@ -3352,9 +3357,9 @@ if ( vShW.w > 0.5 ) {
       if (!hind && reach > 0.2) { const pw = ck * 5.5 + (side > 0 ? 0 : Math.PI);     // rearing: the fore feet paw the air, alternately
         const px = 0.2 + 0.14 * Math.sin(pw), py = -0.3 + 0.1 * Math.cos(pw), w = Math.min(1, (reach - 0.2) * 2);
         tx += (px - tx) * w; ty += (Math.max(ty, py) - ty) * w; }
-      const T = DRAGON_TUCK[hind ? 'hind' : 'fore'], [hip, kn, fa] = dragonLegPose(L, T, tx, ty, lv), hock = l.getObjectByName('hock');
+      const T = LEG_TUCK[hind ? 'hind' : 'fore'], [hip, kn, fa] = dragonLegPose(L, T, tx, ty, lv), hock = l.getObjectByName('hock');
       l.rotation.set(-side * T.out * lv, 0, hip); l.position.y = l.userData.y0 ??= l.position.y;
-      knee.rotation.set(hind ? -side * 0.7 * lv : 0, 0, kn);                            // lying, the hind shin swings out to the side: the ankle and foot sit beside the thigh, not tucked under it
+      knee.rotation.set(-side * T.swing * lv, 0, kn);                            // lying, the hind shin swings out to the side: the ankle and foot sit beside the thigh, not tucked under it
       // The foot, set in the body's frame whatever the leg's splay: flat, rolling through the step; lying, its toes turned
       // out to the side — the hind ones well out, so the foot sits beside the folded shin, not inside it (the leg's own
       // splay rolled the sole onto its edge)
@@ -3651,12 +3656,8 @@ if ( vShW.w > 0.5 ) {
   // that's where the fist closes — then stood along `dir`.
   // edge: the way its cutting edge faces (made square to dir) — a swing leads with the edge; else the plain turn to dir
   function sword(g, hand, tier = 0, dir = [0.75, 0.66, 0], edge = null){ // held out in front, tipped forward — clear of the face
-    const sw = new THREE.Group(), k = UNIT_SCALE / PX, Q = SWORD_ART[tier] || SWORD_ART[0], B = Q.blade, n = B.length, pos = [], part = (geo, col) => { const m = new THREE.Mesh(own(geo), mat(col)); m.userData.hullGeo = geo; sw.add(m); };
-    // (its section at each station: the two edges a hair thick, the ridge fuller, all running out at the point)
-    const ring = B.map(([v, u], i) => { const e = i === n - 1 ? 0 : 0.12, r = i === n - 1 ? 0 : i === n - 2 ? 0.5 : 0.75; return [[v, u, e], [0, u, r], [-v, u, e], [-v, u, -e], [0, u, -r], [v, u, -e]]; });
-    const tri = (...q) => { for (const p of q) pos.push(p[0] * k, p[1] * k, p[2] * k); };
-    for (let i = 0; i + 1 < n; i++) for (let a = 0; a < 6; a++) { const b = (a + 1) % 6; tri(ring[i][a], ring[i + 1][a], ring[i][b]); if (i + 2 < n) tri(ring[i][b], ring[i + 1][a], ring[i + 1][b]); }
-    const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); bg.setAttribute('uv', new THREE.Float32BufferAttribute(pos.length / 3 * 2, 2)); bg.computeVertexNormals(); part(bg, Q.steel);
+    const sw = new THREE.Group(), k = UNIT_SCALE / PX, Q = SWORD_ART[tier] || SWORD_ART[0], B = Q.blade, part = (geo, col) => { const m = new THREE.Mesh(own(geo), mat(col)); m.userData.hullGeo = geo; sw.add(m); };
+    part(leafGeo(B, 0.75), Q.steel);
     const half = [...Q.guard.lo, ...Q.guard.hi.slice().reverse()], plan = half.concat(half.slice(1, -1).reverse().map(([v, u]) => [-v, u]));
     part(new THREE.ExtrudeGeometry(new THREE.Shape(plan.map(([v, u]) => new THREE.Vector2(v * k, u * k))), { depth: 1.7 * k, bevelEnabled: false }).translate(0, 0, -0.85 * k), Q.gold);
     pole(sw, Q.grip, [0, Q.pommel[0] * k, 0], [0, 2.7 * k, 0], 0.8 * k);
@@ -3667,14 +3668,8 @@ if ( vShW.w > 0.5 ) {
     else sw.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
     g.add(sw); return sw;
   }
-  const spear = (g, hand) => { const h = V3(hand), d = new THREE.Vector3(0.62, 0.78, 0).normalize(); // tilted well forward, clear of the face
-    pole(g, '#8B4513', h.clone().addScaledVector(d, -ar(9)).toArray(), h.clone().addScaledVector(d, ar(16)).toArray(), ar(0.8));
-    const tip = new THREE.Mesh(own(new THREE.ConeGeometry(ar(1.5), ar(5), 4)), mat(STEEL)); tip.position.copy(h).addScaledVector(d, ar(18.5)); tip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d); tip.userData.hullGeo = tip.geometry; g.add(tip); };
-  const bow = (g, hand) => { // a shallow recurve: limb tips 10.6px above and below the riser, bowed 4px forward
-    const h = V3(hand), R = ar(13.5), A = 1.4, arc = new THREE.Mesh(own(new THREE.TorusGeometry(R, ar(0.8), 6, 16, A).rotateZ(-A / 2)), mat('#b3874a'));
-    arc.position.copy(h).add(new THREE.Vector3(ar(1) - R, 0, 0)); arc.userData.hullGeo = arc.geometry; g.add(arc);
-    const tipX = h.x + ar(1) - R + R * Math.cos(A / 2), tipY = R * Math.sin(A / 2);
-    pole(g, '#e8e8e8', [tipX, h.y + tipY, h.z], [tipX, h.y - tipY, h.z], ar(0.25), 'line'); };
+  const spear = (g, hand) => spearAt(g, hand, [0.62, 0.78, 0]); // tilted well forward, clear of the face
+  const bow = (g, hand) => drawnBow(g, hand, [hand[0] - 1, hand[1], hand[2]], 0); // at rest, bowed forward
   const roundShield = (g, at3, tc) => { // one piece (the boss centred on the face, facing +x), so it turns as a whole
     const sh = new THREE.Group(); sh.position.set(...at3); g.add(sh);
     const d = own(new THREE.CylinderGeometry(ar(4.8), ar(4.8), ar(1.2), 16).rotateZ(Math.PI / 2)), m = new THREE.Mesh(d, mat('#a5723a')); m.userData.hullGeo = d; sh.add(m);
@@ -4510,28 +4505,35 @@ if ( vShW.w > 0.5 ) {
   }
   // A bow in the hand with its string drawn to `pull` (or resting straight):
   // two limbs curving back from the grip to the tips, the string tip → pull → tip.
-  function drawnBow(g, grip, pull, draw){
-    const G = V3(grip), up = new THREE.Vector3(0, 1, 0), back = V3(pull).sub(G).setY(0); if (back.lengthSq() < 1e-8) back.set(-1, 0, 0); back.normalize();
-    const L = ar(10.6), bend = ar(2.2 + 1.8 * draw), tips = [1, -1].map(s => G.clone().addScaledVector(up, s * L).addScaledVector(back, bend));
-    for (const tp of tips) tube(g, '#b3874a', G.toArray(), G.clone().lerp(tp, 0.5).addScaledVector(back, -ar(1.2)).toArray(), tp.toArray(), ar(0.75));
-    const P = tips[0].clone().lerp(tips[1], 0.5).lerp(V3(pull), Math.min(1, Math.max(0, draw) / 0.15)); // (eased onto the hand as the draw starts, not snapped)
+  // (bowLimb, BOW_ART: the 2D's)
+  function drawnBow(g, grip, pull, draw, tier = 0){
+    const G = V3(grip), back = V3(pull).sub(G).setY(0); if (back.lengthSq() < 1e-8) back.set(-1, 0, 0); back.normalize();
+    const Q = BOW_ART[tier], limb = bowLimb(tier, draw), on = (m, [o, u]) => G.clone().addScaledVector(back, ar(o)).add(new THREE.Vector3(0, m * ar(u), 0)), tips = [];
+    for (const m of [1, -1]) { const ps = limb.map(q => on(m, q)); tips.push(ps[ps.length - 1]); artLimb(g, Q.wood, ps.map(p => p.toArray()), ps.map((_, j) => ar(0.95 - 0.4 * j / (ps.length - 1))));
+      if (Q.horn) artLimb(g, Q.horn, ps.slice(-3).map(p => p.toArray()), [ar(0.68), ar(0.66), ar(0.6)]); }
+    pole(g, BOW_GRIP, on(1, [0.05, 2.1]).toArray(), on(-1, [0.05, 2.1]).toArray(), ar(1.1));
+    const P = tips[0].clone().lerp(tips[1], 0.5).lerp(V3(pull), Math.min(1, Math.max(0, draw) / 0.15));
     for (const tp of tips) pole(g, '#e8e8e8', tp.toArray(), P.toArray(), ar(0.22), 'line');
     return { tips, P };
   }
+  // a flat blade: a half outline [across, along] art px mirrored, fullest along its middle (ridge), square-edged at its sides
+  function leafGeo(half, ridge, sc = 1){ const k = sc * UNIT_SCALE / PX, n = half.length, pos = [], tri = (...q) => { for (const p of q) pos.push(p[0] * k, p[1] * k, p[2] * k); };
+    const ring = half.map(([v, u], i) => { const end = i === n - 1, r = end ? 0 : ridge * (i === n - 2 ? 0.75 : 1), e = end ? 0 : 0.12; return [[v, u, e], [0, u, r], [-v, u, e], [-v, u, -e], [0, u, -r], [v, u, -e]]; });
+    for (let i = 0; i + 1 < n; i++) for (let a = 0; a < 6; a++) { const b = (a + 1) % 6; tri(ring[i][a], ring[i + 1][a], ring[i][b]); if (i + 2 < n) tri(ring[i][b], ring[i + 1][a], ring[i + 1][b]); }
+    for (let a = 1; a < 5; a++) tri(ring[0][0], ring[0][a], ring[0][a + 1]);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(pos.length / 3 * 2, 2)); g.computeVertexNormals(); return g; }
   function arrowAt(g, nock, dir, fletched, tc){ // an arrow from the nock along dir: shaft, light-steel head, and (Fletching) two light-team vanes
-    const N = V3(nock), d = V3(dir).normalize(), tip = N.clone().addScaledVector(d, ar(15));
-    pole(g, ARROW_SHAFT, N.toArray(), tip.toArray(), ar(0.35), 'line');
-    const h = new THREE.Mesh(own(new THREE.ConeGeometry(ar(0.9), ar(2.4), 4)), mat('#dde3ea')); h.position.copy(tip); h.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d); h.userData.hullGeo = h.geometry; h.userData.hullW = HULL * 0.4; g.add(h);
-    if (!fletched) return;
-    const f = new THREE.Group(); f.position.copy(N); f.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), d); g.add(f);
-    const sh = new THREE.Shape([[4.6, 0.3], [1.2, 2.4], [-1.6, 2.4], [-0.4, 0.3]].map(([x, y]) => new THREE.Vector2(ar(x), ar(y)))); // hugging the shaft, swept back from the front
-    const vg = own(new THREE.ExtrudeGeometry(sh, { depth: ar(0.15), bevelEnabled: false }).translate(0, 0, -ar(0.075)));
-    for (const [rx, sy] of [[0, 1], [0, -1], [Math.PI / 2, 1], [Math.PI / 2, -1]]) { const v = new THREE.Mesh(vg, mat(lightOf(tc))); v.rotation.x = rx; v.scale.y = sy; v.userData.hullGeo = vg; v.userData.hullW = HULL * 0.25; f.add(v); }
+    const A = ARROW_ART, a = new THREE.Group(), add = (geo, col, w) => { const m = new THREE.Mesh(own(geo), mat(col)); m.userData.hullGeo = geo; m.userData.hullW = HULL * w; a.add(m); return m; };
+    a.position.copy(V3(nock)); a.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), V3(dir).normalize()); g.add(a);
+    pole(a, ARROW_SHAFT, [0, 0, 0], [0, ar(14), 0], ar(A.r), 'line'); add(leafGeo(A.head, 0.9), '#dde3ea', 0.5);
+    if (fletched) { const sh = new THREE.Shape(A.vane.map(([v, u]) => new THREE.Vector2(ar(v), ar(u)))), vg = new THREE.ExtrudeGeometry(sh, { depth: ar(0.15), bevelEnabled: false }).translate(0, 0, -ar(0.075));
+      for (let i = 0; i < 4; i++) add(vg, lightOf(tc), 0.25).rotation.y = i * Math.PI / 2; }
   }
-  function spearAt(g, hand, dir, metal){ // shaft through the hand along dir (9px behind, 16 ahead), a steel point
-    const h = V3(hand), d = V3(dir).normalize();
-    pole(g, '#8B4513', h.clone().addScaledVector(d, -ar(9)).toArray(), h.clone().addScaledVector(d, ar(16)).toArray(), ar(0.8));
-    const tip = new THREE.Mesh(own(new THREE.ConeGeometry(ar(1.5), ar(5), 4)), mat(metal)); tip.position.copy(h).addScaledVector(d, ar(18.5)); tip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d); tip.userData.hullGeo = tip.geometry; g.add(tip);
+  function spearAt(g, hand, dir, tier = 0){
+    const Q = SPEAR_ART[tier], a = new THREE.Group(), add = (geo, col) => { const m = new THREE.Mesh(own(geo), mat(col)); m.userData.hullGeo = geo; a.add(m); }, d = V3(dir).normalize();
+    a.position.copy(V3(hand)); const z = new THREE.Vector3(0, 0, 1).addScaledVector(d, -d.z).normalize(); a.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(d.clone().cross(z), d, z)); g.add(a);   // (the leaf's flat to his sides)
+    pole(a, '#8B4513', [0, -ar(9), 0], [0, ar(16), 0], ar(0.8)); add(leafGeo(Q.leaf, 1), Q.steel); pole(a, Q.socket, [0, ar(14.4), 0], [0, ar(17.2), 0], ar(1.1));
+    if (Q.lug) { const h = Q.lug, plan = h.concat(h.slice(1, -1).reverse().map(([v, u]) => [-v, u])); add(new THREE.ExtrudeGeometry(new THREE.Shape(plan.map(([v, u]) => new THREE.Vector2(ar(v), ar(u)))), { depth: ar(1.1), bevelEnabled: false }).translate(0, 0, -ar(0.55)), Q.steel); }
   }
   function quiver(g, tc, fletched){ // on the back, slung from the right shoulder: a leather tube, fletchings showing
     const q = new THREE.Group(); q.position.set(...at(-4.2, -9, 1.5)); q.rotation.set(0.35, 0, -0.25); g.add(q);
@@ -4549,8 +4551,8 @@ if ( vShW.w > 0.5 ) {
       const age = t * DIE_LAB.life, { skel, life } = DIE_LAB;
       const tg = new THREE.Group(); tg.userData.fade = age < skel ? 1 : Math.max(0, Math.min(1, (life - age) / 1500)); g.add(tg);
       if (ut === 'militia') droppedItem(tg, age, [3, -6.5, 5.8], it => sword(it, [0, ar(2.7), 0], eq.weapon, [0, 1, 0]));
-      if (ut === 'spearman') droppedItem(tg, age, [3, -6.5, 5.8], it => spearAt(it, [0, ar(9), 0], [0, 1, 0], eq.metal));
-      if (ut === 'archer') droppedItem(tg, age, [3, -6.5, 5.8], (it, k) => drawnBow(it, [0, ar(10.6), 0], [k[0], ar(10.6), k[2]], 0)); // bent toward the tip axis: it lands flat on its side
+      if (ut === 'spearman') droppedItem(tg, age, [3, -6.5, 5.8], it => spearAt(it, [0, ar(9), 0], [0, 1, 0], eq.weapon));
+      if (ut === 'archer') droppedItem(tg, age, [3, -6.5, 5.8], (it, k) => drawnBow(it, [0, ar(10.6), 0], [k[0], ar(10.6), k[2]], 0, eq.weapon)); // bent toward the tip axis: it lands flat on its side
       if (eq.shield) { const F = [0.25, 0, -0.97]; // off the shield arm to its own side; built face against the fall, so it lands face up
         droppedItem(tg, age, [4, -7, -6], it => { if (eq.shield === 'kite') kiteShield(it, [0, ar(8.5), 0], tc).rotation.y = Math.atan2(-F[0], -F[2]); else roundShield(it, [0, ar(4.8), 0], tc).rotation.y = Math.atan2(F[2], -F[0]); }, F, 0.2); }
       if (age < skel) { const p = villagerDeathPose(age); const pv = new THREE.Group(); pv.position.set(ax(-2.4), 0, 0); g.add(pv); pv.add(body); body.position.x = -ax(-2.4);
@@ -4568,8 +4570,8 @@ if ( vShW.w > 0.5 ) {
     if (ut === 'militia') { const n0 = body.children.length; weaponTag(body, () => sword(body, at(...p.weapon.hand), eq.weapon, p.weapon.dir, p.weapon.edge));
       if (swingArm) for (const c of body.children.slice(n0)) c.traverse(q => { q.userData.fpSwing = true; });
       if (barShieldOn) weaponTag(body, () => barShield(body, eq.shield, at(...p.shieldHand), shieldFace(eq.shield), tc)); }
-    if (ut === 'spearman') weaponTag(body, () => spearAt(body, at(...p.weapon.hand), p.weapon.dir, eq.metal));
-    if (ut === 'archer') { const b = weaponTag(body, () => drawnBow(body, at(...p.bow.grip), at(...p.bow.pull), p.bow.draw));
+    if (ut === 'spearman') weaponTag(body, () => spearAt(body, at(...p.weapon.hand), p.weapon.dir, eq.weapon));
+    if (ut === 'archer') { const b = weaponTag(body, () => drawnBow(body, at(...p.bow.grip), at(...p.bow.pull), p.bow.draw, eq.weapon));
       if (p.bow.arrow) arrowAt(body, b.P.toArray(), V3(at(...p.bow.grip)).sub(b.P).toArray(), eq.feather, tc);
       else if (p.bow.fetched) arrowAt(body, at(...p.bow.pull), V3(at(...p.bow.grip)).sub(V3(at(...p.bow.pull))).toArray(), eq.feather, tc);
       if (eq.quiver) { const q0 = body.children.length; quiver(body, tc, eq.feather); body.children.slice(q0).forEach(c => c.traverse(o => { o.userData.fpHide = true; })); } }
@@ -4861,7 +4863,7 @@ if ( vShW.w > 0.5 ) {
     kit: () => ({ mat, blob, tube, pole, ball, round, rock, boxAt, tool, sword, spear, bow, roundShield, kiteShield, bowSaw, knife, flag, pennant,
       load, arrowAt, drawnBow, quiver, barrowRig, horseKit, wallModel, wallArms, addHulls, own, V3, ax, ar, chh, HANDLE, TOOL_STEEL, STEEL, GOLD, MODELS }),
     check: () => window.__povAnimCheck(),
-    dispose: g => { disposeFaded(g); g.traverse(o => { if (o.geometry && o.geometry.userData.own) o.geometry.dispose(); }); },
+    dispose: g => { disposeFaded(g); quenchDragonFire(g); g.traverse(o => { if (o.geometry && o.geometry.userData.own) o.geometry.dispose(); }); },
     // A tree for the chop: the trunk pivots at its base so it can shake, the
     // crown sways on top of it (the game tree's design: a round trunk, puffs).
     tree(){

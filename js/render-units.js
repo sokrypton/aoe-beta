@@ -3117,14 +3117,43 @@ const SWORD_ART = [0, 1.5, 3].map((ext, t) => ({ steel: ['#a7abb0', '#dde3ea', '
 // fist and the point fall on the screen, and its shape laid along that line, the guard square to the blade. Turned edge
 // to us it narrows to its thickness, blade and guard; pointing our way or away it gets shorter, less than it truly would
 // (a stub read as a dagger).
+// A spear's head by forge tier: its leaf (half outline [across, along from the hand]), the socket it's set in, and the
+// last tier's side lugs
+const SPEAR_ART = [0, 1.2, 2.4].map((x, t) => ({ steel: SWORD_ART[t].steel, socket: '#6d7279', leaf: [[1, 16.6], [2.35, 18.6], [2.1, 20.2 + x * 0.6], [1.15, 22 + x], [0, 23.8 + x]], lug: t > 1 ? [[0, 14.9], [3.3, 15.9], [3.5, 17], [0, 16.2]] : null }));
+// An arrow, from its nock along its flight: in the hand and in the air alike
+const ARROW_ART = { len: 15, r: 0.42, head: [[0.45, 13.6], [1.75, 13.2], [1.2, 15.2], [0, 17.6]], vane: [[0.35, 4.8], [1.9, 2.6], [1.9, -0.4], [0.35, 0.8]] };
+// A bow's limb from the grip to its tip, [back toward the string, along] art px: bent back by the draw, its tip curling
+// forward, more by tier; the string's on the last point
+const BOW_ART = [{ wood: '#b3874a', curl: 0.8 }, { wood: '#a87338', curl: 2.2 }, { wood: '#8f5a2c', curl: 2.8, horn: '#efe3c4' }], BOW_L = 10.6, BOW_GRIP = '#4a2f1c';
+function bowLimb(tier, draw, n = 8){ const c = BOW_ART[tier].curl, B = 3.1 + 1.8 * draw + c;
+  return Array.from({ length: n + 1 }, (_, i) => { const t = i / n, q = Math.max(0, (t - 0.62) / 0.38); return [B * t ** 1.7 - c * q ** 1.4 - 0.6 * Math.sin(Math.PI * t), BOW_L * t]; }); }
+// A long thing's shape laid along its line on the screen (a, b: L apart along it): [across, along] art px → screen, its
+// width kept; from u0 on it keeps more length than it truly would, so a head pointing our way stays a head
+function alongLine(a, b, L, u0 = 0, least = 0.45){ const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-6, s = Math.min(1, l / L), f = Math.max(least, s), U = [dx / l, dy / l], N = [-U[1], U[0]];
+  return Object.assign(([v, u]) => { const r = u <= u0 ? u * s : u0 * s + (u - u0) * f; return [a[0] + U[0] * r + N[0] * v, a[1] + U[1] * r + N[1] * v]; }, { N, s }); }
+const bothSides = h => h.concat(h.slice().reverse().map(([v, u]) => [-v, u]));
+const trace = ps => () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); };
+// a blade's two halves, the one the light leaves darker (none as they line up with it)
+function bladeHalves(k, S, h, d, e = 1){ const t = S.N[0] * ART_L[0] + S.N[1] * ART_L[1], sd = t > 0 ? 1 : -1, w = Math.min(1, Math.abs(t) / 0.35), half = (m, c) => artPoly(k, [[0, h[0][1]], ...h.map(([v, u]) => [v * m * e, u])].map(S), d, 'tool', c);
+  half(sd, 'rgba(38,20,60,' + (0.22 * w).toFixed(3) + ')'); half(-sd, 'rgba(255,255,255,' + (0.3 * w).toFixed(3) + ')'); }
+function spearDraw(k, Q, at){
+  litTube(k, '#8B4513', [at(-9, 0), at(16, 0)], 0.8, k.d, 'tool');
+  const S = alongLine(k.P(...at(0, 0)), k.P(...at(20, 0)), 20, 15), c = k.P(...at(0, 1)), o = k.P(...at(0, 0)), e = Math.min(1, Math.hypot((c[0] - o[0]) * S.N[0] + (c[1] - o[1]) * S.N[1], 0.55));
+  if (Q.lug) k.add(Q.steel, k.d + 0.0006, trace(bothSides(Q.lug.map(([v, u]) => [v * e, u])).map(S)), 'tool');
+  k.add(Q.steel, k.d + 0.001, trace(bothSides(Q.leaf.map(([v, u]) => [v * e, u])).map(S)), 'tool'); bladeHalves(k, S, Q.leaf, k.d + 0.0011, e);
+  k.add(Q.socket, k.d + 0.0014, trace(bothSides([[1.05, 14.4], [0.85, 17.4]]).map(S)), 'tool');
+  if (k.mark) k.mark('weapon', k.steps(at(-9, 0), at(20, 0), 26), 0.9, 0.8);
+}
+// a, b: the nock and 15 along on the screen; vane: the feathers' colour
+function arrowParts(a, b, vane){ const A = ARROW_ART, S = alongLine(a, b, A.len, 12, 0.5), sh = u => S([0, u]);
+  return { S, shaft: [sh(0), sh(14)], r: A.r, head: bothSides(A.head).map(S), vanes: vane ? [1, -1].map(m => A.vane.map(([v, u]) => S([v * m, u]))) : [] }; }
 function swordDraw(k, Q, at){
   const L = 20, a = k.P(...at(0, 0)), b = k.P(...at(L, 0)), dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-6, s = Math.min(1, l / L), U = [dx / l, dy / l], N = [-U[1], U[0]];
   // (by the hand it keeps more of its length than along the blade: the guard clear of the fist)
   const g0 = 4.3, near = Math.max(0.72, s), far = Math.max(0.12, s + 0.35 * (1 - s) * Math.min(1, s / 0.15)), S = ([v, u]) => { const r = u <= g0 ? u * near : g0 * near + (u - g0) * far; return [a[0] + U[0] * r + N[0] * v, a[1] + U[1] * r + N[1] * v]; };
-  const path = ps => () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, both = h => h.concat(h.slice().reverse().map(([v, u]) => [-v, u]));
   // (e: how much of its flat faces us, 0 edge-on .. 1)
   const c = k.P(...at(0, 1)), e = Math.min(1, Math.abs((c[0] - a[0]) * N[0] + (c[1] - a[1]) * N[1])), eb = Math.min(1, Math.hypot(e, 0.4)), gd = (h, u0) => h.map(([v, u]) => [v ? v * e + 1.25 * (1 - e) : 0, u0 + (u - u0) * e]);
-  const part = (col, h, d) => k.add(col, k.d + d, path(both(h).map(S)), 'tool'), B = Q.blade.map(([v, u]) => [v * eb, u]), G = { lo: gd(Q.guard.lo, Q.guard.lo[0][1]), hi: gd(Q.guard.hi, Q.guard.hi[0][1]) };
+  const part = (col, h, d) => k.add(col, k.d + d, trace(bothSides(h).map(S)), 'tool'), B = Q.blade.map(([v, u]) => [v * eb, u]), G = { lo: gd(Q.guard.lo, Q.guard.lo[0][1]), hi: gd(Q.guard.hi, Q.guard.hi[0][1]) };
   // (which half the light leaves: how far the blade's side is turned from it, fading to none as they line up — no flip mid-swing)
   const t = N[0] * ART_L[0] + N[1] * ART_L[1], side = t > 0 ? 1 : -1, w = Math.min(1, Math.abs(t) / (0.35 * Math.hypot(...ART_L)));
   part(Q.grip, [[0.85, -2.7], [0.85, 2.9]], 0);
@@ -3148,16 +3177,13 @@ function soldierWeapon2D(ut, o, eq, mG){
     // gripped in the right hand (a rider's too), both hands without a shield
     return { hand, tip: at(20, 0), grips: ut === 'militia' && !eq.shield ? [0, 1] : [1], draw: k => swordDraw(k, SWORD_ART[eq.weapon || 0], at) }; }
   if (ut === 'spearman') { const { hand, dir } = o.weapon, at = frame(hand, dir);
-    return { hand, tip: at(18, 0), grips: o.oneHand ? [1] : [0, 1], draw: k => {
-      litTube(k, '#8B4513', [at(-9, 0), at(16, 0)], 0.8, k.d, 'tool');                                                        // the shaft
-      k.tube(eq.metal, [at(16, 0), at(21, 0)], [1.5, 0.15], 'tool').d = k.d + 0.001; artTube(k, [at(16, 0), at(21, 0)], [1.5, 0.15], k.d + 0.0015, 'tool', 1);
-      if (k.mark) k.mark('weapon', k.steps(at(-9, 0), at(20, 0), 26), 0.9, 0.8); } }; }                                // the steel point (a cone: round from any side)
+    return { hand, tip: at(18, 0), grips: o.oneHand ? [1] : [0, 1], draw: k => spearDraw(k, SPEAR_ART[eq.weapon || 0], at) }; }
   // archer: the bow at its grip, the string drawn back to the pull hand, an arrow on the string
   // (the stave runs along `up` — upright unless dropped — and bends toward the pull hand, square to it)
   const b = o.bow, G = b.grip, pull = b.pull, up = b.up || [0, -1, 0], d0 = pull.map((v, i) => v - G[i]), du = d0[0] * up[0] + d0[1] * up[1] + d0[2] * up[2];
   let back = d0.map((v, i) => v - du * up[i]), bl = Math.hypot(...back);
   back = bl < 1e-4 ? [-1, 0, 0] : back.map(v => v / bl);
-  const L = 10.6, bend = 2.2 + 1.8 * b.draw, tips = [1, -1].map(s => G.map((v, i) => v + back[i] * bend + s * L * up[i]));
+  const L = BOW_L, limb = bowLimb(eq.weapon || 0, b.draw), bend = limb[limb.length - 1][0], tips = [1, -1].map(s => G.map((v, i) => v + back[i] * bend + s * L * up[i]));
   const mid = [(tips[0][0] + tips[1][0]) / 2, (tips[0][1] + tips[1][1]) / 2, (tips[0][2] + tips[1][2]) / 2], f = Math.min(1, Math.max(0, b.draw) / 0.15), Pq = mid.map((v, i) => v + (pull[i] - v) * f);
   return { hand: G, tip: G, grips: [0], draw: k => {
     // (limbs and string by their depth: drawn toward us, the bow is nearer than the string at the cheek — its wood over it)
@@ -3167,15 +3193,18 @@ function soldierWeapon2D(ut, o, eq, mG){
     const mark = k.mark || (() => {}), BOW = { limb: 'bow' };
     // (the palm wraps the stave from outside, his left and a little behind: seen from the other side the bow covers the hand)
     if (k.depth && k.depth(mG(G[0] - 0.4, G[1], G[2] - 0.9)) < k.depth(mG(...G))) BOW.over = ['foreL', 'fistL'];
-    tips.forEach((tp, i) => { const c = [(G[0] + tp[0]) / 2 - back[0] * 1.2, (G[1] + tp[1]) / 2, (G[2] + tp[2]) / 2 - back[2] * 1.2];
-      litTube(k, '#b3874a', quadPts(G, c, tp, 5).map(q => mG(...q)), 0.75, dL, 'tool'); mark('limb' + i, quadPts(G, c, tp, 12).map(q => mG(...q)), 0.75, 0.75, BOW); });
+    { const B = BOW_ART[eq.weapon || 0], on = (m, [o, u]) => mG(...G.map((v, i) => v + back[i] * o + m * u * up[i]));
+      [1, -1].forEach((m, i) => { const ps = limb.map(q => on(m, q)); litTube(k, B.wood, ps, ps.map((_, j) => 0.95 - 0.4 * j / (ps.length - 1)), dL, 'tool');
+        if (B.horn) k.tube(B.horn, ps.slice(-3), [0.6, 0.6, 0.55], 'tool').d = dL + 0.0001;
+        mark('limb' + i, ps, 0.8, 0.75, BOW); });
+      k.tube(BOW_GRIP, [on(1, [0.05, 2.1]), on(-1, [0.05, 2.1])], 1.05, 'tool').d = dL + 0.0002; }
     tips.forEach((tp, i) => { const a = mG(...tp), q = mG(...Pq); k.tube('#e8e8e8', [a, q], 0.22, 'tool').d = dS; if (k.mark) mark('string' + i, k.steps(a, q, 16), 0.4, 0.2, BOW); });
     const nock = b.arrow ? Pq : b.fetched ? pull : null;
     if (nock) { const d = [G[0] - nock[0], G[1] - nock[1], G[2] - nock[2]], dl = Math.hypot(...d) || 1, at = u => nock.map((v, i) => v + d[i] / dl * u);
       const ad = k.d + 0.002;
-      k.tube(ARROW_SHAFT, [mG(...at(0)), mG(...at(15))], 0.35, 'tool').d = ad;                                                 // the shaft
-      k.tube('#dde3ea', [mG(...at(14.2)), mG(...at(16.4))], [0.9, 0.1], 'tool').d = ad + 0.001;        // the head
-      if (eq.feather) k.tube(lightOfHex(k.tc), [mG(...at(0.4)), mG(...at(3.4))], [1, 0.3], 'tool').d = ad + 0.0005;  // Fletching's vanes
+      const R = arrowParts(k.P(...mG(...at(0))), k.P(...mG(...at(15))), eq.feather);
+      k.tube(ARROW_SHAFT, [mG(...at(0)), mG(...at(14))], R.r, 'tool').d = ad; for (const v of R.vanes) k.add(lightOfHex(k.tc), ad + 0.0005, trace(v), 'tool');
+      k.add('#dde3ea', ad + 0.001, trace(R.head), 'tool');
       if (k.mark) mark('arrow', k.steps(mG(...at(0)), mG(...at(16)), 16), 0.45, 1.1, BOW); }   // (the arrow rests on the hand's near side, not in its middle)
     if (eq.quiver) { const c = [-4.2, -9, 1.5], ax = [0.247, -0.91, 0.332], q = u => mG(...c.map((v, i) => v + ax[i] * u)), qd = k.nearer(mG(...c)) ? k.layers.NEAR_ARM + 1 : k.layers.BACK_TOOL - 0.5;   // (facing away it's on top of his back and shoulder, under the head)
       k.tube('#7a5230', [q(-4), q(4)], 1.5, 'tool').d = qd; artTube(k, [q(-4), q(4)], 1.5, qd + 0.0005, 'tool', 0.9);                                                                   // the quiver on his back, fletchings showing

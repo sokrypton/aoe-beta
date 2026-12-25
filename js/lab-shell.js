@@ -63,10 +63,18 @@ function labBuildingAt(S, b, p){
   projectiles.length = 0; b.atkCooldown = 0;
   if (S.action === 'shoot') { b.atkCooldown = BUILDING_RELOAD - tick % BUILDING_RELOAD; projectiles.push({ attackerId: b.id, tx: b.x + b.w + 5, ty: b.y + b.h / 2 }); }
 }
+// An archer's arrow in the air, T ticks in: loosed as its reload starts, at a mark 4 tiles off, gone once it lands
+const labShots = new Map();
+function labShot(u, T){
+  const rof = (UNITS.archer.rof || T30(60)) + 1, n = Math.floor(T / rof), D = 4, d = Math.min(D, Math.floor(T % rof) * PROJECTILE_TILES_PER_TICK), dir = u.dir * Math.PI / 4, c = Math.cos(dir), s = Math.sin(dir);
+  if (d >= D) return;
+  let p = labShots.get(u.id); if (!p || p.n !== n) labShots.set(u.id, p = { n, id: 1, startX: u.x, startY: u.y, startH: 12, totalDist: D, tx: u.x + D * c, ty: u.y + D * s, targetBuildingId: null, attackerId: u.id, attackerSnap: { id: u.id, team: u.team, type: 'unit', utype: 'archer' } });
+  p.x = p.startX + d * c; p.y = p.startY + d * s; projectiles.push(p);
+}
 function labTech(S){
   teamAge[0] = S.age;
-  teamTechs[0] = techMask([...[[], ['forging'], ['forging', 'iron_casting']][S.atk], ...[[], ['scale_armor'], ['scale_armor', 'chain_mail']][S.arm], ...(S.fletch ? ['fletching'] : []),
-    ...(S.tools ? Object.keys(UPGRADES).filter(k => !['forging', 'iron_casting', 'scale_armor', 'chain_mail', 'fletching'].includes(k)) : [])]);
+  teamTechs[0] = techMask([...[[], ['forging'], ['forging', 'iron_casting']][S.atk], ...[[], ['scale_armor'], ['scale_armor', 'chain_mail']][S.arm], ...(S.unit === 'archer' ? [[], ['fletching'], ['fletching', 'bodkin_arrow']][S.atk] : []), ...(S.fletch ? ['fletching'] : []),
+    ...(S.tools ? Object.keys(UPGRADES).filter(k => !['forging', 'iron_casting', 'scale_armor', 'chain_mail', 'fletching', 'bodkin_arrow'].includes(k)) : [])]);
 }
 
 function LabShell(mode, hooks){
