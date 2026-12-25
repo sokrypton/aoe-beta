@@ -1108,14 +1108,15 @@ function drawBoatWake(w, e, k, h, now){
   X.restore();
 }
 const WAKE_COL = '#f2fafc', WAKE_A = 0.85, SPLASH_R = [0.05, 0.16];
-// A boat stopped at a Dock or by the shore lies alongside it (viewer-only): in a berth, along the walk; beside an edge, along that edge —
-// whichever way round is nearer the way it came in. Its hull is longer than a tile: nose-on, it lay through the planks.
-function boatMoored(e, a){
-  const tx = Math.round(e.x), ty = Math.round(e.y); let along = null;
+// A boat stopped at a Dock or by the shore lies alongside it (viewer-only): in a berth, along the shore, stern to the walk (the gap between
+// hut and head is shorter than its hull); beside an edge, along that edge — whichever way round is nearer the way it came in (a berth: as it lies). Its hull is longer than a tile: nose-on, it lay through the planks.
+function boatMoored(e, a, at = e){
+  const tx = Math.round(at.x), ty = Math.round(at.y); let along = null;
   for (let dy = -1; dy <= 1 && along == null; dy++) for (let dx = -1; dx <= 1; dx++) { const x = tx + dx, y = ty + dy; if (x < 0 || y < 0 || x >= MAP || y >= MAP) continue;
     const b = map[y][x].occupied != null ? entitiesById.get(map[y][x].occupied) : null; if (!b || b.btype !== 'DOCK') continue;
     const inX = tx >= b.x && tx < b.x + b.w, inY = ty >= b.y && ty < b.y + b.h;
-    if (inX && inY) { const sd = dockSide(b.x, b.y); along = sd === 'z0' || sd === 'z1' ? 'y' : 'x'; }   // (a berth: the walk runs out from the shore)
+    if (inX && inY) { const sd = dockSide(b.x, b.y), z = sd === 'z0' || sd === 'z1', out = z ? (tx > b.x + 1 ? 0 : Math.PI) : ty > b.y + 1 ? Math.PI / 2 : -Math.PI / 2, s = boatTurns.get(e.id);
+      return !s || Math.cos(s.h - out) >= 0 ? out : out + Math.PI; }
     else if (inX !== inY) along = inX ? 'x' : 'y';
     if (along != null) break; }
   // (beside the land: along the shore — its hull, longer than its tile, lay stern-up on the beach nose-on or stern-on)
@@ -1131,6 +1132,8 @@ function boatLook(e){
   // (a full hold — steered, it waits for the player to sail it to a Dock — puts the net away: nothing more comes up)
   const moving = boatUnderWay(e), fishing = e.task === 'fish' && !moving && e.gatherX >= 0 && (e.carrying || 0) < (e.carryMax || UNITS.fishingship.carryMax);
   const dir = e.dir !== undefined ? e.dir : 7, turn = a => boatHeading(e, a);
+  // (over its last tile it already swings to how it will lie; a steered one goes where it's pointed)
+  const lies = !moving || (!e.possessed && e.path.length <= 1);
   const oars = e.utype !== 'barge' && !(isPlayerTeam(e.team) && hasUpgrade(e.team, 'sails'));   // (rowed till the Dock's Sails are researched; a Barge: sailed from the first)
   const c = boatCrewOf(e), rider = isTransportBoat(e) || (!!c && c.utype !== 'villager');   // (soldiers aboard — or anyone on a ferry: they row under way; stopped, the oars hang)
   const rows = oars && (!rider || moving);
@@ -1142,7 +1145,7 @@ function boatLook(e){
   if (lie == null && e.utype === 'barge' && !moving) for (const id of e.garrison || []) { const a = entitiesById.get(id), t = a && a.utype === 'trebuchet' && a.target != null ? entitiesById.get(a.target) : null;
     if (t) { const c = centerOf(t), q = Math.PI / 8; lie = Math.round(Math.atan2(c.y - e.y, c.x - e.x) / q) * q; break; } }
   if (lie != null) return { h: turn(lie), fishing, oars, rider, rows: false, fd: ((Math.round(lie / (Math.PI / 4)) % 8) + 8) % 8, at: BARGE_BOW };
-  if (!fishing && !lay) return { h: turn(moving ? dir * Math.PI / 4 : boatMoored(e, dir * Math.PI / 4)), fishing, oars, rider, rows, fd: rows && e.utype === 'ferry' ? (dir + 4) % 8 : dir, at: e.utype === 'ferry' ? FERRY_BOW : e.utype === 'barge' ? BARGE_BOW : rows ? BOAT_ROW_AT : oars ? BOAT_FISHER : BOAT_BOW };
+  if (!fishing && !lay) return { h: turn(lies ? boatMoored(e, dir * Math.PI / 4, e.path[0]) : dir * Math.PI / 4), lies, fishing, oars, rider, rows, fd: rows && e.utype === 'ferry' ? (dir + 4) % 8 : dir, at: e.utype === 'ferry' ? FERRY_BOW : e.utype === 'barge' ? BARGE_BOW : rows ? BOAT_ROW_AT : oars ? BOAT_FISHER : BOAT_BOW };
   const a = Math.atan2(wy - e.y, wx - e.x), q = Math.PI / 8;
   return { h: turn(Math.round((a + Math.PI / 2) / q) * q), fishing, laying: lay, work: a, trap: !!map[wy][wx].trap, oars, rider: false, rows: false, fd: ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8, at: BOAT_HAULER };
 }

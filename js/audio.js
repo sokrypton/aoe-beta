@@ -906,7 +906,7 @@ const MELODY_PHRASES = [
 const COMBAT_ORDER = [0, 1, 2, 3, 4, 0, 5, 2, 6, 4];
 
 // Peacetime: each age has its OWN tune — mode, tempo, melody and lead voices —
-// played once per lead, then a breath (PEACE_REST_PHRASES of drone and a slow broken chord, no melody). Layers grow
+// played once per lead, round and round: a stretch of drone without the melody reads as the tune breaking off. Layers grow
 // with the age: Dark a lone voice, Feudal adds drum and harp chords, Castle a
 // voice in thirds on held notes.
 const AGE_TUNES = [
@@ -917,7 +917,6 @@ const AGE_TUNES = [
   // Castle: stately major — F G F H
   { scale: 'ionian',     bpm: 92, order: [7, 8, 7, 9],    leads: ['harp', 'flute'], drums: true,  harp: true,  thirds: true  }
 ];
-const PEACE_REST_PHRASES = 2;
 function musicAge() {
   return Math.min((typeof teamAge !== 'undefined' && teamAge && teamAge[myTeam]) || 0, AGE_TUNES.length - 1);
 }
@@ -966,7 +965,7 @@ function fluteNote(out, now, t0, freq, dur, vol) {
 // Plays one phrase in the current mood starting at audio time `at`; returns
 // the phrase duration so the clock books the next one (tempo varies), 0 when nothing may play.
 let _phraseAt = 0, _phraseBeat = 0.7, _phraseDur = 5.6;
-let _orderPos = 0, _restLeft = 0, _playedKey = '';
+let _orderPos = 0, _playedKey = '';
 function playAmbientChord(at) {
   let moodName = detectMusicMood();
   let mood = MUSIC_MOODS[moodName] || MUSIC_MOODS.peace;
@@ -992,16 +991,9 @@ function playAmbientChord(at) {
 
   let key = musicKey(moodName);
   // A new mood or a new age: its tune starts from the top.
-  if (key !== _playedKey) { _orderPos = 0; _restLeft = 0; }
+  if (key !== _playedKey) _orderPos = 0;
   _currentKey = _playedKey = key;
   _phraseAt = at; _phraseBeat = beat; _phraseDur = phraseDur;
-  // The tune's breath between rounds: no melody, but never dead air (silence that long reads as the music stopped) —
-  // the drone held on the tonic, and a slow broken chord under it.
-  if (peace && _restLeft > 0) { _restLeft--;
-    const air = newPhraseBus(at), pluck = tune.harp ? harpPluck : lutePluck;
-    droneTo(at, degFreq(0, tune.scale) / 2, mood.droneVol);
-    [[0, 0], [4, 2], [7, 4], [4, 6]].forEach(([deg, b]) => pluck(air, at, b * beat, degFreq(deg, tune.scale) / 2, b ? 0.015 : 0.021));
-    return phraseDur; }
   let bus = newPhraseBus(at);
   let now = at;
   if (moodName === 'dragon') { droneTo(at, 0, 0); playDragonTheme(bus, now, beat, ambientSeq++); return phraseDur; }
@@ -1010,8 +1002,6 @@ function playAmbientChord(at) {
   let phraseIdx = order[pos % order.length];
   let verse = Math.floor(pos / order.length);
   ambientSeq++; _orderPos++;
-  // Peace: once every lead has had the tune, rest, then start over.
-  if (peace && _orderPos % (order.length * tune.leads.length) === 0) _restLeft = PEACE_REST_PHRASES;
   let scale = peace ? tune.scale : mood.scale;
 
   // ---- Drone: held across phrases, glides to this phrase's root
@@ -1211,7 +1201,7 @@ const AGE_UP_FANFARE_S = 3.1;   // the 'victory' fanfare the age-up plays (js/lo
 function startAmbientMusic() {
   if (window.musicEnabled === false) return;
   if (_moodWatcher) clearInterval(_moodWatcher);
-  ambientSeq = 0; _orderPos = 0; _restLeft = 0; _playedKey = '';
+  ambientSeq = 0; _orderPos = 0; _playedKey = '';
   _moodHold = { war: 0, danger: 0, dragon: 0 };
   _currentKey = musicKey('peace');
   _ambientClock.start();

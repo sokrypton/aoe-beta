@@ -6329,7 +6329,7 @@ if ( vShW.w > 0.5 ) {
     if (v.throw) { nx = v.x; nz = v.z; }                                            // (held at the drop while it throws)
     if (!T) v.stride += Math.hypot(nx - v.x, nz - v.z);
     v.x = nx; v.z = nz;
-    if (isNavalUnit(e)) { const L = boatLook(e); if (L.fishing || L.laying || !boatUnderWay(e)) ty = -L.h; }   // (…stopped: along its Dock or the shore, a Barge bow on to its landing — boatMoored, bargeLie)   // (fishing: broadside to its school, render-units boatLook)
+    if (isNavalUnit(e)) { const L = boatLook(e); if (L.fishing || L.laying || L.lies || !boatUnderWay(e)) ty = -L.h; }   // (…stopped, or coming in: along its Dock or the shore, a Barge bow on to its landing — boatMoored, bargeLie)   // (fishing: broadside to its school, render-units boatLook)
     v.yaw += Math.atan2(Math.sin(ty - v.yaw), Math.cos(ty - v.yaw)) * Math.min(1, dt * 8);
     const fpv = e.id === followId && eyeView() && RIG_UNITS(e.utype) && !isMountedUnit(e.utype);   // seen through its own eyes: arms as a viewmodel
     if (RIG_UNITS(e.utype)) { if (!rigPose(v, p.kind, p.t, e.female, p.opt, teamColor(e.team), VIL_STEPS, e.id === followId && eyeView(), p.legs, true)) return false; }
