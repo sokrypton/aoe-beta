@@ -1409,10 +1409,10 @@ if ( vShW.w > 0.5 ) {
     // (a floor, not walls: going up, laid whole once its posts reach it; damaged, whole under the hut as that breaks)
     deck.userData[e.complete ? 'keepWhole' : 'piece'] = true;
     // the hut
-    const hg = new THREE.Group(), hb = o(L.house), H = L.wallH, f = houseFaces(...hb, H, L.rise, F.ridgeX); hg.position.y = Y; g.add(hg);
+    const hg = new THREE.Group(), hb = o(L.house), H = L.wallH, f = houseFaces(...hb, H, L.rise, F.ridgeX, !e.complete || e.openTop), rp = piece(g); hg.position.y = rp.position.y = Y; g.add(hg);
     if (a >= 2) { solid(hg, AGE_WALLS[2].gl + '|plaster', Object.values(f), { line: soft(false) }); for (const fc of FACES) timberFrame(hg, '#57432e', fc, hb, H, -1); }
     else solid(hg, ['#b89868|planks', WPOST], posted(f, hb, 0.06, 1), { line: soft(true) });
-    if (a === 0) thatchRoof3(hg, tc, hb, H, L.rise, F.ridgeX, []); else roofOn(hg, tc + '|shingles', hb, H, L.rise, 0.035, F.ridgeX, 0.07, 0.07, 0.07);
+    if (a === 0) thatchRoof3(rp, tc, hb, H, L.rise, F.ridgeX, []); else roofOn(rp, tc + '|shingles', hb, H, L.rise, 0.035, F.ridgeX, 0.07, 0.07, 0.07);
     for (const [u0, v, u1] of L.racks) { const [ax_, az] = at(u0, v), [bx, bz] = at(u1, v), top = Y + L.rackH, rk = prop(g, e, 0.5 + 0.1 * (u0 > 1.5));
       for (const [x, z] of [[ax_, az], [bx, bz]]) pole(rk, '#8a6440', [x, Y, z], [x, top, z], 0.032).userData.hullW = HULL;
       pole(rk, '#a07a4e', [ax_, top - 0.05, az], [bx, top - 0.05, bz], 0.022).userData.hullW = HULL;
