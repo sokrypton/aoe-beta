@@ -295,8 +295,8 @@ function renderFrame(){
   { const sk = viewShakeOffset(); if (sk) X.translate(sk[0], sk[1]); }   // (a stone landing: render-fx shakeView)
   // Zoom scale about THE shared anchor (zoomAnchor, js/iso.js — same one
   // screenToMap inverts and setZoomAroundPoint solves against)
-  {const {ax, ay} = zoomAnchor();
-  X.translate(ax, ay);
+  {const {ax, ay} = zoomAnchor(), sl = camSlip();
+  X.translate(ax - sl.x, ay - sl.y);
   X.scale(ZOOM, ZOOM);
   X.translate(-ax, -ay);}
 

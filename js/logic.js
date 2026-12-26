@@ -375,7 +375,7 @@ const UNIT_GRID_CELL=4, UG_GAIA_BIT=1<<31;
 // Consumers index grid[gx*unitGridNY+gy] and MUST bounds-check gx/gy (a flat
 // index would alias a neighboring column).
 let unitGridTick=-1, unitGridGen=-1;
-let unitGridNX=0, unitGridNY=0, _ugCells=null, _ugTouched=[], _ugMask=null, _ugTouchedK=[];
+let unitGridNX=0, unitGridNY=0, _ugCells=null, _ugTouched=[], _ugMask=null, _ugTouchedK=[], _ugFleet=null;
 registerSimCache(()=>{unitGridTick=-1;});
 function targetableUnitGrid(){
   if(unitGridTick===tick&&unitGridGen===simGen)return _ugCells;
@@ -383,7 +383,7 @@ function targetableUnitGrid(){
   let n=((MAP/UNIT_GRID_CELL)|0)+1;
   if(!_ugCells||unitGridNX!==n){
     unitGridNX=n; unitGridNY=n;
-    _ugCells=new Array(n*n);
+    _ugCells=new Array(n*n); _ugFleet=new Array(n*n);
     _ugTouched=[]; _ugMask=new Uint32Array(n*n); _ugTouchedK=[];
   }
   for(let i=0;i<_ugTouched.length;i++)_ugTouched[i].length=0;
@@ -392,7 +392,9 @@ function targetableUnitGrid(){
   _ugTouchedK.length=0;
   for(let i=0;i<entities.length;i++){
     let en=entities[i];
-    if(en.type!=='unit'||en.hp<=0||en.garrisonedIn||isCrewlessBoat(en))continue;   // (an empty boat: no one's mark unordered)
+    if(en.type!=='unit'||en.hp<=0||en.garrisonedIn)continue;
+    if(isNavalUnit(en)){ const k=((en.x/UNIT_GRID_CELL)|0)*unitGridNY+((en.y/UNIT_GRID_CELL)|0), f=_ugFleet[k]||(_ugFleet[k]=[]); if(!f.length)_ugTouched.push(f); f.push(en); }
+    if(isCrewlessBoat(en))continue;   // (an empty boat: no one's mark unordered)
     if(en.utype==='sheep'||en.utype==='sheep_carcass')continue;
     let k=((en.x/UNIT_GRID_CELL)|0)*unitGridNY+((en.y/UNIT_GRID_CELL)|0);
     let a=_ugCells[k];
@@ -403,6 +405,8 @@ function targetableUnitGrid(){
   }
   return _ugCells;
 }
+// Whom a walker keeps clear of on its way (crowdedAhead…, js/pathfinding.js), same cells: a boat, every boat — the empty too.
+function trafficGrid(e){ const g=targetableUnitGrid(); return isNavalUnit(e)?_ugFleet:g; }
 // Closest grid unit to `e` strictly within `range` that passes `pred` (pure: it's only asked of a candidate nearer than
 // the best so far — same pick, ties to the first in scan order). teams: optional bit mask (as _ugMask) — cells holding
 // none of those teams are skipped whole.
@@ -2225,19 +2229,19 @@ function boatArcherFire(b){
     if(a.utype==='trebuchet')boatTreb(b,a); else if(a.range>0)boatShoot(b,a); else if(isArmyUnit(a.utype)&&isFootUnit(a.utype))boatStrike(b,a); }   // (boatBoards: cargo strikes nobody)
 }
 // A soldier without a bow, aboard a stopped boat: he strikes someone aboard the nearest crewed enemy boat within
-// BOAT_BOARD_REACH — its soldiers first, then whoever sails it (garrison order). The last of them dead, he steps across
+// boatsAlongside — its soldiers first, then whoever sails it (garrison order). The last of them dead, he steps across
 // and the boat is his side's (enterGarrison) — if his own keeps someone aboard to sail it.
 function boatStrike(b,a){
   if(a.atkCooldown>0)a.atkCooldown--;
   if(b.path.length){ a.target=null; return; }
   if(a.atkCooldown>0)return;
   let best=null, bd=Infinity;
-  const grid=targetableUnitGrid(), c=UNIT_GRID_CELL, gcx=(b.x/c)|0, gcy=(b.y/c)|0, gcr=Math.ceil(BOAT_BOARD_REACH/c)+1;
+  const grid=targetableUnitGrid(), c=UNIT_GRID_CELL, gcx=(b.x/c)|0, gcy=(b.y/c)|0, gcr=Math.ceil((standRadius(b)+STAND_R_MAX+BOAT_ALONGSIDE)/c)+1;
   for(let gy=gcy-gcr;gy<=gcy+gcr;gy++){ if(gy<0||gy>=unitGridNY)continue;
     for(let gx=gcx-gcr;gx<=gcx+gcr;gx++){ if(gx<0||gx>=unitGridNX)continue; const cell=grid[gx*unitGridNY+gy]; if(!cell)continue;
       for(let k=0;k<cell.length;k++){ const en=cell[k];
         if(en.hp<=0||!isCarrierBoat(en)||isCrewlessBoat(en)||sameSide(en.team,b.team))continue;
-        const d=dist(b,en); if(d<=BOAT_BOARD_REACH&&(d<bd||(d===bd&&en.id<best.id))){bd=d;best=en;} } } }
+        const d=dist(b,en); if(boatsAlongside(b,en)&&(d<bd||(d===bd&&en.id<best.id))){bd=d;best=en;} } } }
   a.target=best?best.id:null;
   if(!best)return;
   const foe=boatDefender(best); if(!foe)return;
@@ -4540,8 +4544,8 @@ function updateBuildingTraining(e){
       if(!hasPopulationRoom(e.team,e.queue[0],false))return;
       const W=UNITS[e.queue[0]].naval?{team:e.team,naval:true,utype:e.queue[0]}:null;   // (a boat is launched on the sea beside it: its own water)
       // (a new boat: in a free berth, beside the deck its crew walks out on; else on the sea beside it)
-      // (a Barge, broader than a berth: on the open sea beside the Dock)
-      let spawn=null; if(W&&e.btype==='DOCK'&&e.queue[0]!=='barge') for(const [bx,by] of dockBerthTiles(e)) if(spawnPass(bx,by,W)){ spawn={x:bx,y:by}; break; }
+      // (a Ferry or a Barge, longer than a berth: on the open sea beside the Dock)
+      let spawn=null; if(W&&e.btype==='DOCK'&&e.queue[0]==='fishingship') for(const [bx,by] of dockBerthTiles(e)) if(spawnPass(bx,by,W)){ spawn={x:bx,y:by}; break; }
       spawn=spawn || findSpawnTile(e.x+e.w,e.y+e.h,4,null,true,W) || findSpawnTile(e.x,e.y,4,null,true,W)
              || findSpawnTile(e.x+e.w,e.y+e.h,4,null,false,W) || findSpawnTile(e.x,e.y,4,null,false,W); // an all-pocket site still spawns
       // (a Dock hemmed in by the shore's wood: a Barge is launched on what sea there is, and sails out)

@@ -839,7 +839,8 @@ function boatReach(b){ let r=0; if(isNavalUnit(b)&&b.garrison) for(const id of b
 const BOAT_HULL_KEEP = 0.25;
 function sinksBoats(u){ return u.utype === 'trebuchet'; }
 function boatDefender(b){ let foe=null; if(isNavalUnit(b)&&b.garrison) for(const id of b.garrison){ const u=entitiesById.get(id); if(u&&u.hp>0&&(!foe||(!isArmyUnit(foe.utype)&&isArmyUnit(u.utype))))foe=u; } return foe; }   // (its soldiers first, then whoever sails it: garrison order)
-const BOAT_BOARD_REACH = 2;   // (hulls keep ~1.7 tiles apart)
+const BOAT_ALONGSIDE = 0.35;   // (past the distance the two hulls keep: standRadius, js/pathfinding.js)
+function boatsAlongside(a, b){ return dist(a, b) <= standRadius(a) + standRadius(b) + BOAT_ALONGSIDE; }
 function boatBoards(b){ if(isNavalUnit(b)&&b.garrison) for(const id of b.garrison){ const a=entitiesById.get(id); if(a&&a.atk>0&&!(a.range>0)&&isArmyUnit(a.utype)&&isFootUnit(a.utype))return true; } return false; }   // (men on foot go over the side; a horse or a ram is cargo)
 function isIndestructible(e){ return e.type==='building'&&e.btype==='FARM'; }
 function farmIsFoundation(f){ return !f.complete&&!f.exhausted; }

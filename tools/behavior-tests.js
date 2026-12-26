@@ -1874,6 +1874,28 @@ async function withPage(browser, port, entry, fn){
     })),
 
     // ------------------------------------------------ the AI's boat detachment: a raid by sea, home again; the shore's defence
+    'boat-hulls': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2],
+        terrain: [{ t: 'WATER', x: 24, y: 0, w: 48, h: 72 }],
+        entities: [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 6, y: 60, team: 1 }] });
+      myTeam = 0;
+      const go = (L, x, y) => { selected = L; execUnitCommand({ tileX: x, tileY: y }); selected = []; };
+      const gap = L => { let m = Infinity; for (const a of L) for (const b of L) if (a.id < b.id) m = Math.min(m, dist(a, b)); return m; };
+      const group = [0, 1, 2, 3, 4, 5].map(i => createUnit('barge', 32 + (i % 2) * 4, 12 + (i >> 1) * 4, 0));
+      go(group, 54, 30); for (let i = 0; i < 1200; i++) update();
+      T.ok('barges sent as a group arrive, a hull between them (' + gap(group).toFixed(1) + ' tiles)', gap(group) > 3.2 && group.every(b => !b.path.length && Math.hypot(b.x - 54, b.y - 30) < 14));
+      const a = createUnit('barge', 44, 46, 0), b = createUnit('barge', 34, 56, 0); let near = Infinity;
+      go([a], 44, 68); go([b], 56, 56); for (let i = 0; i < 700; i++) { update(); near = Math.min(near, dist(a, b)); }
+      T.ok('two whose courses cross: one gives way (' + near.toFixed(1) + ' tiles at the nearest)', near > 1.5);
+      T.ok('…and both get there', !a.path.length && !b.path.length && a.y > 64 && b.x > 52);
+      const war = createUnit('barge', 30, 34, 0), foe = createUnit('barge', 38, 34, 1), put = (u, bg) => { const m = createUnit(u, 30, 34, bg.team); enterGarrison(m, bg); return m; };
+      for (let i = 0; i < 4; i++) put('militia', war); put('villager', foe);
+      selected = [war]; withCommandContext(0, [war.id], () => execUnitCommand({ tileX: 38, tileY: 34, targetId: foe.id })); selected = [];
+      for (let i = 0; i < 1000; i++) update();
+      T.ok('soldiers fight from barge to barge, hulls apart, and take it', foe.team === 0);
+      return T;
+    })),
     'boat-steal': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
       const T = window.__T;
       loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1], fog: true,
@@ -1906,7 +1928,7 @@ async function withPage(browser, port, entry, fn){
       myTeam = 1; selected = [fy];
       withCommandContext(1, [fy.id], () => execUnitCommand({ tileX: 50, tileY: 50, targetId: prey.id }));
       run(400);
-      T.ok('sent at an enemy boat it lies alongside (' + dist(fy, prey).toFixed(1) + ' tiles)', dist(fy, prey) <= BOAT_BOARD_REACH && !fy.path.length);
+      T.ok('sent at an enemy boat it lies alongside (' + dist(fy, prey).toFixed(1) + ' tiles)', boatsAlongside(fy, prey) && !fy.path.length);
       run(600);
       T.ok('its crew is cut down (fisher hp ' + fisher.hp + ')', fisher.hp <= 0 && !entitiesById.get(fisher.id));
       T.ok('…one steps across and the boat is theirs (team ' + prey.team + ', ' + prey.garrison.length + ' aboard, ' + fy.garrison.length + ' left)', prey.team === 1 && prey.garrison.length === 1 && fy.garrison.length === 2 && prey.hp === prey.maxHp);

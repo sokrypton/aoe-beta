@@ -19,6 +19,12 @@ function fromIso(ix,iy){
 const PX_TIE = 1e-6;
 function camDX(){return Math.round(camX + PX_TIE);}
 function camDY(){return Math.round(camY + PX_TIE);}
+// What that quantizing leaves over, in screen px, to a device pixel: the finished picture slides by it as ONE piece, or
+// a slow swipe steps a whole logical pixel (ZOOM × dpr device ones) at a time. None on a followed unit: it holds still.
+function camSlip(){
+  if(window.cameraFollowId) return{x:0,y:0};
+  return{x:Math.round((camX-camDX())*ZOOM*dpr)/dpr, y:Math.round((camY-camDY())*ZOOM*dpr)/dpr};
+}
 // THE zoom/scale anchor: the rounded viewport center every ZOOM transform
 // scales about. render()'s transform, screenToMap's inverse and
 // setZoomAroundPoint's solve must all use THIS — two spellings disagreeing
@@ -32,7 +38,7 @@ function screenToMap(sx,sy){
   if(window.__pick3D) return window.__pick3D.map;
   // Exact inverse of render()'s zoom transform. At ZOOM 1 this reduces to
   // the plain translate.
-  const {ax,ay}=zoomAnchor();
+  const {ax,ay}=zoomAnchor(), sl=camSlip(); sx+=sl.x; sy+=sl.y;
   let ix=ax+(sx-ax)/ZOOM - W/2 + camDX();
   let iy=ay+(sy-ay)/ZOOM - (H/2+topH) + camDY();
   let p=fromIso(ix,iy);
@@ -69,12 +75,12 @@ function screenToTile(sx,sy){
 // about the same rounded anchor render() scales around — spelling it inline
 // with a bare W/2 puts the clickable spot half a rounding off the pixels.
 function screenToLogical(sx,sy){
-  const {ax,ay}=zoomAnchor();
-  return{x:ax+(sx-ax)/ZOOM, y:ay+(sy-ay)/ZOOM};
+  const {ax,ay}=zoomAnchor(), sl=camSlip();
+  return{x:ax+(sx+sl.x-ax)/ZOOM, y:ay+(sy+sl.y-ay)/ZOOM};
 }
 function logicalToScreen(lx,ly){
-  const {ax,ay}=zoomAnchor();
-  return{sx:ax+(lx-ax)*ZOOM, sy:ay+(ly-ay)*ZOOM};
+  const {ax,ay}=zoomAnchor(), sl=camSlip();
+  return{sx:ax+(lx-ax)*ZOOM-sl.x, sy:ay+(ly-ay)*ZOOM-sl.y};
 }
 // Where a unit's sprite anchor actually lands, in logical px — the SAME
 // round-then-offset path drawUnit/_outlineExtent take (round through the

@@ -6760,7 +6760,7 @@ if ( vShW.w > 0.5 ) {
     sk.update = function(){ if (this.boneTexture) this.boneTexture.needsUpdate = true; }; // the bone array is written directly (rigPose)
     const root = new THREE.Group(), sw = m => tcSwaps.has(m) ? tcSwaps.get(m)(m.userData.worn ? tc : tc.split('~')[0]) : m, id = new THREE.Matrix4();
     root.userData.person = true;
-    for (const m of T.meshes) { if (m.lines) continue; const sm = new THREE.SkinnedMesh(m.geo, tc !== VIL_TC ? sw(m.mat) : m.mat); sm.bindMode = 'detached'; sm.bind(sk, id); sm.renderOrder = m.order; sm.frustumCulled = false; if (m.geo.userData.views) sm.userData.viewKeys = [{}, {}]; root.add(sm); }
+    for (const m of T.meshes) { if (m.lines) continue; const sm = new THREE.SkinnedMesh(m.geo, tc !== VIL_TC ? sw(m.mat) : m.mat); sm.bindMode = 'detached'; sm.bind(sk, id); sm.renderOrder = m.order; sm.frustumCulled = false; sm.boundingSphere = rigSphere(); if (m.geo.userData.views) sm.userData.viewKeys = [{}, {}]; root.add(sm); }
     return { root, sk, T };
   }
   // Pose a unit record v (its rig lives in v.rig): kind at phase t (0..1), blended between samples.
@@ -6866,6 +6866,9 @@ if ( vShW.w > 0.5 ) {
   window.__povRigLab = (kind, t, opt, tc = VIL_TC, female = false, legs = null, v = {}) => { const sc0 = scene; rigSampleUntil = Infinity; rigTemplateBudget = 9; scene = { add(){}, remove(){} };
     try { rigPose(v, kind, t, female, opt || {}, tc, kind === 'die' ? DIE_LAB.life / 50 : VIL_STEPS, false, legs); } finally { scene = sc0; } return v.rig && v.rig.root; };
   const RIG_KEEP = 6; // rigs a unit keeps to swap between (rigPose)
+  // (three's sort asks each skinned mesh for a bounding sphere, worked out by posing every vertex on the CPU — ~1 ms a new
+  // unit, a freeze an army: a rig is given one outright, about its middle, reaching past any pose)
+  let _rigSphere = null; const rigSphere = () => _rigSphere || (_rigSphere = new THREE.Sphere(new THREE.Vector3(0, 0.6, 0), 2));
   const rigBones = new Map();   // bone count → { bones, inv }: the stand-in bones a Skeleton asks for, never moved (rigInstance)
   // A rig let go (its unit out of view, a pose's spare) is KEPT by template and colour and the next unit needing one takes
   // it: a pan re-made every villager coming back into view — new skinned meshes, bones, a bone texture each. (A faded one,
@@ -7976,7 +7979,7 @@ if ( vShW.w > 0.5 ) {
             let t = xTwins.get(key);
             if (!t || t.geometry !== geo) {
               if (t) xray.remove(t);
-              if (o.isSkinnedMesh) { t = new THREE.SkinnedMesh(geo, mat); t.bindMode = 'detached'; t.bind(o.skeleton, o.bindMatrix); }
+              if (o.isSkinnedMesh) { t = new THREE.SkinnedMesh(geo, mat); t.boundingSphere = rigSphere(); t.bindMode = 'detached'; t.bind(o.skeleton, o.bindMatrix); }
               else t = new THREE.Mesh(geo, mat);
               t.matrixAutoUpdate = false; t.matrixWorldAutoUpdate = false; t.frustumCulled = false; t.renderOrder = hull ? 1 : 0;
               xTwins.set(key, t); xray.add(t);
@@ -8054,7 +8057,7 @@ if ( vShW.w > 0.5 ) {
     const twin = (o, i, mat, geo) => { let pr = sTwins.get(o); if (!pr) sTwins.set(o, pr = []);
       let t = pr[i]; mat = skinnedTwin(mat, o.isSkinnedMesh);
       if (!t || t.geometry !== geo) { if (t) selG.remove(t);
-        if (o.isSkinnedMesh) { t = new THREE.SkinnedMesh(geo, mat); t.bindMode = 'detached'; t.bind(o.skeleton, o.bindMatrix); } else t = new THREE.Mesh(geo, mat);
+        if (o.isSkinnedMesh) { t = new THREE.SkinnedMesh(geo, mat); t.boundingSphere = rigSphere(); t.bindMode = 'detached'; t.bind(o.skeleton, o.bindMatrix); } else t = new THREE.Mesh(geo, mat);
         t.matrixAutoUpdate = false; t.matrixWorldAutoUpdate = false; t.frustumCulled = false; t.renderOrder = i; pr[i] = t; selG.add(t); }
       t.material = mat; t.matrix.copy(o.matrixWorld); t.matrixWorld.copy(o.matrixWorld); t.visible = true; };
     if (world || rehearsing) for (const s of selected) {

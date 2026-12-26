@@ -528,7 +528,7 @@ function separateUnits(){
     }
   };
   for(let i=0;i<units.length;i++){
-    let cx=units[i].x|0, cy=units[i].y|0, nr=Math.ceil(standRadius(units[i])+STAND_R_MAX);   // (a big body reaches past the next cell)
+    let cx=units[i].x|0, cy=units[i].y|0, nr=Math.ceil(standRadius(units[i])+(isNavalUnit(units[i])?STAND_R_MAX:STAND_R_LAND));   // (a big body reaches past the next cell; afloat and ashore never pair)
     for(let ndy=-nr;ndy<=nr;ndy++)for(let ndx=-nr;ndx<=nr;ndx++){
       let gx=cx+ndx, gy=cy+ndy;
       if(gx<0||gy<0||gx>=MAP||gy>=MAP)continue;

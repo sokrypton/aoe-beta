@@ -760,8 +760,8 @@ function loadEditorScenario(spec){
 // post-restore overlay. Mirrors render()'s zoom transform (js/render.js).
 function inWorldTransform(fn){
   X.save();
-  const {ax, ay} = zoomAnchor();
-  X.translate(ax, ay);
+  const {ax, ay} = zoomAnchor(), sl = camSlip();
+  X.translate(ax - sl.x, ay - sl.y);
   X.scale(ZOOM, ZOOM);
   X.translate(-ax, -ay);
   fn();

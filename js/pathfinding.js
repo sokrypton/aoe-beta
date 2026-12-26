@@ -676,18 +676,19 @@ function legPx(ax,ay,bx,by){
 // the same shapes, a trade cart recentred on its anchor as the 2D's CART_RECENTER) — a packed trebuchet is long both ways
 // (its art ×TREB_K 1.9: render-units.js — a viewer constant, so written out here), as a fishing ship's hull (BOAT_HULL ×BOAT_K). A follower
 // keeps its own front plus the leader's back behind it; units off the lane by more than their two half-widths pass.
-const WALK_BODY = { fishingship: [0.66, 0.56, 0.29], ferry: [0.79, 0.67, 0.33], barge: [0.9, 0.85, 0.5], tradecart: [0.85, 0.82, 0.27], ram: [0.7, 0.5, 0.33], trebuchet: [0.92, 0.84, 0.47], bear: [0.75, 0.45, 0.3], sheep: [0.4, 0.3, 0.26] },
-  WALK_BODY_MOUNTED = [0.6, 0.45, 0.28], WALK_BODY_FOOT = [0.25, 0.25, 0.25], WALK_REACH = 1.8, SIDESTEP_REACH = 2.45;   // (the longest front + back; front + front + SIDESTEP_LEAD)
+const WALK_BODY = { fishingship: [0.82, 0.7, 0.36], ferry: [1.3, 1.3, 0.42], barge: [1.74, 1.74, 0.73], tradecart: [0.85, 0.82, 0.27], ram: [0.7, 0.5, 0.33], trebuchet: [0.92, 0.84, 0.47], bear: [0.75, 0.45, 0.3], sheep: [0.4, 0.3, 0.26] },
+  WALK_BODY_MOUNTED = [0.6, 0.45, 0.28], WALK_BODY_FOOT = [0.25, 0.25, 0.25], WALK_REACH = 1.8, SIDESTEP_REACH = 2.45,   // (the longest front + back; front + front + SIDESTEP_LEAD — ashore)
+  BOAT_REACH = 4.1;   // (…and afloat, both)
 const walkBody = u => WALK_BODY[u.utype] || (isMountedUnit(u.utype) ? WALK_BODY_MOUNTED : WALK_BODY_FOOT);
 // Standing, its facing is the viewer's (never sim state): a round body between its length and its width — two foot
 // units 0.5 apart as ever, a cart or a trebuchet kept off its neighbour (separateUnits, js/loop.js).
 // A boat fishing lies end to end with the next round a school: half its length as the 2D draws it (×UNIT_SCALE 1.25,
 // render-units.js), not the round mean.
-const standRadius = u => { if (u.utype === 'fishingship') return 0.77; if (u.utype === 'ferry') return 0.92; if (u.utype === 'barge') return 1.2; const b = walkBody(u); return ((b[0] + b[1]) / 2 + b[2]) / 2; }, STAND_R_MAX = 1.2;   // (max: the barge's)
+const standRadius = u => { if (u.utype === 'fishingship') return 0.77; if (u.utype === 'ferry') return 1.25; if (u.utype === 'barge') return 1.7; const b = walkBody(u); return ((b[0] + b[1]) / 2 + b[2]) / 2; }, STAND_R_MAX = 1.7, STAND_R_LAND = 0.7;   // (max: the barge's; ashore, the packed trebuchet's)
 function crowdedAhead(e){
   const n = e.path[0]; let hx = n.x - e.x, hy = n.y - e.y; const hl = Math.sqrt(hx*hx + hy*hy);
   if (hl < 1e-4) return false; hx /= hl; hy /= hl;
-  const grid = targetableUnitGrid(), c = UNIT_GRID_CELL, R = WALK_REACH, R2 = R * R, B = walkBody(e);
+  const grid = trafficGrid(e), c = UNIT_GRID_CELL, R = isNavalUnit(e) ? BOAT_REACH : WALK_REACH, R2 = R * R, B = walkBody(e);
   const gx0 = Math.max(0, ((e.x - R) / c) | 0), gx1 = Math.min(unitGridNX - 1, ((e.x + R) / c) | 0);
   const gy0 = Math.max(0, ((e.y - R) / c) | 0), gy1 = Math.min(unitGridNY - 1, ((e.y + R) / c) | 0);
   for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) {
@@ -706,6 +707,29 @@ function crowdedAhead(e){
   }
   return false;
 }
+// Boats whose courses cross: hulls are long, and sailed at once through one spot they went through each other. The one
+// with the higher id gives way (the lowest always sails on: no two wait for each other) while, both holding course, the
+// two would come within a hull's front and the other's half-width inside BOAT_LOOK ticks.
+const BOAT_LOOK = T30(120);
+function boatGivesWay(e){
+  const v = unitVelocityPerTick(e); if (!v) return false;
+  const grid = trafficGrid(e), c = UNIT_GRID_CELL, B = walkBody(e), R = 8, sv = Math.sqrt(v.vx*v.vx + v.vy*v.vy); if (sv < 1e-6) return false;
+  const gx0 = Math.max(0, ((e.x - R) / c) | 0), gx1 = Math.min(unitGridNX - 1, ((e.x + R) / c) | 0);
+  const gy0 = Math.max(0, ((e.y - R) / c) | 0), gy1 = Math.min(unitGridNY - 1, ((e.y + R) / c) | 0);
+  for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) {
+    const cell = grid[gx * unitGridNY + gy]; if (!cell) continue;
+    for (let i = 0; i < cell.length; i++) {
+      const u = cell[i]; if (u.id >= e.id || !u.path.length || u.hp <= 0) continue;
+      const w = unitVelocityPerTick(u); if (!w) continue; const sw = Math.sqrt(w.vx*w.vx + w.vy*w.vy); if (sw < 1e-6) continue;
+      const cos = (v.vx*w.vx + v.vy*w.vy) / (sv * sw); if (cos > 0.7 || cos < -0.7) continue;   // (one lane: crowdedAhead, sidestepOncoming)
+      const U = walkBody(u), rx = u.x - e.x, ry = u.y - e.y, wx = w.vx - v.vx, wy = w.vy - v.vy, ww = wx*wx + wy*wy;
+      if (rx*v.vx + ry*v.vy < -B[2] * sv) continue;                                            // already behind it
+      const t = Math.max(0, Math.min(BOAT_LOOK, -(rx*wx + ry*wy) / ww)), dx = rx + wx*t, dy = ry + wy*t, D = Math.max(B[0] + U[2], U[0] + B[2]);
+      if (dx*dx + dy*dy < D * D) return true;
+    }
+  }
+  return false;
+}
 // Keep right (WALKER_SIDESTEP; a sim rule: every peer must run the same value). In AoE2 walkers meeting head-on in one
 // lane pass THROUGH each other; here each steps a tile to its own right for the pass (a waypoint put ahead of its path,
 // the leg restarted where it stands), so the two pass side by side. "One lane" and "meeting" by their bodies (walkBody):
@@ -717,17 +741,20 @@ const SIDESTEP_LEAD = 0.6, SIDESTEP_EVERY = 4;   // (tiles between the two front
 function sidestepOncoming(e){
   const n = e.path[0]; let hx = n.x - e.x, hy = n.y - e.y; const hl = Math.sqrt(hx*hx + hy*hy);
   if (hl < 1e-4) return; hx /= hl; hy /= hl;
-  const grid = targetableUnitGrid(), c = UNIT_GRID_CELL, B = walkBody(e), R = SIDESTEP_REACH;
+  const grid = trafficGrid(e), c = UNIT_GRID_CELL, B = walkBody(e), R = isNavalUnit(e) ? BOAT_REACH : SIDESTEP_REACH;
   const gx0 = Math.max(0, ((e.x - R) / c) | 0), gx1 = Math.min(unitGridNX - 1, ((e.x + R) / c) | 0);
   const gy0 = Math.max(0, ((e.y - R) / c) | 0), gy1 = Math.min(unitGridNY - 1, ((e.y + R) / c) | 0);
+  // (a boat steers round one lying in its lane too, unless that is where it's bound)
+  const naval = isNavalUnit(e), goal = e.path[e.path.length - 1];
   let meet = false;
   for (let gx = gx0; gx <= gx1 && !meet; gx++) for (let gy = gy0; gy <= gy1 && !meet; gy++) {
     const cell = grid[gx * unitGridNY + gy]; if (!cell) continue;
     for (let i = 0; i < cell.length; i++) {
-      const u = cell[i]; if (u === e || !u.path.length || u.hp <= 0 || u.garrisonedIn) continue;
+      const u = cell[i]; if (u === e || u.hp <= 0 || u.garrisonedIn || (!u.path.length && !naval)) continue;
       const rx = u.x - e.x, ry = u.y - e.y, along = rx*hx + ry*hy;
       const U = walkBody(u);
       if (along <= 0 || along >= B[0] + U[0] + SIDESTEP_LEAD || Math.abs(rx*hy - ry*hx) >= B[2] + U[2]) continue;   // not ahead in its lane
+      if (!u.path.length) { const gx = goal.x - u.x, gy = goal.y - u.y, D = B[0] + U[0]; if (gx*gx + gy*gy < D*D) continue; meet = true; break; }
       const m = u.path[0]; let ux = m.x - u.x, uy = m.y - u.y; const ul = Math.sqrt(ux*ux + uy*uy);
       if (ul < 1e-4 || hx*ux + hy*uy > -0.5) continue;                                          // not coming at it
       meet = true; break;
@@ -753,6 +780,7 @@ function stepUnitAlongPath(e, distPx, checkWalkable){
   // looks, well inside the reach it steps at — the scan every tick was a sixth of the sim)
   if(checkWalkable && e.path.length && (WALKER_SIDESTEP === true || WALKER_SIDESTEP === e.id) && (tick + e.id) % SIDESTEP_EVERY === 0) sidestepOncoming(e);
   if(checkWalkable && e.path.length && crowdedAhead(e)) distPx *= 0.5;
+  if(checkWalkable && e.path.length && isNavalUnit(e) && boatGivesWay(e)) distPx *= 0.15;
   // Where this advance takes it, finishing legs on the way…
   const P=e.path; let pts=_stepPts, np=0; pts[np++]=e.x; pts[np++]=e.y;
   let moveT=e.moveT+distPx, fx=e.fromX, fy=e.fromY, x=e.x, y=e.y, done=0;
