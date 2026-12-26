@@ -157,8 +157,8 @@ function updateCosmetics(){
     if (typeof _gateProxyPool !== 'undefined') _gateProxyPool.forEach((_, id) => { if (!entitiesById.has(id)) _gateProxyPool.delete(id); });
     if (typeof _marketProxyPool !== 'undefined') _marketProxyPool.forEach((_, id) => { if (!entitiesById.has(id)) _marketProxyPool.delete(id); });
     if (typeof _farmProxyPool !== 'undefined') _farmProxyPool.forEach((_, id) => { if (!entitiesById.has(id)) _farmProxyPool.delete(id); });
-    if (typeof artTurns !== 'undefined') for (const M of [artTurns, artFaces]) M.forEach((_, id) => { if (!entitiesById.has(id)) M.delete(id); });
     let liveCorpses = new Set(corpses.map(c => c.id));
+    if (typeof sweepDrawStates !== 'undefined') sweepDrawStates(id => !entitiesById.has(id) && !liveCorpses.has(id));
     corpseImpactFxDone.forEach(id => { if (!liveCorpses.has(id)) corpseImpactFxDone.delete(id); });
   } else if ((Math.floor(tick) % 600) !== 0) {
     window.__cosmeticSweepDone = false;

@@ -1889,6 +1889,10 @@ async function withPage(browser, port, entry, fn){
       go([a], 44, 68); go([b], 56, 56); for (let i = 0; i < 700; i++) { update(); near = Math.min(near, dist(a, b)); }
       T.ok('two whose courses cross: one gives way (' + near.toFixed(1) + ' tiles at the nearest)', near > 1.5);
       T.ok('…and both get there', !a.path.length && !b.path.length && a.y > 64 && b.x > 52);
+      const foot = [0, 1, 2, 3].map(i => createUnit('militia', 12 + i, 30, 0)), spread = L => Math.max(...L.map(a => Math.max(...L.map(b => dist(a, b))))), by = createUnit('barge', 27, 44, 0);
+      go([...foot, by], 14, 44); for (let i = 0; i < 900; i++) update();
+      T.ok('soldiers sent off with a barge stand as close as ever (' + spread(foot).toFixed(1) + ' tiles across)', spread(foot) < 5 && foot.every(m => !m.path.length));
+      by.hp = 0; for (const m of foot) m.hp = 0; for (let i = 0; i < 5; i++) update();
       const war = createUnit('barge', 30, 34, 0), foe = createUnit('barge', 38, 34, 1), put = (u, bg) => { const m = createUnit(u, 30, 34, bg.team); enterGarrison(m, bg); return m; };
       for (let i = 0; i < 4; i++) put('militia', war); put('villager', foe);
       selected = [war]; withCommandContext(0, [war.id], () => execUnitCommand({ tileX: 38, tileY: 34, targetId: foe.id })); selected = [];

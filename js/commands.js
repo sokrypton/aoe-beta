@@ -609,7 +609,7 @@ function formationOffsets(units, excludeCenter, dir){
   // half step along from the one before — every tile used, none twice (u, v: twice the steps along P and D, of one
   // parity); a box keeps a square lattice there, so it stays square.
   let taken = new Set(excludeCenter ? ['0,0'] : []);
-  // (boats: a hull's length between two, not a tile)
+  // (boats: a hull's length between two, not a tile — those ashore in the same order keep theirs)
   const apart = units.reduce((m, u) => isNavalUnit(u) ? Math.max(m, Math.ceil(2 * standRadius(u))) : m, 1);
   const R = Math.ceil(Math.sqrt(units.length)) + 3, diag = D[0] !== 0 && D[1] !== 0;
   for (const [u, side, back] of slots) {
@@ -622,7 +622,7 @@ function formationOffsets(units, excludeCenter, dir){
         const sq = Math.floor(i / rr), j = i % rr, qx = sq === 0 ? rr - j : sq === 1 ? -j : sq === 2 ? -(rr - j) : j, qy = sq === 0 ? j : sq === 1 ? rr - j : sq === 2 ? -j : -(rr - j);
         if (!taken.has((ox + qx) + ',' + (oy + qy))) { ox += qx; oy += qy; break outer; } }
     }
-    taken.add(ox + ',' + oy); off.set(u.id, [ox * apart, oy * apart]);
+    taken.add(ox + ',' + oy); { const k = isNavalUnit(u) ? apart : 1; off.set(u.id, [ox * k, oy * k]); }
   }
   return off;
 }

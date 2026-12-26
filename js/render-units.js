@@ -1696,6 +1696,7 @@ function bodyShadow(e){
 // per-facing foreshortening all come from the projection, not hand-picked
 // per-view ellipses. Origin nudged toward the lower-right, away from the
 // upper-left light, matching the building shadows (buildingShadowPath).
+const PUSH_SHADOW = { fwd: 0.55, len: 0.4, wid: 0.2 };   // the wheelbarrow or plow ahead of a villager (tiles)
 function drawUnitShadow(e, sx, sy){
   let f = UNIT_SHADOW[e.utype] || {len:0.18, wid:0.18};
   let ta = e.faceAng !== undefined ? e.faceAng : isNavalUnit(e) ? boatLook(e).h : artTurn(e) * Math.PI / 4; // facing angle in TILE space (the dragon: its own smooth heading; a boat: its drawn hull — broadside to its school, fishing)
@@ -1713,10 +1714,14 @@ function drawUnitShadow(e, sx, sy){
   X.transform(HALF_TW, HALF_TH, -HALF_TW, HALF_TH, sx, sy + yoff);
   { const c = unitShadowCast(e); X.translate(c[0], c[1]); }
   X.rotate(ta);
+  X.beginPath();
+  // (what he pushes, one shape with his own: no darker where they meet)
+  const push = e.utype === 'villager' && !(e.__deathAge >= 0) && (vil2DState.get(e.id) || {}).push;
+  if (push) { X.ellipse(PUSH_SHADOW.fwd, 0, PUSH_SHADOW.len, PUSH_SHADOW.wid, 0, 0, Math.PI * 2); X.closePath(); }
   const bs = e.utype === 'dragon' ? null : bodyShadow(e);
   if (bs) { X.translate(bs.fwd, 0); X.scale(bs.len, bs.wid); }
   else X.scale(f.len, f.wid);
-  X.beginPath(); X.arc(0, 0, 1, 0, Math.PI * 2); X.fill();
+  X.moveTo(1, 0); X.arc(0, 0, 1, 0, Math.PI * 2); X.fill();
   X.restore();
 }
 
@@ -2981,6 +2986,7 @@ function drawPerson2D(e){
     if (S.throw) { const b = S.throw.b, x = S.wx ?? e.x, y = S.wy ?? e.y, c = footprintCenter(b), D = Math.hypot(c.x - x, c.y - y);
       act = { kind: 'drop', t: (1 + (PERSON_STEPS - 2) * tp) / PERSON_STEPS, opt: { load: S.throw.load } }; hd = Math.atan2(c.y - y, c.x - x);
       if (!S.throw.flew && !window._maskDraw && dropThrowT(tp) >= DROP_REL) { S.throw.flew = true; S.fly = { t0: artNow(), x, y, h: hd, load: S.throw.load, dist: Math.min(D, edgeDistToBuilding(x, y, b) + 0.6) }; } } }
+  S.push = act.kind === 'barrow' || act.kind === 'plow';   // (its shadow: drawUnitShadow)
   if (!dying && !e.__ride && !e.__act) hd = artTurn(e, hd / Math.PI * 4) * Math.PI / 4;
   // (phases snap to PERSON_STEPS a cycle: each pose is built once and cached — the 3D's pose cache, in 2D)
   if (!dying) { act.t = (Math.round(act.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; if (act.legs) act.legs.t = (Math.round(act.legs.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; }
@@ -3958,3 +3964,11 @@ function drawUnit(e){
   // for why: this codebase has no z-buffer, just one Y-sorted paint pass).
 }
 
+
+// What each unit was last drawn doing, by its id: let go once it's gone and its body with it (updateCosmetics' sweep) — a
+// villager's holds its last pose, ~44 KB. A stand-in's (a boat's crew, a yard's guard: ids below 0) stays.
+function sweepDrawStates(gone){
+  for (const M of [artTurns, artFaces, vil2DState, horse2DState, sheep2DState, bear2D, cart2DState, treb2DState, dragon2D, seadragon2D, boatTurns, boatWays, boatCatches, bargeRamps, bargeLies,
+    boardSeen, boardHops, ashoreHops, lastStood, hopper2D, _chopPh2D]) for (const id of M.keys()) if (id >= 0 && gone(id)) M.delete(id);
+  for (const M of [cargo2D, fisher2D]) for (const k of M.keys()) if (gone(Math.floor(k / 16))) M.delete(k);   // (by boat and seat: id × 16 + i)
+}

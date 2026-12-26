@@ -3305,6 +3305,8 @@ function aiFarms(ai){
 // The AI that keeps a planted farm up — replants it from its bank when it runs out (logic.js updateBuildingFarmReseed):
 // the first AI team, in team order, with it by its drop-offs. -1: none (a player's to replant).
 function aiFarmKeeper(f){
+  let paid=false; for(let t=0;t<NUM_TEAMS&&!paid;t++)paid=isAITeam(t)&&canAfford(t,FARM_RESEED_COST);
+  if(!paid)return -1;   // (none could replant it: no search, every tick, for whose it is)
   for(let t=0;t<NUM_TEAMS;t++){ if(isAITeam(t)&&aiFarmNear(f,aiFarmBeltDrops(t)))return t; }
   return -1;
 }
