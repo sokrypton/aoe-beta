@@ -134,7 +134,7 @@ function mpTabId(){
 // stale cached build while the other has today's is a very real failure
 // mode that otherwise surfaces as inexplicable desync instead of a clear
 // "refresh your page".
-const NET_PROTOCOL_VERSION = 70; // v70: only the boats of a mixed group stand a hull apart — sim rule; v69: boats keep whole hulls apart (body sizes, group spacing, giving way, Ferry launch) — sim rule; v68: the dragon rouses, then winds up its breath (rouse, wind) — sim state; v67: a Sea Dragon beaten while ridden goes home before it sleeps — sim rule; v66: a Barge keeps a tile clear of what stands on the shore (hullClear: its own water) — sim rule; v65: Islands — the middle is open sea, the Sea Dragon's lair
+const NET_PROTOCOL_VERSION = 71; // v71: slanted walls (a gate on one, gateRun) and no piece goes solid shutting its own side in — sim rule; v70: only the boats of a mixed group stand a hull apart — sim rule; v69: boats keep whole hulls apart (body sizes, group spacing, giving way, Ferry launch) — sim rule; v68: the dragon rouses, then winds up its breath (rouse, wind) — sim state; v67: a Sea Dragon beaten while ridden goes home before it sleeps — sim rule; v66: a Barge keeps a tile clear of what stands on the shore (hullClear: its own water) — sim rule; v65: Islands — the middle is open sea, the Sea Dragon's lair
 
 // CompressionStream/DecompressionStream are stream-based (write in, read
 // chunks out), so both directions are inherently async. A single already-

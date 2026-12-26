@@ -298,6 +298,7 @@ window.wallDragStart = null;
 window.wallDragEnd = null;
 window.wallDragCorner = null;
 window.wallPrimaryAxis = null;
+window.wallDragTurn = null;   // the last tile the drag stood on along its first axis
 
 // Builds an elbow (two straight segments) from start->corner->end, so a
 // drag that changes direction partway through (e.g. right, then down)
@@ -325,7 +326,9 @@ function startWallDrag(sx,sy){
   window.wallDragEnd = tile;
   window.wallDragCorner = tile;
   window.wallPrimaryAxis = null;
+  window.wallDragTurn = tile;
 }
+const WALL_TURN_MIN = 2;
 function updateWallDrag(sx,sy){
   let tile = screenToTile(sx, sy);
   let start = window.wallDragStart;
@@ -338,15 +341,13 @@ function updateWallDrag(sx,sy){
     window.wallPrimaryAxis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
   }
   window.wallDragEnd = tile;
-  if (WALL_DIAGONALS) {
-    // A straight leg along the longer way, then a diagonal one to the cursor (getWallElbowTiles: each leg a line).
-    const ax = Math.abs(dx), ay = Math.abs(dy), n = Math.abs(ax - ay);
-    window.wallDragCorner = ax >= ay ? { x: start.x + Math.sign(dx) * n, y: start.y } : { x: start.x, y: start.y + Math.sign(dy) * n };
-  } else if (window.wallPrimaryAxis === 'y') {   // an elbow: the first-moved axis, then the other
-    window.wallDragCorner = { x: start.x, y: tile.y };
-  } else {
-    window.wallDragCorner = { x: tile.x, y: start.y };
-  }
+  // Two legs. The hand went along a tile edge (WALL_TURN_MIN tiles or more), then turned off square to it: a square
+  // corner. Else a straight leg along the longer way, then one on the slant, to the cursor.
+  const y1 = window.wallPrimaryAxis === 'y', ax = Math.abs(dx), ay = Math.abs(dy), n = Math.abs(ax - ay);
+  if ((y1 ? dx : dy) === 0) window.wallDragTurn = tile;
+  const t = window.wallDragTurn, on = y1 ? Math.abs(tile.y - t.y) : Math.abs(tile.x - t.x), off = y1 ? ax : ay, len = y1 ? Math.abs(t.y - start.y) : Math.abs(t.x - start.x);
+  if (len >= WALL_TURN_MIN && on * 2 < off) window.wallDragCorner = y1 ? { x: start.x, y: tile.y } : { x: tile.x, y: start.y };
+  else window.wallDragCorner = ax >= ay ? { x: start.x + Math.sign(dx) * n, y: start.y } : { x: start.x, y: start.y + Math.sign(dy) * n };
 }
 // Cancel a wall-drag in progress without placing anything (e.g. a second
 // finger joins mid-gesture on touch).

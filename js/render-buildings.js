@@ -1159,10 +1159,10 @@ function wallRung(like, x, y, dx, dy){
   return like(x-px, y-py) && like(x+px, y+py) && like(x+dx-px, y+dy-py) && like(x+dx+px, y+dy+py);
 }
 // Corner to corner, (x,y) -> (x+dx,y+dy): joined unless a piece stands on either tile between them (the wall turns
-// through that one) — or it is a rung, as above, inside a doubled DIAGONAL wall (its rails run the other diagonal).
+// through that one) — or it is a rung, as above, inside a doubled SLANTED wall (its rails run the other diagonal).
 // Units never cut a corner (findPath), so a diagonal run is as closed as a straight one.
 function wallDiag(like, x, y, dx, dy){
-  if (!WALL_DIAGONALS || !like(x+dx, y+dy) || like(x+dx, y) || like(x, y+dy)) return false;
+  if (!like(x+dx, y+dy) || like(x+dx, y) || like(x, y+dy)) return false;
   return !(like(x-dx, y+dy) && like(x+dx, y-dy) && like(x, y+2*dy) && like(x+2*dx, y));
 }
 // A WALL piece joined only corner to corner stands TURNED, square to its run (a post in a diagonal fence).
@@ -1178,7 +1178,7 @@ function wallTurned(like, x, y){
 function wallStop(like, at, x, y, dx, dy){
   const off = wallOffMap(x, y, dx, dy), n = off ? null : at(x + dx, y + dy);
   if (!off && (!n || like(x + dx, y + dy))) return -1;
-  if (!like(x - dx, y - dy) && (like(x + dy, y + dx) || like(x - dy, y - dx))) return -1;
+  if (!like(x - dx, y - dy) && (like(x + dy, y + dx) || like(x - dy, y - dx) || WALL_SLANTS.some(([u, v]) => wallDiag(like, x, y, u, v)))) return -1;
   return n ? bldFaceIn(n, x, y, dx, dy) : 0;
 }
 const WALL_FACE_MAX = 0.15;   // (deeper in — a camp's shed or shaft, the mill's tower — it would cross the building's open ground)
@@ -1220,43 +1220,92 @@ function wallBare(like, x, y, cj){
   for (const [dx, dy] of [[1, -1], [1, 1], [-1, 1], [-1, -1]]) if (wallDiag(like, x, y, dx, dy)) { n++; sx += dx; sy += dy; }
   return n === 2 && sx === 0 && sy === 0;
 }
-// The wall piece at (x, y) has the plain post, square to the tiles (not turned, not mid-run, not under a gate's).
-function _wlPlainPost(x, y){ const b = getConnectedBuilding(x, y); return !!b && isWallBtype(b.btype) && !wallPostless(b, _wlLike) && !wallTurned(_wlLike, x, y) && !wallIsGatePost(x, y); }
 // (a tower's and a gate's own slabs run on to the centre of a post-less piece beside them: their end trim is 0 there)
-// A WALL piece at a plain CORNER — two joins, at right angles, both to WALL pieces — has no post either: the two walls
-// meet in a mitre and the walkway wraps round (drawWallLink's mitre). The directions of its two joins, else null.
-function wallCorner(b, like){
-  if (!b || !isWallBtype(b.btype) || wallMatOf(b) === 'stonef' || !WALL_WRAP) return null;
-  const x = b.x, y = b.y, out = [];
-  for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-    if (!like(x + dx, y + dy) || (dx + dy > 0 ? wallRung(like, x, y, dx, dy) : wallRung(like, x + dx, y + dy, -dx, -dy))) continue;
-    const n = getConnectedBuilding(x + dx, y + dy); if (!n || !isWallBtype(n.btype)) return null;
-    out.push([dx, dy]);
-  }
-  for (const [dx, dy] of [[1, -1], [1, 1], [-1, 1], [-1, -1]]) if (wallDiag(like, x, y, dx, dy)) return null;
-  return out.length === 2 && out[0][0] * out[1][0] + out[0][1] * out[1][1] === 0 ? out : null;
+// The ways (dx, dy) a wall piece joins its neighbours.
+function wallJoins(like, x, y){ return [[0, -1], [-1, 0], [1, 0], [0, 1]].filter(([dx, dy]) => like(x + dx, y + dy)).concat(WALL_SLANTS.filter(([dx, dy]) => wallDiag(like, x, y, dx, dy))); }
+// A plain stone piece at a corner or a junction has no post: its stretches meet in a mitre. Their ways, else null.
+function wallBend(b, like){
+  if (!b || b.btype !== 'SWALL' || wallMatOf(b) === 'stonef') return null;
+  const J = wallJoins(like, b.x, b.y); return J.length < 2 || (J.length === 2 && J[0][0] === -J[1][0] && J[0][1] === -J[1][1]) ? null : J; }
+// A stretch's setback (tiles) at such a corner, on its side n (a unit way across d): where its edge meets the next wall's
+function wallSetback(J, d, n, half){ let th = 2 * Math.PI; const u = Math.hypot(d[0], d[1]);
+  for (const o of J) { if (o[0] === d[0] && o[1] === d[1]) continue; let a = Math.atan2(o[0] * n[0] + o[1] * n[1], (o[0] * d[0] + o[1] * d[1]) / u); if (a < 0) a += 2 * Math.PI; th = Math.min(th, a); }
+  return { th, s: Math.abs(th - Math.PI) < 1e-6 ? 0 : half / Math.tan(th / 2) }; }
+// A stone post's footprint about its centre, in tiles
+function wallPostPoly(turned){ const H = 9 / 64, q = H * Math.SQRT2; return turned ? [[q, 0], [0, q], [-q, 0], [0, -q]] : [[H, -H], [H, H], [-H, H], [-H, -H]]; }
+const TOWER_FOOT = [[14, -14], [14, 14], [-14, 14], [-14, -14]].map(q => [q[0] / 64, q[1] / 64]);
+// The palisade: like logs on one even step (N to a tile, side by side or corner to corner), in art px and tiles.
+const PALE = { r: 4, h: 15.5, tip: 5.6, band: [7, 10.4], N: 6, Nd: 8, end: 1.12, endH: 3, post: { r: 10.5, h: 24, tip: 9, band: [14, 19] } };
+const paleR = PALE.r / (32 * Math.SQRT2), palePostR = PALE.post.r / (32 * Math.SQRT2);
+// The logs of the wood wall piece b: [x, y (tiles off its centre), a run's loose end]. One on its centre, one shared at
+// each edge with the next piece (the one further on draws none there); whole logs only up to a post, a tower, a stone wall.
+// theirs: the next pieces' nearest logs (no outline is drawn across them).
+function paleLogs(b, like, at){
+  const J = [[0, -1], [-1, 0], [1, 0], [0, 1], ...WALL_SLANTS], out = [], theirs = []; let n = 0;
+  for (const [dx, dy] of J) { const sl = dx && dy, N = sl ? PALE.Nd : PALE.N, gl = sl ? Math.SQRT2 : 1;
+    let nb = null, far = 0;
+    if (sl ? wallDiag(like, b.x, b.y, dx, dy) : like(b.x + dx, b.y + dy)) nb = at(b.x + dx, b.y + dy);
+    else if (!sl) { const st = wallStop(like, at, b.x, b.y, dx, dy); if (st < 0) continue; far = 0.5 + st; }
+    else continue;
+    n++; const wood = nb && nb.btype === 'WALL', fwd = dx + dy > 0 || (dx + dy === 0 && dx > 0);
+    const room = !nb ? far * gl - paleR * 0.6 : wood ? gl / 2 + (fwd ? 0.01 : -0.01) : isWallBtype(nb.btype) ? gl * 0.499 : isGateBtype(nb.btype) ? (isDiagGate(nb) ? gl * (1 - DIAG_POST) : gl) - palePostR - paleR + 0.01 : gl - (sl ? 0.33 : 0.3);
+    for (let k = 1; k / N * gl <= room; k++) out.push([dx * k / N, dy * k / N, false]);
+    if (wood) for (let k = N / 2 + (fwd ? 1 : 0), i = 0; k <= N && i < 3; k++, i++) theirs.push([dx * k / N, dy * k / N, false, nb, dx, dy]); }
+  out.push([0, 0, n < 2]); return { out, theirs };
 }
-const WALL_WRAP = false;   // (built, off: the corner keeps its raised post — the stonework is what runs on round it)
-// The mitre of a slab running (ux, uy) at the corner piece on tile (x, y) — 0: no corner there; +1: the slab's near
-// edge (toward +x for a slab along y, +y for one along x) is the inside of the turn; -1: the outside.
-function wallMitre(x, y, ux, uy){
-  const c = wallCorner(getConnectedBuilding(x, y), _wlLike); if (!c) return 0;
-  const v = c.find(d => d[0] * ux + d[1] * uy === 0);   // the other wall's way
-  return v ? ((ux ? v[1] : v[0]) > 0 ? 1 : -1) : 0;
+// How a palisade piece or a wooden gate stands, both views: null whole; { up: share of the work done }; { left: share of
+// its health }, in steps (a drawing each).
+function paleStage(b){
+  if (!b || window._ghostDraw || (b.btype !== 'WALL' && b.btype !== 'GATE')) return null;
+  if (!b.complete) return { up: Math.floor((b.buildProgress || 0) / (b.buildTime || 1) * 60) / 60 };
+  return isHurtWall(b) ? { left: b.fell ? Math.max(0, _ruins2D.get(b) ? _ruins2D.get(b).shown : 0) : Math.ceil(b.hp / b.maxHp / RUIN_FROM * 20) / 20 } : null;
 }
-function wallPostless(b, like, cj){ return !!b && isWallBtype(b.btype) && wallMatOf(b) !== 'stonef' && wallBare(like, b.x, b.y, cj); }
+const paleStep = b => { const s = paleStage(b); return s ? (s.left == null ? 'u' + s.up.toFixed(3) : 'l' + s.left.toFixed(3)) : ''; };
+// One log of it at (u, v) off its tile's centre: h tall, its point tip. Going up, they are set one after another along the
+// piece, each rising whole out of its hole (h 0: the hole); hurt, one after another snaps to a splintered stump, then a
+// lower one. (slot: a gate's post, 0 or 1) → { h, tip, broken }
+function paleLogAt(b, st, u, v, h, tip, slot = null){
+  if (!st) return { h, tip };
+  if (st.left == null) { const d = Math.abs(u - v) < 1e-6 && u ? 2 : 1, t = Math.max(0, Math.min(1, 0.5 + (Math.abs(u + v) > 1e-6 ? (u + v) / d : u))), k = Math.max(0, Math.min(1, slot == null ? (st.up - t * 0.8) / 0.18 : (st.up - slot * 0.4) / 0.4));
+    if (!k) return { h: 0, tip: 0 }; const a = (h + tip) * (1 - (1 - k) * (1 - k)), c = Math.min(tip, a - 0.5); return { h: Math.max(0.5, a - c), tip: Math.max(0.1, c) }; }
+  const X = Math.round((b.x + u) * 48), Y = Math.round((b.y + v) * 48), at = tileHash(X, Y, 5) * (slot == null ? 0.8 : 0.35), r = tileHash(X, Y, 11), loss = 1 - st.left;
+  if (loss <= at) return { h, tip };
+  return { h: Math.max(0.6, h * (slot == null ? (loss > at + 0.45 ? 0.14 + 0.12 * r : 0.4 + 0.42 * r) : 0.95 - loss * (0.55 + 0.25 * r)) * Math.min(1, st.left / 0.12)), tip: 0, broken: r };
+}
+// how far (tile steps) a stone wall runs on toward a palisade: to its last whole log
+const paleFace = sl => sl ? 1 - (PALE.Nd / 2 - 1) / PALE.Nd - paleR / Math.SQRT2 : 1 - (PALE.N / 2 - 1) / PALE.N - paleR;
+// how far along (dx, dy) (unit) the footprint reaches, lat off the line
+function polyReach(poly, dx, dy, lat){ const px = -dy * lat, py = dx * lat; let s = 9;
+  poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length], nx = b[1] - a[1], ny = a[0] - b[0], d = nx * dx + ny * dy; if (d > 1e-9) s = Math.min(s, (nx * (a[0] - px) + ny * (a[1] - py)) / d); }); return s; }
+// A stone wall's post, on footprint poly about (sx, cy).
+function drawWallPost(sx, cy, poly, ph, tc, darken, lift){
+  const dk = c => darken ? darkenColor(c) : c, P = ([u, v], h) => { const ox = (u - v) * 32, oy = (u + v) * 16; return [sx + ox, cy + oy - h - (lift ? lift(ox, oy) : 0)]; };
+  const C = FORT.stone, n = poly.length, mid = mixHex(C[0], C[1]), front = [];
+  poly.forEach((a, i) => { const b = poly[(i + 1) % n], nx = b[1] - a[1], ny = a[0] - b[0]; if (nx + ny > 1e-6) front.push([b, a, nx - ny]); });   // (left to right on screen)
+  front.sort((p, q) => (p[0][0] - p[0][1]) - (q[0][0] - q[0][1]));
+  front.forEach(([a, b, k], j) => { const F = (u, v) => P([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u], ph * v);
+    bpoly(facePatch(F, 0, 1, 0, 1), dk(Math.abs(k) < 1e-6 ? mid : k < 0 ? C[0] : C[1])); bpoly(facePatch(F, 0, 1, 0, 2.6 / ph), bsh(0.12));
+    X.save(); X.strokeStyle = 'rgba(0,0,0,0.13)'; X.lineWidth = 1; const ln = (p, q) => { X.beginPath(); X.moveTo(p[0], p[1]); X.lineTo(q[0], q[1]); X.stroke(); };
+      for (let c = 1; c * WALL_COURSE < ph + 0.5; c++) { const h = Math.min(1, c * WALL_COURSE / ph); if (h < 0.96) ln(F(0, h), F(1, h)); if (front.length < 3 || c % 2 === j % 2) ln(F(c % 2 ? 0.35 : 0.65, (c - 1) * WALL_COURSE / ph), F(c % 2 ? 0.35 : 0.65, h)); } X.restore();
+  });
+  const top = poly.map(q => P(q, ph)); bpoly(top, dk(tc));
+  const ch = [front[0][0], ...front.map(f => f[1])];
+  bink([P(ch[0], ph), ...ch.map(q => P(q, 0)), P(ch[ch.length - 1], ph)]); bink([...top, top[0]]);
+  for (const q of ch.slice(1, -1)) bink([P(q, 0), P(q, ph)]);
+}
+function wallPostless(b, like, cj){ return !!b && isWallBtype(b.btype) && wallMatOf(b) !== 'stonef' && (wallBare(like, b.x, b.y, cj) || !!wallBend(b, like)); }
+const WALL_SLANTS = [[1, -1], [1, 1], [-1, 1], [-1, -1]];
 function _wlStop(x, y, dx, dy){ return wallStop(_wlLike, getConnectedBuilding, x, y, dx, dy); }
-function _wlBare(x, y){ return wallPostless(getConnectedBuilding(x, y), _wlLike, (dx, dy) => wallStopBare(_wlLike, getConnectedBuilding, x, y, dx, dy)) && !wallIsGatePost(x, y); }
-// A gate on a diagonal run (one tile: gateDiagRun, js/core.js) at (x, y): its run, 1 or 2 — else 0.
-function diagGateAt(x, y){ const b = getConnectedBuilding(x, y); return b && isGateBtype(b.btype) && (b.w || 1) === 1 && (b.h || 1) === 1 ? gateDiagRun(x, y, _wlLike) : 0; }
-// The wall piece at (x, y) stands under such a gate's post (the gate draws the post, and the door to it).
-function wallIsGatePost(x, y){ return diagGateAt(x+1, y-1) === 1 || diagGateAt(x-1, y+1) === 1 || diagGateAt(x+1, y+1) === 2 || diagGateAt(x-1, y-1) === 2; }
+function _wlBare(x, y){ return wallPostless(getConnectedBuilding(x, y), _wlLike, (dx, dy) => wallStopBare(_wlLike, getConnectedBuilding, x, y, dx, dy)); }
+// A gate on a slanted run (one tile: gateDiagRun, js/core.js) at (x, y): its run, 1 or 2 — else 0.
+// A slanted gate's posts stand this far (tiles, each way) from its tile's centre, over the next pieces' near ends: about
+// as far apart as a straight one's, and just touching the next piece's centre log — no log is cut by a post.
+const DIAG_POST = 1 - (palePostR + paleR) / Math.SQRT2;
+const isDiagGate = b => !!b && isGateBtype(b.btype) && (b.w || 1) === 1 && (b.h || 1) === 1;
+function diagGateAt(x, y){ const b = getConnectedBuilding(x, y); return isDiagGate(b) ? b.gateRun || gateDiagRun(x, y, _wlLike) || 1 : 0; }
 function _wlTurned(x, y){ const b = getConnectedBuilding(x, y); return !!b && isWallBtype(b.btype) && wallTurned(_wlLike, x, y); }
 function wallSouthRung(x, y){ return wallRung(_wlLike, x, y, 0, 1); } // vertical link (x,y) -> (x,y+1)
 function wallEastRung(x, y){ return wallRung(_wlLike, x, y, 1, 0); }  // horizontal link (x,y) -> (x+1,y)
-// A piece's two forward diagonal links, as drawWallLink offsets: to (x+1,y-1) — straight across the screen — and to
-// (x+1,y+1), straight down it. (The other two are those neighbours' own.)
-const WALL_DIAGS = [[1, -1, 64, 0], [1, 1, 0, 32]];
 // On hills, a wall piece drawn about tile (x, y)'s centre: px the ground at a level-ground screen offset from that centre
 // stands above it (drawWallLink's lift, drawWallPost). null on flat ground.
 function wallLift(x, y){
@@ -1280,16 +1329,13 @@ function drawPadlock(c, mx, my){
 // the post, and one joint to a brick on each face, a course about — the bond turns the corner with the wall. (sx, cy):
 // the post's centre on the ground; hw: half its width on screen; lift: on a hill, as drawWallPost.
 const WALL_COURSE = 14 / 3;
-const FORT = { stone: ['#cfc8b6', '#aca392', '#e0d8c6'], logs: ['#b89868', '#987848'], boards: ['#b89868', '#987848'] };
-// a palisade's upright timbers across a face, n of them, the towers' boards stood on end: a soft seam between, a few a shade off
-function faceStakes(P, n, seed){ for (let k = 0; k < n; k++) { const z = tileHash(seed, k, 213); if (z < 0.5) bpoly(facePatch(P, k / n, (k + 1) / n, 0, 1), z < 0.25 ? bsh(0.08) : blt(0.13)); bpoly(facePatch(P, k / n, (k + 0.14) / n, 0, 1), bsh(0.24)); } }
-// a post or a tower, square on its tile: (sx, cy) the middle of its foot, hw half its width; mat: stone, boards or logs
+const FORT = { stone: ['#cfc8b6', '#aca392', '#e0d8c6'], boards: ['#b89868', '#987848'] };
+// a post or a tower, square on its tile: (sx, cy) the middle of its foot, hw half its width; mat: stone or boards
 function fortBlock(sx, cy, hw, ph, mat, cap, darken, seed, lift = null, crown = false){
   const P = (ox, oy, h) => [sx + ox, cy + oy - h - (lift ? lift(ox, oy) : 0)], hd = hw / 2, dk = c => darken ? darkenColor(c) : c;
   const F = [(u, v) => P(-hw + hw * u, hd * u, ph * v), (u, v) => P(hw * u, hd - hd * u, ph * v)], C = FORT[mat];
   F.forEach((f, i) => {
     if (mat === 'boards') faceBoards(f, hw * 1.12, ph, C[i], seed + i, darken, BPOST[i]);
-    else if (mat === 'logs') bpoly(facePatch(f, 0, 1, 0, 1), dk(C[i]));   // (a palisade's post: one squared timber, the wall's own wood)
     else bpoly(facePatch(f, 0, 1, 0, 1), dk(C[i]));
     bpoly(facePatch(f, 0, 1, 0, 2.6 / ph), bsh(0.12)); });
   if (mat === 'stone') drawPostMasonry(sx, cy, hw, ph, lift);
@@ -1319,14 +1365,34 @@ function drawPostMasonry(sx, cy, hw, ph, lift){
   }
   X.restore();
 }
-// A turned post (wallTurned): square to the screen — its front face and its cap. hw, hd: half its width, half its depth (px).
-function drawWallPostTurned(sx, cy, hw, hd, ph, front, cap, darken, lift){
-  if (darken) { front = darkenColor(front); cap = darkenColor(cap); }
-  const P = (ox, oy, h) => [sx + ox, cy + oy - h - (lift ? lift(ox, oy) : 0)];
-  const quad = (fill, a, b, c, d) => { X.fillStyle = fill; X.beginPath(); X.moveTo(a[0], a[1]); X.lineTo(b[0], b[1]); X.lineTo(c[0], c[1]); X.lineTo(d[0], d[1]); X.closePath(); X.fill(); X.stroke(); };
-  X.strokeStyle = '#000000'; X.lineWidth = 1.3; X.lineJoin = 'round';
-  quad(front, P(-hw, hd, 0), P(hw, hd, 0), P(hw, hd, ph), P(-hw, hd, ph));
-  quad(cap, P(-hw, -hd, ph), P(hw, -hd, ph), P(hw, hd, ph), P(-hw, hd, ph));
+// A stone gate's post on a slanted run: square to the screen — its front face and its cap. hw, hd: half its width, half its depth
+// (px).
+function drawWallPostTurned(sx, cy, hw, hd, ph, front, cap, darken, lift, stone = false){
+  const dk = c => darken ? darkenColor(c) : c, P = (ox, oy, h) => [sx + ox, cy + oy - h - (lift ? lift(ox, oy) : 0)], F = (u, v) => P(-hw + 2 * hw * u, hd, ph * v);
+  const line = (a, b) => { X.beginPath(); X.moveTo(a[0], a[1]); X.lineTo(b[0], b[1]); X.stroke(); };
+  bpoly(facePatch(F, 0, 1, 0, 1), dk(front)); bpoly(facePatch(F, 0, 1, 0, 2.6 / ph), bsh(0.12));
+  bpoly([P(-hw, -hd, ph), P(hw, -hd, ph), P(hw, hd, ph), P(-hw, hd, ph)], dk(cap));
+  if (stone) { X.save(); X.strokeStyle = 'rgba(0,0,0,0.13)'; X.lineWidth = 1;
+    for (let k = 1; k * WALL_COURSE < ph + 0.5; k++) { const h = Math.min(ph, k * WALL_COURSE) / ph, u = k % 2 ? 0.3 : 0.7; if (h < 0.97) line(F(0, h), F(1, h)); line(F(u, (k - 1) * WALL_COURSE / ph), F(u, h)); }
+    X.restore(); }
+  const l = P(-hw, hd, ph), r = P(hw, hd, ph);
+  bink([P(-hw, hd, 0), l, P(-hw, -hd, ph), P(hw, -hd, ph), r, P(hw, hd, 0)]); bink([l, r]); bink([P(-hw, hd, 0), P(hw, hd, 0)]);
+}
+// …its battlements: fortCrown's, square to the screen
+function turnedCrown(sx, cy, hw, hd, ph, darken){ const w = 4.4 * Math.SQRT1_2, d = w / 2; for (const oy of [-hd + d, hd - d]) for (const ox of [-hw + w, hw - w]) drawWallPostTurned(sx + ox, cy + oy - ph, w, d, 6, mixHex(FORT.stone[0], FORT.stone[1]), FORT.stone[2], darken, null); }
+// A palisade piece: its logs (paleLogs), as far as they stand (paleStage). As wallPiece.
+function palePiece(self){
+  const { out, theirs } = paleLogs(self, _wlLike, getConnectedBuilding), steps = [self, ...theirs.map(l => l[3])].map(paleStep).join();
+  const art = (sx, sy, tc, darken, lift, pillar = true, links = true) => { const y0 = sy + 15.5, mine = paleStage(self), o = { dk: c => darken ? darkenColor(c) : c, tc, band: PALE.band };
+    const place = ([u, v, end, nb, dx, dy]) => { const a = (u - v) * 32, c = (u + v) * 16, l = nb ? paleLogAt(nb, paleStage(nb), u - dx, v - dy, PALE.h, PALE.tip) : paleLogAt(self, mine, u, v, PALE.h + (end ? PALE.endH : 0), PALE.tip);
+      return { at: [sx + a, y0 + c - (lift ? lift(a, c) : 0), PALE.r * (end ? PALE.end : 1), l.h, l.tip], broken: l.broken }; };
+    const L = out.filter(l => l[0] || l[1] ? links : pillar).map(place).sort((p, q) => p.at[1] - q.at[1] || p.at[0] - q.at[0]), up = L.filter(l => l.at[3]), log = (l, x) => drawPaleLog(...l.at, { ...o, ...x, broken: l.broken });
+    for (const l of L) if (!l.at[3]) drawPaleHole(l.at[0], l.at[1], l.at[2], o.dk);
+    X.save(); for (const l of theirs.map(place)) if (l.at[3]) log(l, { cut: true });   // (a neighbour's logs: no outline across the join)
+    for (const l of up) log(l, { hull: true }); X.restore(); for (const l of up) log(l); };
+  const ways = L => { let k = ''; for (const l of L) k += Math.round(l[0] * 48) + ',' + Math.round(l[1] * 48) + ';'; return k; };
+  const wide = out.some(([u, v]) => u && v && Math.abs(u) > 0.5 + 1e-6);   // (on to a gate's post or a tower, corner to corner)
+  return { art, box: wide ? [80, 48, 114] : [48, 24, 66], key: ways(out) + '|' + ways(theirs) + '|' + steps };
 }
 // ONE wall piece's art, TILE BY TILE: everything a piece draws stands on its own tile — its post, and a stretch of wall
 // out to the tile's edge on each side a wall-like neighbour stands (two opposite neighbours and no post: one stretch,
@@ -1335,64 +1401,79 @@ function drawWallPostTurned(sx, cy, hw, hd, ph, front, cap, darken, lift){
 // gate's post it runs ON to that post (they draw no wall of their own toward a wall piece).
 // The placed piece, its bake and its ghost all draw through this. Returns { key (what the art depends on),
 // art(sx, sy, tc, darken, lift, pillar, links) } — (sx, sy): the piece's anchor as drawBuilding has it.
-function wallPiece(x, y, mat){
-  const pillarH = 22, isWood = mat === 'wood', pw = isWood ? 7 : 9, lthick = pw / 2;
-  const pf = !isWood ? ['#cfc8b6', '#aca392', '#b7ad97'] : [WOOD.L, WOOD.R, WOOD.top];
-  // At its post a stretch is trimmed so its near-end edge lands on the post's FRONT vertical edge and its back top
-  // corner on the BACK one — outlines coincide instead of doubling. At a tower's or a gate post's: POST_AT from its centre.
-  const dPost = lthick * Math.sqrt(5) / 2, POST_AT = 8, FLUSH = 0.01;
+function wallPiece(x, y, mat, self = getConnectedBuilding(x, y)){   // (self: a falling piece is off the map already)
+  if (mat === 'wood') return palePiece(self);
+  const pillarH = 22, pw = 9, lthick = pw / 2, half = pw / 64;
+  // An end's trim, px along the stretch: at a tower's or a gate's post, from its centre; FLUSH: cut there, its end drawn.
+  const POST_AT = 8, FLUSH = 0.01;
   const rise = wlRise(x, y, x, y), wallH = 14 * rise;
   // How the piece ends toward (dx, dy): 0 — no neighbour; 1 — at the tile's edge; 2 — at the neighbour's post; 3 — at
   // what it stops against (wallStop: a building's face, the map's edge).
   const end = (dx, dy) => { const n = getConnectedBuilding(x + dx, y + dy); if (!isWallLike(n)) return _wlStop(x, y, dx, dy) >= 0 ? 3 : 0;
     if (isWallBtype(n.btype)) return 1; if (!isGateBtype(n.btype)) return 2;
     const len = Math.max(n.w || 1, n.h || 1), i = (n.w || 1) >= (n.h || 1) ? x + dx - n.x : y + dy - n.y; return i === 0 || i === len - 1 ? 2 : 1; };
+  // (standing as high as this piece: as far built, and neither broken down)
+  const hurt = b => !!b && !window._ghostDraw && isHurtWall(b), level = (tx, ty) => (getConnectedBuilding(tx, ty) || {}).btype === self.btype && wlRise(tx, ty, tx, ty) === rise && !hurt(self) && !hurt(getConnectedBuilding(tx, ty));
   // …and its trim there: at an edge it runs on into the neighbour's stretch (0: lapped, no end line) when that stands
   // as high as this; else it ends flush, its end drawn (a piece going up beside a finished one).
-  const trim = (dx, dy, k) => k === 2 ? POST_AT : k === 3 ? FLUSH : k === 1 && isWallBtype(getConnectedBuilding(x + dx, y + dy).btype) && wlRise(x + dx, y + dy, x + dx, y + dy) === rise ? 0 : FLUSH;
+  const trim = (dx, dy, k) => k === 2 ? POST_AT : k === 1 && isWallBtype(getConnectedBuilding(x + dx, y + dy).btype) && level(x + dx, y + dy) ? 0 : FLUSH;
   // A run's last piece stopping against something: its post out at the face (wallStopShift) — drawn about there, the
   // stretch behind it run on by as much, none past it.
-  const sh = wallStopShift(_wlLike, getConnectedBuilding, x, y, pw / 64), shk = sh ? sh.dx + ',' + sh.dy + ',' + sh.o.toFixed(3) : '';
+  const sh = wallStopShift(_wlLike, getConnectedBuilding, x, y, half), shk = sh ? sh.dx + ',' + sh.dy + ',' + sh.o.toFixed(3) : '';
   const end1 = (dx, dy) => sh && dx === sh.dx && dy === sh.dy ? 0 : end(dx, dy);
   const N = end1(0, -1), S = end1(0, 1), W = end1(-1, 0), E = end1(1, 0), bare = _wlBare(x, y), plain = !bare;
   const tN = trim(0, -1, N), tS = trim(0, 1, S), tW = trim(-1, 0, W), tE = trim(1, 0, E);
-  const art = (sx, sy, tc, darken, lift, pillar = true, links = true) => { FORT.at = [x, y];
+  // Corner to corner (wallDiag): a stretch to the tile's corner that way — across the screen (L, R) or straight up and
+  // down it (U, D) — ending as the straight ones do.
+  const S2 = Math.SQRT1_2, hw = lthick * Math.SQRT2, turned = plain && _wlTurned(x, y);
+  const slant = (dx, dy) => { if (!wallDiag(_wlLike, x, y, dx, dy)) return null;
+    const n = getConnectedBuilding(x + dx, y + dy), across = dx !== dy, d2 = across ? 1 : 0.5;   // (d2: a depth on the screen is half a width)
+    if (n.btype === 'WALL') return { far: 0.5, t: FLUSH };
+    if (isWallBtype(n.btype)) return { far: 0.5, t: level(x + dx, y + dy) ? 0 : FLUSH };
+    if (isDiagGate(n)) return { far: 1 - DIAG_POST, t: 14 * S2 * d2 };
+    return { far: 1, t: (14 - hw) * d2, tower: true }; };
+  const R = slant(1, -1), L = slant(-1, 1), D = slant(1, 1), U = slant(-1, -1);
+  const bend = bare && wallBend(self, _wlLike), through = bare && !bend, poly = plain && wallPostPoly(turned);
+  // Its stretches: the way, how far, the trim there, back to front (behind: those before the post).
+  const G = [], add = (dx, dy, far, t, tower) => G.push({ dx, dy, far, t, tower });
+  const straight = (k, dx, dy, t) => { if (k) add(dx, dy, (getConnectedBuilding(x + dx, y + dy) || {}).btype === 'WALL' ? paleFace(false) : (k === 2 ? 1 : k === 3 ? 0.5 + _wlStop(x, y, dx, dy) : 0.5) + (sh && dx === -sh.dx && dy === -sh.dy ? sh.o : 0), t); };
+  const slanted = (q, dx, dy) => { if (q) add(dx, dy, getConnectedBuilding(x + dx, y + dy).btype === 'WALL' ? paleFace(true) : q.far, q.t, q.tower); };   // (at a palisade: on to its last whole log)
+  slanted(U, -1, -1); straight(N, 0, -1, tN); straight(W, -1, 0, tW); const behind = G.length; slanted(L, -1, 1); slanted(R, 1, -1); straight(S, 0, 1, tS); straight(E, 1, 0, tE); slanted(D, 1, 1);
+  const art = (sx, sy, tc, darken, lift, pillar = true, links = true) => {
     if (sh) { const ox = (sh.dx - sh.dy) * 32 * sh.o, oy = (sh.dx + sh.dy) * 16 * sh.o, L = lift; sx += ox; sy += oy; if (L) lift = (px, py) => L(px + ox, py + oy); }
-    const pcy = sy + 20 - pw / 2, ly = sy + (19.5 - lthick * 2 / Math.sqrt(5));   // the post's centre on the ground; the stretches' line
-    // A stretch along the tile step (vx, vy), from s0 to s1 tiles off the piece's centre (drawn toward the viewer:
-    // drawWallLink's near end is its last).
-    // (its near end closed where it stops at a tower's or a gate's post: that post hides it — but not one being placed,
-    // which is seen through)
-    const run = (vx, vy, s0, s1, dA, dB, flush, flushEnd) => drawWallLink(sx + vx * s0, ly + vy * s0, vx * (s1 - s0), vy * (s1 - s0), wallH, darken, dA, dB, null, tc, lthick, s1 === 1, mat,
-      lift ? (ox, oy) => lift(ox + vx * s0, oy + vy * s0) : null, null, flush, flushEnd, [s0 + 0.5, s1 - s0]);
-    const far = (k, dx, dy) => (k === 2 ? 1 : k === 3 ? 0.5 + _wlStop(x, y, dx, dy) : 0.5) + (sh && dx === -sh.dx && dy === -sh.dy ? sh.o : 0);
-    if (bare) {   // the run through: one stretch
-      if (links) { if (N && S) run(-32, 16, -far(N, 0, -1), far(S, 0, 1), tN, tS); else run(32, 16, -far(W, -1, 0), far(E, 1, 0), tW, tE); }
-      return;
-    }
-    // behind the post first, then the post, then what stands in front of it
-    if (links && N) run(-32, 16, -far(N, 0, -1), 0, tN, dPost);
-    if (links && W) run(32, 16, -far(W, -1, 0), 0, tW, dPost);
-    if (pillar) {
-      fortBlock(sx, pcy, pw, pillarH, isWood ? 'logs' : 'stone', tc, darken, x * 7 + y * 13, lift);
-    }
-    // Stone: a stretch's face and the post's are one wall — the stretch arriving from behind is drawn again over the
-    // join (clipped to it, below the walkway), run on a hair, with no line there…
-    if (pillar && links && !isWood) for (const [k, t, vx, ex, kd] of [[W, tW, 32, -pw, [-1, 0]], [N, tN, -32, pw, [0, -1]]]) { if (!k) continue;
-      const P = (px, py, h) => [sx + px, pcy + py - h - (lift ? lift(px, py) : 0)], q = ex < 0 ? 1 : -1;
-      X.save(); X.beginPath();
-      [P(ex - 3 * q, -1.5, -1.5), P(ex + 2.4 * q, 1.2, -1.5), P(ex + 2.4 * q, 1.2, wallH - 0.3), P(ex - 3 * q, -1.5, wallH - 0.3)].forEach((c, i) => i ? X.lineTo(c[0], c[1]) : X.moveTo(c[0], c[1])); X.closePath(); X.clip();
-      run(vx, 16, -far(k, ...kd), 0, t, dPost, false, true);
-      X.restore();
-    }
-    if (!links) return;
-    // …and the one leaving it has no line at the post — unless BOTH leave it: their faces meet in front of the post, in
-    // a corner that keeps its line.
-    const flush = !isWood && !(S && E);
-    if (S) run(-32, 16, 0, far(S, 0, 1), dPost, tS, flush);
-    if (E) run(32, 16, 0, far(E, 1, 0), dPost, tE, flush);
+    const pcy = sy + 20 - pw / 2, ly = sy + (19.5 - lthick * 2 / Math.sqrt(5));   // the post's centre on the ground; the straight stretches' line
+    // from s0 on by len along the way (vx, vy), in tiles off the piece's centre
+    // (closed where it stops at a tower's or a gate's post: one being placed is seen through, a broken one stands lower)
+    const slab = (g, vx, vy, s0, len, dA, dB, mitre) => { const y0 = g.dx && g.dy ? pcy : ly; drawWallLink(sx + vx * s0, y0 + vy * s0, vx * len, vy * len, wallH, darken, dA, dB, null, tc, lthick, !(g.dx && g.dy) && s0 + len === 1, mat, lift ? (ox, oy) => lift(ox + vx * s0, oy + vy * s0) : null, mitre, false, false, [s0 + 0.5, len]); };
+    // What of a stretch lies behind a post (its foot q, on the ground (cu, cv) tiles off) is cut away…
+    const at = (u, v, z) => { const a = (u - v) * 32, b = (u + v) * 16; return [sx + a, pcy + b - z - (lift ? lift(a, b) : 0)]; };
+    const cutPost = (q, cu, cv) => { const xs = q.map(p => p[0] - p[1]), lo = Math.min(...xs) + 1e-6, hi = Math.max(...xs) - 1e-6, front = [];
+      for (const p of q.filter(p => p[0] + p[1] > -1e-6 || p[0] - p[1] <= lo || p[0] - p[1] >= hi).sort((a, b) => (a[0] - a[1]) - (b[0] - b[1]))) { const l = front[front.length - 1];
+        if (l && Math.abs((l[0] - l[1]) - (p[0] - p[1])) < 1e-6) { if (p[0] + p[1] > l[0] + l[1]) front[front.length - 1] = p; } else front.push(p); }
+      const F = front.map(p => at(cu + p[0], cv + p[1], wallH)); X.beginPath(); X.rect(sx - 300, sy - 300, 600, 600);
+      [...F, [F[F.length - 1][0], pcy - 200], [F[0][0], pcy - 200]].forEach((c, i) => i ? X.lineTo(c[0], c[1]) : X.moveTo(c[0], c[1])); X.closePath(); X.clip('evenodd'); };
+    // …and its walkway's end against the post's faces, a line the cut leaves out, drawn. (ex, ey): the stretch's way from it.
+    const seam = (q, cu, cv, ex, ey, dy) => { const pts = []; for (let k = -8; k <= 8; k++) { const lat = half * k / 8, r = polyReach(q, ex, ey, lat), u = ex * r - ey * lat, v = ey * r + ex * lat; if (u + v < -0.004) continue; const p = at(cu + u, cv + v, wallH); pts.push([p[0], p[1] + dy]); } if (pts.length > 1) bink(pts); };
+    const towers = (gs, draw) => { const T = gs.filter(g => g.tower && g.dx + g.dy <= 0); X.save(); for (const g of T) cutPost(TOWER_FOOT, g.dx, g.dy); draw(); X.restore(); for (const g of T) seam(TOWER_FOOT, g.dx, g.dy, -g.dx * S2, -g.dy * S2, 0); };
+    if (through) { if (links) { const [a, b] = G; towers(G, () => slab(b, (b.dx - b.dy) * 32, (b.dx + b.dy) * 16, -a.far, a.far + b.far, a.t, b.t, null)); } return; }
+    const node = [];   // (where a junction's edges meet: its walkway's middle)
+    const go = g => { const slantd = g.dx && g.dy, gl = slantd ? Math.SQRT2 : 1, ux = g.dx / gl, uy = g.dy / gl, near = slantd ? g.dx > 0 : g.dx + g.dy > 0, sg = near ? 1 : -1;
+      const vx = (g.dx - g.dy) * 32 * sg, vy = (g.dx + g.dy) * 16 * sg, SL = Math.hypot(vx, vy); let own = 0, m = null;
+      if (bend) { const wx = vx / 64 + vy / 32, wy = vy / 32 - vx / 64, wl = Math.hypot(wx, wy); let a = -wy / wl, b = wx / wl; if (a + b < -1e-6 || (Math.abs(a + b) < 1e-6 && a - b < 0)) { a = -a; b = -b; }
+        const J = G.map(q => [q.dx, q.dy]), k = gl * g.far, A = wallSetback(J, [g.dx, g.dy], [a, b], half), Z = wallSetback(J, [g.dx, g.dy], [-a, -b], half);
+        m = { n: A.s / k, f: Z.s / k, line: Math.abs(A.th - Math.PI) > 1e-6 }; node.push([ux * A.s + a * half, uy * A.s + b * half], [ux * Z.s - a * half, uy * Z.s - b * half]); }
+      else own = polyReach(poly, ux, uy, half * 0.999) / gl * SL;
+      const front = !bare && g.dx + g.dy >= 0;
+      towers([g], () => { if (front) cutPost(poly, 0, 0); slab(g, vx, vy, near ? 0 : -g.far, g.far, near ? own : g.t, near ? g.t : own, m && (near ? [m, null] : [null, m])); });
+      if (front) seam(poly, 0, 0, ux, uy, slantd ? 0 : ly - pcy); };
+    if (links) G.slice(0, behind).forEach(go);
+    if (pillar && !bare) drawWallPost(sx, pcy, poly, pillarH, tc, darken, lift);
+    if (links) G.slice(behind).forEach(go);
+    if (links && bend && G.length > 2) { const ang = p => Math.atan2(p[1], p[0]);
+      bpoly(node.sort((p, q) => ang(p) - ang(q)).map(([u, v]) => { const a = (u - v) * 32 * 0.97, b = (u + v) * 16 * 0.97; return [sx + a, pcy + b - wallH - (lift ? lift(a, b) : 0)]; }), darken ? darkenColor(tc) : tc); }
   };
-  return { art, key: '' + N + S + W + E + (bare ? 1 : 0) + shk + '|' + rise + '|' + tN + ',' + tS + ',' + tW + ',' + tE };
+  return { art, box: [R, L, D, U].some(q => q && q.far > 0.5) ? [80, 48, 114] : [48, 24, 66],
+    key: G.map(g => [g.dx, g.dy, g.far.toFixed(3), g.t.toFixed(2)].join()).join(';') + '|' + (turned ? 't' : '') + (bare ? 1 : 0) + shk + '|' + rise };
 }
 // A stone block on any rectangle of ground (drawBuildingBlock's look — its light, its outline, its courses — which only
 // takes a square): at(u, v) → screen; its two seen faces, the left (along u at v1) and the right (along v at u1), and
@@ -1567,7 +1648,7 @@ const SHAFT = (() => { const b0 = 0.05, wH = b0 + 0.34, Yr = wH + 0.2, H = 1.12,
 function shaftLift(clk){ const u = ((clk / SHAFT.cyc) % 1 + 1) % 1, e = v => v * v * (3 - 2 * v);   // the bucket's height 0..1: up, a pause, down, a pause
   return u < 0.42 ? e(u / 0.42) : u < 0.55 ? 1 : u < 0.95 ? 1 - e((u - 0.55) / 0.4) : 0; }
 function buildingShadowPolys(e){
-  return buildingSolidBlocks(e).map(([P, H]) => { const k = e.complete === false ? 0 : H; return k ? convexHull(P.concat(P.map(q => [q[0] + SHADOW_CAST[0] * k, q[1] + SHADOW_CAST[1] * k]))) : P; });
+  return buildingSolidBlocks(e).map(([P, H]) => { const k = e.complete === false && !paleStage(e) ? 0 : H; return k ? convexHull(P.concat(P.map(q => [q[0] + SHADOW_CAST[0] * k, q[1] + SHADOW_CAST[1] * k]))) : P; });
 }
 // A building's solid parts: [ground polygon (tiles), height (tiles), canopy] — its shadow's casters (buildingShadowPolys)
 // and the faces a wall stops against (bldFaceIn: never a canopy — cloth on posts, open below).
@@ -1600,6 +1681,14 @@ function buildingSolidBlocks(e){
     blocks = L.decks.map(d => [R(d.r), L.y]).concat(e.complete === false ? [] : [[R(L.house), L.y + L.wallH + L.rise * 0.6]]); }
   else if (isTowerBtype(bt)) blocks = [[rect(x + 0.5 - 0.27, y + 0.5 - 0.27, x + 0.5 + 0.27, y + 0.5 + 0.27), 1.1]];   // (its shaft: narrower than its tile)
   else if (isWallBtype(bt)) blocks = wallShadowBlocks(e);
+  else if (bt === 'GATE') {   // (log posts, as far as they stand; the door between)
+    const dg = isDiagGate(e) ? diagGateAt(x, y) : 0, s = dg === 1 ? -1 : 1, st = paleStage(e), PO = PALE.post, d = 2 / 32;
+    const a = dg ? [[x + 0.5 - DIAG_POST, y + 0.5 - s * DIAG_POST], [x + 0.5 + DIAG_POST, y + 0.5 + s * DIAG_POST]] : [[x + 0.5, y + 0.5], [x + w - 0.5, y + h - 0.5]];
+    blocks = a.map((q, i) => [q, paleLogAt(e, st, i, 0, PO.h, PO.tip, i)]).filter(q => q[1].h).map(([q, l]) => paleRound(...q, palePostR, l.h + l.tip / 2));
+    if (!e.fell && (!st || st.left != null || st.up > 0.84)) { const l = Math.hypot(a[1][0] - a[0][0], a[1][1] - a[0][1]), nx = (a[0][1] - a[1][1]) / l * d, ny = (a[1][0] - a[0][0]) / l * d; blocks.push([[[a[0][0] + nx, a[0][1] + ny], [a[1][0] + nx, a[1][1] + ny], [a[1][0] - nx, a[1][1] - ny], [a[0][0] - nx, a[0][1] - ny]], 16 / ART_HPX]); } }
+  else if (isDiagGate(e)) {   // (on a slant: its posts turned, on the tile's corners)
+    const s = diagGateAt(x, y) === 1 ? -1 : 1, a0 = [x + 0.5 - DIAG_POST, y + 0.5 - s * DIAG_POST], a1 = [x + 0.5 + DIAG_POST, y + 0.5 + s * DIAG_POST], q = 7 / 32 * Math.SQRT2, d = 2 / 32 * Math.SQRT1_2, post = ([u, v]) => [[[u - q, v], [u, v - q], [u + q, v], [u, v + q]], 28 / ART_HPX];
+    blocks = [post(a0), post(a1), [[[a0[0] - s * d, a0[1] + d], [a0[0] + s * d, a0[1] - d], [a1[0] + s * d, a1[1] - d], [a1[0] - s * d, a1[1] + d]], 16 / ART_HPX]]; }
   else if (isGateBtype(bt)) {   // its two end posts, the door between (pov3d's wallModel: posts 14/32 wide, 28px tall; door 16px)
     const along = w >= h, n = Math.max(w, h), P = 7 / 32, d = 2 / 32, a0 = [x + 0.5, y + 0.5], a1 = along ? [x + n - 0.5, y + 0.5] : [x + 0.5, y + n - 0.5];
     blocks = [[rect(a0[0] - P, a0[1] - P, a0[0] + P, a0[1] + P), 28 / ART_HPX], [rect(a1[0] - P, a1[1] - P, a1[0] + P, a1[1] + P), 28 / ART_HPX],
@@ -1620,18 +1709,27 @@ function footParts(e, w, h){ if (isTowerBtype(e.btype)) return [];   // (a tower
 // centre to each edge a wall-like neighbour stands at — on into a tower's or a gate's tile, to its post — and its post
 // (none where a run passes straight through, bare). Heights from the art: a stretch 14px, a post 22px.
 const ART_HPX = HALF_TW * Math.SQRT2 * Math.sqrt(3) / 2;   // (the art's vertical px per tile: pov3d's HPX)
+const paleRound = (cx, cy, r, h) => [Array.from({ length: 8 }, (_, i) => [cx + r * Math.cos(i * Math.PI / 4), cy + r * Math.sin(i * Math.PI / 4)]), h / ART_HPX];
 function wallShadowBlocks(e){
-  const x = e.x, y = e.y, t = (e.btype === 'SWALL' ? 9 : 7) / 64, out = [], sh = wallStopShift(_wlLike, getConnectedBuilding, x, y, t);
+  if (e.btype === 'WALL') { const st = paleStage(e), L = paleLogs(e, _wlLike, getConnectedBuilding).out;   // (a palisade: its logs — whole, one strip a way out)
+    if (st) return L.map(([u, v]) => [u, v, paleLogAt(e, st, u, v, PALE.h, PALE.tip)]).filter(q => q[2].h).map(([u, v, l]) => paleRound(e.x + 0.5 + u, e.y + 0.5 + v, paleR, l.h + l.tip / 2));
+    const far = new Map(), r = paleR; for (const [u, v] of L) far.set(Math.sign(u) * 3 + Math.sign(v), [u, v]);
+    return [...far.values()].map(([u, v]) => { const l = Math.hypot(u, v), a = l ? u / l * r : r, b = l ? v / l * r : 0, x = e.x + 0.5, y = e.y + 0.5;
+      return [[[x - a - b, y - b + a], [x - a + b, y - b - a], [x + u + a + b, y + v + b - a], [x + u + a - b, y + v + b + a]], (PALE.h + PALE.tip / 2) / ART_HPX]; }); }
+  const x = e.x, y = e.y, t = 9 / 64, out = [], sh = wallStopShift(_wlLike, getConnectedBuilding, x, y, t);
   const cx = x + 0.5 + (sh ? sh.dx * sh.o : 0), cy = y + 0.5 + (sh ? sh.dy * sh.o : 0);   // (the post's centre; the stretches from there)
   for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = getConnectedBuilding(x + dx, y + dy), like = isWallLike(n);
     // (a tower's or a gate's: on to its post; what it stops against: to that face — or, its post out there, none)
     if (sh && dx === sh.dx && dy === sh.dy) continue;
-    const st = like ? -1 : _wlStop(x, y, dx, dy), r = like ? (isWallBtype(n.btype) ? 0.5 : 0.75) : st >= 0 ? 0.5 + st : 0;
+    const st = like ? -1 : _wlStop(x, y, dx, dy), r = like ? (n.btype === 'WALL' ? paleFace(false) : isWallBtype(n.btype) ? 0.5 : 0.75) : st >= 0 ? 0.5 + st : 0;
     if (!r) continue;
     const ex = cx + dx * r, ey = cy + dy * r;
     out.push([[[Math.min(cx, ex) - (dy ? t : 0), Math.min(cy, ey) - (dx ? t : 0)], [Math.max(cx, ex) + (dy ? t : 0), Math.min(cy, ey) - (dx ? t : 0)],
       [Math.max(cx, ex) + (dy ? t : 0), Math.max(cy, ey) + (dx ? t : 0)], [Math.min(cx, ex) - (dy ? t : 0), Math.max(cy, ey) + (dx ? t : 0)]], 14 / ART_HPX]); }
-  if (!_wlBare(x, y)) out.push([[[cx - t, cy - t], [cx + t, cy - t], [cx + t, cy + t], [cx - t, cy + t]], 22 / ART_HPX]);
+  for (const [dx, dy] of WALL_SLANTS) { if (!wallDiag(_wlLike, x, y, dx, dy)) continue;   // (corner to corner: to the tile's corner, or on to a tower's or a stone wall's post)
+    const n = getConnectedBuilding(x + dx, y + dy), r = n.btype === 'WALL' ? paleFace(true) : isWallBtype(n.btype) ? 0.5 : isDiagGate(n) ? 1 - DIAG_POST : 0.8, q = t * Math.SQRT1_2; const ax = -dy * q, ay = dx * q, ex = cx + dx * r, ey = cy + dy * r; out.push([[[cx + ax, cy + ay], [cx - ax, cy - ay], [ex - ax, ey - ay], [ex + ax, ey + ay]], 14 / ART_HPX]); }
+  if (_wlTurned(x, y) && !_wlBare(x, y)) { const q = t * Math.SQRT2; out.push([[[cx - q, cy], [cx, cy - q], [cx + q, cy], [cx, cy + q]], 22 / ART_HPX]); }
+  else if (!_wlBare(x, y)) out.push([[[cx - t, cy - t], [cx + t, cy - t], [cx + t, cy + t], [cx - t, cy + t]], 22 / ART_HPX]);
   return out.length ? out : [[[[cx - t, cy - t], [cx + t, cy - t], [cx + t, cy + t], [cx - t, cy + t]], 22 / ART_HPX]];
 }
 // The convex hull of points [x, y] (monotone chain), in order round it.
@@ -2105,7 +2203,7 @@ function drawBuilding(e, part = null){
   // the behind-building outline needs FULL footprint coverage to clip a crisp
   // ring, even while the building itself renders translucent under construction.
   // (a wall's or gate's site fades in as it's built; SITE_2D's rise in stages — a farm: its field is the finished one's, its sheaves coming up show the progress)
-  if(!e.complete && e.btype!=='FARM' && !SITE_2D.has(e.btype) && !window._ghostDraw && !window._maskDraw) X.globalAlpha=0.5+e.buildProgress/e.buildTime*0.5;
+  if(!e.complete && e.btype!=='FARM' && !SITE_2D.has(e.btype) && !paleStage(e) && !window._ghostDraw && !window._maskDraw) X.globalAlpha=0.5+e.buildProgress/e.buildTime*0.5;
   let tc=teamColor(e.team);
   let tcD=teamColorDark(e.team);
   let bh=10;
@@ -2890,9 +2988,9 @@ function drawBuilding(e, part = null){
       let m3 = towerLinkMat(e, eN), lt3 = m3!=='wood'?4.5:3.5;
       drawWallLink(sx, linkY - 0.5, 32, 16, wallH * wlRise(e.x, e.y, e.x + 1, e.y), darken, 8, _wlBare(e.x + 1, e.y) ? 0 : m3!=='wood'?5:lt3*Math.sqrt(5)/2, null, tc, lt3, false, m3, wallLift(e.x, e.y));
     }
-    for (const [ddx, ddy, ox, oy] of WALL_DIAGS) if (wallDiag(_wlLike, e.x, e.y, ddx, ddy)) {
-      let m4 = wallMatOf(getConnectedBuilding(e.x + ddx, e.y + ddy)) || 'wood', lt4 = m4!=='wood'?4.5:3.5;
-      drawWallLink(sx, linkY - 0.5, ox, oy, wallH, darken, 8, _wlBare(e.x + ddx, e.y + ddy) ? 0 : lt4 * 1.3, null, tc, lt4, false, m4, wallLift(e.x, e.y));
+    for (const [ddx, ddy, ox, oy] of [[1, -1, 64, 0], [1, 1, 0, 32]]) if (_wlStub(e.x + ddx, e.y + ddy) && !diagGateAt(e.x + ddx, e.y + ddy) && wallDiag(_wlLike, e.x, e.y, ddx, ddy)) {
+      let m4 = towerLinkMat(e, getConnectedBuilding(e.x + ddx, e.y + ddy)), lt4 = m4!=='wood'?4.5:3.5;
+      drawWallLink(sx, linkY - 0.5, ox, oy, wallH, darken, ox ? 8 : 4, ox ? 8 : 4, null, tc, lt4, false, m4, wallLift(e.x, e.y));
     }
     }
 
@@ -2908,7 +3006,8 @@ function drawBuilding(e, part = null){
     // until something wallPiece reads changes: baked (drawBaked). Sites, ghosts, the hit-test parts and the silhouette
     // passes draw live.
     let mat = wallMatOf(e);
-    const W = wallPiece(e.x, e.y, mat);
+    if (mat === 'wood' && part === null && !window._maskDraw && !window._selOutline && isHurtWall(e)) wallLeft(e);   // (how far down it is moves on: paleStage)
+    const W = wallPiece(e.x, e.y, mat, e), [bw, bt, bh2] = W.box;   // (its art's box: half its width, up, height)
     // (on hills the bake is keyed on the ground it stands on: its own tile's corners)
     const lift = wallLift(e.x, e.y), slack = lift ? 32 : 0; let lay = '';
     if (lift) { const n = MAP + 1; for (let j = 0; j <= 1; j++) for (let i = 0; i <= 1; i++) lay += Math.round(elev[Math.min(MAP, e.y + j) * n + Math.min(MAP, e.x + i)] * ELEV_PX * 2) + ','; }
@@ -2918,12 +3017,12 @@ function drawBuilding(e, part = null){
     // (a silhouette pass — outlines behind trees and buildings, the selection ring — needs only the piece's shape:
     // the image the frame's own draw baked)
     const sil = window._maskDraw && part === null && !window._ghostDraw ? _bakes.get(e) : null;
-    if (sil) X.drawImage(sil.c, sx - 48, sy + sub - 24 - slack, 96, 66 + 2 * slack);
-    else if (part === null && !window._maskDraw && !window._selOutline && isHurtWall(e)) { const v = wallLeft(e), q = mat === 'wood' ? 7 : 9, cap = mat === 'wood' ? '#c8a878' : FORT.stone[2];   // (broken: its top bare)
-      drawBaked(e, mat + '|r' + v + '|' + tc + '|' + (darken ? 1 : 0) + '|' + W.key + '|' + lay, sx, sy + sub, -48, -24 - slack, 96, 66 + 2 * slack, (ax, ay) =>
-        sinkArt(96, 66 + 2 * slack, ax, ay, v, x => Math.abs(x) <= q + 1 && !_wlBare(e.x, e.y) ? 22 : 14, (e.x - e.y) * 32, 77, (ox, oy) => W.art(ox, oy, cap, darken, lift))); }
+    if (sil) X.drawImage(sil.c, sx - bw, sy + sub - bt - slack, bw * 2, bh2 + 2 * slack);
+    else if (part === null && !window._maskDraw && !window._selOutline && mat !== 'wood' && isHurtWall(e)) { const v = wallLeft(e);   // (broken: its top bare)
+      drawBaked(e, mat + '|r' + v + '|' + tc + '|' + (darken ? 1 : 0) + '|' + W.key + '|' + lay, sx, sy + sub, -bw, -bt - slack, bw * 2, bh2 + 2 * slack, (ax, ay) =>
+        sinkArt(bw * 2, bh2 + 2 * slack, ax, ay, v, x => Math.abs(x) <= 10 && !_wlBare(e.x, e.y) ? 22 : 14, (e.x - e.y) * 32, 77, (ox, oy) => W.art(ox, oy, FORT.stone[2], darken, lift))); }
     else if (part === null && !window._ghostDraw && !window._maskDraw && !window._selOutline)
-      drawBaked(e, mat + '|' + tc + '|' + (darken ? 1 : 0) + '|' + W.key + '|' + lay, sx, sy + sub, -48, -24 - slack, 96, 66 + 2 * slack, (ax, ay) => W.art(ax, ay, tc, darken, lift));
+      drawBaked(e, mat + '|' + tc + '|' + (darken ? 1 : 0) + '|' + W.key + '|' + lay, sx, sy + sub, -bw, -bt - slack, bw * 2, bh2 + 2 * slack, (ax, ay) => W.art(ax, ay, tc, darken, lift));
     else W.art(sx, sy, tc, darken, lift, part !== 'link', part !== 'body');
     if (part === 'body') { X.globalAlpha = 1; return; }
     // A house it runs into behind it (wallStopBare): the house's eave hangs over the wall's end — the house again, over
@@ -2965,17 +3064,36 @@ function drawBuilding(e, part = null){
       t2sx = sx + 32 * (n - 1);  t2sy = sy + 16 + 16 * (n - 1);
     }
 
-    // On a diagonal run (one tile: diagGateAt): the posts stand on the wall pieces either side, the door between them.
+    // On a slanted run (one tile: diagGateAt): its posts along it, DIAG_POST off its centre.
     const dg = diagGateAt(e.x, e.y);
-    if (dg === 1) { t1sx = sx - 64; t2sx = sx + 64; t1sy = t2sy = sy + 16; }
-    else if (dg === 2) { t1sx = t2sx = sx; t1sy = sy - 16; t2sy = sy + 48; }
+    if (dg === 1) { t1sx = sx - 64 * DIAG_POST; t2sx = sx + 64 * DIAG_POST; t1sy = t2sy = sy + 16; }
+    else if (dg === 2) { t1sx = t2sx = sx; t1sy = sy + 16 - 32 * DIAG_POST; t2sy = sy + 16 + 32 * DIAG_POST; }
     let dx = t2sx - t1sx, dy = t2sy - t1sy;
     let gp = visible ? gateDrawn(e) : 0; // frozen closed in shroud
     let slideY = gp * 26;
     // (damaged: its posts let down as the walls are, their tops bare; the door stands)
-    const hurtV = !window._maskDraw && !window._selOutline && isHurtWall(e) ? wallLeft(e) : 1, topC = hurtV < 1 ? (mat === 'wood' ? '#c8a878' : FORT.stone[2]) : tc;
+    const hurtV = !window._maskDraw && !window._selOutline && isHurtWall(e) ? wallLeft(e) : 1, topC = hurtV < 1 ? FORT.stone[2] : tc;
     const gatePost = (k, px, py, draw) => { if (hurtV >= 1) { draw(px, py); return; } const S = _ruins2D.get(e); let o = S.bakes.get(k); if (!o) S.bakes.set(k, o = {});
       drawBaked(o, hurtV + '|' + ownerAge + '|' + (darken ? 1 : 0), Math.round(px), Math.round(py), -20, -48, 40, 62, (ax, ay) => sinkArt(40, 62, ax, ay, hurtV, () => pillarH, k * 40, 77, draw)); };
+
+    const paleGate = mat === 'wood', PO = PALE.post, po = { dk: c => darken ? darkenColor(c) : c, tc, band: PO.band };
+    const gStage = paleGate ? paleStage(e) : null; if (gStage && gStage.left != null) wallLeft(e);
+    const palePost = (px, py, k) => { const l = paleLogAt(e, gStage, k, 0, PO.h, PO.tip, k), a = [px, py, PO.r, l.h, l.tip], q = { ...po, broken: l.broken };
+      if (!l.h) { drawPaleHole(px, py, PO.r, po.dk); return; } drawPaleLog(...a, { ...q, hull: true }); drawPaleLog(...a, q); };
+    const turnedPost = (px, py) => { const cr = ownerAge >= 2 && hurtV >= 1, w = 14 * Math.SQRT1_2, F = FORT.stone;   // (square to its run)
+      drawWallPostTurned(px, py, w, w / 2, pillarH, mixHex(F[0], F[1]), cr ? FORT.stone[2] : topC, darken, null, true); if (cr) turnedCrown(px, py, w, w / 2, pillarH, darken); };
+
+    // The door. Across the screen it stands behind both posts (drawn first); on any other run, between the back and the front one.
+    const doorArt = () => {
+      if (e.complete ? !e.fell : gStage && gStage.up > 0.84) {
+        let Lg = Math.hypot(dx, dy), ux = dx / Lg, uy = dy / Lg;
+        const trim = paleGate ? PO.r * (dg === 1 ? 1 : dg === 2 ? 0.5 : Math.sqrt(5) / Math.SQRT2 / 2) : dg === 1 ? 14 * Math.SQRT1_2 : dg === 2 ? 7 * Math.SQRT1_2 : 9;   // (across the screen: its end lines under the posts' own)
+        const GT = 1; // ground-plane shift away from the viewer, in px
+        drawWallLink(t1sx + (dg ? 0 : ux * GT), t1sy - slideY - (dg ? 0 : uy * GT), dx, dy,
+                     16, darken, trim, trim, '#8b5a2b', '#a5723a', 2, true);
+      }
+    };
+    if (dg === 1 && (part === null || part === 'body')) doorArt();
 
     // part 'body' (hit test, input.js): the posts + door WITHOUT the wall
     // stubs, which visually belong to the adjoining run — so a click on a stub
@@ -2985,9 +3103,10 @@ function drawBuilding(e, part = null){
       // Pre-Castle the post top is team-colored like the wall walkways
       // (single flat color); at Castle the merlons take over the cap.
       let postTop = ownerAge >= 2 ? pf[2] : tc;
-      // (on a diagonal run the posts stand turned, square to it)
-      if (dg) drawWallPostTurned(t1sx, t1sy, 14 * Math.SQRT1_2, 7 * Math.SQRT1_2, pillarH, mixHex(pf[0], pf[1]), postTop, darken, null);
-      else { const cr = mat !== 'wood' && ownerAge >= 2 && hurtV >= 1; gatePost(1, t1sx, t1sy, (px, py) => { fortBlock(px, py, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : topC, darken, e.x * 7 + e.y * 13 + 1, null, cr); if (cr) fortCrown(px, py, 14, pillarH, darken); }); }
+      // (stone on a diagonal run: the posts stand turned, square to it)
+      if (paleGate) palePost(t1sx, t1sy, 0);
+      else if (dg) gatePost(1, t1sx, t1sy, turnedPost);
+      else { const cr = ownerAge >= 2 && hurtV >= 1; gatePost(1, t1sx, t1sy, (px, py) => { fortBlock(px, py, 14, pillarH, 'stone', cr ? FORT.stone[2] : topC, darken, e.x * 7 + e.y * 13 + 1, null, cr); if (cr) fortCrown(px, py, 14, pillarH, darken); }); }
 
       // Battlements only on the STONE gate — a timber palisade gate has
       // plain post tops; the merlons are part of the Feudal upgrade look.
@@ -3028,20 +3147,16 @@ function drawBuilding(e, part = null){
     // perpendicular dipped the door below the ground line. null draws it here
     // in back->door->front order; 'body' (hit test) includes it.
     if (part === null || part === 'door' || part === 'body') {
-      if (e.complete) {
-        let Lg = Math.hypot(dx, dy), ux = dx / Lg, uy = dy / Lg;
-        const GT = 1; // ground-plane shift away from the viewer, in px
-        drawWallLink(t1sx + ux * GT, t1sy - slideY - uy * GT, dx, dy,
-                     16, darken, dg === 1 ? 14 * Math.SQRT1_2 : dg === 2 ? 7 * Math.SQRT1_2 : 9, dg === 1 ? 14 * Math.SQRT1_2 : dg === 2 ? 7 * Math.SQRT1_2 : 9, '#8b5a2b', '#a5723a', 2, true);
-      }
+      if (dg !== 1 || part === 'door') doorArt();
       if (part === 'door') { X.globalAlpha = 1; return; }
     }
 
     if (part === 'front' || part === null || part === 'body') {
       // 2. Draw front post (Tower 2 - larger bastion centered at t2sy-7)
       let postTop2 = ownerAge >= 2 ? pf[2] : tc;
-      if (dg) drawWallPostTurned(t2sx, t2sy, 14 * Math.SQRT1_2, 7 * Math.SQRT1_2, pillarH, mixHex(pf[0], pf[1]), postTop2, darken, null);
-      else { const cr = mat !== 'wood' && ownerAge >= 2 && hurtV >= 1; gatePost(2, t2sx, t2sy, (px, py) => { fortBlock(px, py, 14, pillarH, mat === 'wood' ? 'boards' : 'stone', cr ? FORT.stone[2] : topC, darken, e.x * 7 + e.y * 13 + 2, null, cr); if (cr) fortCrown(px, py, 14, pillarH, darken); }); }
+      if (paleGate) palePost(t2sx, t2sy, 1);
+      else if (dg) gatePost(2, t2sx, t2sy, turnedPost);
+      else { const cr = ownerAge >= 2 && hurtV >= 1; gatePost(2, t2sx, t2sy, (px, py) => { fortBlock(px, py, 14, pillarH, 'stone', cr ? FORT.stone[2] : topC, darken, e.x * 7 + e.y * 13 + 2, null, cr); if (cr) fortCrown(px, py, 14, pillarH, darken); }); }
 
       // Battlements only on the STONE gate (see back post above).
       
@@ -3221,7 +3336,7 @@ function drawBuilding(e, part = null){
   // read as "under construction" (the low fill would otherwise look like
   // damage), and damage taken mid-build shows as the fill lagging the
   // scaffold. Green/red is reserved for a completed, damaged building.
-  if(e.hp<e.maxHp&&bh>0){
+  if(e.hp<e.maxHp&&bh>0&&!e.fell){
     let bww=b.w*24;
     let hpY=sy-bh-11;
     X.fillStyle='#000000';X.fillRect(sx-bww/2-1,hpY,bww+2,6); // black border box

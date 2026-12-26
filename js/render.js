@@ -377,10 +377,9 @@ function renderFrame(){
       // must draw over it (it's closer to the viewer). Units a full tile
       // nearer still sort higher and correctly draw over the gate.
       prox.front.sortVal = (wallLineNS ? en.y + 1 : en.y) + (wallLineNS ? en.x : en.x + 1) + 0.3;
-      // (a gate on a run down the screen — diagGateAt: its posts stand a tile behind and a tile in front of the doorway)
-      // The near post goes down just BEFORE the wall piece it stands on: that piece's wall runs on toward the viewer,
-      // in front of the post's foot.
-      if (diagGateAt(en.x, en.y) === 2) { prox.back.sortVal = en.x + en.y - 2 + 0.1; prox.front.sortVal = en.x + en.y + 2 - 0.05; }
+      // (a gate on a slanted run — diagGateAt: across the screen, both its posts over the door's ends; down it, on
+      // the tile's back and near corners)
+      { const dg = diagGateAt(en.x, en.y); if (dg) { prox.front.x = en.x; prox.front.y = en.y; prox.back.sortVal = en.x + en.y + (dg === 1 ? 0.3 : -0.9); prox.front.sortVal = en.x + en.y + (dg === 1 ? 0.3 : 0.9); } }
       // The CLOSED door spans the archway, so it sorts at the run's CENTRE
       // (not the origin like the back post) — otherwise a unit on the far
       // side sorted ABOVE the origin-anchored door and drew in front of it.

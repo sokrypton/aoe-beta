@@ -928,6 +928,30 @@ function drawTreeEntity(x,y,part=null){
 // wallH: height of the wall slab in pixels
 // lift: on hills, px the ground at a level-ground offset from (sx, sy) stands above it (wallLift) — every base point
 // sits on its own ground, so the slab's foot follows the slope and meets its posts' feet.
+// A log's hole in the ground, before it is set.
+function drawPaleHole(x, y, r, dk){ X.beginPath(); X.ellipse(x, y, r * 0.8, r * 0.4, 0, 0, Math.PI * 2); X.fillStyle = dk('#5a4023'); X.fill(); X.beginPath(); X.ellipse(x, y + r * 0.12, r * 0.55, r * 0.24, 0, 0, Math.PI * 2); X.fillStyle = dk('#3d2a16'); X.fill(); }
+// A snapped log's top, both views: solid wood, its splinters standing up out of the middle, none at the rim — each
+// [how far across, how high] (art px on a wall's own log).
+const PALE_BARK = '#94683c', PALE_CUT = '#e2c48e';
+const PALE_SPLIT = [[[-0.7, 1.4], [-0.45, 0.8], [-0.12, 3.6], [0.12, 1.9], [0.38, 2.7], [0.68, 0.7]], [[-0.66, 0.8], [-0.36, 2.9], [-0.14, 1.7], [0.2, 3.4], [0.46, 1.3], [0.72, 1.5]], [[-0.72, 0.9], [-0.4, 2.2], [-0.2, 1.4], [0.05, 2.6], [0.32, 1.6], [0.62, 2]]];
+// An upright log: foot at (x, y), r its half width, h to the shoulder, tip the sharpened end. o: dk (its shade in the fog),
+// tc and band (the owner's paint, its foot and top), broken (which snapped top), hull (its black outline alone), cut (clips
+// what is drawn next off it).
+function drawPaleLog(x, y, r, h, tip, o){
+  const split = o.broken == null ? null : [[-1, 0], ...PALE_SPLIT[Math.floor(o.broken * 2.99)], [1, 0]].map(([u, v]) => [x + u * r, y - h - v * Math.sqrt(r / 4)]), last = split ? split.length - 1 : 0;
+  const { dk, tc, band, hull } = o, f = r * 0.5, body = (g, t) => { if (!o.cut) X.beginPath(); X.moveTo(x - r - g, y); X.ellipse(x, y, r + g, f + g, 0, Math.PI, 0, true); if (split) for (let i = last; i >= 0; i--) X.lineTo(split[i][0] + (i === last ? g : i ? 0 : -g), split[i][1] - t * 1.2); else { X.lineTo(x + r + g, y - h); X.lineTo(x + r * 0.16, y - h - tip - t); X.lineTo(x - r * 0.16, y - h - tip - t); X.lineTo(x - r - g, y - h); } X.closePath(); };
+  if (o.cut) { X.beginPath(); X.rect(x - 400, y - 400, 800, 800); body(0, 0); X.clip('evenodd'); return; }   // (what is drawn next stays off this log)
+  if (hull) { body(1.2, 1.4); X.fillStyle = '#000'; X.fill(); return; }
+  const at = (u, v) => [x + u * r, y - v + f * Math.sqrt(1 - u * u)];
+  const strip = (u0, u1, v0, v1, c) => { const p = []; for (let i = 0; i <= 4; i++) p.push(at(u0 + (u1 - u0) * i / 4, v0)); for (let i = 4; i >= 0; i--) p.push(at(u0 + (u1 - u0) * i / 4, v1)); bpoly(p, c); };
+  body(0, 0); X.fillStyle = dk(PALE_BARK); X.fill();
+  strip(-0.75, -0.2, 0, h, blt(0.2)); strip(0.4, 1, 0, h, bsh(0.24)); strip(-1, 1, 0, Math.min(h, 2.4), bsh(0.16));
+  const cut = dk(PALE_CUT), A = [x, y - h - tip], cone = []; for (let i = 0; i <= 8; i++) cone.push(at(-1 + i / 4, h));
+  if (split) { bpoly([...split, ...cone.slice().reverse()], cut); bpoly([...split.slice(4), ...cone.slice(5).reverse()], bsh(0.18)); }
+  else { bpoly([...cone, A], cut); bpoly([...cone.slice(5), A], bsh(0.2)); } X.save(); X.globalAlpha *= 0.55; X.strokeStyle = '#000'; X.lineWidth = 0.7; X.beginPath(); cone.forEach((q, i) => i ? X.lineTo(q[0], q[1]) : X.moveTo(q[0], q[1])); X.stroke(); X.restore();
+  if (band && h > band[1]) { strip(-1, 1, band[0], band[1], tc); strip(0.4, 1, band[0], band[1], bsh(0.2)); X.save(); X.globalAlpha *= 0.7; X.strokeStyle = '#000'; X.lineWidth = 0.8; for (const v of band) { X.beginPath(); for (let i = 0; i <= 8; i++) { const q = at(-1 + i / 4, v); i ? X.lineTo(q[0], q[1]) : X.moveTo(q[0], q[1]); } X.stroke(); } X.restore(); }
+  X.save(); X.globalAlpha *= 0.6; X.strokeStyle = '#000'; X.lineWidth = 0.9; for (const s of [-1, 1]) { X.beginPath(); X.moveTo(x + s * r, y); X.lineTo(x + s * r, y - h); X.stroke(); } X.restore();
+}
 function mixHex(a, b){ const n = h => parseInt(h.slice(1), 16), x = n(a), y = n(b), c = s => ((x >> s & 255) + (y >> s & 255)) >> 1; return '#' + (c(16) << 16 | c(8) << 8 | c(0)).toString(16).padStart(6, '0'); }
 function drawWallLink(sx, sy, dx, dy, wallH, darken=false, d1=5, d2=5, colorL=null, colorTop=null, thick=4, capNear=false, mat='wood', lift=null, mitre=null, flush=false, flushEnd=false, tile=null) {
 
@@ -938,15 +962,15 @@ function drawWallLink(sx, sy, dx, dy, wallH, darken=false, d1=5, d2=5, colorL=nu
   // in the fill and a skip in the outline)
   const t0 = d1 ? d1 / L : -2 / L, t1 = d2 ? 1 - d2 / L : 1 + 2 / L;
   // (the ground's one crease along the way is the tile edge, half way)
-  // A MITRED end (mitre = [start, end], each 0 or ±1): the slab meets another at a right angle with no post between —
-  // a corner the wall wraps round. Its edge on the inside of the turn stops where the other slab's begins, its outer
-  // edge runs on to the outer corner: the other slab's half-thickness either way (+1: the near edge is the inner one).
-  const m1 = mitre ? mitre[0] : 0, m2 = mitre ? mitre[1] : 0, mE = thick * Math.sqrt(5) / 2 / L;
+  // A MITRED end (mitre = [start, end], each { n, f, line } or null): the slab meets others with no post between
+  // (wallBend). n, f: where its near and its far edge stop, in slab lengths; line: a corner's edge there (none where the
+  // wall runs straight on).
+  const m1 = mitre && mitre[0], m2 = mitre && mitre[1];
   // (the slab's reach along edge s; fill: a hair more at a mitre, so the two slabs' fills lap)
   // flush: the slab's side face lies in one plane with its post's (a stone wall leaving its own post: one piece of
   // masonry) — the face is painted a little way back over the post's corner line, and has no line of its own there.
   // flushEnd: the same at the post it arrives at (drawn again over that post, clipped to the join: wallPiece).
-  const tsOf = (s, fill, face) => { const a = m1 ? s * m1 * mE - (fill ? 0.75 / L : 0) : flush && face ? t0 - 1.2 / L : t0, b = m2 ? 1 - s * m2 * mE + (fill ? 0.75 / L : 0) : flushEnd && face ? t1 + 1.2 / L : t1; return lift && a < 0.5 && b > 0.5 ? [a, 0.5, b] : [a, b]; };
+  const tsOf = (s, fill, face) => { const a = m1 ? (s > 0 ? m1.n : m1.f) - (fill ? 0.75 / L : 0) : flush && face ? t0 - 1.2 / L : t0, b = m2 ? 1 - (s > 0 ? m2.n : m2.f) + (fill ? 0.75 / L : 0) : flushEnd && face ? t1 + 1.2 / L : t1; return lift && a < 0.5 && b > 0.5 ? [a, 0.5, b] : [a, b]; };
   const ts = tsOf(1, false, true), f0 = ts[0], f1 = ts[ts.length - 1];   // (the visible side face's)
 
   // Across the slab, half its thickness, on screen (toward the viewer): thick px along a tile edge for a slab along the
@@ -969,22 +993,16 @@ function drawWallLink(sx, sy, dx, dy, wallH, darken=false, d1=5, d2=5, colorL=nu
   const rim = (s1, h1, s2, h2, face) => { const A = tsOf(s1, false, face), B = tsOf(s2, false, face), e = B.length - 1, fl = face && (flush || flushEnd); X.beginPath(); A.forEach((t, i) => to(Q(t, s1, h1), !i));
     if (fl) { if (!flushEnd && !(m2 ? !face : d2 === 0)) to(Q(B[e], s2, h2)); if (!flush && (m1 ? face : d1 !== 0)) { to(Q(A[0], s1, h1), true); to(Q(B[0], s2, h2)); } }
     // (the start edge drawn out, not closePath: with the far end open the two long edges are separate subpaths)
-    else { to(Q(B[e], s2, h2), m2 ? !face : d2 === 0); for (let i = e - 1; i >= 0; i--) to(Q(B[i], s2, h2), true); if (m1 ? face : d1 !== 0) to(Q(A[0], s1, h1)); }
+    else { to(Q(B[e], s2, h2), m2 ? !(face && m2.line) : d2 === 0); for (let i = e - 1; i >= 0; i--) to(Q(B[i], s2, h2), true); if (m1 ? face && m1.line : d1 !== 0) to(Q(A[0], s1, h1)); }
     X.lineCap = 'round'; X.stroke(); X.lineCap = 'butt'; };
   const seg = (a, b) => { X.beginPath(); to(a, true); to(b); X.stroke(); };
   const at = u => f0 + (f1 - f0) * u;
 
   X.strokeStyle = '#000'; X.lineWidth = 1.3; X.lineJoin = 'round';
 
-  // Default palette by material: palisade wood (Dark age WALL/GATE) or the
-  // stone greys (Feudal SWALL/SGATE — the original Stone Wall palette).
-  // 'stonef' = FORTIFIED stone (the Fortified Wall tech): the same masonry — its tell is a post on every piece
-  // (wallPostless, render-buildings.js).
-  let stone = mat === 'stone' || mat === 'stonef';
-  let pal = stone
-    ? { a: '#aca392', b: '#cfc8b6', top: '#b7ad97' }
-    : { a: WOOD.R, b: WOOD.L, top: WOOD.top }; // shared timber palette (render-buildings.js)
-   { const c = stone ? FORT.stone : FORT.logs; pal = { a: c[1], b: c[0], top: c[0] }; }
+  // The walls' masonry ('stonef', the Fortified Wall tech's: the same — its tell is a post on every piece); a gate's door
+  // brings its own colours.
+  const stone = mat === 'stone' || mat === 'stonef', pal = { a: FORT.stone[1], b: FORT.stone[0], top: FORT.stone[0] };
   let fillL = colorL || (across ? mixHex(pal.a, pal.b) : isAlongIsoY ? pal.a : pal.b);
   let fillTop = colorTop || pal.top;
   if (darken) {
@@ -992,13 +1010,18 @@ function drawWallLink(sx, sy, dx, dy, wallH, darken=false, d1=5, d2=5, colorL=nu
     fillTop = darkenColor(fillTop);
   }
 
+  if (!stone && !colorL) {   // (a palisade's stub, between towers and gates: its logs — a WALL piece draws its own, palePiece)
+    const o = { dk: c => darken ? darkenColor(c) : c, tc: fillTop, band: PALE.band }, n = across || edgeOn ? PALE.Nd : PALE.N, k = wallH / 14, L2 = [];
+    for (let i = 1; i < n; i++) if (i / n > t0 && i / n < t1) L2.push([...Q(i / n, 0, 0), PALE.r, PALE.h * k, PALE.tip * k]);
+    for (const l of L2) drawPaleLog(...l, { ...o, hull: true }); for (const l of L2) drawPaleLog(...l, o);
+    return;
+  }
   // 1. Visible side face
   X.fillStyle = fillL;
   if (!edgeOn) { band(1, 0, 1, wallH, true); X.fill(); X.save(); band(1, 0, 1, wallH, true); X.clip();
     const T = u => tile ? (u - tile[0]) / tile[1] : u, u0 = tile ? tile[0] : 0, u1 = tile ? tile[0] + tile[1] : 1, face = (a, b) => (u, v) => Q(T(a + (b - a) * u), 1, wallH * v), a0 = Math.floor(u0 - 0.01), a1 = Math.ceil(u1 + 0.01);
     if (colorL) { const f = (u, v) => Q(f0 + (f1 - f0) * u, 1, wallH * v), n = Math.max(3, Math.round(L * (f1 - f0) / 6.5));   // (the gate's door: planks)
       for (let k = 0; k < n; k++) { const z = tileHash(k, 3, 209); if (z < 0.5) bpoly(facePatch(f, k / n, (k + 1) / n, 0, 1), z < 0.25 ? bsh(0.1) : blt(0.1)); if (k) bpoly(facePatch(f, k / n, k / n + 0.9 / L, 0, 1), bsh(0.34)); } }
-    else if (!stone) for (let k = a0; k < a1; k++) faceStakes(face(k, k + 1), 4, ((FORT.at || [0, 0])[isAlongIsoY ? 1 : 0] + k) * 2 + (isAlongIsoY ? 1 : 0));
     band(1, wallH - 1.6, 1, wallH, true); X.fillStyle = bsh(0.2); X.fill(); X.restore();
     X.strokeStyle = '#000'; X.lineWidth = 1.3; rim(1, 0, 1, wallH, true); }
   else if (!edgeOn) { band(1, 0, 1, wallH, true); X.fill(); rim(1, 0, 1, wallH, true); }
@@ -1021,8 +1044,8 @@ function drawWallLink(sx, sy, dx, dy, wallH, darken=false, d1=5, d2=5, colorL=nu
     const run = !(d1 && d2), cs = ts;
     const joint = (u, h0, h1) => { const t = tile ? (u - tile[0]) / tile[1] : run ? u : at(u); if (t > f0 + 1e-3 && t < f1 - 1e-3) seg(Q(t, 1, h0), Q(t, 1, h1)); };
     // (by the tile, as the planks: thirds of it, the middle course half a brick off)
-    const thirds = o => { const a = []; for (let k = Math.floor((tile[0] - o) * 3) ; (k / 3 + o) < tile[0] + tile[1] + 1e-6; k++) a.push(k / 3 + o); return a; };
-    const odd = tile ? thirds(1/6) : run ? [1/6, 3/6, 5/6] : [0.2, 0.5, 0.8], even = tile ? thirds(0) : run ? (d1 ? [1/3, 2/3] : [0, 1/3, 2/3]) : [0.35, 0.65];
+    const nb = across ? 4 : 3, bricks = o => { const a = []; for (let k = Math.floor((tile[0] - o) * nb) ; (k / nb + o) < tile[0] + tile[1] + 1e-6; k++) a.push(k / nb + o); return a; };   // (a tile corner to corner is longer)
+    const odd = tile ? bricks(1 / nb / 2) : run ? [1/6, 3/6, 5/6] : [0.2, 0.5, 0.8], even = tile ? bricks(0) : run ? (d1 ? [1/3, 2/3] : [0, 1/3, 2/3]) : [0.35, 0.65];
     for (let c = 1; c < courses; c++) {
       let hy = wallH * c / courses;
       X.beginPath(); cs.forEach((t, i) => to(Q(t, 1, hy), !i)); X.stroke();

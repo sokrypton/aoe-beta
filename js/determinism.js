@@ -125,6 +125,7 @@ function detEntityHash(e){
   // Villager construction list (id order steers which foundation it builds
   // next — read/mutated all over js/logic.js).
   if (e.buildQueue) { h = detMix(h, e.buildQueue.length); for (let i = 0; i < e.buildQueue.length; i++) h = detMix(h, e.buildQueue[i]); }
+  h = detMix(h, e.gateRun || 0); // a slanted gate's way (commitBuildingPlacement)
   h = detMix(h, e.locked ? 1 : 0); // gate lock: read by walkable()/updateGates on later ticks
   h = detMix(h, e.rallyResourceType == null ? -1 : e.rallyResourceType); // auto-tasks spawned villagers (js/logic.js)
   h = detMix(h, e.gatherX == null ? -2 : e.gatherX); // villager tile claims steer OTHER villagers

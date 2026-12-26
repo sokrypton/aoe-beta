@@ -1163,6 +1163,7 @@ function resolveBuildingPlacement(btype, tx, ty, team){
 // building at full HP (scenario editor); otherwise a foundation at hp 1 that
 // villagers build up (gameplay). Returns the new building (or null).
 function commitBuildingPlacement(btype, plan, team, complete){
+  const run = isGateBtype(btype) && plan.gw === 1 && plan.gh === 1 ? gateDiagRun(plan.ox, plan.oy, (x, y) => gateBaseAt(x, y, btype, team)) : 0;   // (a slanted gate's way)
   if (plan.replaced.length) {
     let ids = new Set(plan.replaced.map(w => w.id));
     entities = entities.filter(en => !ids.has(en.id));
@@ -1171,6 +1172,7 @@ function commitBuildingPlacement(btype, plan, team, complete){
   }
   let bldg = createBuilding(btype, plan.ox, plan.oy, team, plan.gw, plan.gh);
   if (!bldg) return null;
+  if (run) bldg.gateRun = run;
   if (complete) {
     // Instant, solid building (editor only — every gameplay caller passes
     // complete=false). The editor's canPlace(rejectUnits) already refuses to

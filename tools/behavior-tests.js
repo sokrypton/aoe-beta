@@ -1873,6 +1873,35 @@ async function withPage(browser, port, entry, fn){
       return T;
     })),
 
+    // ------------------------------------------------ slanted walls: closed, a gate on one, nobody shut in between two; the drag
+    'slanted-walls': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T, run = n => { for (let i = 0; i < n; i++) update(); };
+      const setup = () => { loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [{ b: 'TC', x: 4, y: 4, team: 0 }, { b: 'TC', x: 64, y: 64, team: 1 }] });
+        window.fogDisabled = true; myTeam = 0; for (let y = 16; y < 56; y++) for (let x = 16; x < 56; x++) { map[y][x].t = 0; map[y][x].res = 0; } Object.assign(resourceStore(0), { wood: 9999, stone: 9999 }); };
+      for (const [dx, dy] of [[1, 1], [2, 0]]) {
+        setup(); const v = [0, 1, 2, 3].map(i => createUnit('villager', 30 + i, 32 - i, 0)); selected = v.slice();
+        for (const [a, b] of [[0, 0], [dx, dy]]) execWallDrag({ btype: 'WALL', start: { x: 28 + a, y: 34 + b }, corner: { x: 28 + a, y: 34 + b }, end: { x: 36 + a, y: 26 + b } });
+        selected = []; run(3000);
+        const w = entities.filter(e => e.btype === 'WALL');
+        T.ok('two slanted walls (' + dx + ', ' + dy + ') apart are both built (' + w.filter(e => e.complete).length + '/18)', w.length === 18 && w.every(e => e.complete));
+        T.ok('…and shut none of their builders in', v.every(u => findPath(Math.round(u.x), Math.round(u.y), 20, 20, u.id).length > 0));
+      }
+      setup(); for (let i = 0; i < 9; i++) { const e = createBuilding('WALL', 28 + i, 34 - i, 0); e.complete = true; e.hp = e.maxHp; passabilityChangedAt(e.x, e.y, 1, 1); }
+      const g = placeBuilding('GATE', 32, 30, 0).bldg, foe = createUnit('militia', 31, 29, 1), own = createUnit('knight', 30, 28, 0), over = u => findPath(Math.round(u.x), Math.round(u.y), 34, 32, u.id);
+      T.ok('a gate goes on a slanted wall: one tile, across it', !!g && g.w === 1 && g.h === 1 && g.gateRun === 1);
+      g.complete = true; g.hp = g.maxHp; passabilityChangedAt(g.x, g.y, 1, 1);
+      T.ok('its own side walks through it', over(own).some(q => q.x === 32 && q.y === 30));
+      T.ok('an enemy goes round the whole wall', over(foe).length > 8 && !over(foe).some(q => q.x === 32 && q.y === 30));
+      foe.hp = 0; pathUnitTo(own, 34, 32); run(200); T.ok('a knight rides through', dist(own, { x: 34, y: 32 }) < 1);
+      T.ok('no gate beside the wall', !canPlace('GATE', 32, 28, 0));
+      const pick = screenToTile; let at;
+      const drag = L => { screenToTile = () => ({ x: at[0], y: at[1] }); at = L[0]; startWallDrag(0, 0); for (at of L.slice(1)) updateWallDrag(0, 0); const r = getWallElbowTiles(wallDragStart, wallDragCorner, wallDragEnd).map(t => t.x + ',' + t.y).join(' '); abortWallDrag(); screenToTile = pick; return r; };
+      T.ok('a drag on the slant', drag([[20, 20], [21, 21], [23, 23]]) === '20,20 21,21 22,22 23,23');
+      T.ok('…straight, then on the slant', drag([[20, 20], [22, 20], [24, 22]]) === '20,20 21,20 22,20 23,21 24,22');
+      T.ok('…straight, then square to it: a corner', drag([[20, 20], [21, 20], [23, 20], [23, 21], [23, 23]]) === '20,20 21,20 22,20 23,20 23,21 23,22 23,23');
+      return T;
+    })),
+
     // ------------------------------------------------ the AI's boat detachment: a raid by sea, home again; the shore's defence
     'boat-hulls': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
       const T = window.__T;

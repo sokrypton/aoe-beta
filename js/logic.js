@@ -915,6 +915,27 @@ function footprintOccupiedByOther(bt){
   }
   return false;
 }
+// Shut in by the piece going up: the one tile its last side was open to (a square between two slanted walls, a nook
+// among trees). The unit's own tile must have another way out once bt is solid; else this is where it goes — over the
+// still-walkable site, to the nearest open side of it. null: not shut in, or already so with nowhere to go. Straight
+// steps only: a slanted one needs both its sides open (findPath), so it opens no pocket.
+function sealedOut(bt, u){
+  const inside=(x,y)=>x>=bt.x&&x<bt.x+bt.w&&y>=bt.y&&y<bt.y+bt.h, DIRS=[[1,0],[0,1],[-1,0],[0,-1]];
+  // (a builder may cross the piece it is on, solid or not: walkable — no way out once that is done)
+  const site=entitiesById.get(u.buildTarget), open=(x,y)=>walkable(x,y,u.id,true)&&!(site&&site.buildProgress>0&&map[y][x].occupied===site.id&&!BLDGS[site.btype].isFarm&&!BLDGS[site.btype].walkable);
+  const shut=(x,y)=>DIRS.every(([dx,dy])=>inside(x+dx,y+dy)||!open(x+dx,y+dy));
+  const ux=Math.round(u.x), uy=Math.round(u.y);
+  if(ux<bt.x-1||ux>bt.x+bt.w||uy<bt.y-1||uy>bt.y+bt.h||inside(ux,uy)||!DIRS.some(([dx,dy])=>inside(ux+dx,uy+dy))||!shut(ux,uy))return null;
+  let best=null, bd=Infinity;
+  for(let y=bt.y-1;y<=bt.y+bt.h;y++)for(let x=bt.x-1;x<=bt.x+bt.w;x++){
+    if(inside(x,y)||(x===ux&&y===uy)||!DIRS.some(([dx,dy])=>inside(x+dx,y+dy))||!open(x,y)||shut(x,y))continue;
+    const d=Math.abs(x-ux)+Math.abs(y-uy); if(d<bd){bd=d;best={x,y};}
+  }
+  return best;
+}
+const canBeShutIn=(bt,u)=>u.type==='unit'&&u.hp>0&&!u.garrisonedIn&&u.utype!=='sheep_carcass'&&u.utype!=='sheep'&&!isEnemyOf(bt.team,u);
+// A site can't start yet: someone stands on it, or it would shut one of its own side in.
+function siteHeld(bt){ return footprintOccupiedByOther(bt)||entities.some(u=>canBeShutIn(bt,u)&&sealedOut(bt,u)); }
 // When a builder is ready but the footprint isn't clear, walk the NON-ENEMY
 // units off it (AoE2: your own units — and neutral animals — scatter when you
 // commit a foundation). ENEMY units are NOT shoved — you can't move their army,
@@ -928,6 +949,8 @@ function clearFootprintForBuild(bt){
     if(u.type!=='unit'||u.hp<=0||u.garrisonedIn||u.utype==='sheep_carcass')continue;
     if(isEnemyOf(bt.team,u)||u.path.length>0)continue;
     let ux=Math.round(u.x), uy=Math.round(u.y);
+    const out=canBeShutIn(bt,u)&&sealedOut(bt,u);
+    if(out){pathUnitTo(u,out.x,out.y);continue;}
     if(ux<bt.x||ux>=bt.x+bt.w||uy<bt.y||uy>=bt.y+bt.h)continue;
     let pt=nearestBldgPerimeter(u.x,u.y,bt,u.id);
     pathUnitTo(u,pt.x,pt.y);
@@ -1755,7 +1778,7 @@ function tryBuildElsewhere(e, blockedId){
   for (let cand of cands) {
     if (cand.id === blockedId) continue;
     let b = BLDGS[cand.btype];
-    if (!b.isFarm && !b.walkable && cand.buildProgress === 0 && footprintOccupiedByOther(cand)) continue; // also blocked
+    if (!b.isFarm && !b.walkable && cand.buildProgress === 0 && siteHeld(cand)) continue; // also blocked
     if (canReachBuilding(e, cand)) {
       e.buildQueue = e.buildQueue || [];
       if (!e.buildQueue.includes(blockedId)) e.buildQueue.push(blockedId); // keep it to circle back
@@ -3173,7 +3196,7 @@ function updateVillagerBuild(e){
       // regardless of who's on the plot.
       if (bt.buildProgress === 0) {
         let bd = BLDGS[bt.btype];
-        if (!bd.isFarm && !bd.walkable && footprintOccupiedByOther(bt)) {
+        if (!bd.isFarm && !bd.walkable && siteHeld(bt)) {
           clearFootprintForBuild(bt);     // walk non-enemies off; enemies just block
           tryBuildElsewhere(e, bt.id);    // meanwhile go build the next site, circle back
           return;
@@ -4255,7 +4278,7 @@ function updateStuckWatchdog(){
     // WAIT (AoE2), not abandon the job.
     if (e.buildTarget) {
       let wb = entitiesById.get(e.buildTarget);
-      if (wb && wb.type === 'building' && !wb.complete && wb.buildProgress === 0 && footprintOccupiedByOther(wb)) {
+      if (wb && wb.type === 'building' && !wb.complete && wb.buildProgress === 0 && siteHeld(wb)) {
         e.stuck = undefined; return;
       }
     }

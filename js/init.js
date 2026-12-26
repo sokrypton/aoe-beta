@@ -1602,6 +1602,14 @@ setInterval(() => {
   if (lockstepEnabled()) lockstepReport();
 }, 250);
 
+// Paused and left alone, the picture stands still: both views draw it PAUSED_FRAME_MS apart, not every frame, till the
+// player moves something. (Not the editor's: paused is how it edits.)
+const PAUSED_FRAME_MS = 100, PAUSED_AWAKE_MS = 1000;
+let lastInputAt = 0;
+for (const t of ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'wheel', 'keydown', 'keyup', 'gesturechange', 'resize', 'visibilitychange'])
+  window.addEventListener(t, () => { lastInputAt = performance.now(); }, { capture: true, passive: true });
+function pausedStill(){ return gameStarted && gamePaused && !window.__editorMode && performance.now() - lastInputAt > PAUSED_AWAKE_MS; }
+
 function gameLoop(){
   let now = performance.now();
   let elapsed = now - lastTime;
@@ -1649,7 +1657,7 @@ function gameLoop(){
   // rate (and lockstep gating/watermarks are frame-rate independent).
   window.__lastRenderAt = window.__lastRenderAt || 0;
   const RENDER_MIN_MS = isMobile ? 1000 / 30 - 2 : 0; // -2ms slack so a 33.4ms rAF gap doesn't drop to 20fps
-  if (now - window.__lastRenderAt >= RENDER_MIN_MS) {
+  if (now - window.__lastRenderAt >= (pausedStill() ? PAUSED_FRAME_MS : RENDER_MIN_MS)) {
     window.__lastRenderAt = now;
     // (camera follow inside too: it must track the unit where it's drawn)
     withDrawPositions(() => { if (gameStarted) syncCameraFollow(); render(); }); // after sim ticks — a pre-tick recenter vibrates the followed unit

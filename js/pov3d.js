@@ -830,13 +830,10 @@ if ( vShW.w > 0.5 ) {
   }
   const isWallLike = t => isWallBtype(t.btype) || isGateBtype(t.btype) || isTowerBtype(t.btype);
   // Half-width of what a wall link butts against: tower shaft, gate end pillar, wall pillar.
-  const pillarHalf = t => isTowerBtype(t.btype) ? 0.22 : isGateBtype(t.btype) ? 7 / 32 : (t.btype === 'SWALL' ? 9 : 7) / 64;
-  // Walls and gates after the art (drawBuilding wall/gate + drawWallLink): a
-  // pillar per wall tile (7px palisade / 9px stone half-width, 22px tall,
-  // team-colored top) and links toward same-team wall/gate/tower neighbors
-  // (14px tall, as thick as the pillar, team top), pillar face to pillar face. A gate has big end pillars
-  // (28px; stone tops and merlons from Castle) and a door between them that
-  // slides up with gateProgress. Links run into a tower's (narrower) shaft.
+  const pillarHalf = t => isTowerBtype(t.btype) ? 0.22 : isGateBtype(t.btype) ? 7 / 32 : 9 / 64;
+  // Walls and gates after the art (wallPiece, palePiece): a palisade is a row of upright logs, its gate two log posts; a
+  // stone wall a slab 14px tall with a team top, a post (9px half-width, 22px) at its loose ends, and mitred corners. A
+  // stone gate has big end pillars (28px; merlons from Castle). A gate's door slides up with gateProgress.
   // The walls' inner lines, in the buildings' ink: a box's 12 edges, or — for a run or door butting into pillars — only
   // its 4 edges ALONG `along` ('x'|'z'), never the end edges buried in a pillar face.
   function softEdges(g, x0, z0, x1, z1, y0, y1, along){
@@ -911,26 +908,27 @@ if ( vShW.w > 0.5 ) {
     }
   }
   function refreshWall(e){
-    const arms = wallArms(e, occupantAt, n => !isTowerBtype(n.btype)), hurt = isHurt(e), key = wallKey(e, arms) + (hurt ? ':hurt' : '');
+    const arms = wallArms(e, occupantAt, n => !isTowerBtype(n.btype)), pale = !!paleStage(e), hurt = isHurt(e) && !pale, key = wallKey(e, arms) + (hurt ? ':hurt' : '');
     let rec = solids.get(e.id);
     if (rec && rec.key === key) return;
     if (bldSpent > BLD_MS) { bldLeft = true; return; }   // (this frame's building is done: the old model stands till its turn)
     const tb = performance.now();
-    if (rec) { if (rec.site && e.complete) siteDone(e); dropSolid(rec); }
-    const r = wallModel(e, arms); r.obj.userData.bid = e.id;
+    if (rec) { if ((rec.site || rec.paleSite) && e.complete) siteDone(e); dropSolid(rec); }
+    const c0 = centerOf(e); if (pale && e.complete && rec && rec.hp > e.hp) puffBurst(c0.x, 0.12, c0.y, 3);
+    const r = wallModel(e, arms); r.hp = e.hp; r.paleSite = pale && !e.complete; r.step = pale && paleStep(e); r.obj.userData.bid = e.id;
     const b = BLDGS[e.btype];
     // (a finished, whole piece merges by material, as a building does, and joins its neighbours' run — wallRuns. A gate:
     // its wall sections merged apart and marked, for its selection rim; the door stays its own.)
-    if (e.complete && !hurt) {
+    if (pale || (e.complete && !hurt)) {
       if (r.door) { const g = r.obj, armG = new THREE.Group(); g.remove(r.door);
         for (const c of g.children.filter(c => c.userData.arm)) { g.remove(c); armG.add(c); }
         bakeWhole(armG); bakeWhole(g); bakeWhole(r.door);
         for (const c of armG.children.slice()) { c.userData.arm = true; g.add(c); } }
       else bakeStill(r.obj);
-      joinRun(r, e);
+      if (!pale) joinRun(r, e);
       if (r.door) r.obj.add(r.door);
     }
-    if (!e.complete) { r.site = constructionSite(r.obj, e.x, e.y, e.w || b.w, e.h || b.h, false); r.siteOf = e.id; }
+    if (pale) {} else if (!e.complete) { r.site = constructionSite(r.obj, e.x, e.y, e.w || b.w, e.h || b.h, false); r.siteOf = e.id; }
     else if (hurt) { r.dmg = buildingDamage(r.obj, e.x, e.y, e.w || b.w, e.h || b.h); r.dmg.jump(Math.min(DMG_FROM, e.hp / e.maxHp)); }
     scene.add(r.obj); solids.set(e.id, { ...r, key });
     bldSpent += performance.now() - tb;
@@ -945,8 +943,10 @@ if ( vShW.w > 0.5 ) {
   function wallArms(e, at, shared){
     const b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h, arms = [], gate = isGateBtype(e.btype);
     const like = (x, y) => { const n = at(x, y); return !!n && n.team === e.team && isWallLike(n); };
-    arms.turned = false; arms.gatePost = false; arms.dg = 0;   // (diagonal walls: off — WALL_DIAGONALS)
+    arms.turned = !gate && isWallBtype(e.btype) && wallTurned(like, e.x, e.y);   // (a post in a slanted run stands square to it)
+    arms.dg = isDiagGate(e) ? e.gateRun || gateDiagRun(e.x, e.y, like) || 1 : 0;   // (a gate on a slanted run: which way)
     arms.bare = !gate && wallPostless(e, like, (dx, dy) => wallStopBare(like, at, e.x, e.y, dx, dy));
+    arms.bend = gate ? null : wallBend(e, like);
     // a run's last piece stopping against something: its post out at the face (wallStopShift), no stretch past it
     const sh = gate ? null : wallStopShift(like, at, e.x, e.y, pillarHalf(e)); arms.post = sh ? [sh.dx * sh.o, sh.dy * sh.o] : null;
     if (gate) {
@@ -959,50 +959,113 @@ if ( vShW.w > 0.5 ) {
       }
       return arms;
     }
-    const pw2 = pillarHalf(e), LAP = 0.02;
+    if (e.btype === 'WALL') { arms.pale = paleLogs(e, like, at).out; return arms; }
+    const pw2 = pillarHalf(e), LAP = 0.02, whole = b => b.complete && !isHurtWall(b);
     // toward (dx, dy): how far the piece reaches (0: no neighbour), and whether it laps into a neighbour's stretch
     const reach = (dx, dy) => { const n = at(e.x + dx, e.y + dy); if (sh && dx === sh.dx && dy === sh.dy) return [0, 0];
       const st = wallStop(like, at, e.x, e.y, dx, dy); if (st >= 0) return [0.5 + st + LAP, 1];   // (on to the face it stops against)
       if (!n || n.id === e.id || n.team !== e.team || !isWallLike(n)) return [0, 0];
-      if (isWallBtype(n.btype)) return e.complete && n.complete ? [0.5 + LAP, 1] : [0.5, 0];   // (a piece going up: flush, its end face kept)
+      if (n.btype === 'WALL') return [paleFace(false), 0];   // (at a palisade: on to its last whole log)
+      if (isWallBtype(n.btype)) return whole(e) && whole(n) ? [0.5 + LAP, 1] : [0.5, 0];   // (a piece going up or broken down: flush, its end face kept)
       if (isGateBtype(n.btype)) { const len = Math.max(n.w || 1, n.h || 1), i = (n.w || 1) >= (n.h || 1) ? e.x + dx - n.x : e.y + dy - n.y; if (i !== 0 && i !== len - 1) return [0.5, 0]; }
       return [1 - pillarHalf(n), 0]; };
+    const bent = (dx, dy, r, lap) => { const d = arms.bend.find(q => q[0] === dx && q[1] === dy); if (d) Object.assign(d, { r, lap }); };   // (a mitred corner's stretches: wallBend)
     for (const [axis, dx, dy] of [[0, 1, 0], [1, 0, 1]]) {
       const [rb, lb] = reach(-dx, -dy), [rf, lf] = reach(dx, dy);
+      if (arms.bend) { bent(-dx, -dy, rb, lb); bent(dx, dy, rf, lf); continue; }
       if (arms.bare) { if (rb && rf) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, rf, lb, lf); continue; }
       const p = arms.post ? arms.post[axis] : 0;   // (the post's centre along this axis)
       if (rb) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, p - pw2, lb, 0);
       if (rf) arms.push(e.x + 0.5, e.y + 0.5, axis, p + pw2, rf, 0, lf);
     }
+    // Corner to corner (wallDiag; axes 2 and 3: along (1, -1) and (1, 1)): to the tile's corner, or on to the post that
+    // way. At a square post or a tower the slab runs on a way INTO it, its end hidden there.
+    const SQ = Math.SQRT2, IN = 0.04, slant = (dx, dy) => { if (!wallDiag(like, e.x, e.y, dx, dy)) return [0, 0];
+      const n = at(e.x + dx, e.y + dy); if (!n) return [0, 0];
+      if (n.btype === 'WALL') return [paleFace(true) * SQ, 0];
+      if (isWallBtype(n.btype)) return whole(e) && whole(n) ? [SQ / 2 + LAP, 1] : [SQ / 2, 0];
+      return isDiagGate(n) ? [SQ * (1 - DIAG_POST) - pillarHalf(n), 0] : [SQ - 0.15, 0]; };
+    for (const [axis, dx, dy] of [[2, 1, -1], [3, 1, 1]]) {
+      const [rb, lb] = slant(-dx, -dy), [rf, lf] = slant(dx, dy), o = arms.turned ? pw2 : IN;
+      if (arms.bend) { bent(-dx, -dy, rb, lb); bent(dx, dy, rf, lf); continue; }
+      if (arms.bare) { if (rb && rf) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, rf, lb, lf); continue; }
+      if (rb) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, -o, lb, 0);
+      if (rf) arms.push(e.x + 0.5, e.y + 0.5, axis, o, rf, 0, lf);
+    }
     return arms;
   }
-  const wallKey = (e, arms) => (e.complete ? 1 : 0) + ':' + ageOf(e) + ':' + teamColor(e.team) + ':' + arms.join(',') + (arms.turned ? ':t' : '') + (arms.bare ? ':b' : '') + (arms.post ? ':o' + arms.post.join(',') : '') + (arms.gatePost ? ':p' : '') + (arms.dg ? ':d' + arms.dg : '');
+  const wallKey = (e, arms) => (e.complete ? 1 : 0) + ':' + ageOf(e) + ':' + teamColor(e.team) + ':' + arms.join(',') + (arms.pale ? 'p' + arms.pale.join(';') : '') + paleStep(e) + (arms.bend ? 'b' + arms.bend.map(q => [...q, q.r, q.lap].join()).join('/') : '') + (arms.turned ? ':t' : '') + (arms.bare ? ':b' : '') + (arms.post ? ':o' + arms.post.join(',') : '') + (arms.dg ? ':d' + arms.dg : '');
+  // One upright log (drawPaleLog's, js/render-terrain.js): bark, its owner's band, a sharpened tip — or a snapped one (tip 0; broken: which). h 0: its hole. Heights in art px.
+  let paleGeo = null;
+  function paleLog(g, x, z, r, { h, tip, broken }, band, tc){
+    if (!paleGeo) { const S = 10; paleGeo = { rod: new THREE.CylinderGeometry(1, 1, 1, S, 1, true).translate(0, 0.5, 0), tip: new THREE.ConeGeometry(1, 1, S, 1, true).translate(0, 0.5, 0), hole: new THREE.CircleGeometry(1, S).rotateX(-Math.PI / 2).rotateY(Math.PI / 2) };
+      const prof = t => (new THREE.LatheGeometry(t.map(([a, b]) => new THREE.Vector2(a, b)), S)); paleGeo.hull = (t, H) => { const k = t + ':' + H; return paleGeo[k] || (paleGeo[k] = prof(t ? [[0, 0], [1, 0], [1, 1], [0, 1 + t / H]] : [[0, 0], [1, 0], [1, 1], [0, 1]])); };
+      // (a snapped top: PALE_SPLIT's shape round it — a plain rim, splinters on a ring inside it)
+      const c = new THREE.LatheGeometry([[0, 0], [1, 0], [0.5, 1], [0, 1]].map(([a, b]) => new THREE.Vector2(a, b)), S), q = c.attributes.position, up = PALE_SPLIT.flat();
+      for (let i = 0; i < q.count; i++) if (q.getY(i) > 0.9) { const d = Math.hypot(q.getX(i), q.getZ(i)), k = ((Math.round(Math.atan2(q.getZ(i), q.getX(i)) / (2 * Math.PI) * S) % S) + S) % S; q.setY(i, d < 0.1 ? 1.6 : up[k][1]); }
+      const f = paleGeo.split = c.toNonIndexed(); f.computeVertexNormals(); f.setIndex([...Array(f.attributes.position.count).keys()]); }
+    if (!h) { const m = new THREE.Mesh(paleGeo.hole, mat('#4a331b')); m.position.set(x, 0.012, z); m.scale.set(r * 0.8, 1, r * 0.8); g.add(m); return; }   // (its hole, before it is set)
+    const part = (geo, col, y0, y1, k = 1) => { const m = new THREE.Mesh(geo, mat(col)); m.position.set(x, y0 / HPX, z); m.scale.set(r * k, Math.max(1e-3, (y1 - y0) / HPX), r * k); g.add(m); return m; };
+    const m = part(paleGeo.rod, PALE_BARK, 0, h); m.userData.hullGeo = paleGeo.hull(tip, h);
+    if (band && h > band[1]) part(paleGeo.rod, tc, band[0], band[1], 1.04);
+    if (tip) part(paleGeo.tip, PALE_CUT, h, h + tip); else { const s = part(paleGeo.split, PALE_CUT, h, h + Math.sqrt(r / paleR)); s.rotation.y = Math.floor(broken * 10) * Math.PI / 5; s.userData.hullGeo = paleGeo.split; }
+  }
   let noFaceMat = null;   // a box face that isn't drawn
   function wallModel(e, arms){
     const noFace = noFaceMat || (noFaceMat = new THREE.MeshBasicMaterial({ visible: false }));
     const b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h, gate = isGateBtype(e.btype);
     const stone = e.btype === 'SWALL' || e.btype === 'SGATE', a = ageOf(e), tc = teamColor(e.team);
     const k = 1; // (full height: a site rises by its cut — constructionSite)
-    const g = new THREE.Group(), body = stone ? '#cfc8b6|wall' : '#b89868|stakes';
-    const pw = (stone ? 9 : 7) / 32, T = pw, linkH = 14 / HPX * k; // links as thick as the pillars (drawWallLink thick = pw/2 px each side)
+    const g = new THREE.Group(), body = '#cfc8b6|wall';
+    const pw = 9 / 32, T = pw, linkH = 14 / HPX * k; // links as thick as the pillars (drawWallLink thick = pw/2 px each side)
+    // What stands on the slant is built square about the origin — x along (1, -1), z along (1, 1) — then turned on to (cx, cz).
+    const turnOn = (cx, cz, build, on = g) => { const n = on.children.length, c = Math.SQRT1_2; build();
+      for (const o of on.children.slice(n)) { const { x, z } = o.position; o.position.x = cx + (x + z) * c; o.position.z = cz + (z - x) * c; o.rotation.y = Math.PI / 4; } };
+    // A mitred corner or junction (wallBend): each stretch a slab on its own footprint, inked along its edges and the
+    // corner's upright ones; its end toward the others is open, and so is one lapped into the next piece.
+    const stretch = (P, near, far, lap) => { const side = (a, b, n) => ({ loop: [[a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], linkH, b[1]], [a[0], linkH, a[1]]], out: [n[0], 0, n[1]], holes: [] });
+      const [a, b, c, d] = P, u = (p, q) => [q[0] - p[0], q[1] - p[1]], w = u(c, b), l = u(a, b), up = (p, h) => new THREE.Vector3(p[0], h, p[1]);
+      const S = [side(a, b, w), side(c, d, [-w[0], -w[1]])], top = { loop: P.map(q => [q[0], linkH, q[1]]), out: [0, 1, 0], holes: [], mat: 1 }, end = side(b, c, l), shell = [...S, end, side(d, a, [-l[0], -l[1]]), top, { loop: P.map(q => [q[0], 0, q[1]]), out: [0, -1, 0], holes: [] }];
+      const m = solid(g, [body, tc], lap ? [...S, top] : [...S, end, top]), full = solid(g, [body, tc], shell); m.userData.hullGeo = full.userData.hullGeo; g.remove(full);
+      for (const o of m.children.slice()) if (o.isLineSegments) m.remove(o);
+      const L = [a, b, c, d].flatMap((p, i) => i % 2 ? [] : [up(p, 0), up(P[i + 1], 0), up(p, linkH), up(P[i + 1], linkH)]); if (near) L.push(up(a, 0), up(a, linkH)); if (far) L.push(up(d, 0), up(d, linkH));
+      m.add(new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(L.map(p => p.sub(m.position)))), ink)); };
+    if (arms.bend) { const t = T / 2, J = arms.bend, node = [], X0 = e.x + 0.5, Z0 = e.y + 0.5;
+      for (const d of J) { const sl = d[0] && d[1], u = Math.hypot(d[0], d[1]), n = [-d[1] / u, d[0] / u], A = wallSetback(J, d, n, t), Z = wallSetback(J, d, [-n[0], -n[1]], t);
+        for (const [q, s] of [[A, 1], [Z, -1]]) node.push([d[0] / u * q.s + n[0] * t * s, d[1] / u * q.s + n[1] * t * s]);
+        // (built along its own axis: a slanted one about the origin, x along (1, -1), z along (1, 1), then turned on)
+        const D = sl ? (d[0] === d[1] ? [0, d[0]] : [d[0], 0]) : d, build = (cx, cz) => { const at = (a, l) => [cx + D[0] * a - D[1] * l, cz + D[1] * a + D[0] * l];
+          stretch([at(A.s, t), at(d.r, t), at(d.r, -t), at(Z.s, -t)], A.th > Math.PI + 1e-6, Z.th > Math.PI + 1e-6, d.lap); };
+        if (sl) turnOn(X0, Z0, () => build(0, 0)); else build(X0, Z0); }
+      if (J.length > 2) { const at = p => Math.atan2(p[1], p[0]), q = node.sort((p, r) => at(p) - at(r)).filter((p, i, a) => { const o = a[(i + 1) % a.length]; return Math.hypot(p[0] - o[0], p[1] - o[1]) > 1e-4; });   // (the walkway's middle)
+        const m = solid(g, [tc], [{ loop: q.map(p => [X0 + p[0], linkH, Z0 + p[1]]), out: [0, 1, 0], holes: [] }]); for (const o of m.children.slice()) m.remove(o); delete m.userData.hullGeo; } }
+    if (arms.pale) { const st = paleStage(e); for (const [u, v, end] of arms.pale) paleLog(g, e.x + 0.5 + u, e.y + 0.5 + v, paleR * (end ? PALE.end : 1), paleLogAt(e, st, u, v, PALE.h + (end ? PALE.endH : 0), PALE.tip), PALE.band, tc); addHulls(g, true); return { obj: g }; }
+    // (a wooden stub, between towers and gates: its logs — drawWallLink's)
+    const stub = (cx, cz, axis, s0, s1) => { const n0 = g.children.length, D = [[1, 0], [0, 1], [Math.SQRT1_2, -Math.SQRT1_2], [Math.SQRT1_2, Math.SQRT1_2]][axis], step = axis > 1 ? Math.SQRT2 / PALE.Nd : 1 / PALE.N;
+      for (let i = Math.ceil(s0 / step); i * step <= s1; i++) paleLog(g, cx + D[0] * i * step, cz + D[1] * i * step, paleR, PALE, PALE.band, tc);
+      for (const o of g.children.slice(n0)) o.userData.arm = true; };
     const inkBoxes = [], inkBox = (b, opt) => inkBoxes.push(Object.assign(b, opt));   // (boxInk: drawn once, the whole piece's)
     // Each stretch (wallArms): a slab with a team top. A lapped end has no end face: lying in the next piece's slab, its
     // top edge on that slab's walkway showed as a pale dashed line.
-    for (let i = 0; i < arms.length; i += 7) {
-      const [cx, cz, axis, s0, s1, nf0, nf1] = arms.slice(i, i + 7);
+    const slabs = (from, inkBox) => { for (let i = 0; i < arms.length; i += 7) {
+      let [cx, cz, axis, s0, s1, nf0, nf1] = arms.slice(i, i + 7); if ((axis > 1) !== from) continue; if (!stone) { stub(cx, cz, axis, s0, s1); continue; } if (from) { cx = cz = 0; axis -= 2; }
       const x0 = axis ? cx - T / 2 : cx + s0, x1 = axis ? cx + T / 2 : cx + s1, z0 = axis ? cz + s0 : cz - T / 2, z1 = axis ? cz + s1 : cz + T / 2;
       const slab = boxAt(g, topped(body, tc), x0, z0, x1, z1, 0, linkH, 'hull');
       slab.userData.arm = true;   // (a gate's selection outline leaves these out: updateSelection)
       inkBox([x0, z0, x1, z1, 0, linkH], { along: axis ? 'z' : 'x' });
       if (nf0 || nf1) { const f = axis ? 4 : 0; slab.material = slab.material.slice(); if (nf0) slab.material[f + 1] = noFace; if (nf1) slab.material[f] = noFace; }
-    }
+    } };
+    slabs(false, inkBox);
+    if (arms.some((v, i) => i % 7 === 2 && v > 1) || arms.turned) turnOn(e.x + 0.5, e.y + 0.5, () => { const own = [], P = pw / 2, pH = 22 / HPX;
+      slabs(true, (b, opt) => own.push(Object.assign(b, opt)));
+      if (arms.turned && !arms.bare) { boxAt(g, topped(body, tc), -P, -P, P, P, 0, pH, 'hull'); own.push([-P, -P, P, P, 0, pH]); }
+      boxInk(g, own); });
     if (!gate) {
-      for (let fy = e.y; fy < e.y + h && !arms.gatePost && !arms.bare; fy++) for (let fx = e.x; fx < e.x + w; fx++) {
+      for (let fy = e.y; fy < e.y + h && !arms.turned && !arms.bare; fy++) for (let fx = e.x; fx < e.x + w; fx++) {
         const pH = 22 / HPX * k, cx = fx + 0.5 + (arms.post ? arms.post[0] : 0), cz = fy + 0.5 + (arms.post ? arms.post[1] : 0);
-        const post = boxAt(g, topped(body, tc), cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH, 'hull');
+        boxAt(g, topped(body, tc), cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH, 'hull');
         // (the post and its walls one piece of masonry: its edges inked only where they stand clear of them — boxInk)
-        if (!stone && !arms.turned) softEdges(g, cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH);
-        if (arms.turned) post.rotation.y = Math.PI / 4; else inkBox([cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH]);
+        inkBox([cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH]);
       }
       boxInk(g, inkBoxes);
       addHulls(g, true); // union outlines: drawn first, the parts paint over them — a run's outline can't show through the pillar it butts into
@@ -1010,27 +1073,27 @@ if ( vShW.w > 0.5 ) {
     }
     // Gate: end pillars on the first and last tile of its line, a door between.
     const alongZ = h > w, n = Math.max(w, h), P = 14 / 32, pH = 28 / HPX * k;
-    const dg = arms.dg;   // (on a diagonal run: the posts on the wall pieces either side, the door turned between them)
-    const ends = dg === 1 ? [[e.x - 0.5, e.y + 1.5], [e.x + 1.5, e.y - 0.5]] : dg === 2 ? [[e.x - 0.5, e.y - 0.5], [e.x + 1.5, e.y + 1.5]]
+    const dg = arms.dg;   // (on a slanted run: the posts along it, DIAG_POST off its centre, the door between, all square to the run)
+    const gx = e.x + 0.5, gy = e.y + 0.5, dp = DIAG_POST, ends = dg === 1 ? [[gx - dp, gy + dp], [gx + dp, gy - dp]] : dg === 2 ? [[gx - dp, gy - dp], [gx + dp, gy + dp]]
       : [[e.x + 0.5, e.y + 0.5], alongZ ? [e.x + 0.5, e.y + n - 0.5] : [e.x + n - 0.5, e.y + 0.5]];
-    for (const [cx, cz] of ends) {
-      if (!stone && !dg) { const b4 = [cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2], f = boxFaces(...b4, 0, pH); f.top.mat = 2; solid(g, ['#b89868|planks', WPOST, tc], posted(f, b4, 0.055, 1)); inkBox([...b4, 0, pH], { noInk: true }); continue; }
-      if (stone && a >= 2 && !dg) {   // (Castle: the post rises into its merlons, one solid — the Castle's crenelFaces: no joint at their feet)
+    const gatePost = (cx, cz, inkBox) => {
+      if (a >= 2) {   // (Castle: the post rises into its merlons, one solid — the Castle's crenelFaces: no joint at their feet)
         const mW = 0.12, b4 = [cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2];
         const fc = crenelFaces(...b4, 0, pH, [[0, 0], [1, 0], [0, 1], [1, 1]].map(([mx, mz]) => [b4[0] + mW / 2 + mx * (P - mW), b4[1] + mW / 2 + mz * (P - mW)]), mW, 7 / HPX);
-        solid(g, ['#cfc8b6|wall', '#e0d8c6'], [...FACES.map(n => fc[n]), fc.bottom, ...(fc.deck ? [fc.deck] : [])], { depth: mW, top: 1 }); inkBox([...b4, 0, pH], { noInk: true }); continue; }
-      const post = boxAt(g, topped(stone ? '#cfc8b6|wall' : stone ? '#cfc8b6|wall' : WOOD.L + '|stakes', a >= 2 && stone ? '#b0b0a4' : tc), cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH, 'hull');
-      if (dg) { post.rotation.y = Math.PI / 4; continue; }   // (square to its run)
+        solid(g, ['#cfc8b6|wall', '#e0d8c6'], [...FACES.map(n => fc[n]), fc.bottom, ...(fc.deck ? [fc.deck] : [])], { depth: mW, top: 1 }); inkBox([...b4, 0, pH], { noInk: true }); return; }
+      boxAt(g, topped('#cfc8b6|wall', tc), cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH, 'hull');
       inkBox([cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH]);
-      if (stone && a >= 2) for (const [mx, mz] of [[0, 0], [1, 0], [0, 1], [1, 1]])
-        boxAt(g, '#e0d8c6', cx - P / 2 + mx * (P - 0.1), cz - P / 2 + mz * (P - 0.1), cx - P / 2 + mx * (P - 0.1) + 0.1, cz - P / 2 + mz * (P - 0.1) + 0.1, pH, pH + 6 / HPX, 'hull');
-    }
+    };
+    const PO = PALE.post, gStage = stone ? null : paleStage(e);
+    if (!stone) ends.forEach(([cx, cz], i) => paleLog(g, cx, cz, palePostR, paleLogAt(e, gStage, i, 0, PO.h, PO.tip, i), PO.band, tc));
+    else for (const [cx, cz] of ends) if (dg) turnOn(cx, cz, () => { const own = []; gatePost(0, 0, (b, opt) => own.push(Object.assign(b, opt))); boxInk(g, own); }); else gatePost(cx, cz, inkBox);
     const [a0, a1] = ends, doorH = 16 / HPX * k, dt = 2 / 32; // the door slab: drawWallLink thick 2 each side
-    const door = new THREE.Group(), span0 = (alongZ ? a0[1] : a0[0]) + P / 2 + 0.004, span1 = (alongZ ? a1[1] : a1[0]) - P / 2 - 0.004; // a hair short of the pillars: no end face lying on theirs, none inside them (an open site shows their inside)
+    const door = new THREE.Group(), postHalf = !stone ? palePostR * 0.97 : P / 2 + 0.004, span0 = (alongZ ? a0[1] : a0[0]) + postHalf, span1 = (alongZ ? a1[1] : a1[0]) - postHalf; // a hair short of the pillars: no end face lying on theirs, none inside them (an open site shows their inside)
     const dx0 = alongZ ? a0[0] - dt : span0, dx1 = alongZ ? a0[0] + dt : span1, dz0 = alongZ ? span0 : a0[1] - dt, dz1 = alongZ ? span1 : a0[1] + dt;
-    if (dg) { const len = 2 * Math.SQRT2 - P - 0.008, m = boxAt(door, topped('#8b5a2b|stakes', '#a5723a'), -len / 2, -dt, len / 2, dt, 0, doorH, 'hull');
-      m.position.x = e.x + 0.5; m.position.z = e.y + 0.5; m.rotation.y = dg === 1 ? Math.PI / 4 : -Math.PI / 4; }
+    if (dg) turnOn(e.x + 0.5, e.y + 0.5, () => { const L = Math.SQRT2 * DIAG_POST - postHalf, b = dg === 1 ? [-L, -dt, L, dt] : [-dt, -L, dt, L];
+      boxAt(door, topped('#8b5a2b|deck', '#a5723a'), ...b, 0, doorH, 'hull'); softEdges(door, ...b, 0, doorH, dg === 1 ? 'x' : 'z'); }, door);
     else { boxAt(door, topped('#8b5a2b|deck', '#a5723a'), dx0, dz0, dx1, dz1, 0, doorH, 'hull'); softEdges(door, dx0, dz0, dx1, dz1, 0, doorH, alongZ ? 'z' : 'x'); }
+    if (gStage && gStage.up <= 0.84) { boxInk(g, inkBoxes); addHulls(g, true); return { obj: g }; }   // (its door goes in last)
     door.userData.keepWhole = true; g.add(door);
     boxInk(g, inkBoxes);
     addHulls(g, true); // union outlines: drawn first, the parts paint over them — a run's outline can't show through the pillar it butts into
@@ -5735,13 +5798,16 @@ if ( vShW.w > 0.5 ) {
     const rec = solids.get(e.id), b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h; let g, d;
     // (taken over: refreshBuildings won't drop it — so what stands about it goes now: a roof's archers; a barracks' yard
     // spearmen stay, fighting on: barracksCrew)
+    if (rec && (e.btype === 'WALL' || e.btype === 'GATE')) {   // (what still stands of its logs goes down into the ground)
+      const g = new THREE.Group(), c = centerOf(e); solids.delete(e.id); rec.run = null; rec.obj.traverse(o => o.layers.set(0)); rec.obj.userData.bid = null; g.add(rec.obj); scene.add(g); let t = 0;
+      falls.push({ g, d: { tick: dt => { if (!t) puffBurst(c.x, 0.1, c.y, 6); t += dt / 0.45; g.scale.y = Math.max(0.01, 1 - t * t); return t >= 1; } } }); return true; }
     if (rec && rec.dmg) { solids.delete(e.id); g = rec.obj; d = rec.dmg; g.userData.bid = null;
       for (const t of (rec.roof || []).concat(rec.yard || [])) dropVillager(t); rec.roof = rec.yard = null; }
     else if (!isWallBtype(e.btype) && !isGateBtype(e.btype)) { if (!MODELS[e.btype]) return false;   // (its damaged look: a copy, as a standing one's)
       const snap = { ...e, hp: 1, complete: true }; let cp; try { cp = siteCopy(siteTemplate(snap, modelKey(snap, true), true), snap); } catch (err) { return false; }
       g = cp.obj; g.userData.bid = null; scene.add(g); d = buildingDamage(g, e.x, e.y, w, h, cp.drive, cp.look); }
     else { g = new THREE.Group(); const snap = { ...e, hp: 1, complete: true, openTop: true };
-      try { g.add(wallModel(snap, []).obj); } catch (err) { return false; }
+      try { g.add(wallModel(snap, Object.assign([], { pale: snap.btype === 'WALL' && [[0, 0, true]] })).obj); } catch (err) { return false; }
       addHulls(g); scene.add(g); d = buildingDamage(g, e.x, e.y, w, h); }
     d.collapse(); falls.push({ g, d }); return true;
   }
@@ -5795,6 +5861,7 @@ if ( vShW.w > 0.5 ) {
   function animateModels(dt){
     animateFalls(dt); yardCrews3D();
     const t = aTick * 0.13;
+    let stepped = false;
     for (const rec of solids.values()) {
       if (rec.sails) rec.sails.rotation.z += dt * 0.9;
       if (rec.smoke && !rec.site && !rec.dmg && rec.obj.visible && (rec.smokeT = (rec.smokeT || Math.random()) - dt) <= 0) { // chimney smoke (the 2D's drawChimneySmoke)
@@ -5806,6 +5873,7 @@ if ( vShW.w > 0.5 ) {
       if (rec.earth) { const fe = entitiesById.get(rec.obj.userData.bid); rec.earth.visible = !!fe && !groundShowsField(fe); }
       // (a field being sown: its sheaf grows each frame, not at the static refresh)
       if (rec.site) { const be = entitiesById.get(rec.siteOf); if (be) { rec.site.set((be.buildProgress || 0) / be.buildTime); if (rec.crop) cropGrow(be, rec.crop); } }
+      if (rec.step && rec.obj.visible) { const be = entitiesById.get(rec.obj.userData.bid); if (be && paleStep(be) !== rec.step) { refreshWall(be); stepped = true; } }   // (a palisade going up or breaking: its next step)
       if (rec.dmg && rec.obj.visible) { const fe = entitiesById.get(rec.obj.userData.bid); if (fe) rec.dmg.set(fe.hp / fe.maxHp); rec.dmg.tick(dt); } // (its damage by its health)
       if (rec.door) { // gates slide their door up as they open (read-only)
         const ge = entitiesById.get(rec.doorOf);
@@ -5825,6 +5893,7 @@ if ( vShW.w > 0.5 ) {
         h.tail.rotation.z = 0.08 * Math.sin(sec * 1.1);
       }
     }
+    if (stepped) wallRuns();   // (one just finished joins its run in the same frame)
   }
 
   // A model takes time to make — a site's or a damaged building's a frame or several (their walls are cut into real
@@ -5904,7 +5973,8 @@ if ( vShW.w > 0.5 ) {
   const towerLinks = new Map();   // tower id → { key, obj }
   function towerLink(e){
     const want = [];
-    if (e.complete) for (const [dx, dy] of [[1, 0], [0, 1]]) { const n = occupantAt(e.x + dx, e.y + dy);
+    const like = (x, y) => { const n = occupantAt(x, y); return !!n && n.team === e.team && isWallLike(n); };
+    if (e.complete) for (const [dx, dy] of [[1, 0], [0, 1], [1, -1], [1, 1]]) { if (dx && dy && !wallDiag(like, e.x, e.y, dx, dy)) continue; const n = occupantAt(e.x + dx, e.y + dy);
       if (n && n.id !== e.id && n.team === e.team && isTowerBtype(n.btype) && n.complete) want.push([dx, dy, n, towerLinkMat(e, n)]); }
     const key = want.map(([dx, dy, n, m]) => dx + ',' + dy + ',' + m + ',' + ageOf(n)).join(';') + ':' + teamColor(e.team) + ':' + ageOf(e);
     let rec = towerLinks.get(e.id);
@@ -5912,9 +5982,9 @@ if ( vShW.w > 0.5 ) {
     if (rec) { dropSolid(rec); towerLinks.delete(e.id); rec = null; }
     if (!want.length) return null;
     const g = new THREE.Group();
-    for (const [dx, , n, m] of want) {
-      const arms = [e.x + 0.5, e.y + 0.5, dx ? 0 : 1, pillarHalf(e), 1 - pillarHalf(n), 0, 0];
-      Object.assign(arms, { bare: true, turned: false, gatePost: false, dg: 0, post: null });
+    for (const [dx, dy, n, m] of want) {
+      const arms = [e.x + 0.5, e.y + 0.5, dx && dy ? (dy < 0 ? 2 : 3) : dx ? 0 : 1, ...(dx && dy ? [0.15, Math.SQRT2 - 0.15] : [pillarHalf(e), 1 - pillarHalf(n)]), 0, 0];
+      Object.assign(arms, { bare: true, turned: false, dg: 0, post: null });
       g.add(wallModel({ btype: m === 'wood' ? 'WALL' : 'SWALL', x: e.x, y: e.y, w: 1, h: 1, team: e.team, complete: true, hp: 1, maxHp: 1 }, arms).obj);
     }
     scene.add(g); rec = { obj: g, key }; towerLinks.set(e.id, rec); return rec;
@@ -7498,6 +7568,7 @@ if ( vShW.w > 0.5 ) {
   function loop(now){
     raf = requestAnimationFrame(loop);
     if (!gameStarted) { povClose(); return; }
+    if (now - lastNow < PAUSED_FRAME_MS && pausedStill() && !bldLeft && !warmQueue.length && !unrevealed && warmFrames <= 0) return;   // (js/init.js; not while models or shaders are still being made)
     drawFrame(now);   // (units at the render clock, between their recorded tick spots: posOf — never inside render.js's
                       // withDrawPositions, whose mid-tick positions would be recorded as tick spots and walk unevenly)
   }
