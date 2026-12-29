@@ -2070,11 +2070,11 @@ const yardFigs2D = new WeakMap();
 // A barracks' yard spearman (barracksCrew, render-units) drawn by the 2D person rig: a stand-in unit at his spot, on his
 // clock — walking, thrusting (his reload set so the swing lands on his t), or falling (his age as a corpse's)
 const yardSpear2D = new WeakMap();
-function drawYardSpear2D(c, f){
+function drawYardSpear2D(c, f, dx = 0, dy = 0){
   let o = yardSpear2D.get(f); if (!o) yardSpear2D.set(f, o = { id: -3e7 - c.e.id * 4 - f.i, type: 'unit', utype: 'spearman', path: [], facing: 1, hp: 1, carrying: 0 });
   Object.assign(o, { team: c.team, x: f.x - 0.5, y: f.z - 0.5, dir: f.hd / (Math.PI / 4), __deathAge: f.kind === 'die' ? f.t : undefined, path: [] });
   o.__act = f.kind === 'die' ? null : { kind: f.kind, t: f.t, opt: { unit: 'spearman', eq: soldierGear(o) } };
-  const p = mapToScreen(o.x, o.y), px = Math.round(p.sx), py = Math.round(p.sy + HALF_TH);
+  const p = mapToScreen(o.x, o.y), px = Math.round(p.sx) - dx, py = Math.round(p.sy + HALF_TH) - dy;
   if (f.kind !== 'die') drawUnitShadow(o, px, py);   // (a unit's own shadow, where he is drawn: no group spread, unitFootScreen's)
   X.save(); X.translate(px, py); X.scale(UNIT_SCALE, UNIT_SCALE); drawPerson2D(o); X.restore();   // (a unit's size, where he stands)
 }
@@ -2143,7 +2143,8 @@ function drawFarmWheat(e, sx, sy, darken, over){
   X.setTransform(M);
 }
 // Pictures of what stands still, reused till it changes: painted live the first time a look is seen (so what's in motion
-// never is), then kept. gap(f, last) in paint: a part that moves — f draws it live, over what's painted before it and under the rest.
+// never is), then kept. gap(f, last) in paint: a part that moves — f draws it live, over what's painted before it and under the rest;
+// f(dx, dy): how far the canvas is moved for it since the picture was made — what it places by the view takes that off.
 const stills = new Map(), STILL_AREA = isMobile ? 12e6 : 24e6;   // (canvas pixels kept, all told)
 let stillArea = 0, stillFrame = 0, stillBudget = Infinity;   // (pictures made a frame: render)
 const liveGap = f => f();
@@ -2167,7 +2168,7 @@ function stillArt(e, key, ax, ay, l, t, w, h, paint){
   if (window._maskDraw || window._ghostDraw || window._povDraw || window.LabShell || e.ghost || !(e.id >= 0)) return paint(liveGap);   // (the lab: each look as it is painted)
   const sc = Math.ceil(ZOOM * (window.devicePixelRatio || 1)), L = stillOf(e.id, e.btype + '|' + key + '|' + sc, l, t, w, h, sc, gap => { X.translate(-ax, -ay); paint((f, last) => { gap({ f, ax, ay }, last); if (!last) X.translate(-ax, -ay); }); });
   if (!L) return paint(liveGap);
-  for (const q of L) if (q.c) X.drawImage(q.c, ax + l, ay + t, q.c.width / sc, q.c.height / sc); else { X.save(); X.translate(ax - q.f.ax, ay - q.f.ay); q.f.f(); X.restore(); }
+  for (const q of L) if (q.c) X.drawImage(q.c, ax + l, ay + t, q.c.width / sc, q.c.height / sc); else { X.save(); X.translate(ax - q.f.ax, ay - q.f.ay); q.f.f(ax - q.f.ax, ay - q.f.ay); X.restore(); }
 }
 function drawBaked(owner, key, ax, ay, l, t, w, h, draw, sc = Math.ceil(ZOOM * (window.devicePixelRatio || 1))){
   const k = key + '|' + sc;
@@ -2450,8 +2451,8 @@ function drawBuilding(e, part = null){
     // (the right end was drawn earlier, behind the props): posts at
     // corners and evenly along the run, two rails between.
     // its yard's spearmen (barracksCrew: drilling, or out at a foe), before the front fence
-    if (e.complete && !e.fell && !darken && !window._ghostDraw && !window._maskDraw) gap(() => { const c = barracksCrew(e);
-      for (const f of c.figs.filter(f => !f.out).sort((a, b) => (a.x + a.z) - (b.x + b.z))) drawYardSpear2D(c, f); });
+    if (e.complete && !e.fell && !darken && !window._ghostDraw && !window._maskDraw) gap((dx, dy) => { const c = barracksCrew(e);
+      for (const f of c.figs.filter(f => !f.out).sort((a, b) => (a.x + a.z) - (b.x + b.z))) drawYardSpear2D(c, f, dx, dy); });
     yardFence(false);
     };
     if (siteStage(e)) yard(liveGap); else stillArt(e, ownerAge + tc + (darken ? 'd' : visible ? 'v' : ''), sx, sy, -bw - 14, -90, bw * 2 + 28, bhh * 2 + 104, yard);
