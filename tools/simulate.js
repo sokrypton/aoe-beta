@@ -180,6 +180,7 @@ function aggregate(reports) {
     dragon: a.dragon, // 'dragon=1': the map's great beast (the dragon; on Islands the sea dragon) — off unless asked
     water: a.water, // 'water=off': no sea belt
     fog: a.fog,     // 'fog=off' runs an All-Visible match (the fog match-option's no-fog paths)
+    wizards: a.wizards == null ? null : +a.wizards,   // 'wizards=N': every AI keeps N healers (0: none), for comparing arms
     sidestep: a.sidestep == null ? null : a.sidestep === '1', // 'sidestep=0': AoE2's pass-through instead of keeping right (WALKER_SIDESTEP, js/pathfinding.js; on in the game)
     scenario, // parsed scenario spec, or null
     set: a.set,     // 'set=name:value,…': page globals an experiment switches on (tools/sim.html)

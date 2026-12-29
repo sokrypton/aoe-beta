@@ -192,6 +192,17 @@ function dragonTakeOffering(e,s){
     if(e.team===myTeam&&selected.every(u=>u.id===s.id)){ selected=[e]; if(typeof updateUI==='function')updateUI(); }
   }
 }
+// Tamed by magic (wizardConvert): its rider's side's for DRAGON_TAME, as long as one of the wizards who did it lives
+// (e.tamers: their ids, never changed in place — sim state, hashed).
+const DRAGON_TAME=3*DRAGON_RIDE;
+function dragonTame(e,team,by){
+  e.team=team; e.tamers=by; e.rouse=0; e.wind=0; e.rideLeft=DRAGON_TAME; e.awake=true; e.target=null; e.flyTarget=undefined; e.flyX=e.x; e.flyY=e.y; clearUnitPath(e);
+  if(window.playSound){ window.playSound('dragon',e.x,e.y); window.playSound('convert',e.x,e.y); }
+  if(!window.__resim){
+    if(typeof showMsg==='function')showMsg(team===myTeam?'The dragon is tamed: it is yours to fly, while a Wizard who tamed it lives!':teamName(team)+' has tamed the dragon!');
+    if(team===myTeam&&selected.every(u=>by.includes(u.id))){ selected=[e]; if(typeof updateUI==='function')updateUI(); }
+  }
+}
 function dragonEat(e){
   let s=entitiesById.get(e.eatId), u=1-e.eatLeft/DRAGON_EAT, step=1/GAME_SPEED;
   e.eatLeft-=step;
@@ -214,7 +225,7 @@ function dragonEndRide(e){
   e.possessed=false;   // (character mode lets go of it)
   // (brought down mid-meal: the meal is off, and the sheep is free again — else it stood frozen, offered, for good)
   if(e.eatLeft!==undefined){ let s=entitiesById.get(e.eatId); if(s){ s.offered=false; s.offerTo=undefined; } e.eatLeft=undefined; e.eatId=undefined; }
-  e.team=GAIA_TEAM; e.rideLeft=undefined; e.homing=true; e.target=null; e.flyTarget=undefined; e.explicitAttack=false; clearUnitPath(e);
+  e.team=GAIA_TEAM; e.tamers=undefined; e.rideLeft=undefined; e.homing=true; e.target=null; e.flyTarget=undefined; e.explicitAttack=false; clearUnitPath(e);
 }
 // One tick aloft: toward (x, y) — turning, and flying forward once roughly headed there; `hold`: hover this far short.
 function dragonFly(e,x,y,hold){
@@ -261,7 +272,7 @@ function updateDragonAloft(e){
   }
   if(e.eatLeft!==undefined){ dragonEat(e); return; }
   let was=e.rideLeft, warn=10*TPS*GAME_SPEED; e.rideLeft--;
-  if(e.rideLeft<=0){ dragonEndRide(e); return; }
+  if(e.rideLeft<=0||(e.tamers&&!e.tamers.some(id=>{ const w=entitiesById.get(id); return !!w&&w.hp>0&&sameSide(w.team,e.team); }))){ dragonEndRide(e); return; }
   if(!window.__resim&&e.team===myTeam&&typeof showMsg==='function'&&was>warn&&e.rideLeft<=warn)showMsg('The dragon is yours for 10 more seconds');
   // Its orders come straight from the player's command (execUnitCommand: flyTarget, or flyX / flyY). Whatever the unit
   // machinery hands it meanwhile is dropped — a target (hit by a tower, it would turn on the tower) — or, a ground move

@@ -123,8 +123,7 @@ function scenarioEffect(f){
   }
   else if (f.convert != null) {                                                         // Change Ownership
     scenarioObjects(f.convert, f.from != null ? f.from : null, f.area, true).forEach(e => {
-      e.team = team;
-      if (e.type === 'unit') { clearUnitPath(e); e.target = null; e.task = null; issueOrder(e, null); }
+      if (e.type === 'unit') changeUnitOwner(e, team); else e.team = team;
     });
     refreshPopulationCounts();
   }

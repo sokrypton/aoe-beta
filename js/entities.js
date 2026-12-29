@@ -12,6 +12,10 @@ function applyUnitTechStats(e){
   else if (e.utype === 'archer') e.atk = base.atk + archerAtkBonus(e.team);
   if (e.utype === 'archer') e.range = base.range + archerAtkBonus(e.team);   // (the same two cards: +1 range each)
   if (isNavalUnit(e)) e.speed = base.speed * (hasUpgrade(e.team, 'sails') ? SAILS_SPEED : 1);   // (rowed till Sails)
+  if (e.utype === 'wizard') {
+    const m = wizardMaxHp(hasUpgrade(e.team, 'enchanted_robe')); e.hp = Math.max(1, e.hp + m - e.maxHp); e.maxHp = m;
+    e.speed = base.speed * (hasUpgrade(e.team, 'swift_boots') ? BOOTS_SPEED : 1);
+  }
   if (e.utype === 'villager') {
     e.speed = base.speed * (hasUpgrade(e.team, 'wheelbarrow') ? 1.1 : 1);
     e.carryMax = 10 + (hasUpgrade(e.team, 'wheelbarrow') ? 3 : 0);

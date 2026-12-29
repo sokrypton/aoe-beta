@@ -62,6 +62,7 @@ These are the AI profile's own keys (`AI_LEVELS` in `js/core.js`) plus three str
 | `wallAge` | int 0–2 | age walls start |
 | `wallRadius` | int 3–12 | wall ring radius (tiles) |
 | `maxTowers` | int 0–12 | tower cap |
+| `wizards` | int 0–10 | healers kept from the Castle Age (0: no Monastery) |
 
 **Army and attacks**
 

@@ -28,7 +28,7 @@ function rleDecode(pairs, len){
 
 function serializeGame(){
   return {
-    version: 14, // v14: Fish Traps (map.trap: sparse [tile, owner + 1] — a FISH tile its team laid); v13: a barracks' yard guard (e.guard, on the entity); v12: AI scripts (teamControllers[t].script, AI_STATES scriptSet/scriptDone — js/aiscript.js); v11: scenario trigger script + state (js/triggers.js); v10: the field-squad AI (AI_STATES.squad; camp fields gone) + the exact visible-tile grids and nextProjectileId (a mid-tick-phase save reloads checksum-exact); v9: manual research — per-team teamTechs bitmask replaces auto-applied age-up upgrades (techs researched at their owning buildings); v8: AI information parity — intel memory shape (freshAIIntel: dense strengthByTeam, contact memory) + vision-grid AI spotting changed sim semantics; v7: the exclusive order slot (e.order) replaced moveGoal/guard*/followId/autoScout fields
+    version: 15, // v15: the Monastery and its Wizard; v14: Fish Traps (map.trap: sparse [tile, owner + 1] — a FISH tile its team laid); v13: a barracks' yard guard (e.guard, on the entity); v12: AI scripts (teamControllers[t].script, AI_STATES scriptSet/scriptDone — js/aiscript.js); v11: scenario trigger script + state (js/triggers.js); v10: the field-squad AI (AI_STATES.squad; camp fields gone) + the exact visible-tile grids and nextProjectileId (a mid-tick-phase save reloads checksum-exact); v9: manual research — per-team teamTechs bitmask replaces auto-applied age-up upgrades (techs researched at their owning buildings); v8: AI information parity — intel memory shape (freshAIIntel: dense strengthByTeam, contact memory) + vision-grid AI spotting changed sim semantics; v7: the exclusive order slot (e.order) replaced moveGoal/guard*/followId/autoScout fields
     // The timebase this save's tick-stamps were written on (js/core.js TPS).
     // Tick counts are meaningless on another clock — the loader rejects a
     // mismatch instead of silently running every timer 1.5x fast/slow.
@@ -233,8 +233,8 @@ function applySavedGame(data, opts){
   // fails loudly here instead of misloading silently. v8 (AI intel-memory
   // shape + parity sim semantics) deliberately drops older versions — no
   // back-compat shims, per convention.
-  if (data.version !== 14) {
-    if (window.showMsg) showMsg('Load failed: unsupported save version (' + data.version + ') — this build reads v14 saves only');
+  if (data.version !== 15) {
+    if (window.showMsg) showMsg('Load failed: unsupported save version (' + data.version + ') — this build reads v15 saves only');
     return;
   }
   // Same-timebase gate: every stored tick-stamp (cooldowns, retry timers,
@@ -260,6 +260,7 @@ function applySavedGame(data, opts){
     tick = Math.round(data.tick) || 0;
     if (typeof clearCommandQueue === 'function') clearCommandQueue(); // (the old timeline's queued commands would replay as the loaded game reaches their ticks)
     if (typeof lockstepEpoch !== 'undefined') lockstepEpoch = 'load-' + Date.now(); // a new command timeline (network bookkeeping, not sim): resynced guests clear theirs
+    if (typeof sweepDrawStates !== 'undefined') sweepDrawStates(() => true);   // (kept by unit id: the loaded units are others)
     bumpSimGen(); // tick jumped — invalidate every registered sim cache (js/core.js)
     camX = data.camX || 0;
     camY = data.camY || 0;

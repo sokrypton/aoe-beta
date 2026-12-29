@@ -72,6 +72,9 @@ function detEntityHash(e){
   h = detMix(h, e.gatherCooldown || 0);
   h = detMix(h, e.garrisonedIn == null ? -1 : e.garrisonedIn);
   h = detMix(h, e.complete ? 1 : 0);
+  h = detMix(h, e.healId == null ? -1 : e.healId);   // whom a wizard is healing or converting (sim-read)
+  h = detMix(h, e.castT || 0); h = detMix(h, e.recharge || 0);   // his converting clock and his recharge (sim-read)
+  if (e.tamers) for (const id of e.tamers) h = detMix(h, id);   // the wizards the tamed dragon answers to (sim-read)
   h = detMix(h, e.setup || 0);   // a trebuchet's set-up clock (sim-read: gates its moving and its shooting)
   h = detMix(h, e.rampT || 0);   // a Barge's ramp: the one on it (sim-read: gates its ramp, its sailing, who goes next)
   if (e.guard) { const g = e.guard; h = detMixFloat(h, g.x); h = detMixFloat(h, g.y); h = detMix(h, g.tgt == null ? -1 : g.tgt); h = detMix(h, g.cd); h = detMix(h, g.scan); }   // a barracks' yard guard (sim-read)
@@ -214,7 +217,7 @@ function detEntityHash(e){
 const DET_HASHED_KEYS = new Set([
   'id','type','btype','utype','team','x','y','hp','task','target','buildTarget','guard',
   'garrisonTarget','path','moveT','progress','carrying','carryType','atkCooldown',
-  'gatherCooldown','garrisonedIn','complete','research','leashCooling','atk','range',
+  'gatherCooldown','healId','castT','recharge','tamers','garrisonedIn','complete','research','leashCooling','atk','range',
   'speed','carryMax','maxHp','exhausted','farmMax','trainTick','buildProgress','workTick',
   'curWorkers','lastWorkers','repairAccum','rallyX','rallyY','rallyTargetId','queue',
   'garrison','buildQueue','locked','rallyResourceType','gatherX','gatherY',
@@ -236,6 +239,7 @@ const DET_UNHASHED_KEYS = new Set([
   'homeX','homeY',        // animal wander anchor (set once to spawn pos, deterministic)
   'breathTick','breathX','breathY', // the dragon's flame for the renderers (the sim never reads them)
   'eatingGrass',          // = eatTicks > 0 that tick (the renderer's grazing pose)
+  'lastDropTick',         // when a load last came in (sets a camp's drawing to work; the sim never reads it)
   'lastHitTick',          // the minimap's hit blink (the sim reads lastEnemyHitTick/lastMeleeHitTick)
   'isOpen',               // = gateProgress > 0.5, recomputed every tick (loop.js) from hashed gateProgress
 ]);

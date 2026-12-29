@@ -84,8 +84,14 @@ window.SPRITE_CELLS = {
   // ---- row 11: the Dock's Sails (the sail alone); the ferry rowed and under sail; the Barge; the Fish Trap; a school of
   // fish; the Sailboat (the Fishing Ship after Sails: the boat under sail, no net — it carries soldiers too); a Forage Bush
   'up-sails':[0,11], ferry:[1,11], 'ferry-sails':[2,11], barge:[3,11], fishtrap:[4,11], fish:[5,11], 'fishingship-sails':[6,11], berries:[7,11],
-  // ---- row 12: the map's resources as themselves (a tile's selection card); a boat's Board / Ashore (cols 5-7 spare)
-  tree:[0,12], goldmine:[1,12], stonemine:[2,12], 'boat-in':[3,12], 'boat-out':[4,12], seadragon:[5,12],
+  // ---- row 12: the map's resources as themselves (a tile's selection card); a boat's Board / Ashore; the Monastery and its Wizard
+  tree:[0,12], goldmine:[1,12], stonemine:[2,12], 'boat-in':[3,12], 'boat-out':[4,12], seadragon:[5,12], MONASTERY:[6,12], wizard:[7,12],
+  // ---- row 13: the Monastery's research, then the later ages' buildings (row 14 too)
+  'up-enchanted_robe':[0,13], 'up-swift_boots':[1,13], 'up-spellbook':[2,13], 'up-crystal_orb':[3,13],
+  // …and what the later ages build (AGE_ICON_VARIANTS, js/ui.js; an age with no cell of its own looks as the one before)
+  'HOUSE-feudal':[4,13], 'HOUSE-castle':[5,13], 'MILL-feudal':[6,13], 'MILL-castle':[7,13],
+  'BARRACKS-feudal':[0,14], 'BARRACKS-castle':[1,14], 'DOCK-feudal':[2,14], 'DOCK-castle':[3,14],
+  'LCAMP-feudal':[4,14], 'MCAMP-feudal':[5,14], 'SWALL-castle':[6,14], 'SGATE-castle':[7,14],
   // research SCROLL roll caps (baked from scroll-ui.png): a vertical-cylinder roll
   // for the horizontal bottom-bar band (L/R caps, right one mirrored), and the
   // same roll rotated 90° for the vertical rail band (top/bottom caps). The paper
@@ -93,7 +99,7 @@ window.SPRITE_CELLS = {
   // so no paper cell is needed. Replaces the standalone scroll PNGs.
   'scroll-roll':[6,9], 'scroll-roll-h':[7,9],
 };
-// Sheet grid: 8 columns x 13 rows of 256px cells. background-size scales the
+// Sheet grid: 8 columns x 15 rows of 256px cells. background-size scales the
 // sheet so one cell fills the element, so position is a fraction col/(COLS-1),
 // row/(ROWS-1) — i.e. EVERY cell's position shifts when a row is added.
 // Growing the sheet must therefore change nothing but these two numbers, so the
@@ -101,7 +107,7 @@ window.SPRITE_CELLS = {
 // --cell-<key> per cell. CSS that can't carry an .icon-<key> class (::before /
 // ::after, e.g. the research scroll's roll caps) uses var(--cell-<key>) and
 // never a literal percentage.
-const SHEET_COLS = 8, SHEET_ROWS = 13;
+const SHEET_COLS = 8, SHEET_ROWS = 15;
 (function(){
   let vars = `--sprite-bg-size:${SHEET_COLS * 100}% ${SHEET_ROWS * 100}%;`, rules = '';
   for (const k in SPRITE_CELLS) {
@@ -320,7 +326,7 @@ document.body.insertAdjacentHTML('afterbegin', `
 
     <div class="help-section">
       <h4>Advance Through the Ages</h4>
-      <p>You start in the <b>Dark Age</b> and advance at your <b>Town Center</b>. The <b>Feudal Age</b> (500 food) unlocks spearmen, archers, scouts, watch towers, stone walls and the Market; the <b>Castle Age</b> (800 food, 200 gold) unlocks knights and rams.</p>
+      <p>You start in the <b>Dark Age</b> and advance at your <b>Town Center</b>. The <b>Feudal Age</b> (500 food) unlocks spearmen, archers, scouts, watch towers, stone walls and the Market; the <b>Castle Age</b> (800 food, 200 gold) unlocks knights, rams, Castles and Monasteries.</p>
       <p>Each age also opens technologies, researched at the building they belong to: farming at the Mill, wood-cutting at the Lumber Camp, mining at the Mining Camp, the Wheelbarrow at the Town Center, and weapons, armor and walls at the Barracks.</p>
     </div>
 
@@ -337,6 +343,7 @@ document.body.insertAdjacentHTML('afterbegin', `
       <div class="help-row">${hi('knight')}<span>Knight &mdash; strong, fast cavalry, trained at the Castle; watch out for spearmen</span></div>
       <div class="help-row">${hi('militia')}<span>Militia &mdash; a solid all-rounder, with bonus damage against buildings</span></div>
       <div class="help-row">${hi('ram')}<span>Ram &mdash; smashes buildings and walls and shrugs off arrows, but is helpless in melee (Castle Age). Foot soldiers can ride inside: select them and tap your ram.</span></div>
+      <div class="help-row">${hi('wizard')}<span>Wizard &mdash; unarmed; heals your wounded units nearby, trained at the Monastery (Castle Age). Right-click or tap a wounded unit to send him to it, or an enemy unit to turn it to your side (he then needs time to gather his power). The Monastery researches his upgrades: health, speed, power and reach. Several together can tame the dragon.</span></div>
       <p>Mix your army! One unit type alone gets countered.</p>
     </div>
 

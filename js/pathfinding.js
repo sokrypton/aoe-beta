@@ -200,7 +200,7 @@ function walkable(x,y,ignore,ignoreUnits){
         // cycles.
         // (A parked ram or a stopped trade cart too — not one trading at a Market, cartAtMarket: the dodge's own rule — one
         // idling by a gate slowed the town's traffic through it threefold.)
-        let idleSoldier=(MILITARY.has(blocker.utype)||blocker.utype==='ram'||(blocker.utype==='tradecart'&&!cartAtMarket(blocker)))&&
+        let idleSoldier=(MILITARY.has(blocker.utype)||blocker.utype==='ram'||blocker.utype==='wizard'||(blocker.utype==='tradecart'&&!cartAtMarket(blocker)))&&
           !blocker.target&&!blocker.task&&blocker.path.length===0&&blocker.stance!=='standground';
         // A villager WORKING in place (farming/gathering/building) is pure
         // pass-through for same-side traffic, AoE2-style — never displaced,
@@ -316,10 +316,11 @@ function tilePassable(x,y,ignore,walkerGiven){
 // ends up on an adjacent tile, ranged (its range) stops out in an arc. Distinct
 // approach directions land on distinct in-range tiles, so a group distributes
 // itself around the target with no per-unit-type logic and no forced ring.
+// avoid: a per-tile mask of ground the way must not enter (a scout's danger, scoutDanger).
 // bestEffort: when the goal turns out to be unreachable, return the path to the
 // closest tile the search DID reach instead of []. Opt-in — every other caller
 // relies on the empty path to mean "no route, give up".
-function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort){
+function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid){
   sx=Math.round(sx);sy=Math.round(sy);ex=Math.round(ex);ey=Math.round(ey);
   if(ex<0)ex=0;if(ey<0)ey=0;if(ex>=MAP)ex=MAP-1;if(ey>=MAP)ey=MAP-1;
   let sd=stopDist||0, sd2=sd*sd;
@@ -422,7 +423,7 @@ function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort){
   // walkable() per tile, asked once a search (a tile is a neighbour of up to 8 expansions; nothing it reads changes
   // mid-search): stamped by gen. Off the map it's asked straight — never aliased onto a real tile.
   if(!_pfWalkGen||_pfWalkGen.length!==N){_pfWalkGen=new Int32Array(N);_pfWalk=new Uint8Array(N);}
-  const walk=(x,y)=>{if(x<0||y<0||x>=MAP||y>=MAP)return false;const k=x+y*MAP;if(_pfWalkGen[k]!==gen){_pfWalkGen[k]=gen;_pfWalk[k]=walkable(x,y,ignore)?1:0;}return _pfWalk[k]===1;};
+  const walk=(x,y)=>{if(x<0||y<0||x>=MAP||y>=MAP)return false;const k=x+y*MAP;if(_pfWalkGen[k]!==gen){_pfWalkGen[k]=gen;_pfWalk[k]=walkable(x,y,ignore)&&!(avoid&&avoid[k])?1:0;}return _pfWalk[k]===1;};
   // The start may sit off the map (its key then outside the arrays): its coords, g and h are kept here, never read back.
   const sk=sx+sy*MAP, sh=heur(sx,sy);
   G[sk]=0;H[sk]=sh;P[sk]=-1;S[sk]=0;open[0]=sk;nOpen=1;setF(0,sh);OG[sk]=gen;
@@ -535,24 +536,26 @@ function straightWalkClear(e,x,y){ return lineWalkClear(e,e.x,e.y,x,y,true); }
 // legs instead: from each leg start, the farthest of the following waypoints it can see along a clear line (at most
 // SMOOTH_AHEAD on — that bounds the line checks a re-plan pays). The goal is always kept.
 const SMOOTH_AHEAD = 10;
-function smoothPath(e,path){
+function smoothPath(e,path,avoid){
   if(path.length<2)return path;
   const out=[]; let ax=e.x, ay=e.y, i=0;
   while(i<path.length){
     let j=i;
-    for(let k=i+1;k<path.length&&k<=i+SMOOTH_AHEAD&&lineWalkClear(e,ax,ay,path[k].x,path[k].y);k++)j=k;
+    for(let k=i+1;k<path.length&&k<=i+SMOOTH_AHEAD&&lineWalkClear(e,ax,ay,path[k].x,path[k].y)&&!(avoid&&lineEnters(avoid,ax,ay,path[k].x,path[k].y));k++)j=k;
     out.push(path[j]); ax=path[j].x; ay=path[j].y; i=j+1;
   }
   return out;
 }
-function setUnitPath(e,path){
+// Does the straight line from (ax,ay) to (bx,by) enter a tile the mask marks?
+function lineEnters(mask,ax,ay,bx,by){ return !walkLineTiles(ax,ay,bx,by,(x,y)=>!mask[x+y*MAP]); }
+function setUnitPath(e,path,avoid){
   // A path is planned from the unit's ROUNDED tile; a unit pressed off its tile centre (against the tree it was
   // chopping) can find the straight line from where it really stands clipping a corner that tile-to-tile step clears —
   // the walker then refuses the first step every retry, forever (stuck-watchdog). Step back to its own centre first.
   // (Judged on the SMOOTHED first leg — the one actually walked: a raw first hop clips corners the smoothed leg clears,
   // and a re-pathing chaser was yanked back to its centre every re-plan. Terrain only: a unit in the way is the
   // walker's to wait out, not a reason to back up.)
-  let sp=smoothPath(e,path);
+  let sp=smoothPath(e,path,avoid);
   if(sp.length){ const cx=Math.round(e.x), cy=Math.round(e.y);
     if((e.x!==cx||e.y!==cy)&&!(sp[0].x===cx&&sp[0].y===cy)&&!lineWalkClear(e,e.x,e.y,sp[0].x,sp[0].y,true)&&lineWalkClear(e,e.x,e.y,cx,cy,true))
       sp=[{x:cx,y:cy}].concat(sp); }

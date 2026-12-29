@@ -346,6 +346,10 @@ function drawParticles() {
       X.globalAlpha = Math.min(1, p.life / 10); X.fillStyle = p.color; X.strokeStyle = '#000'; X.lineWidth = 0.8;
       X.beginPath(); X.moveTo(sx + c * r, sy + s2 * r); X.lineTo(sx - s2 * r * 0.8, sy + c * r * 0.8); X.lineTo(sx - c * r * 0.9, sy - s2 * r * 0.7); X.lineTo(sx + s2 * r * 0.6, sy - c * r); X.closePath(); X.fill(); X.stroke();
     }
+    else if (p.type === 'leaf') {
+      X.globalAlpha = Math.min(1, p.life / 10); X.fillStyle = p.color; X.strokeStyle = '#000'; X.lineWidth = 0.7;
+      X.beginPath(); X.ellipse(sx, sy, p.size, p.size * 0.55, p.spin, 0, Math.PI * 2); X.fill(); X.stroke();
+    }
     else if (p.type === 'blood') {
       X.fillStyle = p.color;
       if (pz <= 0.01) {
@@ -468,7 +472,50 @@ function drawProjectileShadows(){
   X.restore();
 }
 
+// ---- The swoosh a trebuchet's stone leaves, both views: one ribbon from the sling's swing, up along the lob to the
+// stone, fading with how long since the stone went by (SWOOSH: tiles of its flight), running out after it lands. Only
+// where the ground under it is in sight: out of the fog it points back at the thrower without giving its place away.
+// V: the view's { shot (its projEnds view), ahead, P(x, y, h px) → on screen }.
+const SWOOSH = 11, SWOOSH_W = 9, _swooshes = new Map();   // shot id → { p, over: tiles flown on since it landed }
+let _swooshAt = 0, _slingPath = null;
+// the stone's way round in the sling to its release: [forward, up, tiles before it] in the machine's art px
+function slingPath(){
+  if (_slingPath) return _slingPath; const out = [], N = 9, rof = UNITS.trebuchet.rof;
+  for (let i = 0; i < N; i++) { const st = trebParts('#000000', { ...trebShot(TREB_THROW * (0.62 + 0.38 * i / (N - 1)) / rof), stone: true }).find(q => q.ball && q.r === TREB_STONE); if (st) out.push([st.ball[0], st.ball[1]]); }
+  let d = 0; const T = HALF_TW * Math.SQRT2; for (let i = out.length - 1; i >= 0; i--) { if (i < out.length - 1) d += Math.hypot(out[i][0] - out[i + 1][0], out[i][1] - out[i + 1][1]) * TREB_K * UNIT_SCALE / T; out[i][2] = d; }
+  return _slingPath = out;
+}
+function drawSwooshes(V){
+  const dt = Math.max(0, Math.min(10, animTick - _swooshAt)); _swooshAt = animTick; const live = new Set();
+  for (const p of projectiles) if (isStoneShot(p)) { live.add(p.id); const s = _swooshes.get(p.id); if (s) s.p = p; else _swooshes.set(p.id, { p, over: 0 }); }   // (a rewind makes every shot anew)
+  if (!_swooshes.size) return;
+  const q = {}, seen = (x, y) => { const u = Math.round(x), v = Math.round(y); return v >= 0 && v < MAP && u >= 0 && u < MAP && fog[v][u] === 2; };
+  X.save(); X.lineJoin = 'round';
+  for (const [id, s] of _swooshes) {
+    if (!live.has(id) && (s.over += dt * PROJECTILE_TILES_PER_TICK * TPS / 30) > SWOOSH) { _swooshes.delete(id); continue; }
+    const p = s.p, D = Math.max(0.5, p.totalDist), head = live.has(id) ? projProg(p, V.ahead) * D : D, now = head + s.over, runs = [[]];
+    // a point of it: where on screen, how fresh (0..1), its breadth there
+    const add = (x, y, h, at) => { const f = 1 - (now - at) / SWOOSH, a = f > 0 && seen(x, y) && V.P(x, y, h); if (!a || a.behind) { if (runs[runs.length - 1].length) runs.push([]); return; }
+      const b = V.P(x, y, h + 8), c = V.P(x + 0.1, y - 0.1, h), px = Math.max(Math.hypot(b.sx - a.sx, b.sy - a.sy) / 8, Math.hypot(c.sx - a.sx, c.sy - a.sy) / (0.2 * HALF_TW)); runs[runs.length - 1].push([a.sx, a.sy, f, SWOOSH_W * px * (0.25 + 0.75 * f), at]); };
+    projAt(p, 0, V.shot, q); const [F] = projEnds(p, V.shot), L = Math.hypot(q.gx, q.gy) || 1, ux = q.gx / L, uy = q.gy / L, S = slingPath(), end = S[S.length - 1], k = TREB_K * UNIT_SCALE, T = HALF_TW * Math.SQRT2;
+    for (const [fw, up, d] of S.slice(0, -1)) add(F[0] + ux * (fw - end[0]) * k / T, F[1] + uy * (fw - end[0]) * k / T, F[2] + (up - end[1]) * k * V.shot.hk, -d);
+    const n = Math.max(2, Math.ceil(head * 2)), stop = Math.max(0, head - (live.has(id) ? 0.08 : 0));   // (it ends inside the stone)
+    for (let i = 0; i <= n; i++) { const at = stop * i / n; projAt(p, at / D, V.shot, q); add(q.x, q.y, q.h, at); }
+    for (const R of runs) if (R.length > 1) swoosh(R);
+  }
+  X.restore();
+}
+// One stretch of it: a tapering band and two thin streaks riding in it, each point as faint as it is old
+function swoosh(R){
+  for (let k = 0; k < 5; k++) R = R.map((p, i) => { const u = R[i - 1], v = R[i + 1]; return !u || !v || p[4] < -1.6 || p[4] > 1.6 ? p : [(u[0] + 2 * p[0] + v[0]) / 4, (u[1] + 2 * p[1] + v[1]) / 4, p[2], p[3], p[4]]; });   // (out of the sling in one bend)
+  const a = R[0], z = R[R.length - 1], dx = z[0] - a[0], dy = z[1] - a[1], l2 = dx * dx + dy * dy || 1, N = R.map((p, i) => { const u = R[Math.max(0, i - 1)], v = R[Math.min(R.length - 1, i + 1)], x = v[0] - u[0], y = v[1] - u[1], l = Math.hypot(x, y) || 1; return [-y / l, x / l]; });
+  const ink = (c, k) => { const g = X.createLinearGradient(a[0], a[1], z[0], z[1]); let last = 0; for (const p of R) { last = Math.max(last, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)); g.addColorStop(last, `rgba(${c},${(k * p[2] ** 1.2).toFixed(3)})`); } return g; };
+  const band = (off, w, fill) => { X.beginPath(); R.forEach((p, i) => X[i ? 'lineTo' : 'moveTo'](p[0] + N[i][0] * p[3] * (off + w), p[1] + N[i][1] * p[3] * (off + w))); for (let i = R.length - 1; i >= 0; i--) X.lineTo(R[i][0] + N[i][0] * R[i][3] * (off - w), R[i][1] + N[i][1] * R[i][3] * (off - w)); X.closePath(); X.fillStyle = fill; X.fill(); };
+  band(0, 1, ink('250,240,214', 0.6)); band(0.55, 0.13, ink('255,255,255', 0.85)); band(-0.45, 0.1, ink('255,255,255', 0.7));
+}
+
 function drawProjectiles() {
+  drawSwooshes({ shot: PROJ_2D, ahead: projAhead2D(), P: (x, y, h) => { const s = mapToScreen(x, y); return { sx: s.sx, sy: s.sy + HALF_TH - h }; } });
   X.save();
   const ahead = projAhead2D(), o = _po, q = _pq, scr = o2 => { const s = mapToScreen(o2.x, o2.y); return [s.sx, s.sy + HALF_TH - o2.h]; };
   projectiles.forEach(p => {
@@ -478,18 +525,18 @@ function drawProjectiles() {
     if (isOffscreen(sx, sy, 40)) return;
     // Its screen tangent: the ground run (iso) against the climb — it points along its true path, launch to impact
     const isoG = toIso(o.gx, o.gy), screenAngle = Math.atan2(isoG.iy - o.dh, isoG.ix), ca = Math.cos(screenAngle), sa = Math.sin(screenAngle), px2 = -sa, py2 = ca;
-    // the air it parts: a short trail back along the arc it came by, fading (a stone's wider, dustier); an arrow's from
+    if (isStoneShot(p)) { drawStoneShot(p, sx, sy, prog); return; }
+    // the air it parts: a short trail back along the arc it came by, fading, from
     // its nock, the 14px shaft back along the path in prog (by the tangent's screen length a unit)
-    const stone = isStoneShot(p), D = Math.max(0.5, p.totalDist), step = (stone ? 0.32 : 0.28) / D, n = stone ? 6 : 4, scrLen = Math.hypot(isoG.ix, isoG.iy - o.dh), T1 = HALF_TW * Math.SQRT2,
+    const D = Math.max(0.5, p.totalDist), step = 0.28 / D, n = 4, scrLen = Math.hypot(isoG.ix, isoG.iy - o.dh), T1 = HALF_TW * Math.SQRT2,
       // (as long as it looks from here: shorter flying up or down the screen)
-      LEN = ARROW_LEN_2D * Math.max(0.35, Math.min(1, scrLen / (Math.hypot(o.gx * T1, o.gy * T1, o.dh) || 1))), tail = stone ? 0 : LEN / Math.max(1, scrLen);
-    let prev = [sx - ca * (stone ? 0 : LEN), sy - sa * (stone ? 0 : LEN)];
+      LEN = ARROW_LEN_2D * Math.max(0.35, Math.min(1, scrLen / (Math.hypot(o.gx * T1, o.gy * T1, o.dh) || 1))), tail = LEN / Math.max(1, scrLen);
+    let prev = [sx - ca * LEN, sy - sa * LEN];
     X.lineCap = 'round';
     for (let i = 1; i <= n; i++) { const pr = prog - tail - i * step; if (pr <= 0) break;
       projAt(p, pr, PROJ_2D, q); const pt = scr(q), f = 1 - i / (n + 1);
-      X.strokeStyle = stone ? 'rgba(222,212,190,' + (0.5 * f) + ')' : 'rgba(255,255,255,' + (0.4 * f) + ')'; X.lineWidth = (stone ? 4.5 : 1.8) * f + 0.4;
+      X.strokeStyle = 'rgba(255,255,255,' + (0.4 * f) + ')'; X.lineWidth = 1.8 * f + 0.4;
       X.beginPath(); X.moveTo(prev[0], prev[1]); X.lineTo(pt[0], pt[1]); X.stroke(); prev = pt; }
-    if (stone) { drawStoneShot(p, sx, sy, prog); return; }
 
     // (its feathers: an archer's, once the team has Fletching; a tower's or Town Center's fly bare)
     const sn = p.attackerSnap, fl = sn && sn.utype === 'archer' && hasUpgrade(sn.team, 'fletching'), k = UNIT_SCALE, R = arrowParts([-ca * LEN / k, -sa * LEN / k], [0, 0], fl), ol = 2.2 / k;

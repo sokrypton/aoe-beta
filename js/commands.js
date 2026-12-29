@@ -476,6 +476,8 @@ function assignAttack(u, target){
 //   {kind:'escort', id, x, y}        guard a moving unit (zone rides on it;
 //                                    x/y = this escort's ring offset)
 //   {kind:'scout'}                   auto-explore, ignores combat
+//   {kind:'heal', id}                a wizard to a wounded unit, till it is whole (updateWizard)
+//   {kind:'convert', id}             a wizard to an enemy unit, till it is his side's (wizardConvert)
 // TEAM-AGNOSTIC by construction (no isHumanTeam/myTeam in here): the human
 // command executors and js/ai.js both call this. Stance stays the unit's
 // REACTION POLICY (STANCES, js/logic.js) — orders say WHAT, stance HOW.
@@ -496,7 +498,7 @@ function execTrap(team, unitIds, tx, ty){
     return true; }   // (one boat a trap)
   return false;
 }
-const ORDER_KINDS = new Set(['move','follow','guard','guardBuilding','escort','scout','unload','trap','pickup']);   // (unload: a ferry sails to the shore at x/y and puts its people ashore there — boatUnload)
+const ORDER_KINDS = new Set(['move','follow','guard','guardBuilding','escort','scout','unload','trap','pickup','heal','convert']);   // (unload: a ferry sails to the shore at x/y and puts its people ashore there — boatUnload)
 const GUARD_ORDER_KINDS = new Set(['guard','guardBuilding','escort']);
 function issueOrder(e, order){
   if (order != null && !ORDER_KINDS.has(order.kind)) return false;
@@ -797,6 +799,7 @@ function execUnitCommand(cmd){
   // (its own sites — and any planted farm run out: anyone's to replant)
   if (buildTarget && (buildTarget.type !== 'building' || (buildTarget.team !== myTeam && !(buildTarget.btype === 'FARM' && farmOpenTo(buildTarget, myTeam))))) buildTarget = null;
   let followTarget = cmd.followId != null ? entitiesById.get(cmd.followId) : null;
+  const wounded = followTarget;   // (an ally's too: a wizard's to heal)
   if (followTarget && (followTarget.hp <= 0 || followTarget.team !== myTeam)) followTarget = null;
   // Alt + right-click on an own shelter (villagers go in: the town bell's walk) / a right-click on an own drop site
   // (loaded villagers bank there — the nearest site that takes it — and go back to their work)
@@ -868,7 +871,7 @@ function execUnitCommand(cmd){
   // together instead of trickling in fastest-first. Solo orders run free.
   let groupSpeed = movers.length > 1
     ? Math.min(...movers.map(m => m.speed || 1)) : undefined;
-  let farmsFullTeam = null;
+  let farmsFullTeam = null, casters = 0, spent = null;   // (wizards sent to convert; one still gathering his power)
   movers.forEach(s => {
     s.groupSpeed = groupSpeed;
     const work = s.task === 'return' ? s.prevTask : s.task, wx = s.gatherX, wy = s.gatherY;   // (a drop-off goes back to it)
@@ -906,6 +909,7 @@ function execUnitCommand(cmd){
     if (enterAt && canGarrisonIn(enterAt, s.team, s)) {   // (the bell's walk-to-shelter: enterGarrison seats it on arrival)
       s.target = null; s.task = 'garrison'; s.garrisonTarget = enterAt.id; pathToBuilding(s, enterAt); return;
     }
+    if (s.utype === 'wizard' && canHeal(s, wounded)) { s.target = null; s.task = null; clearUnitPath(s); issueOrder(s, { kind: 'heal', id: wounded.id }); return; }
     if (dropAt && s.utype === 'villager' && s.carrying > 0 && dropAccepts(dropAt, s.carryType)) {
       s.target = null; s.task = 'return'; clearUnitPath(s);
       if (GATHER_TASKS[work] && GATHER_TASKS[work].resource === s.carryType) { s.prevTask = work; s.gatherX = wx; s.gatherY = wy; }
@@ -918,6 +922,15 @@ function execUnitCommand(cmd){
       s.target = null; s.task = 'garrison'; s.garrisonTarget = ramTarget.id;
       if (ramTarget.team === s.team && !selected.includes(ramTarget)) holdCarrier(ramTarget);   // (not one ordered along with them)
       pathToBoard(s, ramTarget);
+      return;
+    }
+    // A wizard sent at an enemy: he converts it — or, one he can't, or his power spent, keeps back behind the fight
+    if (s.utype === 'wizard' && target && !isHarmlessAnimal(target)) {
+      s.target = null; s.task = null; clearUnitPath(s);
+      if (canConvert(s, target)) { if (!s.recharge) { casters++; issueOrder(s, { kind: 'convert', id: target.id }); return; } if (!spent || s.recharge < spent.recharge) spent = s; }
+      if (target.utype === 'dragon' && target.team === GAIA_TEAM && !canTame(target)) feedbackFor(s.team, () => showMsg('The dragon can’t be tamed now: let it rest'));
+      const c = target.type === 'building' ? footprintCenter(target) : target, dx = s.x - c.x, dy = s.y - c.y, d = simHypot(dx, dy), R = wizardCastReach(s.team);
+      if (d > R) issueMoveOrder(s, Math.round(c.x + dx / d * R), Math.round(c.y + dy / d * R));
       return;
     }
     if (s.utype === 'tradecart') {
@@ -1113,6 +1126,7 @@ function execUnitCommand(cmd){
       }
     }
   });
+  if (!casters && spent) feedbackFor(spent.team, () => showMsg(`The Wizard is gathering his power: ${Math.ceil(spent.recharge / TPS / GAME_SPEED)} s`));
   if (farmsFullTeam !== null)
     feedbackFor(farmsFullTeam, () => showMsg('Farms full: ' + FARM_MAX_FARMERS + ' farmers per farm. Build another farm.'));
 }
@@ -1206,6 +1220,7 @@ function dispatchBuilders(vils, target){
     v.buildQueue.push(target.id);
     if (v.task !== 'build' || !v.buildTarget) {
       v.task = 'build'; v.buildTarget = target.id; v.target = null; v.savedTask = null;
+      clearGatherTarget(v);   // (his old tree is anyone's again — his too, once a camp is up beside it)
       pathToBuilding(v, target);
     }
   });

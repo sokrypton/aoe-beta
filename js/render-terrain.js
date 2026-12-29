@@ -646,14 +646,7 @@ function drawGround(minX, maxX, minY, maxY){
   // the veil: a shrouded wood's are dimmed with it. A felled tree's: under its stump, and along it as it goes down and lies.
   X.fillStyle = SHADOW_FILL; X.beginPath();
   const oval = (sx, cy, ax, ay) => { X.moveTo(sx + ax, cy); X.ellipse(sx, cy, ax, ay, 0, 0, Math.PI * 2); };
-  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) { if (!fog[y] || !fog[y][x]) continue; const t = seenTile(x, y); if (!t || t.t !== TERRAIN.FOREST || t.res <= 0) continue;
-    const p = mapToScreen(x, y), k = treeSize(x, y);
-    if (t.res > 60) { const h1 = tileHash(x, y, 1), h2 = tileHash(x, y, 2), r = 0.54 * k * (0.9 + tileHash(x, y, 4) * 0.2) * Math.SQRT2;   // (its crown's reach; where its trunk stands: drawTreeEntity's nudge)
-      oval(Math.round(p.sx) + Math.round((h1 - h2) * 0.2 * HALF_TW), Math.round(p.sy) + HALF_TH + Math.round((h1 + h2 - 1) * 0.2 * HALF_TH), r * HALF_TW, r * HALF_TH); continue; }
-    const sx = Math.round(p.sx), cy = Math.round(p.sy) + HALF_TH, ft = treeFellTicks.get(x + ',' + y), u = ft === undefined ? 1 : Math.min(1, (tick - ft) / T30(40));
-    oval(sx, cy, 0.14 * k * Math.SQRT2 * HALF_TW, 0.14 * k * Math.SQRT2 * HALF_TH);
-    if (t.res > 20 || u < 1) for (const [a, along, across] of felledTreeShadow(k, u, 1.15)) oval(sx + a * Math.SQRT2 * HALF_TW, cy, along * Math.SQRT2 * HALF_TW, across * Math.SQRT2 * HALF_TH);   // (it falls toward screen right: along (1, −1) on the ground)
-  }
+  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) { if (!fog[y] || !fog[y][x]) continue; const t = seenTile(x, y); if (!t || t.t !== TERRAIN.FOREST || t.res <= 0) continue; treeShadow(t, x, y, oval); }
   X.fill();
   // What stands in the shroud goes under its veil. With hills, in two layers — level ground and its veil first, then
   // the hills and theirs: a hill rises over the level ground behind it, so its tiles must go down after that veil
@@ -723,14 +716,23 @@ function barkFill(shape, x, w, top, foot, darken){
   X.fillStyle = 'rgba(22,10,16,0.32)'; X.fillRect(x + w * 0.28, top, w * 3, foot - top + 6);
   X.restore();
 }
-function drawStump(sx, cy, s, darken = false) {
-  const top = cy - 7.5 * s, w = 3.2 * s, foot = 5.2 * s;
-  const shape = () => { X.moveTo(sx - foot, cy + 1.5 * s); X.quadraticCurveTo(sx - w, cy - s, sx - w, top); X.lineTo(sx + w, top);
-    X.quadraticCurveTo(sx + w, cy - s, sx + foot, cy + 1.5 * s); X.quadraticCurveTo(sx, cy + 4 * s, sx - foot, cy + 1.5 * s); X.closePath(); };
-  X.lineJoin = 'round'; X.strokeStyle = '#000'; X.lineWidth = 2.4; X.beginPath(); shape(); X.stroke();
-  barkFill(shape, sx, w, top, cy, darken);
-  X.beginPath(); X.ellipse(sx, top, w, 1.7 * s, 0, 0, Math.PI * 2);
-  X.fillStyle = darken ? darkenColor(TREE_CUT) : TREE_CUT; X.fill(); X.lineWidth = 1; X.stroke();
+// What stays of a cut tree: its own trunk's foot (treeTrunk) up to the break, as thick as it stood, its cut top pale
+function drawStump(sx, cy, kw, kh, darken = false) {
+  X.save(); X.translate(sx, cy); X.scale(kw, kh);
+  const { by, neck, tw, stump } = treeTrunk(0, 0);
+  X.lineJoin = 'round'; X.strokeStyle = '#000'; X.lineWidth = 2.6; X.beginPath(); stump(); X.stroke();
+  barkFill(stump, 0, tw, by, 0, darken);
+  X.beginPath(); X.ellipse(0, by, neck, 1.3, 0, 0, Math.PI * 2);
+  X.fillStyle = darken ? darkenColor(TREE_CUT) : TREE_CUT; X.fill(); X.lineWidth = 1; X.stroke(); X.restore();
+}
+// A trunk's outlines, its foot at (sx, cy): whole; its foot alone, under the break (by), the stump; what is over it, the
+// felled piece — one silhouette cut in two. neck: its half width at the break.
+function treeTrunk(sx, cy){
+  const tw = TREE_TRUNK_R * TREE_PX, th = TREE_TRUNK_H * TREE_HPX, foot = tw * 1.55, neck = tw * 0.88, by = cy - TREE_STUMP_H * TREE_HPX;
+  const up = y => { X.moveTo(sx - foot, cy + 1); X.quadraticCurveTo(sx - tw * 0.95, cy - 3, sx - neck, by); X.lineTo(sx - neck, y); X.lineTo(sx + neck, y);
+    X.lineTo(sx + neck, by); X.quadraticCurveTo(sx + tw * 0.95, cy - 3, sx + foot, cy + 1); X.quadraticCurveTo(sx, cy + tw * 0.9 + 1, sx - foot, cy + 1); X.closePath(); };
+  return { tw, th, foot, neck, by, whole: () => up(cy - th), stump: () => up(by),
+    over: () => { X.moveTo(sx - neck, by); X.lineTo(sx - neck, cy - th); X.lineTo(sx + neck, cy - th); X.lineTo(sx + neck, by); X.ellipse(sx, by, neck, 1.3, 0, 0, Math.PI); X.closePath(); } };
 }
 
 // One lit mass of puffs ({px, py, r}): all of it lit, then the base colour over it shifted (dx, dy) away from the light,
@@ -767,19 +769,29 @@ const TREE_CROWNS = (() => { const K = TREE_CROWN_K / TREE_PX;
     [[10, 0, 3, 0], ...ring(6, 9, -2, 5.6, 0.3), ...ring(5, 7.5, 6, 5.4, 0.9), ...ring(3, 4, 14, 5, 0.2), [4.6, 0, 20, 0]],
     [[11, 0, 0, 0], ...ring(8, 12.5, -2, 5.8, 0.2), ...ring(6, 8.5, 5.5, 5.6, 0.6), [6, 0, 10, 0]]]
     .map(c => c.map(([r, x, y, z]) => [r * K, x * K, y * K + TREE_TRUNK_H, z * K])); })();
+// A cut tree going down, both views, u of the way (0..1): it breaks at its stump's top (its foot stays: the stump) and what
+// is over the break goes over by turn — a slow creak, then its weight takes it — and slides back across the stump (back, tiles; up: onto its top, clear of it):
+// it hits the ground at FELL_HIT, its cut end kicked back by the blow, bounces twice, less and less, and lies propped on the
+// stump about its own square. down: how far over (0..1). k: its size.
+const TREE_CROWN_R = 12 / TREE_PX * TREE_CROWN_K, TREE_STUMP_H = 8 / TREE_HPX, TREE_LIE = Math.acos((TREE_CROWN_R - TREE_STUMP_H) / (TREE_TRUNK_H - TREE_STUMP_H));
+const FELL_TICKS = T30(56), FELL_HIT = 0.68;
+function treeFall(k, u){
+  const w = (u - FELL_HIT) / (1 - FELL_HIT), hop = (a, b, h) => { const q = (w - a) / (b - a); return q > 0 && q < 1 ? 4 * h * q * (1 - q) : 0; };
+  const down = w < 0 ? (u / FELL_HIT) ** 3.6 : 1 - hop(0, 0.6, 0.1) - hop(0.6, 1, 0.03), slid = w < 0 ? 0.7 * down : 1 - 0.3 * (1 - w) ** 3;
+  return { down, up: 0.03 * k * down, turn: TREE_LIE * down, back: Math.max(0.2, (TREE_TRUNK_H - TREE_STUMP_H + TREE_CROWN_R) * k - 1.05) * slid };
+}
 // A tree's green, both views: [hue, lightness] by shade, bluer in the dark ones, warmer in the light, so that trees standing together tell apart
 const TREE_GREENS = [[125, 0.425], [116, 0.465], [106, 0.495]];
 function treeShade(x, y){ return Math.min(2, Math.floor(tileHash(x, y, 9) * 3)); }
 // one tree's body at (sx, cy) (its trunk's foot): crown shape, turn (rad), shade (TREE_GREENS), fogged; part: 'trunk'
 // or 'crown' alone (they sort apart: a unit under the canopy is over the trunk, under the crown), else both;
-// lean: how far the art will be turned on screen (a tree going down), so its light still comes from the upper left
-function drawFullTreeBody(sx, cy, crown, rot, shade, darken = false, part = null, lean = 0){
+// lean: how far the art will be turned on screen (a tree going down), so its light still comes from the upper left; broken:
+// only what is over the break (treeFall), its cut end pale
+function drawFullTreeBody(sx, cy, crown, rot, shade, darken = false, part = null, lean = 0, broken = false){
   const cr = Math.cos(rot), sr = Math.sin(rot), scr = (x, y, z) => { const x1 = x * cr + z * sr, z1 = -x * sr + z * cr; return [sx + (x1 - z1) * HALF_TW, cy + (x1 + z1) * HALF_TH - y * TREE_HPX]; };
   const puffs = TREE_CROWNS[crown].map(([r, x, y, z]) => { const [px, py] = scr(x, y, z); return { px, py, r: r * TREE_PX }; });
   const [hue, L] = TREE_GREENS[shade], green = (f, dh) => darken ? `hsl(${hue + dh},50%,${Math.round(L * f * 36)}%)` : `hsl(${hue + dh},54%,${Math.round(L * f * 100)}%)`;
-  const tw = TREE_TRUNK_R * TREE_PX, th = TREE_TRUNK_H * TREE_HPX, foot = tw * 1.55, neck = tw * 0.88;
-  const trunk = () => { X.moveTo(sx - foot, cy + 1); X.quadraticCurveTo(sx - tw * 0.95, cy - 3, sx - neck, cy - 9); X.lineTo(sx - neck, cy - th); X.lineTo(sx + neck, cy - th);
-    X.lineTo(sx + neck, cy - 9); X.quadraticCurveTo(sx + tw * 0.95, cy - 3, sx + foot, cy + 1); X.quadraticCurveTo(sx, cy + tw * 0.9 + 1, sx - foot, cy + 1); X.closePath(); };
+  const { tw, th, foot, neck, by, whole, over } = treeTrunk(sx, cy), trunk = broken ? over : whole;
   const cloud = ps => { for (const q of ps) { X.moveTo(q.px + q.r, q.py); X.arc(q.px, q.py, q.r, 0, Math.PI * 2); } };
   // one outline round the whole tree (stroked under the fills)
   X.lineJoin = 'round'; X.strokeStyle = '#000'; X.lineWidth = 2.6;
@@ -790,6 +802,7 @@ function drawFullTreeBody(sx, cy, crown, rot, shade, darken = false, part = null
     const under = Math.max(...puffs.map(q => Math.abs(q.px - sx) < q.r ? q.py + Math.sqrt(q.r * q.r - (q.px - sx) ** 2) : cy - th));
     X.save(); X.beginPath(); trunk(); X.clip(); X.fillStyle = 'rgba(22,10,16,0.38)'; X.beginPath(); X.rect(sx - foot, cy - th, foot * 2, under - cy + th); X.ellipse(sx, under, foot, 5, 0, 0, Math.PI * 2); X.fill(); X.restore();
   }
+  if (broken && part !== 'crown') { X.beginPath(); X.ellipse(sx, by, neck, 1.3, 0, 0, Math.PI * 2); X.fillStyle = darken ? darkenColor(TREE_CUT) : TREE_CUT; X.fill(); X.lineWidth = 0.9; X.stroke(); }
   if (part === 'trunk') return;
   leafTones(puffs, green, 1, lean);
 }
@@ -797,8 +810,8 @@ function drawFullTreeBody(sx, cy, crown, rot, shade, darken = false, part = null
 // Tree-body art cache: a forest is hundreds of trees, redrawn again into the behind-occluder clip mask, so each body
 // renders ONCE into an offscreen canvas and is blitted — its size variety a stretch of the blit, sway/fall a rotate
 // about its foot. Keyed by crown × turn (4 steps) × shade × darken × lean (TREE_LEANS) × ceil(ZOOM*dpr): a few dozen,
-// no eviction. lean: how far down it is, in steps — the crown's light is painted for it.
-const TREE_LEANS = 6, TREE_LIE = Math.PI / 2.15;
+// no eviction. lean: 0 standing, else broken off and 1 + how far down it is, in steps — the crown's light is painted for it.
+const TREE_LEANS = 6;
 const _treeArtCache = new Map();
 // A cached art canvas cropped to its painted pixels (a trunk or a crown alone leaves most of the frame empty, and a
 // blit's cost is its area): { canvas, ax, ay (the anchor in logical px), wL, hL }
@@ -812,7 +825,7 @@ function cropArt(cv, scale, ax, ay){
   return { canvas: out, ax: ax - x0 / scale, ay: ay - y0 / scale, wL: out.width / scale, hL: out.height / scale };
 }
 function _treeArt(crown, rotStep, shade, darken, scale, part = null, lean = 0){
-  const key = ((((((crown * 4 + rotStep) * 3 + shade) * 2 + (darken ? 1 : 0)) * 64 + scale) * 3) * (TREE_LEANS + 1) + lean * 3) + (part === 'trunk' ? 1 : part === 'crown' ? 2 : 0);   // (a number: ~2000 lookups a frame)
+  const key = ((((((crown * 4 + rotStep) * 3 + shade) * 2 + (darken ? 1 : 0)) * 64 + scale) * 3) * (TREE_LEANS + 2) + lean * 3) + (part === 'trunk' ? 1 : part === 'crown' ? 2 : 0);   // (a number: ~2000 lookups a frame)
   let a = _treeArtCache.get(key);
   if(a) return a;
   const halfW = 46, above = 104, below = 8; // the body's extent about its foot
@@ -822,7 +835,7 @@ function _treeArt(crown, rotStep, shade, darken, scale, part = null, lean = 0){
   const cx = cv.getContext('2d', { willReadFrequently: true });   // (a CPU canvas: cropArt reads it back — a GPU one stalls ~1 ms a read)
   cx.scale(scale, scale);
   const sv = X; X = cx;
-  try { drawFullTreeBody(halfW, above, crown, rotStep * Math.PI / 2, shade, darken, part, lean / TREE_LEANS * TREE_LIE); } finally { X = sv; }
+  try { drawFullTreeBody(halfW, above, crown, rotStep * Math.PI / 2, shade, darken, part, Math.max(0, lean - 1) / TREE_LEANS * TREE_LIE, lean > 0); } finally { X = sv; }
   a = cropArt(cv, scale, halfW, above);
   _treeArtCache.set(key, a);
   return a;
@@ -836,12 +849,42 @@ if (typeof window !== 'undefined' && window.addEventListener) window.addEventLis
 // part: 'trunk' or 'crown' (render.js sorts them apart), else the whole tree
 // A tree's own size (both views: the art's per-tree noise).
 function treeSize(x, y){ return 1.05 * (0.8 + ((x * 17 + y * 23) % 5) * 0.08); }
-// A felled tree's shadow, u of the way down (0 standing … 1 lying): ovals [how far along the fall from the stump, half
+// A felled tree's shadow, e of the way down (treeFall) (0 standing … 1 lying): ovals [how far along the fall from the stump, half
 // length along it, half width across], in tiles. The fall is toward screen right — along (1, −1)/√2 on the ground — and
 // the shade slides out with the crown, growing long as it nears the ground (as the 3D tree lies: pov3d's fallers).
-function felledTreeShadow(k, u, reach = 0.73){   // (reach: where its crown comes to rest — the 2D's lies longer than the 3D's)
-  const e = u * u, d = reach * k * e, cr = 0.54 * k + (0.34 * k - 0.54 * k) * e;
+function felledTreeShadow(k, e){
+  const d = 0.73 * k * e, cr = 0.54 * k + (0.34 * k - 0.54 * k) * e;
   return e < 0.05 ? [[0, cr, cr]] : [[d, cr, cr], [d / 2 - 0.1 * k, (d + 0.2 * k) / 2, 0.09 * k]];
+}
+// A tree's shadow, standing, going down or lying: oval(sx, cy, half width, half height) for each part of it
+function treeShadow(t, x, y, oval){
+  const p = mapToScreen(x, y), k = treeSize(x, y), h1 = tileHash(x, y, 1), h2 = tileHash(x, y, 2), W = Math.SQRT2 * HALF_TW, H = Math.SQRT2 * HALF_TH;
+  const sx = Math.round(p.sx) + Math.round((h1 - h2) * 0.2 * HALF_TW), cy = Math.round(p.sy) + HALF_TH + Math.round((h1 + h2 - 1) * 0.2 * HALF_TH);   // (where its trunk stands: drawTreeEntity's nudge)
+  if (t.res > 60) { const r = 0.54 * k * (0.9 + tileHash(x, y, 4) * 0.2); oval(sx, cy, r * W, r * H); return; }   // (its crown's reach)
+  const ft = treeFellTicks.get(x + ',' + y), u = ft === undefined ? 1 : Math.min(1, (tick + simFrac() - ft) / FELL_TICKS);
+  oval(sx, cy, 0.14 * k * W, 0.14 * k * H);
+  if (t.res > 20 || u < 1) for (const [a, along, across] of felledTreeShadow(k, treeFall(k, u).down)) oval(sx + a * W, cy, along * W, across * H);   // (it falls toward screen right: along (1, −1) on the ground)
+}
+// What a tree throws up as it strikes the ground, h of the way through (0..1): dust rolling out from under its crown, and
+// leaves shaken off it, drifting down
+const FELL_BITS = Array.from({ length: 24 }, (_, i) => [1, 2, 3].map(n => tileHash(i, 5, n)));
+function drawFellDust(sx, cy, s, h){   // (one fill: the puffs run together into a cloud)
+  const out = 1 - (1 - h) ** 3; X.fillStyle = `rgba(226,206,166,${0.75 * (1 - h) ** 1.2})`; X.beginPath();
+  for (let i = 0; i < 18; i++) { const [p, q, z] = FELL_BITS[i], a = (i + p) * 2 * Math.PI / 18, d = 14 + (8 + 16 * q) * out, x = sx + (32 + Math.cos(a) * d * 1.25) * s, y = cy + (5 + Math.sin(a) * d * 0.5 - (3 + 8 * z) * h) * s, r = (3 + 5 * z) * (0.6 + 0.8 * out) * (1 - 0.5 * h) * s; X.moveTo(x + r, y); X.arc(x, y, r, 0, 7); }
+  X.fill();
+}
+function drawFellLeaves(sx, cy, s, shade, h){
+  const [hue, L] = TREE_GREENS[shade]; X.save(); X.globalAlpha *= 1 - h ** 4; X.fillStyle = `hsl(${hue - 12},56%,${Math.round(L * 135)}%)`; X.strokeStyle = '#000'; X.lineWidth = 0.7;
+  for (let i = 0; i < 9; i++) { const [p, q, z] = FELL_BITS[i], x = 8 + 6 * i + 4 * p, up = 14 + 22 * q, y = -26 - 12 * z - up * Math.sin(Math.PI * Math.min(1, Math.sqrt(h))) * 1.1 + (26 + 12 * z) * h * h;
+    X.beginPath(); X.ellipse(sx + (x + (x - 34) * 0.6 * Math.sqrt(h) + 3 * Math.sin(h * 8 + 6 * p)) * s, cy + y * s, 2.6 * s, 1.4 * s, h * 6 + 6 * q, 0, 7); X.fill(); X.stroke(); }
+  X.restore();
+}
+// How far through a standing trunk is cut (0..1: felled at 60): a pale cut round it at the break, both views
+const treeCut = res => Math.max(0, Math.min(1, (100 - res) / 40));
+function drawTreeCut(c, darken){
+  const { by, neck } = treeTrunk(0, 0), w = neck + 0.3, d = 0.5 + 1.3 * c;
+  X.beginPath(); X.moveTo(-w, by - d); X.quadraticCurveTo(0, by - d + 2.6, w, by - d); X.lineTo(w - 1.4 * c, by); X.lineTo(w, by + d); X.quadraticCurveTo(0, by + d + 2.6, -w, by + d); X.lineTo(-w + 1.4 * c, by); X.closePath();
+  X.fillStyle = darken ? darkenColor(TREE_CUT) : TREE_CUT; X.fill(); X.strokeStyle = '#000'; X.lineWidth = 0.9; X.lineJoin = 'round'; X.stroke();
 }
 function drawTreeEntity(x,y,part=null){
   let f = fog[y] && fog[y][x];
@@ -865,59 +908,40 @@ function drawTreeEntity(x,y,part=null){
     let sway = Math.sin(windPhase) * 0.035;
     let gust = Math.max(0, Math.sin(animTick * 0.004 - (x + y) * 0.07) - 0.4) * 0.16;
     totalSway = sway + gust;
-    // an axe's blow (treeHits2D, render-units): a jolt away from the chopper, settling — the 3D trunk's own shake
-    const hit = treeHits2D.get(x + ',' + y), ht = hit ? (artNow() - hit.at) / 1000 : 9;
-    if (ht < 1.2) totalSway += hit.side * 0.09 * Math.exp(-ht * 3.2) * Math.sin(ht * 26);
+    // an axe's blow (treeBlows, render-units): a jolt away from the chopper, settling — the 3D trunk's own shake
+    const ht = treeBlowAge(x + ',' + y);
+    if (ht < 1.2) totalSway += treeBlows.get(x + ',' + y).side * 0.13 * Math.exp(-ht * 3.2) * Math.sin(ht * 26);
   }
 
   // Initialize fell tick for falling tree animation — treeFellTicks
   // (js/core.js), not a field on the tile itself; see its comment.
   let fellKey = x + ',' + y;
   if(t.res <= 60 && !treeFellTicks.has(fellKey)){
-    treeFellTicks.set(fellKey, f === 2 ? tick : tick - T30(40));   // (first met in the fog already cut: it lies there, it doesn't fall)
+    treeFellTicks.set(fellKey, f === 2 ? tick : tick - FELL_TICKS * 3);   // (first met in the fog already cut: it lies there, it doesn't fall)
   }
 
-  // Calculate fall progress and angle — frozen in shroud (static snapshot)
-  let fallAngle = 0;
-  let isFalling = false;
-  let fellTick = treeFellTicks.get(fellKey);
-  if(f === 2 && fellTick !== undefined && fellTick > 0){
-    let dt = tick - fellTick;
-    if(dt < T30(40)){
-      isFalling = true;
-      let progress = dt / T30(40);
-      fallAngle = progress * TREE_LIE; // Fall sideways
-    }
-  }
-
+  // How far down it is — at rest in shroud (static snapshot)
+  const cut = t.res <= 60, u = !cut ? 0 : f === 2 ? Math.min(1, (tick + simFrac() - treeFellTicks.get(fellKey)) / FELL_TICKS) : 1, down = u >= 1;
   let darken = (f === 1);
 
-  if(t.res > 60 || isFalling){
-    // Stage 1: Standing or falling full tree — blit the cached body, sway/fall
-    // as a rotate about (sx,cy). Cache at ceil(ZOOM*dpr) so it stays crisp.
-    let art = _treeArt(crown, rotStep, shade, darken, Math.max(1, Math.ceil(ZOOM*dpr)), part, Math.round(fallAngle / TREE_LIE * TREE_LEANS)); // dpr: match the main ctx scale (core.js) for crisp edges
+  const hit = cut && f === 2 ? (tick + simFrac() - treeFellTicks.get(fellKey) - FELL_TICKS * FELL_HIT) / T30(46) : 1;   // (since it struck the ground, 0..1)
+  if(hit > 0 && hit < 1 && part !== 'crown') drawFellDust(sx, cy, s, hit);
+  if(cut && part !== 'crown') drawStump(sx, cy, kw, kh, darken);
+  if(!cut || !down || t.res > 20 && part !== 'crown'){   // (lying, it is all drawn with its trunk)
+    // The cached body, swayed about its foot; cut, it goes down over its stump (treeFall: the 3D's own fall, the slide along the
+    // screen's right). Cached at ceil(ZOOM*dpr) (the main ctx scale: core.js) so it stays crisp.
+    const { down: over, turn, back, up } = treeFall(s, u), stump = cut ? TREE_STUMP_H * TREE_HPX * kh : 0;
+    let art = _treeArt(crown, rotStep, shade, darken, Math.max(1, Math.ceil(ZOOM*dpr)), down ? null : part, cut ? 1 + Math.round(turn / TREE_LIE * TREE_LEANS) : 0);
     X.save();
-    X.translate(sx, cy);
-    X.rotate(totalSway + fallAngle);
+    X.translate(sx - back * TREE_PX, cy - stump - (cut ? up * TREE_HPX : 0));
+    X.rotate(totalSway * (1 - over) + turn - (down && f === 2 ? treeKnock(fellKey) : 0));
+    X.translate(0, stump);
     X.scale(kw, kh);
     X.drawImage(art.canvas, -art.ax, -art.ay, art.wL, art.hL);
+    if(!cut && t.res < 100 && part !== 'crown') drawTreeCut(treeCut(t.res), darken);
     X.restore();
-  } else if(part === 'crown'){
-    return; // (a cut tree is all on the ground: its trunk part draws it)
-  } else if(t.res > 20){
-    // Stage 2: Standing stump AND fallen tree lying on the ground
-    drawStump(sx, cy, s, darken);
-    let art = _treeArt(crown, rotStep, shade, darken, Math.max(1, Math.ceil(ZOOM*dpr)), null, TREE_LEANS);
-    X.save();
-    X.translate(sx, cy);
-    X.rotate(TREE_LIE);
-    X.scale(kw * 0.85, kh * 0.85);   // (a little smaller lying, as the 3D: mostly on its own square)
-    X.drawImage(art.canvas, -art.ax, -art.ay, art.wL, art.hL);
-    X.restore();
-  } else {
-    // Stage 3: Standing stump only
-    drawStump(sx, cy, s, darken);
   }
+  if(hit > 0 && hit < 1 && part !== (down ? 'crown' : 'trunk')) drawFellLeaves(sx, cy, s, shade, hit);
 }
 
 // ---- MODULAR ISOMETRIC RENDERING HELPERS ----
@@ -934,147 +958,52 @@ function drawPaleHole(x, y, r, dk){ X.beginPath(); X.ellipse(x, y, r * 0.8, r * 
 // [how far across, how high] (art px on a wall's own log).
 const PALE_BARK = '#94683c', PALE_CUT = '#e2c48e';
 const PALE_SPLIT = [[[-0.7, 1.4], [-0.45, 0.8], [-0.12, 3.6], [0.12, 1.9], [0.38, 2.7], [0.68, 0.7]], [[-0.66, 0.8], [-0.36, 2.9], [-0.14, 1.7], [0.2, 3.4], [0.46, 1.3], [0.72, 1.5]], [[-0.72, 0.9], [-0.4, 2.2], [-0.2, 1.4], [0.05, 2.6], [0.32, 1.6], [0.62, 2]]];
-// An upright log: foot at (x, y), r its half width, h to the shoulder, tip the sharpened end. o: dk (its shade in the fog),
+// An upright log: foot at (x, y), r its half width, h to the shoulder, tip the sharpened end (0: sawn off flat, its round end seen). o: dk (its shade in the fog),
 // tc and band (the owner's paint, its foot and top), broken (which snapped top), hull (its black outline alone), cut (clips
 // what is drawn next off it).
 function drawPaleLog(x, y, r, h, tip, o){
   const split = o.broken == null ? null : [[-1, 0], ...PALE_SPLIT[Math.floor(o.broken * 2.99)], [1, 0]].map(([u, v]) => [x + u * r, y - h - v * Math.sqrt(r / 4)]), last = split ? split.length - 1 : 0;
-  const { dk, tc, band, hull } = o, f = r * 0.5, body = (g, t) => { if (!o.cut) X.beginPath(); X.moveTo(x - r - g, y); X.ellipse(x, y, r + g, f + g, 0, Math.PI, 0, true); if (split) for (let i = last; i >= 0; i--) X.lineTo(split[i][0] + (i === last ? g : i ? 0 : -g), split[i][1] - t * 1.2); else { X.lineTo(x + r + g, y - h); X.lineTo(x + r * 0.16, y - h - tip - t); X.lineTo(x - r * 0.16, y - h - tip - t); X.lineTo(x - r - g, y - h); } X.closePath(); };
+  const flat = !split && !tip, { dk, tc, band, hull, ink = '#000', grow = 1.2 } = o, f = r * 0.5, body = (g, t) => { if (!o.cut) X.beginPath(); X.moveTo(x - r - g, y); X.ellipse(x, y, r + g, f + g, 0, Math.PI, 0, true); if (split) for (let i = last; i >= 0; i--) X.lineTo(split[i][0] + (i === last ? g : i ? 0 : -g), split[i][1] - t * 1.2); else if (flat) X.ellipse(x, y - h, r + g, f + g, 0, 0, Math.PI, true); else { X.lineTo(x + r + g, y - h); X.lineTo(x + r * 0.16, y - h - tip - t); X.lineTo(x - r * 0.16, y - h - tip - t); X.lineTo(x - r - g, y - h); } X.closePath(); };
   if (o.cut) { X.beginPath(); X.rect(x - 400, y - 400, 800, 800); body(0, 0); X.clip('evenodd'); return; }   // (what is drawn next stays off this log)
-  if (hull) { body(1.2, 1.4); X.fillStyle = '#000'; X.fill(); return; }
+  if (hull) { body(grow, grow + 0.2); X.fillStyle = ink; X.fill(); return; }
   const at = (u, v) => [x + u * r, y - v + f * Math.sqrt(1 - u * u)];
   const strip = (u0, u1, v0, v1, c) => { const p = []; for (let i = 0; i <= 4; i++) p.push(at(u0 + (u1 - u0) * i / 4, v0)); for (let i = 4; i >= 0; i--) p.push(at(u0 + (u1 - u0) * i / 4, v1)); bpoly(p, c); };
   body(0, 0); X.fillStyle = dk(PALE_BARK); X.fill();
   strip(-0.75, -0.2, 0, h, blt(0.2)); strip(0.4, 1, 0, h, bsh(0.24)); strip(-1, 1, 0, Math.min(h, 2.4), bsh(0.16));
   const cut = dk(PALE_CUT), A = [x, y - h - tip], cone = []; for (let i = 0; i <= 8; i++) cone.push(at(-1 + i / 4, h));
   if (split) { bpoly([...split, ...cone.slice().reverse()], cut); bpoly([...split.slice(4), ...cone.slice(5).reverse()], bsh(0.18)); }
-  else { bpoly([...cone, A], cut); bpoly([...cone.slice(5), A], bsh(0.2)); } X.save(); X.globalAlpha *= 0.55; X.strokeStyle = '#000'; X.lineWidth = 0.7; X.beginPath(); cone.forEach((q, i) => i ? X.lineTo(q[0], q[1]) : X.moveTo(q[0], q[1])); X.stroke(); X.restore();
-  if (band && h > band[1]) { strip(-1, 1, band[0], band[1], tc); strip(0.4, 1, band[0], band[1], bsh(0.2)); X.save(); X.globalAlpha *= 0.7; X.strokeStyle = '#000'; X.lineWidth = 0.8; for (const v of band) { X.beginPath(); for (let i = 0; i <= 8; i++) { const q = at(-1 + i / 4, v); i ? X.lineTo(q[0], q[1]) : X.moveTo(q[0], q[1]); } X.stroke(); } X.restore(); }
-  X.save(); X.globalAlpha *= 0.6; X.strokeStyle = '#000'; X.lineWidth = 0.9; for (const s of [-1, 1]) { X.beginPath(); X.moveTo(x + s * r, y); X.lineTo(x + s * r, y - h); X.stroke(); } X.restore();
+  else if (flat) { X.fillStyle = cut; X.beginPath(); X.ellipse(x, y - h, r, f, 0, 0, Math.PI * 2); X.fill(); X.save(); X.strokeStyle = bsh(0.22); X.lineWidth = 0.8; for (const k of [0.3, 0.62]) { X.beginPath(); X.ellipse(x, y - h, r * k, f * k, 0, 0, Math.PI * 2); X.stroke(); } X.restore(); }   // (its rings)
+  else { bpoly([...cone, A], cut); bpoly([...cone.slice(5), A], bsh(0.2)); } X.save(); X.globalAlpha *= 0.55; X.strokeStyle = ink; X.lineWidth = 0.7; X.beginPath(); cone.forEach((q, i) => i ? X.lineTo(q[0], q[1]) : X.moveTo(q[0], q[1])); X.stroke(); X.restore();
+  if (band && h > band[1]) { strip(-1, 1, band[0], band[1], tc); strip(0.4, 1, band[0], band[1], bsh(0.2)); X.save(); X.globalAlpha *= 0.7; X.strokeStyle = ink; X.lineWidth = 0.8; for (const v of band) { X.beginPath(); for (let i = 0; i <= 8; i++) { const q = at(-1 + i / 4, v); i ? X.lineTo(q[0], q[1]) : X.moveTo(q[0], q[1]); } X.stroke(); } X.restore(); }
+  X.save(); X.globalAlpha *= 0.6; X.strokeStyle = ink; X.lineWidth = 0.9; for (const s of [-1, 1]) { X.beginPath(); X.moveTo(x + s * r, y); X.lineTo(x + s * r, y - h); X.stroke(); } X.restore();
 }
 function mixHex(a, b){ const n = h => parseInt(h.slice(1), 16), x = n(a), y = n(b), c = s => ((x >> s & 255) + (y >> s & 255)) >> 1; return '#' + (c(16) << 16 | c(8) << 8 | c(0)).toString(16).padStart(6, '0'); }
-function drawWallLink(sx, sy, dx, dy, wallH, darken=false, d1=5, d2=5, colorL=null, colorTop=null, thick=4, capNear=false, mat='wood', lift=null, mitre=null, flush=false, flushEnd=false, tile=null) {
-
-  let L = Math.sqrt(dx * dx + dy * dy);
-  if (L === 0) return;
-  // (an end with no trim runs on into the next slab — a post-less piece of a straight run: 2px past the meeting
-  // point, so each one's soft end lies under the other's solid line; butted, or barely lapped, they leave a hairline
-  // in the fill and a skip in the outline)
-  const t0 = d1 ? d1 / L : -2 / L, t1 = d2 ? 1 - d2 / L : 1 + 2 / L;
-  // (the ground's one crease along the way is the tile edge, half way)
-  // A MITRED end (mitre = [start, end], each { n, f, line } or null): the slab meets others with no post between
-  // (wallBend). n, f: where its near and its far edge stop, in slab lengths; line: a corner's edge there (none where the
-  // wall runs straight on).
-  const m1 = mitre && mitre[0], m2 = mitre && mitre[1];
-  // (the slab's reach along edge s; fill: a hair more at a mitre, so the two slabs' fills lap)
-  // flush: the slab's side face lies in one plane with its post's (a stone wall leaving its own post: one piece of
-  // masonry) — the face is painted a little way back over the post's corner line, and has no line of its own there.
-  // flushEnd: the same at the post it arrives at (drawn again over that post, clipped to the join: wallPiece).
-  const tsOf = (s, fill, face) => { const a = m1 ? (s > 0 ? m1.n : m1.f) - (fill ? 0.75 / L : 0) : flush && face ? t0 - 1.2 / L : t0, b = m2 ? 1 - (s > 0 ? m2.n : m2.f) + (fill ? 0.75 / L : 0) : flushEnd && face ? t1 + 1.2 / L : t1; return lift && a < 0.5 && b > 0.5 ? [a, 0.5, b] : [a, b]; };
-  const ts = tsOf(1, false, true), f0 = ts[0], f1 = ts[ts.length - 1];   // (the visible side face's)
-
-  // Across the slab, half its thickness, on screen (toward the viewer): thick px along a tile edge for a slab along the
-  // other; a diagonal one — straight across the screen, or straight down it — the same thickness on the ground.
-  let isAlongIsoY = (dx > 0) !== (dy > 0);
+function drawWallLink(sx, sy, dx, dy, wallH, darken = false, d1 = 5, d2 = 5, colorL = null, colorTop = null, thick = 4, capNear = false, lift = null){
+  const L = Math.hypot(dx, dy); if (L === 0) return;
+  const t0 = d1 / L, t1 = 1 - d2 / L, ts = lift && t0 < 0.5 && t1 > 0.5 ? [t0, 0.5, t1] : [t0, t1];   // (the ground's one crease along the way is the tile edge, half way)
+  // Across it, half its thickness, on screen (toward the viewer): thick px along a tile edge for one along the other; a
+  // diagonal one — straight across the screen, or straight down it — the same thickness on the ground.
   const wx = dx / 64 + dy / 32, wy = dy / 32 - dx / 64, wl = Math.hypot(wx, wy), nx = -wy / wl * thick, ny = wx / wl * thick;
   let px = nx - ny, py = (nx + ny) / 2;
   if (py < -1e-6 || (Math.abs(py) < 1e-6 && px < 0)) { px = -px; py = -py; }
   const edgeOn = Math.abs(py) < 1e-6, across = dy === 0;   // straight down the screen: no side shows; straight across it: its front does
   // The point t of the way along, on the near (+1) or far (-1) edge, h px up.
-  const Q = (t, s, h) => { const ox = dx * t + s * px, oy = dy * t + s * py; return [sx + ox, sy + oy - h - (lift ? lift(ox, oy) : 0)]; };
-  const to = (q, move) => move ? X.moveTo(q[0], q[1]) : X.lineTo(q[0], q[1]);
-  // A band between two edge lines, there along the first and back along the second.
-  const band = (s1, h1, s2, h2, face) => { const A = tsOf(s1, true, face), B = tsOf(s2, true, face); X.beginPath(); A.forEach((t, i) => to(Q(t, s1, h1), !i)); for (let i = B.length - 1; i >= 0; i--) to(Q(B[i], s2, h2)); X.closePath(); };
-  // …and its outline: the two long edges, and an end only where the slab stops short (a trim of 0 runs on into the
-  // next slab — a post-less piece of a straight run: no seam there).
-  // (at a mitre: the side face's end is the corner's edge — drawn; the walkway's runs on round the corner — not)
-  // (a flush face: its foot and its far end only — its top edge is the walkway's near edge, drawn with the walkway,
-  // which stops at the post: drawn here too, from the face's start, it ran on past the post's corner)
-  const rim = (s1, h1, s2, h2, face) => { const A = tsOf(s1, false, face), B = tsOf(s2, false, face), e = B.length - 1, fl = face && (flush || flushEnd); X.beginPath(); A.forEach((t, i) => to(Q(t, s1, h1), !i));
-    if (fl) { if (!flushEnd && !(m2 ? !face : d2 === 0)) to(Q(B[e], s2, h2)); if (!flush && (m1 ? face : d1 !== 0)) { to(Q(A[0], s1, h1), true); to(Q(B[0], s2, h2)); } }
-    // (the start edge drawn out, not closePath: with the far end open the two long edges are separate subpaths)
-    else { to(Q(B[e], s2, h2), m2 ? !(face && m2.line) : d2 === 0); for (let i = e - 1; i >= 0; i--) to(Q(B[i], s2, h2), true); if (m1 ? face && m1.line : d1 !== 0) to(Q(A[0], s1, h1)); }
-    X.lineCap = 'round'; X.stroke(); X.lineCap = 'butt'; };
-  const seg = (a, b) => { X.beginPath(); to(a, true); to(b); X.stroke(); };
-  const at = u => f0 + (f1 - f0) * u;
-
-  X.strokeStyle = '#000'; X.lineWidth = 1.3; X.lineJoin = 'round';
-
-  // The walls' masonry ('stonef', the Fortified Wall tech's: the same — its tell is a post on every piece); a gate's door
-  // brings its own colours.
-  const stone = mat === 'stone' || mat === 'stonef', pal = { a: FORT.stone[1], b: FORT.stone[0], top: FORT.stone[0] };
-  let fillL = colorL || (across ? mixHex(pal.a, pal.b) : isAlongIsoY ? pal.a : pal.b);
-  let fillTop = colorTop || pal.top;
-  if (darken) {
-    fillL = darkenColor(fillL);
-    fillTop = darkenColor(fillTop);
-  }
-
-  if (!stone && !colorL) {   // (a palisade's stub, between towers and gates: its logs — a WALL piece draws its own, palePiece)
-    const o = { dk: c => darken ? darkenColor(c) : c, tc: fillTop, band: PALE.band }, n = across || edgeOn ? PALE.Nd : PALE.N, k = wallH / 14, L2 = [];
-    for (let i = 1; i < n; i++) if (i / n > t0 && i / n < t1) L2.push([...Q(i / n, 0, 0), PALE.r, PALE.h * k, PALE.tip * k]);
-    for (const l of L2) drawPaleLog(...l, { ...o, hull: true }); for (const l of L2) drawPaleLog(...l, o);
+  const Q = (t, s, h) => { const ox = dx * t + s * px, oy = dy * t + s * py; return [sx + ox, sy + oy - h - (lift ? lift(ox, oy) : 0)]; }, dk = c => darken ? darkenColor(c) : c;
+  if (!colorL) {   // a palisade's stub, between towers and gates: its logs (a WALL piece draws its own, palePiece)
+    const o = { dk, tc: dk(colorTop), band: PALE.band, ink: shapeOnly() ? '#000' : dk(PALE.line) }, n = across || edgeOn ? PALE.Nd : PALE.N, k = wallH / 14, logs = [];
+    for (let i = 1; i < n; i++) if (i / n > t0 && i / n < t1) logs.push([...Q(i / n, 0, 0), PALE.r, PALE.h * k, PALE.tip * k]);
+    for (const l of logs) drawPaleLog(...l, { ...o, hull: true, ink: '#000' }); for (const l of logs) drawPaleLog(...l, o);
     return;
   }
-  // 1. Visible side face
-  X.fillStyle = fillL;
-  if (!edgeOn) { band(1, 0, 1, wallH, true); X.fill(); X.save(); band(1, 0, 1, wallH, true); X.clip();
-    const T = u => tile ? (u - tile[0]) / tile[1] : u, u0 = tile ? tile[0] : 0, u1 = tile ? tile[0] + tile[1] : 1, face = (a, b) => (u, v) => Q(T(a + (b - a) * u), 1, wallH * v), a0 = Math.floor(u0 - 0.01), a1 = Math.ceil(u1 + 0.01);
-    if (colorL) { const f = (u, v) => Q(f0 + (f1 - f0) * u, 1, wallH * v), n = Math.max(3, Math.round(L * (f1 - f0) / 6.5));   // (the gate's door: planks)
-      for (let k = 0; k < n; k++) { const z = tileHash(k, 3, 209); if (z < 0.5) bpoly(facePatch(f, k / n, (k + 1) / n, 0, 1), z < 0.25 ? bsh(0.1) : blt(0.1)); if (k) bpoly(facePatch(f, k / n, k / n + 0.9 / L, 0, 1), bsh(0.34)); } }
-    band(1, wallH - 1.6, 1, wallH, true); X.fillStyle = bsh(0.2); X.fill(); X.restore();
-    X.strokeStyle = '#000'; X.lineWidth = 1.3; rim(1, 0, 1, wallH, true); }
-  else if (!edgeOn) { band(1, 0, 1, wallH, true); X.fill(); rim(1, 0, 1, wallH, true); }
-
-  // Palisade texture: vertical stake seams across the visible side face,
-  // so the wooden wall reads as driven beams rather than a flat slab
-  
-
-  // Stone masonry texture: horizontal course lines with staggered vertical
-  // joints (light strokes per the seam-weight convention — hard black is
-  // reserved for silhouettes)
-  if (stone && !colorL && !edgeOn) {
-    X.save();
-    X.strokeStyle='rgba(0,0,0,0.13)';X.lineWidth=1;
-    let courses = 3;
-    // Along a post-less run the bricks keep one length across the meeting points: the joints by the whole tile step
-    // (a third of it apart, the middle course half a brick off — one of its joints ON the meeting point). The course
-    // lines run the slab's whole length, lap included: the next slab's face is painted over this one's lap, lines and
-    // all, so they neither double nor stop short.
-    const run = !(d1 && d2), cs = ts;
-    const joint = (u, h0, h1) => { const t = tile ? (u - tile[0]) / tile[1] : run ? u : at(u); if (t > f0 + 1e-3 && t < f1 - 1e-3) seg(Q(t, 1, h0), Q(t, 1, h1)); };
-    // (by the tile, as the planks: thirds of it, the middle course half a brick off)
-    const nb = across ? 4 : 3, bricks = o => { const a = []; for (let k = Math.floor((tile[0] - o) * nb) ; (k / nb + o) < tile[0] + tile[1] + 1e-6; k++) a.push(k / nb + o); return a; };   // (a tile corner to corner is longer)
-    const odd = tile ? bricks(1 / nb / 2) : run ? [1/6, 3/6, 5/6] : [0.2, 0.5, 0.8], even = tile ? bricks(0) : run ? (d1 ? [1/3, 2/3] : [0, 1/3, 2/3]) : [0.35, 0.65];
-    for (let c = 1; c < courses; c++) {
-      let hy = wallH * c / courses;
-      X.beginPath(); cs.forEach((t, i) => to(Q(t, 1, hy), !i)); X.stroke();
-      // staggered vertical joints on this course band
-      for (let u of c % 2 ? odd : even) joint(u, hy, hy - wallH / courses);
-    }
-    // top course joints — offset from the middle course below
-    for (let u of odd) joint(u, wallH, wallH - wallH / courses);
-    X.restore();
-  }
-
-  if (!edgeOn) {
-    if (!colorL) { band(1, 0, 1, 2.6, true); X.fillStyle = bsh(0.12); X.fill(); }
-    if (colorL || d1 === 8) { const b = f0 + 6 / L; bpoly([Q(f0, 1, 0), Q(b, 1, 0), Q(b, 1, wallH), Q(f0, 1, wallH)], bsh(0.28)); } }   // (8: at a tower's or a gate's post, wallPiece's POST_AT)
-  // 2. Top walkway face
-  X.fillStyle = fillTop;
-  band(-1, wallH, 1, wallH); X.fill(); rim(-1, wallH, 1, wallH, false);
-  X.save(); X.strokeStyle = '#000'; X.lineWidth = 1.3; X.lineCap = 'round'; X.beginPath(); tsOf(1).forEach((t, i) => to(Q(t, 1, wallH), !i)); X.stroke(); X.restore();
-
-  // 3. End cap face — closes the cut end exposed when d1/d2 trims the
-  // link back from its endpoint (e.g. the gate door not reaching its post).
-  // (…and a section ending flush at a lower one, still going up — d2 a hair, wallPiece's FLUSH: its end stands open to
-  // the viewer, in the shade of the face that looks that way)
-  const flushEnd2 = d2 > 0 && d2 < 0.1 && !edgeOn;
-  if (capNear || flushEnd2 || (edgeOn && d2 !== 0)) {
-    X.fillStyle = (flushEnd2 || capNear) && !colorL ? (darken ? darkenColor(isAlongIsoY ? pal.b : pal.a) : isAlongIsoY ? pal.b : pal.a) : fillL;
-    X.beginPath(); to(Q(t1, -1, 0), true); to(Q(t1, 1, 0)); to(Q(t1, 1, wallH)); to(Q(t1, -1, wallH));
-    X.closePath(); X.fill(); X.stroke();
-  }
+  // A gate's door: its near side, of planks, then its top, then the end that shows
+  const strip = (s1, h1, s2, h2) => [...ts.map(t => Q(t, s1, h1)), ...ts.slice().reverse().map(t => Q(t, s2, h2))], ink = p => bink([...p, p[0]]);
+  if (!edgeOn) { const side = strip(1, 0, 1, wallH), f = (u, v) => Q(t0 + (t1 - t0) * u, 1, wallH * v), n = Math.max(3, Math.round(L * (t1 - t0) / 6.5));
+    bpoly(side, dk(colorL));
+    for (let k = 0; k < n; k++) { const z = tileHash(k, 3, 209); if (z < 0.5) bpoly(facePatch(f, k / n, (k + 1) / n, 0, 1), z < 0.25 ? bsh(0.1) : blt(0.1)); if (k) bpoly(facePatch(f, k / n, k / n + 0.9 / L, 0, 1), bsh(0.34)); }
+    bpoly(strip(1, Math.max(0, wallH - 1.6), 1, wallH), bsh(0.2)); ink(side);
+    const b = 6 / L / (t1 - t0); bpoly(facePatch(f, 0, b, 0, 1), bsh(0.28)); }
+  const top = strip(-1, wallH, 1, wallH); bpoly(top, dk(colorTop)); ink(top);
+  if (capNear || edgeOn) { const end = [Q(t1, -1, 0), Q(t1, 1, 0), Q(t1, 1, wallH), Q(t1, -1, wallH)]; bpoly(end, dk(colorL)); ink(end); }
 }
 
 const darkenCache = new Map();

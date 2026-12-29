@@ -221,6 +221,7 @@ function updateAI(ai){
   planAIDropSites(ai,aiTC,vils,profile);
   planAIMarket(ai,aiTC,vils,profile);          // Feudal Market — reserve wood BEFORE walls/towers/military drain it
   planAICastle(ai,aiTC);                        // Castle Age: one Castle once the stone is banked; it trains the trebuchets
+  planAIWizards(ai,aiTC,profile);               // Castle Age: a Monastery and a healer or two, from what the rest leaves
   planAIDock(ai,aiTC,vils,profile);             // a Dock on the shore by the fish, once the town can spare the wood
   planAIFarming(ai,aiTC,vils,profile);
   planAIWalls(ai,aiTC,vils,profile); // AI defensive wall ring + gate
@@ -237,6 +238,7 @@ function updateAI(ai){
   rescueTrappedAIVillagers(ai,aiTC,vils,profile);
   huntAIBears(ai,mils);
   controlAIMilitary(ai,mils,aiTC,profile);
+  controlAIWizards(ai,aiUnits,aiTC);
   controlAIScouts(ai,mils,aiTC);
   controlAITradeCarts(aiUnits);             // route idle carts to an ally Market
   controlAIFishingShips(aiUnits);           // an idle fishing ship to the nearest school
@@ -686,7 +688,7 @@ function planAIWalls(ai,aiTC,vils,profile){
   let pressured=aiRecentlyRaided(ai);
   let gatePairs=ai.gatePairs||[];
   ai.gatesDone=ai.gatesDone||{};
-  let isWallAt=(x,y)=>entities.some(en=>en.type==='building'&&en.team===ai.team&&en.btype==='WALL'&&en.x===x&&en.y===y);
+  let wallAt=(x,y)=>buildingAtTile(x,y,en=>en.team===ai.team&&isWallBtype(en.btype)), isWallAt=(x,y)=>!!wallAt(x,y);
   let isGateAt=(x,y)=>entities.some(en=>en.type==='building'&&en.team===ai.team&&isGateBtype(en.btype)&&en.x>=x-1&&en.x<=x&&en.y>=y-1&&en.y<=y);
   // A reserved gate tile taken by a building since (a Castle, a house) can never take the gate: the run moves along
   // its side, onto tiles still open or our palisade (a gate goes on its own material's wall) — else that gate is
@@ -697,6 +699,8 @@ function planAIWalls(ai,aiTC,vils,profile){
     pt.forEach(t=>t.isGatePair=false);
     gatePairs[gi]=(side&&aiReserveGateRun(plan,side,t=>walkable(t.x,t.y)||isWallAt(t.x,t.y)))||[];
   }
+  if(!pressured)aiAddGate(ai,plan,aiTC,profile);
+  gatePairs=ai.gatePairs||[];
   gatePairs.forEach((pair,gi)=>{
     if(!pair.length)return;
     let gc=pair[Math.floor(pair.length/2)]; // centre tile — the gate anchor
@@ -723,7 +727,7 @@ function planAIWalls(ai,aiTC,vils,profile){
     } else {
       // Drop the gate on the CENTRE tile: gateFootprint's centred branch then
       // consumes all three reserved walls → a full 3-tile gate.
-      let b=placeAIBuilding(ai,'GATE',gc.x,gc.y);
+      let b=placeAIBuilding(ai,pair.every(p=>wallAt(p.x,p.y).btype==='SWALL')?'SGATE':'GATE',gc.x,gc.y);
       if(b){
         ai.gatesDone[gi]=true;
         ai.gateBuilt=true;               // at least one gate up → satisfies the ring-close/egress logic
@@ -744,7 +748,8 @@ function planAIWalls(ai,aiTC,vils,profile){
   // sealed and gated. GATES first (the funnel point), paced ≤4/decision, priced
   // exactly with a small stone float so it never outbids towers.
   if(sealed&&ai.gateBuilt&&!pressured&&isUnlocked(ai.team,'SWALL')){
-    let pals=entities.filter(en=>en.type==='building'&&en.team===ai.team&&
+    let waiting=new Set(gatePairs.filter((p,gi)=>!ai.gatesDone[gi]).flat().map(p=>p.x+','+p.y));   // (a gate to come: its three walls stay of one kind)
+    let pals=entities.filter(en=>en.type==='building'&&en.team===ai.team&&!waiting.has(en.x+','+en.y)&&
       (en.btype==='WALL'||en.btype==='GATE'||en.btype==='PTOWER')&&en.complete&&en.hp>0);
     // GATES first (the funnel), then walls, then PTOWER bastions (PTOWER→TOWER
     // via WALL_STONE_MATCH); id tiebreak keeps it deterministic.
@@ -827,23 +832,53 @@ function planAIWalls(ai,aiTC,vils,profile){
 }
 
 
-// Reserve a 3-wide gate run on a ring side: [left, centre, right] (or top/mid/bottom) of the ring tiles that ok(t)
-// allows and no other gate holds, as close to the side's midpoint as it can, or null if no 3 in a row.
-function aiReserveGateRun(tiles,side,ok){
-  let horiz=(side==='N'||side==='S');
-  let axis=t=>horiz?t.x:t.y;
+// The runs a gate could take on a ring side: [left, centre, right] (or top/mid/bottom) of the ring tiles that ok(t)
+// allows and no other gate holds, all of one kind of wall. at: the centre along the side; opens: onto clear ground both ways.
+function aiGateRuns(tiles,side,ok){
+  let horiz=(side==='N'||side==='S'), axis=t=>horiz?t.x:t.y;
   let st=tiles.filter(t=>t.side===side&&!t.isGatePair&&ok(t));
-  if(st.length<3)return null;
   st.sort((a,b)=>axis(a)-axis(b)||a.x-b.x||a.y-b.y); // deterministic tiebreak (never lean on sort stability)
   let byAxis=new Map(st.map(t=>[axis(t),t]));
-  let mid=st[Math.floor(st.length/2)];
-  let run=c=>{ let l=byAxis.get(c-1),m=byAxis.get(c),r=byAxis.get(c+1); return (l&&m&&r)?[l,m,r]:null; };
-  // Prefer the run centred on the side midpoint; otherwise the first window of 3 in a row scanning outward.
-  let picked=run(axis(mid));
-  if(!picked){ for(let t of st){ let rr=run(axis(t)); if(rr){picked=rr;break;} } }
-  if(!picked)return null;
-  picked.forEach(t=>t.isGatePair=true);
-  return picked.map(t=>({x:t.x,y:t.y}));
+  let stone=t=>!!buildingAtTile(t.x,t.y,b=>b.btype==='SWALL');
+  let opens=t=>[-2,-1,1,2].every(k=>walkable(t.x+(horiz?0:k),t.y+(horiz?k:0)));
+  return st.map(m=>{ let l=byAxis.get(axis(m)-1), n=byAxis.get(axis(m)+1);
+    return l&&n&&stone(l)===stone(m)&&stone(n)===stone(m)?{run:[l,m,n],at:axis(m),opens:opens(m)}:null; }).filter(Boolean);
+}
+function aiHoldGateRun(run){ run.forEach(t=>t.isGatePair=true); return run.map(t=>({x:t.x,y:t.y})); }
+// Reserve one: the nearest to `want` along the side (its middle, unless given) that opens onto clear ground, else the
+// nearest; null if there is none.
+function aiReserveGateRun(tiles,side,ok,want){
+  let runs=aiGateRuns(tiles,side,ok); if(!runs.length)return null;
+  if(want===undefined)want=runs[runs.length>>1].at;
+  let best=null, least=Infinity;
+  for(let r of runs){ let d=Math.abs(r.at-want)+(r.opens?0:1000); if(d<least){ least=d; best=r; } }
+  return aiHoldGateRun(best.run);
+}
+// Where the straight way from (cx,cy), inside, out to (x,y) crosses the ring: its tile, or null (it stays inside; the sea)
+function aiRingCrossing(tiles,cx,cy,x,y){
+  let at=new Map(tiles.map(t=>[t.x+','+t.y,t])), dx=x-cx, dy=y-cy, n=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy)))*2;
+  for(let i=1;i<=n;i++){ let t=at.get(Math.round(cx+dx*i/n)+','+Math.round(cy+dy*i/n)); if(t)return t; }
+  return null;
+}
+// ANOTHER GATE as the town outgrows its first ones: in its standing wall, where it saves the most walking to its camps
+// (2 each) and its villagers at work — by how far along the ring each way out crosses from a gate — once that is
+// AI_GATE_GAIN tiles in all.
+const AI_GATE_GAIN=16, AI_GATE_APART=6;
+function aiAddGate(ai,plan,aiTC,profile){
+  if(!ai.gateBuilt||ai.gatePairs.some((p,gi)=>p.length&&!ai.gatesDone[gi]))return;   // (one at a time)
+  let gates=entities.filter(e=>e.type==='building'&&e.team===ai.team&&isGateBtype(e.btype)&&e.hp>0).map(centerTile);
+  if(!gates.length||gates.length>=Math.max(3,Math.min(6,Math.round(plan.length/16)))||!aiEcoFundClear(ai,profile,BLDGS[isUnlocked(ai.team,'SGATE')?'SGATE':'GATE'].cost))return;
+  let {x:cx,y:cy}=centerTile(aiTC), ways=[], far=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
+  for(let e of entities){ if(e.team!==ai.team||e.hp<=0)continue;
+    let camp=e.type==='building'&&(e.btype==='LCAMP'||e.btype==='MCAMP'||e.btype==='MILL'), w=camp?centerTile(e):e.utype==='villager'&&e.gatherX>=0?{x:e.gatherX,y:e.gatherY}:null;
+    let t=w&&aiRingCrossing(plan,cx,cy,w.x,w.y); if(t)ways.push({t,n:camp?2:1,off:Math.min(...gates.map(g=>far(g,t)))}); }
+  let ours=t=>{ let b=buildingAtTile(t.x,t.y,b=>b.team===ai.team&&isWallBtype(b.btype)); return !!b&&b.complete; };
+  let best=null, most=AI_GATE_GAIN-1;
+  for(let side of ['N','S','W','E'])for(let r of aiGateRuns(plan,side,ours)){ let c=r.run[1];
+    if(!r.opens||gates.some(g=>far(g,c)<AI_GATE_APART))continue;
+    let saved=0; for(let w of ways)saved+=w.n*Math.max(0,w.off-far(w.t,c));
+    if(saved>most){ most=saved; best=r; } }
+  if(best)ai.gatePairs.push(aiHoldGateRun(best.run));
 }
 
 // Tears down one of the AI's own wall tiles on the most useful side so the
@@ -1105,7 +1140,7 @@ function computeAIWallRing(ai,tc,radius){
   if(hasW)for(let y=hasN?yLo+1:yLo;y<=(hasS?yHi-1:yHi);y++)addTile(cx-rr.W,y,'W');
   if(hasE)for(let y=hasN?yLo+1:yLo;y<=(hasS?yHi-1:yHi);y++)addTile(cx+rr.E,y,'E');
   }
-  // ---- Reserve TWO gates: one toward the ECONOMY, one toward the ENEMY ----
+  // ---- The first gates: one toward the ENEMY, one toward each camp's side (aiAddGate: more as the town grows) ----
   // A single gate either seals villagers from their camps (Dark-Age collapse)
   // or forces the army to detour around the ring (pathfinding storm) — so
   // reserve BOTH and split the traffic. planAIWalls builds each pair's tiles
@@ -1119,24 +1154,21 @@ function computeAIWallRing(ai,tc,radius){
   // AT/BEYOND the ring — averaging sides walled one resource's villagers out.
   // Nearest-camp-first so the gate cap keeps the most useful doors; camps
   // already inside the ring need no gate.
-  let ecoSideDist={};
+  let ecoSideDist={}, ecoWant={};   // (ecoWant: where along the side its way out crosses)
   camps.forEach(c=>{
     let dcx=(c.x+0.5)-cx, dcy=(c.y+0.5)-cy;
     if(Math.max(Math.abs(dcx),Math.abs(dcy))<r-0.5)return; // inside the ring already
-    let s=sideFor(dcx,dcy), d=Math.abs(dcx)+Math.abs(dcy);
-    if(ecoSideDist[s]===undefined||d<ecoSideDist[s])ecoSideDist[s]=d;
+    let t=aiRingCrossing(tiles,cx,cy,c.x,c.y); if(!t||t.side==='C')return;
+    let s=t.side, d=Math.abs(dcx)+Math.abs(dcy);
+    if(ecoSideDist[s]===undefined||d<ecoSideDist[s]){ ecoSideDist[s]=d; ecoWant[s]=s==='N'||s==='S'?t.x:t.y; }
   });
   // Deterministic order: nearest camp first, then a fixed side order as tiebreak.
   let ecoSides=Object.keys(ecoSideDist).sort((a,b)=>ecoSideDist[a]-ecoSideDist[b]||(a<b?-1:1));
   // No camps beyond the ring yet (early wall) → put the eco gate away from the
   // enemy, where the base/eco will grow, so egress and commute don't share one door.
   if(!ecoSides.length)ecoSides=[sideFor(-ed.dx,-ed.dy)];
-  // Reserve a 3-wide gate run on `side`; returns [left, centre, right] (or
-  // top/mid/bottom) as close to the side's midpoint as possible, or null if 3
-  // consecutive walkable ring tiles aren't available. Gates are a 3-tile
-  // structure (see gateFootprint) — the gate is later dropped on the CENTRE
-  // tile so its centred footprint lands on exactly these three walls.
-  let reserveGate=side=>aiReserveGateRun(tiles,side,t=>walkable(t.x,t.y));
+  // (a gate is 3 tiles, dropped on its run's CENTRE: gateFootprint)
+  let reserveGate=side=>aiReserveGateRun(tiles,side,t=>walkable(t.x,t.y),ecoWant[side]);
   ai.gatePairs=[];
   // Enemy gate (army egress) first, then one per eco side — distinct, capped so
   // the wall doesn't become Swiss cheese (each gate is a 3-tile breach point).
@@ -1388,6 +1420,35 @@ function planAICastle(ai,aiTC){
   let trebs=entities.filter(e=>e.team===ai.team&&e.type==='unit'&&e.utype==='trebuchet'&&e.hp>0).length;
   let army=entities.filter(e=>e.team===ai.team&&e.type==='unit'&&isArmyUnit(e.utype)&&e.hp>0).length;
   if(trebs<Math.min(aiSieging(ai)?2:1,Math.floor(army/6))&&canAfford(ai.team,UNITS.trebuchet.cost))queueUnit(castle,'trebuchet');
+}
+// ---- WIZARDS (AoE2's monks, as healers) ----
+// One Monastery once the home army stands, then profile.wizards of them, one to four soldiers — each bought only with
+// what the eco fund (the Castle, the next tech) leaves.
+function planAIWizards(ai,aiTC,profile){
+  if(!(profile.wizards>0)||!isUnlocked(ai.team,'MONASTERY')||ai.savingForAge||aiUnderRealPressure(ai))return;
+  let army=0, wizards=0, mon=null;
+  for(const e of entities){ if(e.team!==ai.team||e.hp<=0)continue;
+    if(e.btype==='MONASTERY')mon=mon||e; else if(e.utype==='wizard')wizards++; else if(e.type==='unit'&&e.utype!=='scout'&&isArmyUnit(e.utype))army++; }
+  if(!mon){ if(army>=(profile.armyReserve||4)&&aiEcoFundClear(ai,profile,BLDGS.MONASTERY.cost)){ const pos=findAIBuildSpot(ai,aiTC,'MONASTERY'); if(pos)placeAIBuilding(ai,'MONASTERY',pos.x,pos.y); } return; }
+  if(mon.complete&&!mon.queue.length&&wizards<Math.min(profile.wizards,Math.floor(army/4))&&aiEcoFundClear(ai,profile,UNITS.wizard.cost))queueUnit(mon,'wizard');
+}
+// They wait a little behind the army's picket, healing who is near (updateWizard), and go to the hurt anywhere in the
+// town; struck, a wizard runs home.
+const AI_WIZARD_BACK=3;
+function controlAIWizards(ai,aiUnits,aiTC){
+  const ws=aiUnits.filter(u=>u.utype==='wizard'&&!u.garrisonedIn); if(!ws.length)return;
+  const at=aiRallyPoint(ai,aiTC), home=footprintCenter(aiTC), R=AI_BASE_ALARM_RADIUS*aiScale();
+  ws.forEach((w,i)=>{
+    if(isRetreatingUnit(w))return;
+    if(w.lastEnemyHitTick!=null&&tick-w.lastEnemyHitTick<T30(90)){ issueOrder(w,null); aiRetreatUnit(w,aiTC); return; }
+    if(w.healId!=null||w.path.length>0||w.order&&w.order.kind!=='guard')return;
+    let hurt=null, best=Infinity;
+    for(const u of aiUnits){ if(!canHeal(w,u)||u.hp>u.maxHp*0.8||dist(u,home)>R)continue; const d=dist(w,u); if(d<best){ best=d; hurt=u; } }
+    if(hurt){ if(best>WIZARD_REACH)issueOrder(w,{kind:'heal',id:hurt.id}); return; }
+    if(!at)return;
+    const x=Math.round(at.x-at.dir.dx*AI_WIZARD_BACK-at.dir.dy*i), y=Math.round(at.y-at.dir.dy*AI_WIZARD_BACK+at.dir.dx*i);
+    if(dist(w,{x,y})>4)issueMoveOrder(w,x,y);
+  });
 }
 function planAIMarket(ai,aiTC,vils,profile){
   if(!isUnlocked(ai.team,'MARKET'))return;               // Feudal-gated
@@ -2927,7 +2988,8 @@ function aiBoardRams(attackers){
 // TC where a raid reaches the eco before the army reacts. Defenders hold
 // GUARD orders in a formation picket — zone-scoped acquisition, the 6-tile
 // leash (unkiteable), guard-return after each skirmish. Joining the field squad replaces the post (a move order).
-function rallyIdleMilitary(ai,mils,aiTC){
+// Where: { x, y, dir (toward the enemy) }, or null
+function aiRallyPoint(ai,aiTC){
   let dir=getEnemyDirection(ai,aiTC);
   let rx,ry;
   if(ai.gateBuilt&&ai.gateTile){
@@ -2939,7 +3001,11 @@ function rallyIdleMilitary(ai,mils,aiTC){
   }
   rx=Math.max(1,Math.min(MAP-2,rx));ry=Math.max(1,Math.min(MAP-2,ry));
   for(let back=0;back<3&&!walkable(rx,ry);back++){rx=Math.round(rx-dir.dx);ry=Math.round(ry-dir.dy);}
-  if(!walkable(rx,ry))return;
+  return walkable(rx,ry)?{x:rx,y:ry,dir}:null;
+}
+function rallyIdleMilitary(ai,mils,aiTC){
+  const at=aiRallyPoint(ai,aiTC); if(!at)return;
+  const {x:rx,y:ry,dir}=at;
   // Deterministic picket: mils comes from the entities scan (ascending id),
   // so the shared formation offsets (formationOffsets, js/commands.js —
   // the army's own arrangement compacted onto the rally point) resolve
@@ -3063,7 +3129,8 @@ function baseSurveyWaypoint(ai,aiTC){
 // Deterministic: sim RNG + sim state only. Team-parameterized so the HUMAN
 // player's Auto Scout (js/logic.js) reuses the exact same frontier logic.
 // `land` (landmassAt): only ground on that island — a rider's own; the sea between is no road (Islands).
-function pickExploreWaypoint(team, homePt, land){
+// `avoid` (scoutDanger): never a spot inside it.
+function pickExploreWaypoint(team, homePt, land, avoid){
   let margin=3;
   // All-Visible match: the explored grid is unmaintained (all zeros), so the
   // frontier scoring degrades to distance-biased random wandering — fine:
@@ -3073,7 +3140,7 @@ function pickExploreWaypoint(team, homePt, land){
   for(let attempt=0;attempt<8;attempt++){
     let x=simRandInt(margin,MAP-1-margin);
     let y=simRandInt(margin,MAP-1-margin);
-    if(!map[y]||!map[y][x]||isSeaTile(map[y][x])||(land&&landmassAt(x,y)!==land))continue;
+    if(!map[y]||!map[y][x]||isSeaTile(map[y][x])||(land&&landmassAt(x,y)!==land)||(avoid&&avoid[y*MAP+x]))continue;
     let score=0;
     if(eg){
       for(let dy=-3;dy<=3;dy+=3)for(let dx=-3;dx<=3;dx+=3){

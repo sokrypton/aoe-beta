@@ -2331,6 +2331,145 @@ async function withPage(browser, port, entry, fn){
       return T;
     })),
 
+    // The Monastery (3x3, Castle Age) and its Wizard: he heals 2.5 hp a second from a few tiles off — sent to a wounded
+    // unit by a click, or on his own when idle.
+    'convert': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 5, numTeams: 3, controllers: ['human', 'human', 'human'], alliances: [0, 1, 0], ages: [2, 2, 2], entities: [
+        { b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 48, y: 48, team: 1 }, { u: 'villager', x: 47, y: 47, team: 1 }, { b: 'TC', x: 48, y: 6, team: 2 }] });
+      for (let y = 14; y < 46; y++) for (let x = 14; x < 46; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+      const run = n => { for (let i = 0; i < n; i++) update(); }, send = (us, t) => { submitCommand({ kind: 'command', unitIds: us.map(u => u.id), targetId: t.id, tileX: Math.round(t.x), tileY: Math.round(t.y) }); };
+      const w = createUnit('wizard', 25, 30, 0), k = createUnit('knight', 37, 30, 1); k.stance = 'passive';
+      const a = createUnit('archer', 34, 27, 0); createUnit('villager', 30, 22, 0);
+      run(T30(60)); T.ok('idle, he converts no one', k.team === 1 && !w.castT); a.stance = 'passive'; k.hp = k.maxHp;
+      send([a], k); run(20); const chasing = a.target === k.id; k.hp = 60;
+      send([w], k); run(T30(30)); T.ok('sent at a knight: he walks up', w.order && w.order.kind === 'convert' && w.x > 25);
+      let n = 0; while (!w.castT && n++ < T30(1200)) { run(1); k.hp = 60; }
+      T.ok(`and starts within his reach (${dist(w, k).toFixed(1)})`, dist(w, k) <= WIZARD_CAST_REACH);
+      const h0 = simChecksum(); w.castT++; const h1 = simChecksum(); w.castT--; w.recharge = 5; const h2 = simChecksum(); w.recharge = 0; T.ok('his clocks are hashed', h0 !== h1 && h0 !== h2);
+      n = 0; while (k.team === 1 && n++ < T30(400)) { run(1); k.hp = 60; }
+      T.ok(`6 s on, the knight is his side's (${n} ticks)`, k.team === 0 && Math.abs(n - WIZARD_CAST) <= 2);
+      T.ok('the archer sent after it lets it be', chasing && a.target !== k.id);
+      T.ok('he gathers his power, his order done', w.recharge === WIZARD_RECHARGE && w.order === null && w.healId == null);
+      const foe = createUnit('militia', Math.round(w.x) + 3, Math.round(w.y), 1); foe.stance = 'passive'; send([w], foe); run(T30(300)); T.ok('spent: he can turn no other', foe.team === 1 && foe.hp > 0 && !w.castT && w.recharge > 0);
+      if (foe.hp > 0) { foe.hp = 0; handleDeath(foe); }
+      w.recharge = 0; k.stance = 'passive';
+      const hurt = createUnit('militia', Math.round(w.x) + 4, Math.round(w.y), 1); hurt.atk = 1; send([w], hurt); run(T30(60));
+      T.ok('the one under his magic comes at him', hurt.target === w.id && w.castT > 0);
+      hurt.target = null; hurt.stance = 'passive'; hurt.x = hurt.fromX = hurt.tx = w.x + 9; clearUnitPath(hurt); run(2);
+      T.ok('out of his reach: he must start over', !w.castT);
+      hurt.hp = 0; handleDeath(hurt);
+      const b = createUnit('ram', Math.round(w.x) + 4, Math.round(w.y), 1); b.stance = 'passive'; const al = createUnit('militia', Math.round(w.x) + 3, Math.round(w.y) + 2, 2);
+      T.ok('not a ram, not an ally, not a Town Center', !canConvert(w, b) && !canConvert(w, al) && !canConvert(w, entities.find(e => e.btype === 'TC' && e.team === 1)));
+      const tc = entities.find(e => e.btype === 'TC' && e.team === 1), v = entities.find(e => e.utype === 'villager' && e.team === 1);
+      tc.hp = 0; handleDeath(tc); const stood = !defeatedTeams[1];
+      v.x = v.fromX = v.tx = w.x + 4; v.y = v.fromY = v.ty = w.y; clearUnitPath(v); w.hp = 1000; send([w], v);
+      n = 0; while (v.team === 1 && n++ < T30(500)) run(1);
+      T.ok('its last villager turned, no Town Center: knocked out', stood && v.team === 0 && defeatedTeams[1]);
+      return T;
+    })),
+    'wizard-upgrades': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 5, numTeams: 2, controllers: ['human', 'human'], ages: [1, 2], entities: [
+        { b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }, { b: 'MONASTERY', x: 14, y: 6, team: 0 }] });
+      for (let y = 14; y < 46; y++) for (let x = 14; x < 46; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+      const run = (n, until) => { let i = 0; for (; i < n && !(until && until()); i++) update(); return i; }, near = (a, b) => Math.abs(a - b) < 1e-9;
+      const m = entities.find(e => e.btype === 'MONASTERY'), r = resourceStore(0), w = createUnit('wizard', 20, 30, 0), foe = createUnit('wizard', 44, 44, 1);
+      const research = k => submitCommand({ kind: 'research', bldgId: m.id, target: k });
+      r.gold = 1000; research('enchanted_robe'); run(2); T.ok('Feudal: not yet', !m.research && r.gold === 1000);
+      teamAge[0] = 2; w.hp = 10;
+      let left = 1000;
+      for (const [k, g] of [['enchanted_robe', 175], ['swift_boots', 140], ['spellbook', 120], ['crystal_orb', 200]]) {
+        research(k); left -= g; const n = run(T30(2100), () => hasUpgrade(0, k));
+        T.ok(`${k}: ${g} gold, researched (${n} ticks)`, r.gold === left && Math.abs(n - UPGRADES[k].researchTicks) <= 3);
+      }
+      T.ok(`the robe: 45 health, a wound kept (${w.hp}/${w.maxHp})`, w.maxHp === 45 && w.hp === 25);
+      const born = createUnit('wizard', 20, 33, 0);
+      T.ok('one trained after has the same', born.hp === 45 && born.maxHp === 45 && near(born.speed, w.speed) && near(w.speed, UNITS.wizard.speed * 1.15));
+      T.ok('the other side has none of it', foe.maxHp === 30 && near(foe.speed, UNITS.wizard.speed) && wizardCastReach(1) === 6 && wizardRecharge(1) === WIZARD_RECHARGE);
+      born.hp = 0; handleDeath(born);
+      const k = createUnit('militia', 29, 30, 1); k.stance = 'passive'; k.atk = 0;
+      window.fogDisabled = false; run(T30(20)); const saw = entityVisibleToTeam(k, 0);
+      teamTechs[0] &= ~techMask(['crystal_orb']); run(T30(20)); const unaided = entityVisibleToTeam(k, 0); teamTechs[0] |= techMask(['crystal_orb']); run(T30(20));
+      T.ok('alone in the fog, only the orb shows him one 9 tiles off', saw && !unaided);
+      const send = t => submitCommand({ kind: 'command', unitIds: [w.id], targetId: t.id, tileX: Math.round(t.x), tileY: Math.round(t.y) });
+      send(k); run(8);
+      T.ok(`the orb: he begins from there (${dist(w, k).toFixed(1)})`, w.castT > 0 && w.x === 20);
+      run(T30(300), () => k.team === 0);
+      T.ok('the spellbook: half the wait', k.team === 0 && Math.abs(w.recharge - WIZARD_RECHARGE / 2) <= 1);
+      changeUnitOwner(foe, 0); foe.maxHp = 45; foe.hp = 45; UPGRADES.enchanted_robe.apply(0); T.ok('one who had a robe already is not raised twice', foe.maxHp === 45 && foe.hp === 45);
+      return T;
+    })),
+    'tame': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      const make = n => { loadScenario({ map: 'small', seed: 5, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [{ b: 'TC', x: 4, y: 4, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }] });
+        for (let y = 12; y < 48; y++) for (let x = 12; x < 48; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+        entities = entities.filter(e => { if (e.utype === 'dragon' || e.utype === 'bear') { entitiesById.delete(e.id); return false; } return true; });
+        const d = createUnit('dragon', 30, 30, GAIA_TEAM); d.homeX = d.homeY = 30; d.faceAng = 0;
+        const ws = Array.from({ length: n }, (_, i) => createUnit('wizard', 22, 26 + i * 2, 0));
+        submitCommand({ kind: 'command', unitIds: ws.map(w => w.id), targetId: d.id, tileX: 30, tileY: 30 }); return { d, ws }; };
+      const run = (n, until) => { let i = 0; for (; i < n && !(until && until()); i++) update(); return i; };
+      let { d, ws } = make(1); run(T30(1500), () => ws[0].hp <= 0);
+      T.ok('one alone: it wakes and burns him', d.awake && ws[0].hp <= 0 && d.team === GAIA_TEAM);
+      ({ d, ws } = make(6)); const t0 = run(T30(600), () => ws.some(w => w.castT > 0)), t1 = run(T30(1500), () => d.team === 0);
+      T.ok(`six together tame it (${(t1 / TPS).toFixed(1)} s, ${ws.filter(w => w.hp > 0).length} left alive)`, d.team === 0 && d.rideLeft > 0 && d.tamers.length > 0 && dragonAloft(d));
+      T.ok('and their power is spent', ws.filter(w => w.hp > 0 && d.tamers.includes(w.id)).every(w => w.recharge > 0 && !w.order));
+      const h0 = simChecksum(), tm = d.tamers; d.tamers = tm.slice(1); T.ok('whom it answers to is hashed', simChecksum() !== h0); d.tamers = tm;
+      submitCommand({ kind: 'command', unitIds: [d.id], tileX: 20, tileY: 40 }); run(T30(400)); T.ok('it flies where it is sent', Math.hypot(d.x - 20, d.y - 40) < 1);
+      const left = d.tamers.map(id => entitiesById.get(id)).filter(w => w && w.hp > 0); left.slice(1).forEach(w => { w.hp = 0; handleDeath(w); }); run(5); const held = d.team === 0;
+      left[0].hp = 0; handleDeath(left[0]); run(2); T.ok('the last of them dead, it is free and flies home', held && d.team === GAIA_TEAM && d.homing && !d.tamers);
+      run(T30(900), () => !d.homing); T.ok('home, it rests: not to be tamed again yet', !d.homing && !canTame(d));
+      return T;
+    })),
+    'monastery': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 5, numTeams: 3, controllers: ['human', 'human', 'human'], alliances: [0, 1, 0], ages: [1, 1, 1], entities: [
+        { b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 48, y: 48, team: 1 }, { b: 'TC', x: 48, y: 6, team: 2 }] });
+      const r = resourceStore(0); r.wood = r.gold = r.stone = 1000;
+      for (let y = 14; y < 46; y++) for (let x = 14; x < 46; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+      T.ok('Feudal: no Monastery', !!placeBuilding('MONASTERY', 20, 20, 0).fail);
+      teamAge[0] = 2;
+      const m = placeBuilding('MONASTERY', 20, 20, 0).bldg;
+      T.ok('Castle Age: a 3x3 site, 175 wood spent', !!m && m.w === 3 && m.h === 3 && r.wood === 825 && r.stone === 1000 && map[22][22].occupied === m.id && map[23][20].occupied == null);
+      const vils = [0, 1, 2].map(i => createUnit('villager', 18, 20 + i, 0));
+      submitCommand({ kind: 'command', unitIds: vils.map(v => v.id), buildTargetId: m.id, tileX: 21, tileY: 21 });
+      let n = 0; while (!m.complete && n++ < T30(3000)) update();
+      T.ok(`three villagers build it (${n} ticks)`, m.complete && m.hp === m.maxHp);
+      submitCommand({ kind: 'train-unit', bldgId: m.id, utype: 'wizard' });
+      for (let i = 0; i < T30(1600); i++) update();
+      const w = entities.find(e => e.utype === 'wizard');
+      T.ok('it trains a wizard for 100 gold', !!w && r.gold === 900);
+      if (!w) return T;
+      const put = (u, x, y) => { u.x = u.fromX = u.tx = x; u.y = u.fromY = u.ty = y; clearUnitPath(u); u.order = null; };
+      put(w, 30, 30);
+      const s = createUnit('militia', 33, 30, 0); s.hp = 10;
+      for (let i = 0; i < T30(300) + 8; i++) update();
+      T.ok(`idle, he heals one in reach 25 in 10 s (${s.hp - 10}), standing still`, Math.abs(s.hp - 35) <= 1 && w.x === 30 && w.y === 30);
+      for (let i = 0; i < T30(300); i++) update();
+      T.ok('and stops at full health', s.hp === s.maxHp && w.healId == null);
+      s.hp = 0; handleDeath(s); const far = createUnit('knight', 44, 30, 0); far.hp = 50; put(w, 30, 30);
+      for (let i = 0; i < T30(200); i++) update();
+      T.ok('out of his sight: left alone', far.hp === 50 && w.x === 30);
+      submitCommand({ kind: 'command', unitIds: [w.id], followId: far.id, tileX: 44, tileY: 30 });
+      for (let i = 0; i < 5; i++) update();
+      T.ok('sent to it: a heal order', !!w.order && w.order.kind === 'heal' && w.order.id === far.id);
+      for (let i = 0; i < T30(1800); i++) update();
+      T.ok(`he walks to it and heals it whole (${far.hp}/${far.maxHp}), the order done`, far.hp === far.maxHp && w.order === null && dist(w, far) <= 4.6);
+      const ally = createUnit('archer', 40, 34, 2), foe = createUnit('sheep', 41, 32, 0), cart = createUnit('tradecart', 41, 33, 0), foe2 = createUnit('villager', 40, 28, 1);
+      ally.stance = far.stance = 'passive'; put(w, 40, 31); ally.hp = 5; foe.hp = 2; cart.hp = 20; foe2.hp = 5;
+      for (let i = 0; i < T30(500); i++) update();
+      T.ok(`an ally yes; a sheep, a cart and an enemy no`, ally.hp === ally.maxHp && foe.hp === 2 && cart.hp === 20 && foe2.hp === 5);
+      ally.hp = 5; for (let i = 0; i < 20; i++) update(); const c0 = simChecksum(), h0 = w.healId; w.healId = null;
+      T.ok('whom he heals is hashed', h0 === ally.id && simChecksum() !== c0); w.healId = h0;
+      const walled = createUnit('militia', 30, 40, 0); walled.hp = 5; for (const [x, y] of DIRS8) createBuilding('SWALL', 30 + x, 40 + y, 0);
+      ally.hp = ally.maxHp; put(w, 30, 34);
+      let warn = 0; const cw = console.warn; console.warn = () => { warn++; };
+      submitCommand({ kind: 'command', unitIds: [w.id], followId: walled.id, tileX: 30, tileY: 40 });
+      for (let i = 0; i < T30(1500); i++) update(); console.warn = cw;
+      T.ok('one walled in: healed over the wall, nothing stuck', walled.hp === walled.maxHp && !warn);
+      return T;
+    })),
+
     // The Trebuchet (AoE2): trained at the Castle; sent at a building it rolls packed to range, sets up, then hurls
     // stones (+250 vs buildings); sent away, it packs before it moves.
     'trebuchet': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
@@ -2707,6 +2846,22 @@ async function withPage(browser, port, entry, fn){
     })),
 
     // ------------------------------------------------- builders take the near side, spread out
+    // A camp's builder goes back to the nearest wood, the felled tree he left for it too; a builder holds no tree from others
+    'camp-builder-felled-tree': () => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 5, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1], entities: [ { b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 44, y: 44, team: 1 }, { u: 'villager', x: 27, y: 24, team: 0 } ] });
+      gameStarted = true; gamePaused = false; myTeam = 0; window.fogDisabled = true;
+      for (let y = 16; y < 38; y++) for (let x = 16; x < 38; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+      for (const [x, y, r] of [[27, 25, 50], [31, 25, 100]]) { map[y][x].t = TERRAIN.FOREST; map[y][x].res = r; } passabilityChangedAt(16, 16, 22, 22);
+      const v = entities.find(e => e.utype === 'villager'); selected = [v]; execUnitCommand({ tileX: 27, tileY: 25 });
+      T.ok('he splits the felled tree', v.task === 'chop' && v.gatherX === 27);
+      Object.assign(resourceStore(0), { wood: 900 }); selected = [v]; execBuildPlacement({ btype: 'LCAMP', tileX: 28, tileY: 23 });
+      const camp = entities.find(e => e.btype === 'LCAMP'); T.ok('sent to build, his tree is free', !!camp && v.task === 'build' && !claimedGatherSet(0).has(27 + 25 * MAP));
+      for (let i = 0; i < 6000 && !camp.complete; i++) update();
+      T.ok('the camp done, he is back on it, not off to the standing one', camp.complete && v.task === 'chop' && v.gatherX === 27 && v.gatherY === 25);
+      return T;
+    })),
+
     'build-crew-near-edge': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
       const T = window.__T;
       loadScenario({
@@ -2959,6 +3114,96 @@ async function withPage(browser, port, entry, fn){
     })),
 
     // ----------------------------------------------------- farm stroll parity
+    // The AI's wizards: a Monastery once its army stands and the purse allows, then healers who go to the hurt in its town
+    'ai-wizards': () => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'medium', seed: 9, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2],
+        entities: [ { b: 'TC', x: 10, y: 10, team: 0 }, { b: 'TC', x: 60, y: 60, team: 1 }, { b: 'BARRACKS', x: 66, y: 60, team: 1 }, { b: 'MILL', x: 54, y: 60, team: 1 }, { b: 'CASTLE', x: 60, y: 68, team: 1 } ] });
+      gameStarted = true; gamePaused = false; myTeam = 0; window.fogDisabled = true;
+      const ai = AI_STATES[1], tc = teamTC(1), prof = aiProfileFor(1), mine = u => entities.filter(e => e.team === 1 && (e.btype === u || e.utype === u) && e.hp > 0);
+      Object.assign(resourceStore(1), { food: 5000, wood: 5000, gold: 5000, stone: 5000 });
+      for (let i = 0; i < 3; i++) createBuilding('HOUSE', 50 + i * 2, 70, 1).complete = true;
+      planAIWizards(ai, tc, prof); T.ok('no army, no Monastery', !mine('MONASTERY').length);
+      const men = []; for (let i = 0; i < 8; i++) men.push(createUnit('militia', 58 + i, 57, 1));
+      planAIWizards(ai, tc, { ...prof, wizards: 0 }); T.ok('none for a profile without wizards', !mine('MONASTERY').length);
+      planAIWizards(ai, tc, prof); const m = mine('MONASTERY')[0]; T.ok('its army standing, it lays one', !!m);
+      planAIWizards(ai, tc, prof); T.ok('one only', mine('MONASTERY').length === 1);
+      m.complete = true; m.hp = m.maxHp; planAIWizards(ai, tc, prof); T.ok('and trains a wizard there', m.queue[0] === 'wizard');
+      m.queue.length = 0; Object.assign(resourceStore(1), { food: 0 }); planAIWizards(ai, tc, prof); T.ok('not while its next tech is still being saved for', !m.queue.length);
+      const w = createUnit('wizard', 63, 57, 1), hurt = men[0]; hurt.x = 50; hurt.y = 60; hurt.hp = 10; clearUnitPath(hurt);
+      controlAIWizards(ai, entities.filter(e => e.type === 'unit' && e.team === 1), tc);
+      T.ok('he is sent to the hurt across the town', w.order && w.order.kind === 'heal' && w.order.id === hurt.id);
+      w.lastEnemyHitTick = tick; controlAIWizards(ai, [w], tc); T.ok('struck, he runs home', isRetreatingUnit(w) && w.order && w.order.kind === 'move');
+      return T;
+    })),
+
+    // The AI adds gates to its standing wall where its people walk farthest round, one at a time, clear of the others
+    'ai-more-gates': () => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'medium', seed: 9, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2], entities: [ { b: 'TC', x: 10, y: 10, team: 0 }, { b: 'TC', x: 44, y: 44, team: 1 } ] });
+      gameStarted = true; gamePaused = false; myTeam = 0; window.fogDisabled = true;
+      for (let y = 24; y < 66; y++) for (let x = 24; x < 66; x++) { const t = map[y][x]; if (t.occupied == null) { t.t = TERRAIN.GRASS; t.res = 0; } }
+      passabilityChangedAt(24, 24, 42, 42);
+      const ai = AI_STATES[1], tc = teamTC(1), prof = aiProfileFor(1), bank = () => Object.assign(resourceStore(1), { food: 9000, wood: 9000, gold: 9000, stone: 9000 }); bank();
+      const plan = [], c = 46, R = 11; for (let i = -R; i <= R; i++) plan.push({ x: c + i, y: c - R, side: 'N', done: true }, { x: c + i, y: c + R, side: 'S', done: true }); for (let i = -R + 1; i < R; i++) plan.push({ x: c - R, y: c + i, side: 'W', done: true }, { x: c + R, y: c + i, side: 'E', done: true });
+      ai.wallPlan = plan; ai.gatePairs = [aiReserveGateRun(plan, 'N', () => true)]; ai.gatesDone = {}; ai.gateBuilt = true;
+      for (const t of plan) { const b = createBuilding('SWALL', t.x, t.y, 1); b.complete = true; }
+      const place = i => { const g = ai.gatePairs[i][1], b = placeAIBuilding(ai, 'SGATE', g.x, g.y); if (b) { b.complete = true; ai.gatesDone[i] = true; } return b; };
+      T.ok('the first gate stands', !!place(0));
+      aiAddGate(ai, plan, tc, prof); T.ok('nobody outside, no more gates', ai.gatePairs.length === 1);
+      const camp = createBuilding('LCAMP', 45, 62, 1); camp.complete = true; for (let y = 58; y < 61; y++) for (let x = 44; x < 48; x++) { map[y][x].t = TERRAIN.FOREST; map[y][x].res = 100; } passabilityChangedAt(44, 58, 4, 3);
+      aiAddGate(ai, plan, tc, prof); const g = ai.gatePairs[1];
+      T.ok('a camp to the south gets one on that side', !!g && g[1].y === c + R);
+      T.ok('beside the wood in the way, not into it', !!g && [1, 2].every(k => walkable(g[1].x, g[1].y + k)) && Math.abs(g[1].x - 46) < 6);
+      aiAddGate(ai, plan, tc, prof); T.ok('none more while it is to be built', ai.gatePairs.length === 2);
+      T.ok('it goes in the stone wall as a stone gate', (place(1) || {}).btype === 'SGATE');
+      aiAddGate(ai, plan, tc, prof); T.ok('and is enough for that camp', ai.gatePairs.length === 2);
+      return T;
+    })),
+
+    // An auto-scout in a corner past an enemy Castle rides round its reach, not at it and back forever (the player's save, 2026-12-26)
+    'auto-scout-cornered': () => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'medium', seed: 9, numTeams: 2, controllers: ['human', 'human'],
+        entities: [ { b: 'TC', x: 40, y: 60, team: 0 }, { b: 'TC', x: 80, y: 80, team: 1 } ] });
+      gameStarted = true; gamePaused = false; myTeam = 0; window.fogDisabled = true;
+      for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+      entities.slice().forEach(e => { if (e.type === 'unit') { e.hp = 0; handleDeath(e, 0); } });
+      passabilityChangedAt(0, 0, 40, 40);
+      const c = createBuilding('CASTLE', 0, 12, 1); c.complete = true; c.hp = c.maxHp;
+      const s = createUnit('scout', 3, 1, 0); issueOrder(s, { kind: 'scout' });
+      const m = footprintCenter(c), reach = BLDGS.CASTLE.range; let near = 99, far = 0, turns = 0, was = null;
+      for (let i = 0; i < TPS * 60; i++) { update();
+        near = Math.min(near, Math.hypot(s.x - m.x, s.y - m.y)); far = Math.max(far, Math.hypot(s.x - 3, s.y - 1));
+        const g = s.path.length ? s.path[s.path.length - 1] : null, k = g && g.x + ',' + g.y; if (k && k !== was) { turns++; was = k; } }
+      T.ok('it gets out of the corner (' + far.toFixed(0) + ' tiles away, ' + turns + ' ways taken)', far > 25 && turns < 20);
+      T.ok('…never within the Castle\'s reach (' + near.toFixed(1) + ' > ' + reach + ')', near > reach && s.hp === s.maxHp);
+      return T;
+    })),
+
+    // A camp's drawing does one whole job for a load brought in, then stands empty (campWork: viewer-only)
+    'camp-works-on-loads': () => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'medium', seed: 9, numTeams: 2, controllers: ['human', 'human'],
+        entities: [ { b: 'TC', x: 10, y: 10, team: 0 }, { b: 'TC', x: 80, y: 80, team: 1 }, { b: 'LCAMP', x: 20, y: 14, team: 0 } ] });
+      gameStarted = true; gamePaused = false; myTeam = 0;
+      const c = entities.find(e => e.btype === 'LCAMP');
+      const load = () => { const v = createUnit('villager', 22, 14, 0); v.carrying = 10; v.carryType = 'wood'; v.task = 'return'; return v; };
+      const run = n => { let W; for (let i = 0; i < n; i++) { update(); W = campWork(c, 'axe'); } return W; };
+      const at = () => _campWork.get(c.id);
+      const bare = () => { const P = campPoseOf(c, 'axe'); return !P.log && !P.new && !P.half0 && !P.half1; };
+      T.ok('a camp nobody has brought to yet stands still, no log on it', !run(60).on && at().n === 0 && bare());
+      const wood = resources[0].wood; load(); let g = 0; while (c.lastDropTick === undefined && g++ < 400) run(1);
+      T.ok('a load banked sets it to work', resources[0].wood === wood + 10 && campWork(c, 'axe').on && at().n === 0);
+      const started = at().t0; for (let i = 0; i < 5; i++) { c.lastDropTick = tick; run(4); }
+      T.ok('loads brought meanwhile start nothing', at().n === 0 && at().t0 === started);
+      run(TPS * 2); T.ok('a log is on it at work', campWork(c, 'axe').on && !bare());
+      let W = run(TPS * 8); T.ok('one job, then it stands empty', !W.on && at().n === 1 && bare());
+      c.lastDropTick = tick; W = run(2); T.ok('the next load sets it to work again', W.on && at().n === 1);
+      T.ok('the load time is on the unhashed list', !detEntityCoverageGaps().length);
+      return T;
+    })),
+
     // Farmers walk a ring over their 2×2 plot between bites (AoE2 stroll).
     // The legs must not change the food rate: extraction stays cooldown-bound
     // (the leg is far shorter than the cycle and the cooldown ticks mid-walk).
@@ -3088,7 +3333,7 @@ async function withPage(browser, port, entry, fn){
       const occ = map.map(r => r.map(c => c.occupied).join(',')).join(';');
       const grids = teamExploredGrid.map(g => Array.from(g).join('')).join('|');
       const save = serializeGameForWire();
-      T.ok('v14 stamp + tps', save.version === 14 && save.tps === TPS);
+      T.ok('v15 stamp + tps', save.version === 15 && save.tps === TPS);
       T.ok('fog-on save carries RLE grids', Array.isArray(save.teamExploredGrids));
       T.ok(`compact (${(JSON.stringify(save).length / 1024).toFixed(1)}KB < 40KB)`, JSON.stringify(save).length < 40 * 1024);
       T.ok('occupied never serialized', JSON.stringify(save.map).indexOf('occupied') < 0);

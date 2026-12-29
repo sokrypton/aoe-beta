@@ -210,9 +210,10 @@ document.addEventListener('keydown',e=>{
       if(key==='q') { placing='HOUSE'; showMsg('Place House'); return; }
       else if(key==='w') { placing='FARM'; showMsg('Place Farm'); return; }
       else if(key==='e') { placing='LCAMP'; showMsg('Place Lumber Camp'); return; }
-      else if(key==='r') { placing='MILL'; showMsg('Place Mill'); return; }
-      else if(key==='t') { placing='MCAMP'; showMsg('Place Mining Camp'); return; }
+      else if(key==='r') { placing='MCAMP'; showMsg('Place Mining Camp'); return; }
+      else if(key==='t') { placing='MILL'; showMsg('Place Mill'); return; }
       else if(key==='y' && isUnlocked(myTeam,'MARKET')) { placing='MARKET'; showMsg('Place Market'); return; }
+      else if(key==='o' && isUnlocked(myTeam,'MONASTERY')) { placing='MONASTERY'; showMsg('Place Monastery'); return; }
       else if(key==='u' && !teamHasTC(myTeam)) { placing='TC'; showMsg('Place Town Center'); return; }
       else if(key==='i' && COAST_BELT>0) { placing='DOCK'; showMsg('Place Dock — on the water, against the shore'); return; }
     } else if(window.currentVillagerMenu === 'mil') {
@@ -257,6 +258,8 @@ document.addEventListener('keydown',e=>{
     } else if (bldg.btype === 'CASTLE') {
       if (key === 't') { trainUnit(bldg, 'trebuchet'); return; }
       else if (key === 'k') { trainUnit(bldg, 'knight'); return; }
+    } else if (bldg.btype === 'MONASTERY') {
+      if (key === 'w') { trainUnit(bldg, 'wizard'); return; }
     } else if (bldg.btype === 'BARRACKS') {
       // Locked (future-age) units are hidden from the panel — their
       // hotkeys are inert rather than erroring.
@@ -887,10 +890,7 @@ C.addEventListener('touchend',e=>{
       let tappedWallB=!tappedU?getBuildingUnderCursor(touchAnchor.x,touchAnchor.y,isWallSelectTarget):null;
       if(tappedU && tappedU.team===myTeam && touchLastTapUtype===tappedU.utype && (now-touchLastTapTime)<380){
         selected=entities.filter(en=>en.team===myTeam&&en.type==='unit'&&en.utype===tappedU.utype&&isUnitOnScreen(en));
-        if(window.playSound){
-          if(tappedU.utype==='villager')window.playSound('select_villager');
-          else if(tappedU.utype!=='sheep')window.playSound('select_military');
-        }
+        if(window.playSound&&tappedU.utype!=='sheep')playSelect(tappedU);
         updateUI();
         touchLastTapTime=0;
         touchLastTapUtype=null;
@@ -1314,14 +1314,7 @@ function __handleTapInner(sx,sy,shift){
   if(selected.length===0){
     if(tappedOwn||tappedEnemy) {
       selected=[tappedOwn||tappedEnemy];
-      if (window.playSound && (tappedOwn || tappedEnemy).team === myTeam) {
-        let clicked = tappedOwn || tappedEnemy;
-        if (clicked.type === 'unit') {
-          if (clicked.utype === 'villager') window.playSound('select_villager');
-          else if (clicked.utype === 'sheep') window.playSound('sheep');
-          else window.playSound('select_military');
-        }
-      }
+      if (window.playSound) playSelect(tappedOwn || tappedEnemy);
     } else selectResourceUnder(sx, sy);   // (a tree, a mine, a bush or a school: its card)
     return;
   }
@@ -1333,7 +1326,7 @@ function __handleTapInner(sx,sy,shift){
     // Alt + click: the second action (villagers into an own shelter, an escort) — as Alt + right-click (doCommand)
     if(altSecondAction(sx,sy)){ doCommand(sx,sy); finishMobileUnitCommand(); return; }
     // Tapped on own sheep with villagers → harvest command; an own empty boat → they crew it
-    if(tappedOwn&&((tappedOwn.utype==='sheep'&&haveVillagers)||boatWantsCrew(tappedOwn)||boatFetches(tappedOwn))){   // (…a boat in hand, one on foot tapped: fetched)
+    if(tappedOwn&&((tappedOwn.utype==='sheep'&&haveVillagers)||boatWantsCrew(tappedOwn)||boatFetches(tappedOwn)||wizardsHeal(tappedOwn))){   // (…a boat in hand, one on foot tapped: fetched; wizards in hand, a wounded one tapped: healed)
       doCommand(sx,sy);
       finishMobileUnitCommand();
       return;
@@ -1347,11 +1340,7 @@ function __handleTapInner(sx,sy,shift){
     if(tappedOwn&&tappedOwn.type==='unit'){
       window.settingRally=false;
       selected=[tappedOwn];
-      if (window.playSound && tappedOwn.team === myTeam) {
-        if (tappedOwn.utype === 'villager') window.playSound('select_villager');
-        else if (tappedOwn.utype === 'sheep') window.playSound('sheep');
-        else window.playSound('select_military');
-      }
+      if (window.playSound && tappedOwn.team === myTeam) playSelect(tappedOwn);
       return;
     }
     // Tapped an own BUILDING with no work to offer (healthy + complete, or
@@ -1401,13 +1390,7 @@ function __handleTapInner(sx,sy,shift){
     // Re-tapping the already-selected Market reopens a dismissed exchange
     // popup (mobile skin) — no selection change means no rebuild would.
     maybeReopenMktPopup(tappedOwn);
-    if (window.playSound && tappedOwn.team === myTeam) {
-      if (tappedOwn.type === 'unit') {
-        if (tappedOwn.utype === 'villager') window.playSound('select_villager');
-        else if (tappedOwn.utype === 'sheep') window.playSound('sheep');
-        else window.playSound('select_military');
-      }
-    }
+    if (window.playSound && tappedOwn.team === myTeam) playSelect(tappedOwn);
   } else if(tappedEnemy){
     window.settingRally=false;
     selected=[tappedEnemy];
@@ -1755,6 +1738,16 @@ function fishNear(p){
     const d = (x + 0.5 - p.x) ** 2 + (y + 0.5 - p.y) ** 2; if (d < bd) { bd = d; best = { x, y, type: TERRAIN.FISH }; } }
   return best;
 }
+// A felled tree's click box: a point (art px from its foot) turned back into the standing tree's frame, as drawTreeEntity
+// lays it (treeFall); on its stump, or once only that is left, as it is. null: standing.
+function felledPick(x, y, dx, dy){
+  const res = seenTile(x, y).res; if (res > 60) return null;
+  const k = treeSize(x, y), { turn, back, up } = treeFall(k, 1), st = TREE_STUMP_H * TREE_HPX * k;
+  if (Math.abs(dx) <= 7 && dy <= 6 && dy >= -st) return [dx, dy];
+  if (res <= 20) return [1e3, 1e3];
+  const u = dx + back * TREE_PX, v = dy + st + up * TREE_HPX, c = Math.cos(turn), s = Math.sin(turn);
+  const ly = v * c - u * s; return ly > 2 ? [1e3, 1e3] : [u * c + v * s, ly - st];   // (nothing past its cut end)
+}
 function resourceHit2D(sx, sy) {
   let tile = screenToTile(sx, sy);
   let bestRes = null;
@@ -1810,6 +1803,7 @@ function resourceHit2D(sx, sy) {
         
         let clickDx = sx - scrx;
         let clickDy = sy - scry;
+        if (isForest) { const q = felledPick(tx, ty, clickDx / ZOOM, clickDy / ZOOM); if (q) { clickDx = q[0] * ZOOM; clickDy = q[1] * ZOOM; } }
         // a tree: its trunk's box or its crown — an oval over it (the cartoon crown, render-terrain TREE_CROWNS)
         const crown = isForest && (clickDx / (28 * ZOOM)) ** 2 + ((clickDy + 50 * ZOOM) / (27 * ZOOM)) ** 2 <= 1;
         if (crown || (Math.abs(clickDx) <= w && clickDy <= hStart && clickDy >= hEnd)) {
@@ -1843,7 +1837,7 @@ function selectResourceUnder(sx, sy){
   selectResourceAt(r.x, r.y); return true;
 }
 // The action cursor (desktop, viewer-only): what a right-click here would do with the selection — the same targets
-// doCommand resolves — shown as its icon (cursors/<action>.png, tools/build-cursors.py); null: the plain pointer.
+// doCommand resolves — shown as its icon (cursors/<action>.png: tools/import-cursors.py, build-cursors.py); null: the plain pointer.
 // A building the selection's loaded villagers can bank at (own, finished, taking what one of them carries) — a right-click
 // on it is a drop-off (doCommand's dropAt; execUnitCommand sends them to unload and back to their work)
 function dropSiteFor(en){
@@ -1861,7 +1855,12 @@ window.addEventListener('keyup', e => { if (e.key === 'Alt') { e.preventDefault(
 window.addEventListener('blur', () => setAltHeld(false));
 for (const ev of ['mousedown', 'mousemove', 'contextmenu']) window.addEventListener(ev, e => setAltHeld(!!e.altKey), true);
 const ACT_CURSORS = { chop: [5, 5], mine: [7, 7], build: [7, 7], attack: [4, 4], forage: [17, 15], fish: [17, 15], board: [17, 15],
-  farm: [5, 8], butcher: [7, 5], reseed: [17, 17], trade: [17, 17], enter: [17, 17], drop: [17, 17], guard: [17, 17], none: [17, 17] };   // (hotspots: a tool's head, else the middle)
+  farm: [5, 8], butcher: [7, 5], reseed: [17, 17], trade: [17, 17], enter: [17, 17], drop: [17, 17], guard: [17, 17], heal: [17, 17], convert: [13, 10], none: [17, 17] };   // (hotspots: a tool's head, else the middle)
+// Wizards alone in hand, over one of their side who is wounded: healed
+function wizardsHeal(u){ const m = selected.filter(s => s.type === 'unit' && s.team === myTeam && s.hp > 0); return m.length > 0 && m.every(s => s.utype === 'wizard') && m.some(s => canHeal(s, u)); }
+// …over an enemy they can turn; a mixed group goes to fight it. Every one still gathering his power: 'none'.
+function wizardsConvert(u){ const m = selected.filter(s => s.type === 'unit' && s.team === myTeam && s.hp > 0);
+  return !m.length || !m.every(s => s.utype === 'wizard') || !canConvert(m[0], u) ? null : m.some(s => !s.recharge) ? 'convert' : 'none'; }
 function hoverActionAt(sx, sy){
   if (gameOver || placing || window.isDraggingWall) return null;
   if (window.settingRally || window.settingGuard) return null;   // (planting a rally point or a guard post: its own white flag ghost shows where)
@@ -1880,6 +1879,8 @@ function hoverActionAt(sx, sy){
   if (u) {
     if (u.utype === 'sheep' || u.utype === 'sheep_carcass') return vils ? 'butcher' : null;   // (a villager's one job: slaughter and carve — anyone else only walks there, execUnitCommand)
     if (u.utype === 'ram' && u.team === myTeam && ramSeatsFree(u) > 0 && mine.some(s => canRideRam(s))) return 'enter';   // (soldiers on foot ride it)
+    if (wizardsHeal(u)) return 'heal';
+    { const c = wizardsConvert(u); if (c) return c; }
     if (boatWantsCrew(u) || boatFetches(u)) return 'board';   // (an enemy's empty boat too: taken, not sunk; boats in hand over one on foot: fetched)
     if (isCrewlessBoat(u) && u.team !== myTeam) return isEnemyOf(myTeam, u) && mine.some(s => sinksBoats(s)) ? 'attack' : null;   // (an empty boat: boarded — only a trebuchet sinks it)
     if (isEnemyOf(myTeam, u) || isWildPredator(u)) return shooters || (boarders && isCarrierBoat(u)) ? 'attack' : null;
@@ -1946,13 +1947,7 @@ function doSelect(sx,sy,shift){
     else selected=[clicked];
 
     // Play selection sound (player team 0)
-    if (clicked.team === myTeam && window.playSound) {
-      if (clicked.type === 'unit') {
-        if (clicked.utype === 'villager') window.playSound('select_villager');
-        else if (clicked.utype === 'sheep') window.playSound('sheep');
-        else window.playSound('select_military');
-      }
-    }
+    if (clicked.team === myTeam && window.playSound) playSelect(clicked);
   } else {
     if (selectResourceUnder(sx, sy)) return;   // (AoE2: a click on a tree, a mine, a bush or a school selects it)
     if (selected.length > 0 && selected[0].team === myTeam) {
@@ -2009,10 +2004,7 @@ function doBoxSelect(x1,y1,x2,y2){
 
   // Play group selection sound
   if (selected.length > 0 && selected[0].team === myTeam && window.playSound) {
-    let first = selected[0];
-    if (first.utype === 'villager') window.playSound('select_villager');
-    else if (first.utype === 'sheep') window.playSound('sheep');
-    else window.playSound('select_military');
+    playSelect(selected[0]);
   }
 }
 
@@ -2117,6 +2109,8 @@ function doCommand(sx,sy){
       target = clickedUnit;
     } else if (boatWantsCrew(clickedUnit)) {
       target = clickedUnit;   // an own empty boat with walkers selected: one boards it (execUnitCommand's boarding branch)
+    } else if (wizardsHeal(clickedUnit)) {
+      followTarget = clickedUnit;
     } else if (boatFetches(clickedUnit)) {
       followTarget = clickedUnit;   // boats in hand, one of its own on foot clicked: he is fetched (execUnitCommand)
     } else {
@@ -2172,6 +2166,7 @@ function doCommand(sx,sy){
   if(target && target.utype==='sheep_carcass')markerColor='#ff0';
   else if(target && target.type==='building' && target.btype==='MARKET' && target.team!==myTeam)markerColor='#0af'; // trade, not attack
   else if(target && ((target.utype==='ram' && target.team===myTeam) || boatWantsCrew(target)))markerColor='#0af'; // board, not attack
+  else if(target && target.type==='unit' && wizardsConvert(target))markerColor='#c98bff';
   else if(target)markerColor='#f44';
   else if(buildTarget)markerColor='#0af';
   else if(followTarget)markerColor='#0f8';
@@ -2185,8 +2180,7 @@ function doCommand(sx,sy){
   let movers=selected.filter(s=>s.team===myTeam&&s.type==='unit');
   if (movers.length > 0 && window.playSound && myTeam === localHumanTeam) {
     let first = movers[0];
-    if (first.utype === 'villager') window.playSound('select_villager');
-    else if (first.utype !== 'sheep') window.playSound('select_military');
+    if (first.utype !== 'sheep') playSelect(first);
   }
 
   // Record the keep-selection decision for THIS command (see pendingOrderUI).
@@ -2367,10 +2361,7 @@ function doubleSelectAt(sx, sy){
   let clicked = getUnitUnderCursor(sx, sy);
   if (clicked && clicked.team === myTeam) {
     selected = entities.filter(en => en.team === myTeam && en.type === 'unit' && en.utype === clicked.utype && isUnitOnScreen(en));
-    if (window.playSound) {
-      if (clicked.utype === 'villager') window.playSound('select_villager');
-      else window.playSound('select_military');
-    }
+    if (window.playSound) playSelect(clicked);
     updateUI();
     return;
   }

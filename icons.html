@@ -33,7 +33,10 @@
 <script src="js/iso.js"></script>
 <script src="js/render-terrain.js"></script>
 <script src="js/render-buildings.js"></script>
+<script src="js/render-monastery.js"></script>
+<script src="js/render-camps.js"></script>
 <script src="js/render-units.js"></script>
+<script src="js/render-wizard.js"></script>
 <script src="js/render-rigs.js"></script>
 <script src="js/render-dragon.js"></script>
 <script src="js/render-seadragon.js"></script>
@@ -188,6 +191,7 @@ const ICONS = {
   'scout-castle':    { unit: 'scout', age: 2, arm: 2, kind: 'idle', t: 0, yaw: 0.75, pitch: 0.2 },
   knight:            { unit: 'knight', age: 2, atk: 1, arm: 2, kind: 'idle', t: 0, yaw: 0.75, pitch: 0.2 },
   ram:               { unit: 'ram', kind: 'idle', t: 0, yaw: 0.75, pitch: 0.3 },
+  // (wizard, MONASTERY: painted by hand in the sheet — no recipe, so a rebuild leaves them)
   trebuchet:         { unit: 'trebuchet', kind: 'idle', t: 0, yaw: 0.75, pitch: 0.3, eq: { s: 1, stone: true } },
   tradecart:         { unit: 'tradecart', kind: 'idle', t: 0, yaw: 0.75, pitch: 0.3 },
   fishingship:       { unit: 'fishingship', kind: 'walk', t: 0, yaw: 0.75, pitch: 0.3, eq: { oars: true, row: 0.3 } },   // (as trained: rowed)

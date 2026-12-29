@@ -220,10 +220,11 @@
   mkHeader('soldiers', 'Soldiers');
   // each soldier's facing row is followed by its visual tech ladder
   ['militia','spearman','archer','scout','knight'].forEach(u => { mkU(u); mkEquipRow(u); });
+  mkU('wizard');
   mkHeader('animals', 'Animals & vehicles');
   ['ram','tradecart','sheep','bear'].forEach(u => mkU(u));
   mkHeader('buildings', 'Buildings');
-  ['TC','HOUSE','MILL','LCAMP','MCAMP','MARKET','FARM','BARRACKS'].forEach(t => t === 'FARM' ? mkFarmStages() : mkB(t));
+  ['TC','HOUSE','MILL','LCAMP','MCAMP','MARKET','MONASTERY','CASTLE','FARM','BARRACKS'].forEach(t => t === 'FARM' ? mkFarmStages() : mkB(t));
   mkHeader('forts', 'Fortifications');
   ['TOWER','PTOWER','WALL','GATE','SWALL','SGATE'].forEach(t => mkB(t));
   mkFort('SWALL', 'SGATE', 'TOWER', 'Stone fortification (walls + gates + towers)');

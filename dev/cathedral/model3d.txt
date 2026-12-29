@@ -1,0 +1,74 @@
+  {
+  // ---- The Monastery (render-monastery.js is its 2D): a Gothic church on 3x4 tiles, from the footprint's corner: x right-down,
+  // z left-down (the front faces +z), y up; set out on a 3-wide plan of its own, 1.45 times that on the plot ----
+  const CS = '#ded5c2|stone', CT = '#ece4d2', CR = '#cfc6b2', GLASS_ROOM = '#31446b', BELFRY = '#2a211c';
+  const cLine = () => soft3('#8f8573');
+  // a side view (x, y) run along z; mats: a material per side of it
+  const prismZ = (pr, z0, z1, mats = []) => { const n = pr.length; let A = 0; pr.forEach((p, i) => { const q = pr[(i + 1) % n]; A += p[0] * q[1] - q[0] * p[1]; }); const s = A > 0 ? 1 : -1;
+    return [...pr.map((p, i) => { const q = pr[(i + 1) % n]; return { loop: [[p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1]], out: [s * (q[1] - p[1]), -s * (q[0] - p[0]), 0], holes: [], mat: mats[i] || 0 }; }), { loop: pr.map(p => [p[0], p[1], z0]), out: [0, 0, -1], holes: [] }, { loop: pr.map(p => [p[0], p[1], z1]), out: [0, 0, 1], holes: [] }]; };
+  // a shape on a wall: at its foot's middle, n its way out; d proud of it
+  const onWall = (g, col, shape, at, n, d, off = 0) => { const m = new THREE.Mesh(own(new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false, curveSegments: 8 })), mat(col)); m.rotation.y = Math.atan2(n[0], n[1]); const l = Math.hypot(...n); m.position.set(at[0] + n[0] / l * off, at[1], at[2] + n[1] / l * off); m.userData.siteCut = true; g.add(m); return m; };
+  const archShape = (w, h, kind, b = 0) => { const s = new THREE.Shape(archPts(w, h, kind, b).map(p => new THREE.Vector2(...p))); return s; };
+  const frame = (g, at, n, w, h, kind, col = CT, b = 0.026, d = 0.016) => { const s = archShape(w, h, kind, b); s.holes.push(new THREE.Path(archPts(w, h, kind, 0, 0.0001).map(p => new THREE.Vector2(...p)))); onWall(g, col, s, at, n, d); };
+  // an opening on a face, framed
+  const NF = { x0: [-1, 0], x1: [1, 0], z0: [0, -1], z1: [0, 1] };
+  const win = (g, f, face, box, u, y, w, h, kind = 'p', o = {}) => { const q = { ...hole(face, box, u, y, w, h), arch: kind }; f[face].holes.push(q); if (o.frame !== false) frame(g, q.at, NF[face], w, h, kind, o.col, o.b); };
+  const rose3 = (g, at, n, r) => { const ring = new THREE.Shape(); ring.absarc(0, 0, r * 1.2, 0, Math.PI * 2); const hl = new THREE.Path(); hl.absarc(0, 0, r, 0, Math.PI * 2); ring.holes.push(hl); const c = onWall(g, CT, ring, at, n, 0.03); c.userData.hullGeo = c.geometry; c.userData.hullW = HULL * 0.5; const disc = (R, x, y, col, off) => { const s = new THREE.Shape(); s.absarc(x, y, R, 0, Math.PI * 2); onWall(g, col, s, at, n, 0.004, off); };
+    disc(r, 0, 0, '#2b3550', 0.002); for (let i = 0; i < 8; i++) { const t = (i + 0.5) * Math.PI / 4; disc(r * 0.235, Math.cos(t) * r * 0.66, Math.sin(t) * r * 0.66, i % 2 ? '#d9604f' : '#6fa8dc', 0.007); } disc(r * 0.28, 0, 0, '#e8b93c', 0.009); };
+  // …a real way through: its arches as rings round the opening in the wall, its leaves a piece of their own in the wall's thickness
+  const doorway3 = (g, e, at, n, w, h, kind) => { const ring = (b, col, d, off) => { const s = archShape(w, h, kind, b); s.holes.push(new THREE.Path(archPts(w, h, kind, 0, 0.0001).map(p => new THREE.Vector2(...p)))); onWall(g, col, s, at, n, d, off); }; ring(0.075, CT, 0.035); ring(0.045, '#a59b87', 0.003, 0.035); ring(0.022, CT, 0.002, 0.038);
+    const p = prop(g, e, CATH_LAY.door[0]); if (p !== g) p.userData.slide = CATH_LAY.door; onWall(p, '#7a4a2a', archShape(w + 0.016, h + 0.008, kind), at, n, 0.004, -0.01); onWall(p, '#3a2214', new THREE.Shape([[-0.006, 0], [0.006, 0], [0.006, h * 0.97], [-0.006, h * 0.97]].map(q => new THREE.Vector2(...q))), at, n, 0.002, -0.0055); };
+  const coneN = (g, col, cx, cz, r, y0, h, n = 8) => { const geo = own(new THREE.ConeGeometry(r, h, n, 1).rotateY(Math.PI / n + Math.PI / 2)), flat = own(geo.toNonIndexed()); flat.computeVertexNormals(); const m = inked(flat, mat(col), cx, y0 + h / 2, cz, 1, 1, 1); m.children[0].material = soft3(shadeHex(col.split('|')[0], 0.62)); g.add(m); };
+  const orb = (g, x, y, z, k = 1) => { pole(g, '#b98a2a', [x, y - 0.03, z], [x, y + 0.13 * k, z], 0.014 * k, 'rod'); ball(g, '#e8b93c', x, y + 0.16 * k, z, 0.048 * k); };
+  const pin = (g, x, z, y0, y1, w = 0.05, rise = 0.2) => { boxAt(g, CR, x - w, z - w, x + w, z + w, y0, y1, 'hull'); pyramid(g, CT, x - w * 1.25, z - w * 1.25, x + w * 1.25, z + w * 1.25, y1, rise); };
+  // (a site cuts what this adds at its build line: pressed down onto it, an arch would lie across the gap)
+  const cutOff = (g, add) => { const n = g.children.length; add(); for (const c of g.children.slice(n)) c.traverse(o => { if (o.isMesh) o.userData.siteCut = true; }); };
+  const course = (g, [x0, z0, x1, z1], y, h = 0.045, o = 0.018) => { ringBoard(g, CT, { o: [x0 - o, z0 - o, x1 + o, z1 + o], i: [x0 + 0.03, z0 + 0.03, x1 - 0.03, z1 - 0.03], y0: y, y1: y + h }); delete g.children[g.children.length - 1].userData.slab; };   // (stone right through, as stone3's)
+  // (stone right through: thinner than a site's hollow walls, whose two sides would cross in it)
+  const stone3 = (g, col, faces, o) => { const m = solid(g, col, faces, o); delete m.userData.slab; return m; };
+  const coping = (g, x0, x1, z, H, R, w = 0.05, o = 0.03) => { const m = (x0 + x1) / 2, k = R / ((x1 - x0) / 2); cutOff(g, () => stone3(g, CT, prismZ([[x0 - o, H - o * k], [m, H + R], [x1 + o, H - o * k], [x1 + o, H - o * k + w * 1.9], [m, H + R + w * 1.9], [x0 - o, H - o * k + w * 1.9]], z - 0.03, z + 0.03), { line: cLine() })); };
+  // a side aisle under its lean-to: s the side (-1, 1), from the nave's wall a out to b; butt: it ends against a tower, no wall of its own there
+  const aisle = (g, tc, s, a, b, z0, z1, H, Hi, wins, hurt = false, butt = false) => { const X = d => 1.5 + s * d, box = [Math.min(X(a), X(b)), z0, Math.max(X(a), X(b)), z1], f = boxFaces(...box, 0, H); delete f.top; const face = s > 0 ? 'x1' : 'x0'; for (const [u, w, h, y, k] of wins) win(g, f, face, box, u, y, w, h, k);
+    for (const [k, z] of [['z0', z0], ['z1', z1]]) f[k].loop = [[X(b), 0, z], [X(b), H, z], [X(a), Hi, z], [X(a), 0, z]]; if (butt) delete f.z1; solid(g, CS, Object.values(f), { line: cLine(), room: GLASS_ROOM, T: 0.05, open: hurt });
+    const sl = (Hi - H) / (b - a), e = 0.045, t = 0.04; solid(piece(g), [tc + '|shingles', shadeHex(tc, 0.72)], prismZ([[X(a), Hi], [X(a), Hi + t], [X(b + e), H - e * sl + t], [X(b + e), H - e * sl]], z0 - 0.02, z1 + (butt ? 0.01 : 0.02), [1, 0, 1, 1]), { line: soft3(shadeHex(tc, 0.62)) }); };
+  // a buttress up the aisle's wall, stepped in once, a pinnacle on it; hi: a flying arch over to the nave's wall there
+  const buttress3 = (g, s, b, z, H, a, hi, rise = 0.15) => { const X = d => 1.5 + s * d, w = 0.042; stone3(g, CS, prismZ([[X(b - 0.01), 0], [X(b + 0.15), 0], [X(b + 0.15), H * 0.55], [X(b + 0.09), H * 0.68], [X(b + 0.09), H + 0.1], [X(b - 0.01), H + 0.1]], z - w, z + w), { line: cLine() }); if (rise) pyramid(g, CT, Math.min(X(b - 0.02), X(b + 0.1)), z - 0.055, Math.max(X(b - 0.02), X(b + 0.1)), z + 0.055, H + 0.1, rise);
+    if (hi) { const n = 7, lo = [], up = []; for (let i = 0; i <= n; i++) { const t = i / n, x = b + 0.02 + (a - b - 0.02) * t; lo.push([X(x), H - 0.02 + (hi - H - 0.04) * Math.sin(t * Math.PI / 2)]); up.push([X(x), H + 0.08 + (hi - H) * t]); } 
+      // (one piece of stone, no lines on it — thresh: past any corner's — its courses the walls' own)
+      cutOff(g, () => stone3(g, CS, prismZ([...lo, ...up.reverse()], z - 0.028, z + 0.028), { thresh: 175 })); } };
+  const cathModel = make => (g0, e) => { const g = new THREE.Group(); make(g, e); if (g.userData.strike) g0.userData.strike = g.userData.strike; for (const c of g.children.slice()) { c.position.x += e.x; c.position.z += e.y; g0.add(c); } };
+
+  const scaled = (k, make, dx = 0, dz = 0) => { const f = cathModel(make); return (g0, e) => { const g = new THREE.Group(); f(g, { ...e, x: 0, y: 0 }); if (g.userData.strike) g0.userData.strike = g.userData.strike; for (const c of g.children.slice()) { c.position.multiplyScalar(k); c.scale.multiplyScalar(k); c.position.x += e.x + dx; c.position.z += e.y + dz; if (!c.userData.grow) { g0.add(c); continue; } const o = new THREE.Group(); o.userData = c.userData; c.userData = {}; o.add(c); g0.add(o); } }; };
+  // the dark indoors behind a site's windows, once it's roofed (when), in its place at once: as the finished one's
+  const indoors = (g, e, when, col, x0, z0, x1, z1, y1) => { if (e.complete) return; const p = piece(g); p.userData.prop = when; p.userData.flat = true; const d = new THREE.Mesh(unitBox, interiorMat(CS, col)); d.scale.set(x1 - x0, y1, z1 - z0); d.position.set((x0 + x1) / 2, y1 / 2, (z0 + z1) / 2); p.add(d); };
+  // (Every part ends where the next begins — nothing runs on inside a tower: going up or broken, they're seen into.)
+  MODELS.MONASTERY = scaled(1.45, (g, e) => {
+    const tc = teamColor(e.team), L = CATH_LAY, hurt = e.openTop;
+    const H = 1.12, R = 0.56, a = 0.4, Ha = 0.54, Hi = 0.77, b = 0.76;      // the nave's walls, its roof's rise, half its width; the aisles' walls, their roof's high side, how far out
+    const T = 1.74, w = 0.29, cx = 0.628, cz = 2.5;                        // the towers: height, half their width, how far off the middle
+    const zb = 0.39, zt = cz - w, zf = 2.71, m = cx - w, Hm = H + R * (1 - m / a);   // the back, the towers' backs, the front; half the way between the towers, the gable's height there
+    const zs = [0.66, 1.103, 1.547, 1.99];
+    // the nave: its long walls and back, up to the towers; its front, between them
+    const nave = [1.5 - a, zb, 1.5 + a, zt], f = houseFaces(...nave, H, R, false, true); delete f.z1;
+    for (const z of zs) for (const k of ['x0', 'x1']) win(g, f, k, nave, (z - zb) / (zt - zb), 0.87, 0.16, 0.19, 'p', { b: 0.018 });
+    win(g, f, 'z0', nave, 0.5, 0.36, 0.2, 0.66); solid(g, CS, Object.values(f), { line: cLine(), room: GLASS_ROOM, T: 0.05 });
+    const front = { loop: [[1.5 - m, 0, zf], [1.5 + m, 0, zf], [1.5 + m, Hm, zf], [1.5, H + R, zf], [1.5 - m, Hm, zf]], out: [0, 0, 1], holes: [{ at: [1.5, 0.008, zf], w: 0.35, h: 0.692, arch: 'p' }] };
+    solid(g, CS, [front], { line: cLine(), room: GLASS_ROOM, T: 0.05 });
+    doorway3(g, e, [1.5, 0, zf], [0, 1], 0.35, 0.7, 'p'); rose3(g, [1.5, 1.01, zf], [0, 1], 0.19); coping(g, 1.5 - m, 1.5 + m, zf, Hm, H + R - Hm, 0.05, 0);
+    // its roof, one piece: whole up to the towers, then as wide as the way between them
+    const roof = piece(g); roof.userData.when = L.nave;
+    roofOn(roof, tc + '|shingles', nave, H, R, 0.04, false, 0.05, 0.045, 0, [false, false, false, true]);
+    roofOn(roof, tc + '|shingles', [1.5 - m, zt + 0.02, 1.5 + m, zf], Hm, H + R - Hm, 0.04, false, 0, 0, 0, [true, true, true, false]); indoors(g, e, L.nave, GLASS_ROOM, 1.5 - a + 0.055, zb + 0.055, 1.5 + a - 0.055, zt - 0.005, H - 0.03);
+    // the aisles, a step in from the nave's back, their buttresses
+    const za = zb + 0.03;
+    for (const s of [-1, 1]) { aisle(g, tc, s, a, b, za, zt, Ha, Hi, zs.map(z => [(z - za) / (zt - za), 0.12, 0.33, 0.16, 'p']), hurt, true); const lean = g.children[g.children.length - 1]; lean.userData.when = L.aisle; indoors(g, e, L.aisle, GLASS_ROOM, 1.5 + (s > 0 ? a + 0.005 : 0.055 - b), za + 0.055, 1.5 + (s > 0 ? b - 0.055 : -a - 0.005), zt - 0.005, Ha - 0.03);
+      for (const z of [0.44, 0.88, 1.325, 1.77]) buttress3(g, s, b, z, Ha + 0.06, a, 1.03, 0.15); }
+    // the towers
+    [-1, 1].forEach((s, i) => { const x = 1.5 + s * cx, tb = [x - w, cz - w, x + w, cz + w], q = boxFaces(...tb, 0, T); delete q.top;
+      for (const k of FACES) { if (k === (s > 0 ? 'x0' : 'x1')) continue; win(g, q, k, tb, 0.5, 1.22, 0.2, 0.4, 'p'); if (k !== 'z0') win(g, q, k, tb, 0.5, 0.67, 0.12, 0.29, 'p'); }   // (none toward the nave, nor low at the back: the aisle's roof is there)
+      win(g, q, 'z1', tb, 0.5, 0.12, 0.12, 0.29, 'p'); solid(g, CS, Object.values(q), { line: cLine(), room: BELFRY, T: 0.06 });
+      for (const y of [0.46, 1.0]) course(g, tb, y); course(g, tb, T - 0.05, 0.056, 0.028);   // (the top one just over the walls' tops, the deck within it just under: level, they flicker)   (its ledges: just under the aisle's eave and the nave's)
+      const cap = piece(g); cap.userData.when = L.caps[i]; indoors(g, e, L.caps[i], BELFRY, x - w + 0.065, cz - w + 0.065, x + w - 0.065, cz + w - 0.065, T - 0.035); boxAt(cap, '#c9c0ac', x - w + 0.032, cz - w + 0.032, x + w - 0.032, cz + w - 0.032, T - 0.032, T - 0.012, false); coneN(cap, tc + '|shingles', x, cz, 0.285, T - 0.012, 0.872); orb(cap, x, T + 0.86, cz, 0.85);
+      const pins = piece(g); pins.userData.prop = L.pins; pins.userData.grow = true; for (const u of [-1, 1]) for (const v of [-1, 1]) pin(pins, x + u * (w - 0.03), cz + v * (w - 0.03), T, T + 0.07, 0.05, 0.2); });
+    g.userData.strike = L.strike; }, -0.675, -0.26);
+  }

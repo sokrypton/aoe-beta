@@ -337,6 +337,9 @@ if ( vShW.w > 0.5 ) {
             vec2 sd = (projectionMatrix * vec4(normalize(normalMatrix * hN), 0.0)).xy * uHullRes;
             vec2 n2 = sd / max(length(sd), 0.5 * projectionMatrix[1][1] * uHullRes.y);
             float pw = clamp(uHullW * projectionMatrix[1][1] * 0.5 * uHullRes.y / gl_Position.w, uHullPx, uHullPx * 2.2);
+            #ifdef SITE_HULL
+              vHullLift = 0.6 * pw * gl_Position.w / (projectionMatrix[1][1] * 0.5 * uHullRes.y);
+            #endif
             gl_Position.xy += n2 * pw * 2.0 / uHullRes * gl_Position.w;
           }`); };
     m.customProgramCacheKey = () => k0 + '|screen-hull';
@@ -625,7 +628,7 @@ if ( vShW.w > 0.5 ) {
     // one mesh for them all, remade when the buildings in sight change. They share the trees' and units' stencil bit:
     // overlapping shadows darken once.
     let sig = ''; const cast = [];
-    for (const e of entities) { if (e.type !== 'building' || e.hp <= 0 || !bldgVisible(e)) continue; cast.push(e); sig += e.id + ':' + e.btype + ':' + e.x + ',' + e.y + ',' + (e.w || 0) + (e.complete === false ? 's' : '') + (isPlayerTeam(e.team) ? teamAge[e.team] : '') + ';'; }
+    for (const e of entities) { if (e.type !== 'building' || e.hp <= 0 || !bldgVisible(e)) continue; cast.push(e); sig += e.id + ':' + e.btype + ':' + e.x + ',' + e.y + ',' + (e.w || 0) + (e.complete === false ? siteBare(e) ? 'p' : dockBare(e) ? 'b' : 's' : '') + (isPlayerTeam(e.team) ? teamAge[e.team] : '') + ';'; }
     if (sig !== bshadowSig) { bshadowSig = sig; const pos = [];
       for (const e of cast) for (const poly of buildingShadowPolys(e)) for (let i = 1; i < poly.length - 1; i++) for (const q of [poly[0], poly[i + 1], poly[i]]) pos.push(q[0], 0.005, q[1]);
       if (!bshadow) { bshadow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: SHADOW, depthWrite: false,
@@ -703,7 +706,7 @@ if ( vShW.w > 0.5 ) {
     planksR: [0.5, (c, r) => { c.translate(64, 0); c.rotate(Math.PI / 2); rows(c, r, 4, true); }], // boards running the other way
     stakes:  [0.5, (c, r) => { c.translate(64, 0); c.rotate(Math.PI / 2); rows(c, r, 4, false); }], // upright palisade logs
     stone:   [0.6, (c, r) => blocks(c, r, 4, 2)],
-    // a stone wall's masonry, as the 2D draws it (drawWallLink): three equal courses to the wall's height (14 art px:
+    // a stone wall's masonry, as the 2D draws it (drawStoneWall): courses a third of 14 art px (WALL_COURSE:
     // the pattern repeats every six), bricks about a third of a tile long in running bond, one flat tone; joints as dark as blocks()'
     wall:    [28 / (PX * Math.sqrt(3) / 2), c => { tone(c, 255); c.fillRect(0, 0, 64, 64); tone(c, 190);
       for (let i = 0; i < 6; i++) { c.fillRect(0, i * 64 / 6, 64, 1.2); for (let j = 0; j < 2; j++) c.fillRect((j + (i % 2) * 0.5) * 32, i * 64 / 6, 1.2, 64 / 6); } }],
@@ -832,8 +835,8 @@ if ( vShW.w > 0.5 ) {
   // Half-width of what a wall link butts against: tower shaft, gate end pillar, wall pillar.
   const pillarHalf = t => isTowerBtype(t.btype) ? 0.22 : isGateBtype(t.btype) ? 7 / 32 : 9 / 64;
   // Walls and gates after the art (wallPiece, palePiece): a palisade is a row of upright logs, its gate two log posts; a
-  // stone wall a slab 14px tall with a team top, a post (9px half-width, 22px) at its loose ends, and mitred corners. A
-  // stone gate has big end pillars (28px; merlons from Castle). A gate's door slides up with gateProgress.
+  // stone wall two edges with its owner's path between, blocks on them from the Castle Age; a stone gate has two round
+  // posts (roundPost). A gate's door slides up with gateProgress.
   // The walls' inner lines, in the buildings' ink: a box's 12 edges, or — for a run or door butting into pillars — only
   // its 4 edges ALONG `along` ('x'|'z'), never the end edges buried in a pillar face.
   function softEdges(g, x0, z0, x1, z1, y0, y1, along){
@@ -841,28 +844,6 @@ if ( vShW.w > 0.5 ) {
     for (const y of [y0, y1]) for (const z of [z0, z1]) if (along !== 'z') seg([x0, y, z], [x1, y, z]);
     for (const y of [y0, y1]) for (const x of [x0, x1]) if (along !== 'x') seg([x, y, z0], [x, y, z1]);
     if (!along) for (const x of [x0, x1]) for (const z of [z0, z1]) seg([x, y0, z], [x, y1, z]);
-    const geo = own(new THREE.BufferGeometry()); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.add(new THREE.LineSegments(geo, ink));
-  }
-  // Ink for a wall piece's boxes — its stretches and posts, one piece of masonry: each edge but where it lies on or
-  // inside another of them (the joins), so only the outward corners and rims are drawn, as creaseEdges for a solid. A
-  // stretch draws only its long edges (along: its ends lie in a post, a neighbour's stretch or the face it stops
-  // against); noInk: a box only the others are cut by (a fused post: its own solid inks itself). [x0, z0, x1, z1, y0, y1]
-  function boxInk(g, boxes){
-    const E = 1e-4, P = [], lo = [0, 4, 1], hi = [2, 5, 3];   // (x, y, z → the box's min / max)
-    const inside = (o, p) => [0, 1, 2].every(k => p[k] >= o[lo[k]] - E && p[k] <= o[hi[k]] + E);
-    boxes.forEach((b, i) => { if (b.noInk) return; const [x0, z0, x1, z1, y0, y1] = b, segs = [];
-      for (const y of [y0, y1]) for (const z of [z0, z1]) if (b.along !== 'z') segs.push([[x0, y, z], [x1, y, z]]);
-      for (const y of [y0, y1]) for (const x of [x0, x1]) if (b.along !== 'x') segs.push([[x, y, z0], [x, y, z1]]);
-      if (!b.along) for (const x of [x0, x1]) for (const z of [z0, z1]) segs.push([[x, y0, z], [x, y1, z]]);
-      for (const [a, c] of segs) {   // cut where it crosses another box's planes; keep the pieces outside every other box
-        const at = t => a.map((v, k) => v + (c[k] - v) * t), ts = [0, 1];
-        boxes.forEach((o, j) => { if (j !== i) for (let k = 0; k < 3; k++) { const d = c[k] - a[k]; if (Math.abs(d) > E) for (const v of [o[lo[k]], o[hi[k]]]) { const t = (v - a[k]) / d; if (t > 0 && t < 1) ts.push(t); } } });
-        ts.sort((p, q) => p - q);
-        for (let m = 0; m + 1 < ts.length; m++) { const t0 = ts[m], t1 = ts[m + 1]; if (t1 - t0 < 1e-6) continue;
-          if (!boxes.some((o, j) => j !== i && inside(o, at((t0 + t1) / 2)))) P.push(...at(t0), ...at(t1)); }
-      }
-    });
-    if (!P.length) return;
     const geo = own(new THREE.BufferGeometry()); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.add(new THREE.LineSegments(geo, ink));
   }
   // (ghostAt: the wall pieces, gate or tower being placed, where they fit — updateGhost. The standing walls see them as
@@ -935,66 +916,32 @@ if ( vShW.w > 0.5 ) {
   }
   // The links a wall/gate e draws to its same-team wall-like neighbors (at(x, y) → the entity there); shared(n):
   // n draws that link itself, so e leaves its -x/-z one to it.
-  // A wall piece's stretches of wall, TILE BY TILE as the 2D (wallPiece, render-buildings.js): each stands on the piece's
-  // own tile — from its post (or, with two opposite neighbours and no post, straight through) out to the tile's edge
-  // on each side a wall-like neighbour stands; toward a tower or a gate's post, on to that post. A gate draws stretches
-  // only toward towers and other gates (a wall piece runs to it). Sevens: tile centre x, z; axis (0: along x, 1: along
-  // z); from, to (tiles off that centre); end faces left off at the low / the high end (1: lapped into the neighbour's).
+  // A stone piece's shape is the 2D's (stoneShape, render-buildings.js), in arms.stone: { S, x, z }, its middle. A gate has
+  // stretches only toward towers and other gates (a wall piece runs to it): stone ones there too, wooden ones in sevens —
+  // tile centre x, z; axis (0: along x, 1: along z, 2 and 3: the slants); from, to (tiles off that centre); two unused.
   function wallArms(e, at, shared){
     const b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h, arms = [], gate = isGateBtype(e.btype);
     const like = (x, y) => { const n = at(x, y); return !!n && n.team === e.team && isWallLike(n); };
-    arms.turned = !gate && isWallBtype(e.btype) && wallTurned(like, e.x, e.y);   // (a post in a slanted run stands square to it)
     arms.dg = isDiagGate(e) ? e.gateRun || gateDiagRun(e.x, e.y, like) || 1 : 0;   // (a gate on a slanted run: which way)
-    arms.bare = !gate && wallPostless(e, like, (dx, dy) => wallStopBare(like, at, e.x, e.y, dx, dy));
-    arms.bend = gate ? null : wallBend(e, like);
-    // a run's last piece stopping against something: its post out at the face (wallStopShift), no stretch past it
-    const sh = gate ? null : wallStopShift(like, at, e.x, e.y, pillarHalf(e)); arms.post = sh ? [sh.dx * sh.o, sh.dy * sh.o] : null;
+    const lay = stoneLay(e.team);
     if (gate) {
       for (let fy = e.y; fy < e.y + h; fy++) for (let fx = e.x; fx < e.x + w; fx++) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const n = at(fx + dx, fy + dy);
         if (!n || n === e || n.id === e.id || n.team !== e.team || !isWallLike(n) || isWallBtype(n.btype)) continue;
         if (dx + dy < 0 && shared(n)) continue;   // (the other gate's own)
+        if (e.btype === 'SGATE') { (arms.stone = arms.stone || []).push({ S: stoneShape(stoneLinkArms(ROUND_FOOT, roundFoot(n) || WOOD_FOOT, dx, dy), lay, 0), x: fx + 0.5 + dx / 2, z: fy + 0.5 + dy / 2 }); continue; }
         const s0 = pillarHalf(e), s1 = 1 - pillarHalf(n), neg = dx + dy < 0;
         arms.push(fx + 0.5, fy + 0.5, dx ? 0 : 1, neg ? -s1 : s0, neg ? -s0 : s1, 0, 0);
       }
       return arms;
     }
     if (e.btype === 'WALL') { arms.pale = paleLogs(e, like, at).out; return arms; }
-    const pw2 = pillarHalf(e), LAP = 0.02, whole = b => b.complete && !isHurtWall(b);
-    // toward (dx, dy): how far the piece reaches (0: no neighbour), and whether it laps into a neighbour's stretch
-    const reach = (dx, dy) => { const n = at(e.x + dx, e.y + dy); if (sh && dx === sh.dx && dy === sh.dy) return [0, 0];
-      const st = wallStop(like, at, e.x, e.y, dx, dy); if (st >= 0) return [0.5 + st + LAP, 1];   // (on to the face it stops against)
-      if (!n || n.id === e.id || n.team !== e.team || !isWallLike(n)) return [0, 0];
-      if (n.btype === 'WALL') return [paleFace(false), 0];   // (at a palisade: on to its last whole log)
-      if (isWallBtype(n.btype)) return whole(e) && whole(n) ? [0.5 + LAP, 1] : [0.5, 0];   // (a piece going up or broken down: flush, its end face kept)
-      if (isGateBtype(n.btype)) { const len = Math.max(n.w || 1, n.h || 1), i = (n.w || 1) >= (n.h || 1) ? e.x + dx - n.x : e.y + dy - n.y; if (i !== 0 && i !== len - 1) return [0.5, 0]; }
-      return [1 - pillarHalf(n), 0]; };
-    const bent = (dx, dy, r, lap) => { const d = arms.bend.find(q => q[0] === dx && q[1] === dy); if (d) Object.assign(d, { r, lap }); };   // (a mitred corner's stretches: wallBend)
-    for (const [axis, dx, dy] of [[0, 1, 0], [1, 0, 1]]) {
-      const [rb, lb] = reach(-dx, -dy), [rf, lf] = reach(dx, dy);
-      if (arms.bend) { bent(-dx, -dy, rb, lb); bent(dx, dy, rf, lf); continue; }
-      if (arms.bare) { if (rb && rf) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, rf, lb, lf); continue; }
-      const p = arms.post ? arms.post[axis] : 0;   // (the post's centre along this axis)
-      if (rb) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, p - pw2, lb, 0);
-      if (rf) arms.push(e.x + 0.5, e.y + 0.5, axis, p + pw2, rf, 0, lf);
-    }
-    // Corner to corner (wallDiag; axes 2 and 3: along (1, -1) and (1, 1)): to the tile's corner, or on to the post that
-    // way. At a square post or a tower the slab runs on a way INTO it, its end hidden there.
-    const SQ = Math.SQRT2, IN = 0.04, slant = (dx, dy) => { if (!wallDiag(like, e.x, e.y, dx, dy)) return [0, 0];
-      const n = at(e.x + dx, e.y + dy); if (!n) return [0, 0];
-      if (n.btype === 'WALL') return [paleFace(true) * SQ, 0];
-      if (isWallBtype(n.btype)) return whole(e) && whole(n) ? [SQ / 2 + LAP, 1] : [SQ / 2, 0];
-      return isDiagGate(n) ? [SQ * (1 - DIAG_POST) - pillarHalf(n), 0] : [SQ - 0.15, 0]; };
-    for (const [axis, dx, dy] of [[2, 1, -1], [3, 1, 1]]) {
-      const [rb, lb] = slant(-dx, -dy), [rf, lf] = slant(dx, dy), o = arms.turned ? pw2 : IN;
-      if (arms.bend) { bent(-dx, -dy, rb, lb); bent(dx, dy, rf, lf); continue; }
-      if (arms.bare) { if (rb && rf) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, rf, lb, lf); continue; }
-      if (rb) arms.push(e.x + 0.5, e.y + 0.5, axis, -rb, -o, lb, 0);
-      if (rf) arms.push(e.x + 0.5, e.y + 0.5, axis, o, rf, 0, lf);
-    }
+    // a stone piece: its shape is the 2D's (stoneShape), running on into the next piece where both are whole
+    const whole = b => b.complete && !isHurtWall(b);
+    arms.stone = [{ S: stoneShape(stoneArms(e, like, at, n => whole(e) && whole(n) && stoneLay(n.team).h === lay.h), lay, 0.02), x: e.x + 0.5, z: e.y + 0.5 }];
     return arms;
   }
-  const wallKey = (e, arms) => (e.complete ? 1 : 0) + ':' + ageOf(e) + ':' + teamColor(e.team) + ':' + arms.join(',') + (arms.pale ? 'p' + arms.pale.join(';') : '') + paleStep(e) + (arms.bend ? 'b' + arms.bend.map(q => [...q, q.r, q.lap].join()).join('/') : '') + (arms.turned ? ':t' : '') + (arms.bare ? ':b' : '') + (arms.post ? ':o' + arms.post.join(',') : '') + (arms.dg ? ':d' + arms.dg : '');
+  const wallKey = (e, arms) => (e.complete ? 1 : 0) + ':' + ageOf(e) + ':' + teamColor(e.team) + ':' + arms.join(',') + (arms.pale ? 'p' + arms.pale.join(';') : '') + paleStep(e) + (arms.dg ? ':d' + arms.dg : '') + (arms.stone || []).map(s => ':' + s.S.key + '@' + s.x + ',' + s.z).join('');
   // One upright log (drawPaleLog's, js/render-terrain.js): bark, its owner's band, a sharpened tip — or a snapped one (tip 0; broken: which). h 0: its hole. Heights in art px.
   let paleGeo = null;
   function paleLog(g, x, z, r, { h, tip, broken }, band, tc){
@@ -1010,92 +957,62 @@ if ( vShW.w > 0.5 ) {
     if (band && h > band[1]) part(paleGeo.rod, tc, band[0], band[1], 1.04);
     if (tip) part(paleGeo.tip, PALE_CUT, h, h + tip); else { const s = part(paleGeo.split, PALE_CUT, h, h + Math.sqrt(r / paleR)); s.rotation.y = Math.floor(broken * 10) * Math.PI / 5; s.userData.hullGeo = paleGeo.split; }
   }
-  let noFaceMat = null;   // a box face that isn't drawn
+  // A stretch of stone wall (stoneShape, render-buildings.js) about (cx, cz): the wall, its owner's path between two
+  // edges, its blocks. All inner lines soft and only where it turns: none under a block, none across a join. site: cut
+  // open as it rises or breaks, so solid all round.
+  function stoneWallModel(g, S, cx, cz, tc, site){
+    const COL = ['#cfc8b6|wall', '#e0d8c6', tc], y = h => h / HPX, H = S.h, at = (p, h) => [cx + p[0], y(h), cz + p[1]], line = soft3('#8f8573'), L = [], foot = [];
+    const seg = (a, b) => L.push(V3(a), V3(b)), next = (p, i) => p[(i + 1) % p.length], same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-5;
+    const piece = (faces, shell, depth) => { const m = solid(g, COL, site ? shell : faces, { depth }), full = solid(g, COL, shell); m.userData.hullGeo = full.userData.hullGeo; g.remove(full); for (const o of m.children.slice()) if (o.isLineSegments) m.remove(o); };
+    const prism = (p, h0, h1, open, top) => { const turn = polyTurn(p), side = p.map((a, i) => { const b = next(p, i), o = polyOut(p, i, turn); return same(a, b) ? null : { loop: [at(a, h0), at(b, h0), at(b, h1), at(a, h1)], out: [o[0], 0, o[1]], holes: [], i }; }).filter(Boolean);
+      return { faces: [...side.filter(f => !open(f.i)), ...top], shell: [...side, ...top, { loop: p.map(q => at(q, h0)), out: [0, -1, 0], holes: [] }] }; };
+    const W = S.wall.p, D = S.deck.p, up = [0, 1, 0];
+    // (its top: a strip of edge along each side of it, the path between)
+    const top = W.map((a, i) => ({ loop: [a, next(W, i), next(D, i), D[i]].map(q => at(q, H)), i })).filter(f => !S.wall.e[f.i].cut && !same(W[f.i], next(W, f.i))).map(f => ({ loop: f.loop, out: up, holes: [], mat: 1 })).concat({ loop: D.filter((a, i) => !same(a, next(D, i))).map(q => at(q, H)), out: up, holes: [], mat: 2 });
+    const w = prism(W, 0, H, i => S.wall.e[i].cut, top); piece(w.faces, w.shell, STONE_WALL.t);
+    W.forEach((a, i) => { const e = S.wall.e[i], b = next(W, i); if (e.cut) return; seg(at(a, H + 0.05), at(b, H + 0.05)); foot.push(V3(at(a, 0.16)), V3(at(b, 0.16))); e.up.forEach((u, k) => { if (u) seg(at(k ? b : a, 0), at(k ? b : a, H)); }); });
+    D.forEach((a, i) => { if (!S.deck.e[i].cut) seg(at(a, H + 0.05), at(next(D, i), H + 0.05)); });
+    if (S.mh) for (const b of S.blocks) { const p = b.p, q = prism(p, H, H + S.mh, i => i === b.cut, [{ loop: p.map(v => at(v, H + S.mh)), out: up, holes: [], mat: 1 }]); piece(q.faces, q.shell, STONE_WALL.rim / 2);
+      p.forEach((a, i) => { if (i !== b.cut) seg(at(a, H + S.mh), at(next(p, i), H + S.mh)); if (i !== b.cut && (i + p.length - 1) % p.length !== b.cut) seg(at(a, H), at(a, H + S.mh)); if (i !== b.cut && !b.face.includes(i)) seg(at(a, H + 0.1), at(next(p, i), H + 0.1)); }); }
+    // (its path's stones, as the 2D lays them: two rows, half a stone apart)
+    const pave = [], q = STONE_WALL.t - STONE_WALL.rim, on = (a, s, v) => pave.push(V3(at(S.pt(a, s, v), H + 0.05)));
+    if (!site) for (const s of S.sides) for (const [a, sg] of [[s.a, 1], [s.b, -1]]) { const E = a.L - (a.end ? STONE_WALL.rim : 0), c = s.c(q), far = a.u[0] + a.u[1] > 1e-6 || (Math.abs(a.u[0] + a.u[1]) < 1e-6 && a.u[0] > 0);
+      for (let d = (sg > 0) === far ? 0.25 : 0.125; d < E - 0.01; d += 0.25) { if (d <= c) continue; on(a, d, 0); on(a, d, sg * q); }
+      if (sg > 0) { on(a, 0, 0); on(a, E, 0); } }
+    for (const [P, m] of [[L, line], [foot, ink], [pave, soft3(mixAt(tc, '#000000', 0.22))]]) if (P.length) g.add(new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(P)), m));
+  }
   function wallModel(e, arms){
-    const noFace = noFaceMat || (noFaceMat = new THREE.MeshBasicMaterial({ visible: false }));
     const b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h, gate = isGateBtype(e.btype);
     const stone = e.btype === 'SWALL' || e.btype === 'SGATE', a = ageOf(e), tc = teamColor(e.team);
-    const k = 1; // (full height: a site rises by its cut — constructionSite)
-    const g = new THREE.Group(), body = '#cfc8b6|wall';
-    const pw = 9 / 32, T = pw, linkH = 14 / HPX * k; // links as thick as the pillars (drawWallLink thick = pw/2 px each side)
+    const g = new THREE.Group();   // (full height: a site rises by its cut — constructionSite)
+    for (const { S, x, z } of arms.stone || (e.btype === 'SWALL' ? [{ S: stoneShape([], stoneLay(e.team), 0), x: e.x + 0.5, z: e.y + 0.5 }] : [])) stoneWallModel(g, S, x, z, tc, !e.complete || isHurt(e));
+    if (gate) for (const o of g.children) o.userData.arm = true;   // (its stubs: a gate's selection outline leaves these out — updateSelection)
     // What stands on the slant is built square about the origin — x along (1, -1), z along (1, 1) — then turned on to (cx, cz).
     const turnOn = (cx, cz, build, on = g) => { const n = on.children.length, c = Math.SQRT1_2; build();
       for (const o of on.children.slice(n)) { const { x, z } = o.position; o.position.x = cx + (x + z) * c; o.position.z = cz + (z - x) * c; o.rotation.y = Math.PI / 4; } };
-    // A mitred corner or junction (wallBend): each stretch a slab on its own footprint, inked along its edges and the
-    // corner's upright ones; its end toward the others is open, and so is one lapped into the next piece.
-    const stretch = (P, near, far, lap) => { const side = (a, b, n) => ({ loop: [[a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], linkH, b[1]], [a[0], linkH, a[1]]], out: [n[0], 0, n[1]], holes: [] });
-      const [a, b, c, d] = P, u = (p, q) => [q[0] - p[0], q[1] - p[1]], w = u(c, b), l = u(a, b), up = (p, h) => new THREE.Vector3(p[0], h, p[1]);
-      const S = [side(a, b, w), side(c, d, [-w[0], -w[1]])], top = { loop: P.map(q => [q[0], linkH, q[1]]), out: [0, 1, 0], holes: [], mat: 1 }, end = side(b, c, l), shell = [...S, end, side(d, a, [-l[0], -l[1]]), top, { loop: P.map(q => [q[0], 0, q[1]]), out: [0, -1, 0], holes: [] }];
-      const m = solid(g, [body, tc], lap ? [...S, top] : [...S, end, top]), full = solid(g, [body, tc], shell); m.userData.hullGeo = full.userData.hullGeo; g.remove(full);
-      for (const o of m.children.slice()) if (o.isLineSegments) m.remove(o);
-      const L = [a, b, c, d].flatMap((p, i) => i % 2 ? [] : [up(p, 0), up(P[i + 1], 0), up(p, linkH), up(P[i + 1], linkH)]); if (near) L.push(up(a, 0), up(a, linkH)); if (far) L.push(up(d, 0), up(d, linkH));
-      m.add(new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(L.map(p => p.sub(m.position)))), ink)); };
-    if (arms.bend) { const t = T / 2, J = arms.bend, node = [], X0 = e.x + 0.5, Z0 = e.y + 0.5;
-      for (const d of J) { const sl = d[0] && d[1], u = Math.hypot(d[0], d[1]), n = [-d[1] / u, d[0] / u], A = wallSetback(J, d, n, t), Z = wallSetback(J, d, [-n[0], -n[1]], t);
-        for (const [q, s] of [[A, 1], [Z, -1]]) node.push([d[0] / u * q.s + n[0] * t * s, d[1] / u * q.s + n[1] * t * s]);
-        // (built along its own axis: a slanted one about the origin, x along (1, -1), z along (1, 1), then turned on)
-        const D = sl ? (d[0] === d[1] ? [0, d[0]] : [d[0], 0]) : d, build = (cx, cz) => { const at = (a, l) => [cx + D[0] * a - D[1] * l, cz + D[1] * a + D[0] * l];
-          stretch([at(A.s, t), at(d.r, t), at(d.r, -t), at(Z.s, -t)], A.th > Math.PI + 1e-6, Z.th > Math.PI + 1e-6, d.lap); };
-        if (sl) turnOn(X0, Z0, () => build(0, 0)); else build(X0, Z0); }
-      if (J.length > 2) { const at = p => Math.atan2(p[1], p[0]), q = node.sort((p, r) => at(p) - at(r)).filter((p, i, a) => { const o = a[(i + 1) % a.length]; return Math.hypot(p[0] - o[0], p[1] - o[1]) > 1e-4; });   // (the walkway's middle)
-        const m = solid(g, [tc], [{ loop: q.map(p => [X0 + p[0], linkH, Z0 + p[1]]), out: [0, 1, 0], holes: [] }]); for (const o of m.children.slice()) m.remove(o); delete m.userData.hullGeo; } }
     if (arms.pale) { const st = paleStage(e); for (const [u, v, end] of arms.pale) paleLog(g, e.x + 0.5 + u, e.y + 0.5 + v, paleR * (end ? PALE.end : 1), paleLogAt(e, st, u, v, PALE.h + (end ? PALE.endH : 0), PALE.tip), PALE.band, tc); addHulls(g, true); return { obj: g }; }
     // (a wooden stub, between towers and gates: its logs — drawWallLink's)
     const stub = (cx, cz, axis, s0, s1) => { const n0 = g.children.length, D = [[1, 0], [0, 1], [Math.SQRT1_2, -Math.SQRT1_2], [Math.SQRT1_2, Math.SQRT1_2]][axis], step = axis > 1 ? Math.SQRT2 / PALE.Nd : 1 / PALE.N;
       for (let i = Math.ceil(s0 / step); i * step <= s1; i++) paleLog(g, cx + D[0] * i * step, cz + D[1] * i * step, paleR, PALE, PALE.band, tc);
       for (const o of g.children.slice(n0)) o.userData.arm = true; };
-    const inkBoxes = [], inkBox = (b, opt) => inkBoxes.push(Object.assign(b, opt));   // (boxInk: drawn once, the whole piece's)
-    // Each stretch (wallArms): a slab with a team top. A lapped end has no end face: lying in the next piece's slab, its
-    // top edge on that slab's walkway showed as a pale dashed line.
-    const slabs = (from, inkBox) => { for (let i = 0; i < arms.length; i += 7) {
-      let [cx, cz, axis, s0, s1, nf0, nf1] = arms.slice(i, i + 7); if ((axis > 1) !== from) continue; if (!stone) { stub(cx, cz, axis, s0, s1); continue; } if (from) { cx = cz = 0; axis -= 2; }
-      const x0 = axis ? cx - T / 2 : cx + s0, x1 = axis ? cx + T / 2 : cx + s1, z0 = axis ? cz + s0 : cz - T / 2, z1 = axis ? cz + s1 : cz + T / 2;
-      const slab = boxAt(g, topped(body, tc), x0, z0, x1, z1, 0, linkH, 'hull');
-      slab.userData.arm = true;   // (a gate's selection outline leaves these out: updateSelection)
-      inkBox([x0, z0, x1, z1, 0, linkH], { along: axis ? 'z' : 'x' });
-      if (nf0 || nf1) { const f = axis ? 4 : 0; slab.material = slab.material.slice(); if (nf0) slab.material[f + 1] = noFace; if (nf1) slab.material[f] = noFace; }
-    } };
-    slabs(false, inkBox);
-    if (arms.some((v, i) => i % 7 === 2 && v > 1) || arms.turned) turnOn(e.x + 0.5, e.y + 0.5, () => { const own = [], P = pw / 2, pH = 22 / HPX;
-      slabs(true, (b, opt) => own.push(Object.assign(b, opt)));
-      if (arms.turned && !arms.bare) { boxAt(g, topped(body, tc), -P, -P, P, P, 0, pH, 'hull'); own.push([-P, -P, P, P, 0, pH]); }
-      boxInk(g, own); });
-    if (!gate) {
-      for (let fy = e.y; fy < e.y + h && !arms.turned && !arms.bare; fy++) for (let fx = e.x; fx < e.x + w; fx++) {
-        const pH = 22 / HPX * k, cx = fx + 0.5 + (arms.post ? arms.post[0] : 0), cz = fy + 0.5 + (arms.post ? arms.post[1] : 0);
-        boxAt(g, topped(body, tc), cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH, 'hull');
-        // (the post and its walls one piece of masonry: its edges inked only where they stand clear of them — boxInk)
-        inkBox([cx - pw / 2, cz - pw / 2, cx + pw / 2, cz + pw / 2, 0, pH]);
-      }
-      boxInk(g, inkBoxes);
-      addHulls(g, true); // union outlines: drawn first, the parts paint over them — a run's outline can't show through the pillar it butts into
-      return { obj: g };
-    }
+    for (let i = 0; i < arms.length; i += 7) stub(...arms.slice(i, i + 5));
+    if (!gate) { addHulls(g, true); return { obj: g }; }   // union outlines: drawn first, the parts paint over them
     // Gate: end pillars on the first and last tile of its line, a door between.
-    const alongZ = h > w, n = Math.max(w, h), P = 14 / 32, pH = 28 / HPX * k;
+    const alongZ = h > w, n = Math.max(w, h);
     const dg = arms.dg;   // (on a slanted run: the posts along it, DIAG_POST off its centre, the door between, all square to the run)
     const gx = e.x + 0.5, gy = e.y + 0.5, dp = DIAG_POST, ends = dg === 1 ? [[gx - dp, gy + dp], [gx + dp, gy - dp]] : dg === 2 ? [[gx - dp, gy - dp], [gx + dp, gy + dp]]
       : [[e.x + 0.5, e.y + 0.5], alongZ ? [e.x + 0.5, e.y + n - 0.5] : [e.x + n - 0.5, e.y + 0.5]];
-    const gatePost = (cx, cz, inkBox) => {
-      if (a >= 2) {   // (Castle: the post rises into its merlons, one solid — the Castle's crenelFaces: no joint at their feet)
-        const mW = 0.12, b4 = [cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2];
-        const fc = crenelFaces(...b4, 0, pH, [[0, 0], [1, 0], [0, 1], [1, 1]].map(([mx, mz]) => [b4[0] + mW / 2 + mx * (P - mW), b4[1] + mW / 2 + mz * (P - mW)]), mW, 7 / HPX);
-        solid(g, ['#cfc8b6|wall', '#e0d8c6'], [...FACES.map(n => fc[n]), fc.bottom, ...(fc.deck ? [fc.deck] : [])], { depth: mW, top: 1 }); inkBox([...b4, 0, pH], { noInk: true }); return; }
-      boxAt(g, topped('#cfc8b6|wall', tc), cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH, 'hull');
-      inkBox([cx - P / 2, cz - P / 2, cx + P / 2, cz + P / 2, 0, pH]);
-    };
     const PO = PALE.post, gStage = stone ? null : paleStage(e);
     if (!stone) ends.forEach(([cx, cz], i) => paleLog(g, cx, cz, palePostR, paleLogAt(e, gStage, i, 0, PO.h, PO.tip, i), PO.band, tc));
-    else for (const [cx, cz] of ends) if (dg) turnOn(cx, cz, () => { const own = []; gatePost(0, 0, (b, opt) => own.push(Object.assign(b, opt))); boxInk(g, own); }); else gatePost(cx, cz, inkBox);
-    const [a0, a1] = ends, doorH = 16 / HPX * k, dt = 2 / 32; // the door slab: drawWallLink thick 2 each side
-    const door = new THREE.Group(), postHalf = !stone ? palePostR * 0.97 : P / 2 + 0.004, span0 = (alongZ ? a0[1] : a0[0]) + postHalf, span1 = (alongZ ? a1[1] : a1[0]) - postHalf; // a hair short of the pillars: no end face lying on theirs, none inside them (an open site shows their inside)
+    else for (const [cx, cz] of ends) roundPost(g, cx, cz, roundLay('SGATE', a), tc);
+    const [a0, a1] = ends, doorH = 16 / HPX, dt = 2 / 32; // the door slab: drawWallLink thick 2 each side
+    const door = new THREE.Group(), postHalf = !stone ? palePostR * 0.97 : ROUND_POST.r * Math.cos(Math.PI / ROUND_POST.n) + 0.004, span0 = (alongZ ? a0[1] : a0[0]) + postHalf, span1 = (alongZ ? a1[1] : a1[0]) - postHalf; // a hair short of the pillars: no end face lying on theirs, none inside them (an open site shows their inside)
     const dx0 = alongZ ? a0[0] - dt : span0, dx1 = alongZ ? a0[0] + dt : span1, dz0 = alongZ ? span0 : a0[1] - dt, dz1 = alongZ ? span1 : a0[1] + dt;
     if (dg) turnOn(e.x + 0.5, e.y + 0.5, () => { const L = Math.SQRT2 * DIAG_POST - postHalf, b = dg === 1 ? [-L, -dt, L, dt] : [-dt, -L, dt, L];
       boxAt(door, topped('#8b5a2b|deck', '#a5723a'), ...b, 0, doorH, 'hull'); softEdges(door, ...b, 0, doorH, dg === 1 ? 'x' : 'z'); }, door);
     else { boxAt(door, topped('#8b5a2b|deck', '#a5723a'), dx0, dz0, dx1, dz1, 0, doorH, 'hull'); softEdges(door, dx0, dz0, dx1, dz1, 0, doorH, alongZ ? 'z' : 'x'); }
-    if (gStage && gStage.up <= 0.84) { boxInk(g, inkBoxes); addHulls(g, true); return { obj: g }; }   // (its door goes in last)
+    if (gStage && gStage.up <= 0.84) { addHulls(g, true); return { obj: g }; }   // (its door goes in last)
     door.userData.keepWhole = true; g.add(door);
-    boxInk(g, inkBoxes);
     addHulls(g, true); // union outlines: drawn first, the parts paint over them — a run's outline can't show through the pillar it butts into
     return { obj: g, door, doorOf: e.id };
   }
@@ -1378,17 +1295,18 @@ if ( vShW.w > 0.5 ) {
     const [x0, z0, x1, z1] = box, T = 0.085, L = 0.026, half = (alongX ? z1 - z0 : x1 - x0) / 2, over = 0.13, rY = wallH + rise + 0.05, slope = (rY - wallH + 0.03) / (half + over), nl = Math.hypot(slope, 1), n = half > 0.6 ? 4 : 3;
     const e0 = F[2] ? 0.03 : 0.13, e1 = F[3] ? 0.03 : 0.13, a0 = (alongX ? x0 : z0) - e0, a1 = (alongX ? x1 : z1) + e1, mid = alongX ? (z0 + z1) / 2 : (x0 + x1) / 2, cols = Math.max(6, Math.round((a1 - a0) / 0.055));
     const at = (s, o, a) => { const q = Math.sign(s), y = rY - slope * Math.abs(s) + o / nl, c = mid + s + q * o * slope / nl; return alongX ? [a, y, c] : [c, y, a]; };
+    // (lift: its courses, each lying up on the next; its outline goes round the whole, not each of them)
     const build = lift => { const rows = []; let seg = null;
-      for (let j = 0; j <= cols; j++) { const a = a0 + (a1 - a0) * j / cols, S = [];
+      for (let j = 0; j <= cols; j++) { const a = a0 + (a1 - a0) * j / cols, S = [], flat = !j && !F[2] || j === cols && !F[3], up = i => flat ? 0.006 + (L - 0.006) * (i + 1) / n : L;   // (trimmed level at its ends, close under its outline)
         for (const q of [1, -1]) { const w = half + (F[q > 0 ? 1 : 0] ? 0.012 : over), P = [];
           for (let i = 0; i < n; i++) { const hem = w * (i + 1) / n + (hash3(j, i * 7 + q) - 0.4) * 0.03 * (j % cols ? 1 : 0.2);
-            if (lift) { if (i) P.push([at(q * P.hem, 0, a), Math.min(2, i === n - 1 ? 2 : 1)]); P.push([at(q * hem, L, a), 3]); } else if (i === n - 1) P.push([at(q * hem, L, a), 3]); P.hem = hem; }
+            if (lift) { if (i) P.push([at(q * P.hem, flat ? up(i - 1) - 0.0008 : 0, a), Math.min(2, i === n - 1 ? 2 : 1)]); P.push([at(q * hem, up(i), a), 3]); } else if (i === n - 1) P.push([at(q * hem, L, a), 3]); P.hem = hem; }
           P.push([at(q * (P.hem - 0.004), -T * 0.45, a), 5]); P.push([at(q * (P.hem - T * 0.7), -T, a), 5]); S.push(P); }
         // the loop: ridge, down the + side, under, back up the − side (a segment's stuff is its lower end's going back)
-        const ridge = at(1e-9, lift ? 0.006 : L, a), under = at(1e-9, -T * 1.2, a), A = S[0], B = S[1].slice().reverse(), row = [ridge, ...A.map(p => p[0]), under, ...B.map(p => p[0])]; rows.push(row);
+        const ridge = at(1e-9, 0.006, a), under = alongX ? [a, rY - T * nl, mid] : [mid, rY - T * nl, a], A = S[0], B = S[1].slice().reverse(), row = [ridge, ...A.map(p => p[0]), under, ...B.map(p => p[0])]; rows.push(row);
         if (!seg) { const sg = [0]; for (const p of A) sg.push(p[1]); sg.push(5); for (let k = 0; k < B.length; k++) sg.push(k + 1 < B.length ? B[k + 1][1] : 0); seg = sg; } }
       return loft3(rows, seg, { cap: 4, mats: STRAW3 }); };
-    const m = new THREE.Mesh(build(true), STRAW3.map(c => mat(!alongX && 1 / nl > 0.85 ? c.replace('straw', 'strawR') : c))); const hull = build(true), ax_ = alongX ? 'x' : 'z';
+    const m = new THREE.Mesh(build(true), STRAW3.map(c => mat(!alongX && 1 / nl > 0.85 ? c.replace('straw', 'strawR') : c))); const hull = build(false), ax_ = alongX ? 'x' : 'z';
     m.userData.hullGeo = F[2] || F[3] ? openEnded(hull, ax_, F[2] ? a0 + 0.001 : null, F[3] ? a1 - 0.001 : null) : hull; g.add(m);
     const top = rY + 0.025, rp = pole(g, tc, alongX ? [a0 - 0.012, top, mid] : [mid, top, a0 - 0.012], alongX ? [a1 + 0.012, top, mid] : [mid, top, a1 + 0.012], 0.042);
     if (F[2] || F[3]) rp.userData.hullGeo = rodOpen || (rodOpen = new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, true)); }
@@ -1437,7 +1355,7 @@ if ( vShW.w > 0.5 ) {
     disc(0.095, 0.05, '#7d5c40', 0.025); disc(0.03, 0.03, '#b9b2a4', 0.06); hub.add(spin); g.add(hub);
   }
   // ---- the objects round them, one set (the 2D's gear) ----
-  const lathe3 = (g, col, pr, x, y, z, n = 16) => { const geo = own(new THREE.LatheGeometry(pr.map(([q, h]) => new THREE.Vector2(Math.max(q, 1e-4), h)), n)); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, mat(col)); m.userData.hullGeo = geo; m.position.set(x, y, z); g.add(m); return m; };
+  const lathe3 = (g, col, pr, x, y, z, n = 16) => { const geo = own(new THREE.LatheGeometry(pr.map(([q, h]) => new THREE.Vector2(Math.max(q, 1e-4), h)), n)), m = new THREE.Mesh(geo, mat(col)); m.userData.hullGeo = geo; m.position.set(x, y, z); g.add(m); return m; };
   const rod3 = (g, col, a, b, r) => { const m = pole(g, col, a, b, r); m.userData.hullW = HULL; return m; };
   function cask3(g, x, y, z, w, h, col = '#a37748'){ lathe3(g, col, [[0, 0], [0.84, 0], [0.97, 0.25], [1, 0.5], [0.97, 0.75], [0.84, 1], [0, 1]].map(([q, v]) => [q * w, v * h]), x, y, z); for (const k of [0.22, 0.7]) round(g, '#4d4238', x, z, w * 1.015, w * 1.015, y + h * k, y + h * k + 0.022, 16, false); round(g, '#c69c68', x, z, w * 0.72, w * 0.72, y + h, y + h + 0.004, 16, false); }
   function sack3(g, x, z, w, h, col){ lathe3(g, col, [[0, 0], [0.85, 0], [1, 0.12], [0.98, 0.3], [0.78, 0.6], [0.42, 0.88], [0.22, 1], [0.42, 1.18], [0, 1.12]].map(([q, v]) => [q * w, v * h]), x, 0, z); round(g, '#6e4c2c', x, z, w * 0.27, w * 0.27, h * 0.96, h * 1.03, 12, false); }
@@ -1474,7 +1392,7 @@ if ( vShW.w > 0.5 ) {
     deck.userData[e.complete ? 'keepWhole' : 'piece'] = true;
     // the hut
     const hg = new THREE.Group(), hb = o(L.house), H = L.wallH, f = houseFaces(...hb, H, L.rise, F.ridgeX, !e.complete || e.openTop), rp = piece(g); hg.position.y = rp.position.y = Y; g.add(hg);
-    if (a >= 2) { solid(hg, AGE_WALLS[2].gl + '|plaster', Object.values(f), { line: soft(false) }); for (const fc of FACES) timberFrame(hg, '#57432e', fc, hb, H, -1); }
+    if (a >= 2) { solid(hg, AGE_WALLS[2].gl + '|plaster', Object.values(f), { line: soft(false) }); for (const fc of FACES) timberFrame(hg, '#57432e', fc, hb, 0, H); }
     else solid(hg, ['#b89868|planks', WPOST], posted(f, hb, 0.06, 1), { line: soft(true) });
     if (a === 0) thatchRoof3(rp, tc, hb, H, L.rise, F.ridgeX, []); else roofOn(rp, tc + '|shingles', hb, H, L.rise, 0.035, F.ridgeX, 0.07, 0.07, 0.07);
     for (const [u0, v, u1] of L.racks) { const [ax_, az] = at(u0, v), [bx, bz] = at(u1, v), top = Y + L.rackH, rk = prop(g, e, 0.5 + 0.1 * (u0 > 1.5));
@@ -1487,6 +1405,7 @@ if ( vShW.w > 0.5 ) {
   function fish3(){ const g = new THREE.Group(), body = (x0, x1) => { const s = new THREE.Shape(); s.moveTo(0, -0.03); if (x0 < 0) { s.lineTo(-0.045, 0); s.lineTo(-0.014, -0.06); s.bezierCurveTo(-0.075, -0.12, -0.07, -0.22, 0, -0.29); } if (x1 > 0) { if (x0 === 0) s.lineTo(0, -0.29); s.bezierCurveTo(0.07, -0.22, 0.075, -0.12, 0.014, -0.06); s.lineTo(0.045, 0); } s.closePath(); return own(new THREE.ExtrudeGeometry(s, { depth: 0.034, bevelEnabled: false, curveSegments: 6 }).translate(0, 0, -0.017)); };
     const m = new THREE.Mesh(body(-1, 0), mat('#dfe7ea')); m.userData.hullGeo = body(-1, 1); g.add(m, new THREE.Mesh(body(0, 1), mat('#9db3be'))); for (const s of [-1, 1]) ball(g, '#111111', -0.02, -0.235, s * 0.017, 0.009).userData.hullGeo = null; return g; }
   function thatchRoof(g, tc, box, wallH, rise, alongX, flush = null){
+    if (g.userData.piece) g.userData.roof = true;
     return thatchRoof3(g, tc, box, wallH, rise, alongX, flush || []);   // (the ridge roll runs on too: no ring round its end)
   }
   // A turned thatch roof (the mill's cone: many sides; a camp's hipped pyramid: 4, turned to the walls): the straw
@@ -1498,23 +1417,10 @@ if ( vShW.w > 0.5 ) {
     const geo = own(new THREE.LatheGeometry(pts.reverse(), sides).rotateY(turn)); geo.translate(cx, 0, cz); geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, mat(THATCH)); m.userData.hullGeo = geo; g.add(m); return m;
   }
-  // A half-timber frame on one wall face (the 2D house draws the same): sill, top plate and corner posts, two studs, and
-  // one brace across a bay (brace: its bay, -1 none) from its bottom corner up to the far stud's top
-  function timberFrame(g, col, face, box, wallH, brace){
-    const B = 0.055, d = 0.016, v = y => y * wallH, on = (u0, u1, y0, y1) => onFace(g, col, face, ...box, u0, u1, v(y0), v(y1), d);   // (no ink: thin strips' edge lines fought the wall)
-    on(0, 1, 0, 0.09); on(0, 1, 0.91, 1);                                              // sill, plate
-    on(0, B, 0.09, 0.91); on(1 - B, 1, 0.09, 0.91);                                    // corner posts
-    for (const t of [0.36, 0.64]) on(t - B / 2, t + B / 2, 0.09, 0.91);               // studs
-    if (brace < 0) return;
-    // the brace: a beam laid on the face between two (u, y) points
-    const [x0, z0, x1, z1] = box, alongZ = face[0] === 'x', sgn = face[1] === '1' ? 1 : -1, at = face === 'x0' ? x0 : face === 'x1' ? x1 : face === 'z0' ? z0 : z1;
-    const P = (u, y) => { const a = alongZ ? z0 + (z1 - z0) * u : x0 + (x1 - x0) * u, n = at + sgn * d / 2; return alongZ ? new THREE.Vector3(n, v(y), a) : new THREE.Vector3(a, v(y), n); };
-    for (const [ua, ub] of [HOUSE_BRACE[brace]]) {
-      const p0 = P(ua, 0.09), p1 = P(ub, 0.91), X3 = p1.clone().sub(p0), L = X3.length(); X3.normalize();
-      const Z3 = alongZ ? new THREE.Vector3(sgn, 0, 0) : new THREE.Vector3(0, 0, sgn), Y3 = new THREE.Vector3().crossVectors(Z3, X3);
-      const m = new THREE.Mesh(unitBox, faceMats(col)); m.position.copy(p0).add(p1).multiplyScalar(0.5);
-      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X3, Y3, Z3)); m.scale.set(L, B * 0.85, d); g.add(m);
-    }
+  // A timber frame on one wall face, y0 to y1 (the 2D house draws the same): sill, top plate and corner posts
+  function timberFrame(g, col, face, box, y0, y1){
+    const B = 0.055 / (face[0] === 'x' ? box[3] - box[1] : box[2] - box[0]), d = 0.016, h = 0.09 * (y1 - y0), on = (u0, u1, v0, v1) => onFace(g, col, face, ...box, u0, u1, v0, v1, d);   // (no ink: thin strips' edge lines fought the wall)
+    on(0, 1, y0, y0 + h); on(0, 1, y1 - h, y1); on(0, B, y0 + h, y1 - h); on(1 - B, 1, y0 + h, y1 - h);
   }
   function onFace(g, col, face, x0, z0, x1, z1, u0, u1, y0, y1, d = 0.02, inkIt = false){
     const alongZ = face[0] === 'x', at = face === 'x0' ? x0 : face === 'x1' ? x1 : face === 'z0' ? z0 : z1;
@@ -1579,6 +1485,9 @@ if ( vShW.w > 0.5 ) {
   // wallSpec: { D, top } — the walls are D thick, their top (a rim, a merlon's crown and sides) in that material, each
   // one's back in its lining (f.lining, else its own): the body wallBody makes, so a site or a ruin (thickGeo) is the
   // very same walls.
+  // an opening's outline, its foot's middle at 0,0: 'p' pointed, 'r' round-headed, 'o' a round window (b: grown by that much)
+  function archPts(w, h, kind, b = 0, foot = 0){ const W = w / 2 + b, p = []; if (kind === 'o') return Array.from({ length: 16 }, (_, i) => [W * Math.cos(i * Math.PI / 8), h / 2 + W * Math.sin(i * Math.PI / 8)]);
+    const s = kind === 'p' ? h - w * 0.866 : h - w / 2; p.push([-W, foot - (foot ? 0 : b * 0)], [W, foot]); for (let i = 0; i <= 10; i++) { const u = i / 10; if (kind === 'r') { if (i < 10 || 1) p.push([W * Math.cos(u * Math.PI), s + W * Math.sin(u * Math.PI)]); } else { const R = 2 * W, th = u * 2 * Math.PI / 3; p.push(u <= 0.5 ? [-W + R * Math.cos(th), s + R * Math.sin(th)] : [W - R * Math.cos(2 * Math.PI / 3 - th), s + R * Math.sin(2 * Math.PI / 3 - th)]); } } return p; }
   function solidGeo(faces, T, nMats, pierce, rims = [], level = false, wallSpec = null){ // level: openings tunnel straight in (a site's slabs: thickGeo)
     const buckets = Array.from({ length: nMats + 1 }, () => []), body = wallSpec && wallBody(faces, wallSpec.D);
     const tri = (b, p0, p1, p2, want, smooth) => { // flat-shaded unless smooth(p) gives the vertex normal
@@ -1600,7 +1509,7 @@ if ( vShW.w > 0.5 ) {
       const contour = pts.map(to2), holes = [];
       for (const h of pierce ? f.holes || [] : []) {
         const c = to2(V3(h.at));
-        holes.push([[c.x - h.w / 2, c.y], [c.x + h.w / 2, c.y], [c.x + h.w / 2, c.y + h.h], [c.x - h.w / 2, c.y + h.h]].map(q => new THREE.Vector2(...q)));
+        holes.push((h.arch ? archPts(h.w, h.h, h.arch).map(q => [c.x + q[0], c.y + q[1]]) : [[c.x - h.w / 2, c.y], [c.x + h.w / 2, c.y], [c.x + h.w / 2, c.y + h.h], [c.x - h.w / 2, c.y + h.h]]).map(q => new THREE.Vector2(...q)));
       }
       const all = contour.concat(...holes), b = buckets[f.mat || 0];
       for (const [i0, i1, i2] of THREE.ShapeUtils.triangulateShape(contour, holes)) tri(b, to3(all[i0]), to3(all[i1]), to3(all[i2]), n, f.smooth);
@@ -1615,13 +1524,13 @@ if ( vShW.w > 0.5 ) {
           if (w.y < -0.5 || body.shared(a, c)) continue;
           tri(buckets[wallSpec.top], a, c, In(c), w); tri(buckets[wallSpec.top], a, In(c), In(a), w); } }
       for (const h of holes) {
-        const nIn = level ? new THREE.Vector3(n.x, 0, n.z).normalize() : n, out3 = h.map(to3), in3 = out3.map(p => p.clone().addScaledVector(nIn, -T)), mid = out3[0].clone().add(out3[2]).multiplyScalar(0.5);
-        for (let k = 0; k < 4; k++) for (const r of [out3, in3]) rims.push(r[k], r[(k + 1) % 4]); // the opening's front and back edges
-        for (let k = 0; k < 4; k++) {
-          const k1 = (k + 1) % 4, want = mid.clone().sub(out3[k].clone().add(out3[k1]).multiplyScalar(0.5));
+        const nIn = level ? new THREE.Vector3(n.x, 0, n.z).normalize() : n, out3 = h.map(to3), in3 = out3.map(p => p.clone().addScaledVector(nIn, -T)), mid = out3.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(out3.length);
+        for (let k = 0; k < out3.length; k++) for (const r of [out3, in3]) rims.push(r[k], r[(k + 1) % out3.length]); // the opening's front and back edges
+        for (let k = 0; k < out3.length; k++) {
+          const k1 = (k + 1) % out3.length, want = mid.clone().sub(out3[k].clone().add(out3[k1]).multiplyScalar(0.5));
           tri(buckets[nMats], out3[k], out3[k1], in3[k1], want); tri(buckets[nMats], out3[k], in3[k1], in3[k], want);   // (the reveal: inside, in shade)
         }
-        tri(buckets[nMats], in3[0], in3[1], in3[2], n); tri(buckets[nMats], in3[0], in3[2], in3[3], n);
+        for (let k = 1; k + 1 < in3.length; k++) tri(buckets[nMats], in3[0], in3[k], in3[k + 1], n);
       }
     }
     const geo = own(new THREE.BufferGeometry()), arr = [], nrm = [];
@@ -1639,7 +1548,8 @@ if ( vShW.w > 0.5 ) {
   // depth: the walls' thickness (a site's cut shows it); top (a material index): the walls are built that thick here too
   // — their top and back drawn from it (wallBody; a wall's back in its f.lining), not as faces of their own; line: the
   // inner edges' ink
-  function solid(g, cols, faces, { T = 0.06, thresh, depth = T, top = null, line = ink, room = null } = {}){
+  let SEEN_INTO = false;   // (the model being made: a site's or a damaged building's)
+  function solid(g, cols, faces, { T = 0.06, thresh, depth = T, top = null, line = ink, room = null, open = false } = {}){
     cols = [].concat(cols);
     // Built near the origin and moved into place: at map coordinates float error left a wall's top unclipped at a corner
     // (a second crown face over the first, flickering, its diagonal inked). A whole-tile shift keeps the values exact.
@@ -1651,7 +1561,14 @@ if ( vShW.w > 0.5 ) {
     m.add(new THREE.LineSegments(own(creaseEdges(plain, thresh)), line));
     if (rims.length) { const rl = new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(rims)), line); rl.userData.rims = true; m.add(rl); }
     m.position.set(ox, 0, oz);
-    m.userData.hullGeo = plain; m.userData.T = depth;
+    // (open: seen into, as a damaged one is: its outline shell has the openings too, or they stand black from inside)
+    // (no slivers in it: grown, one can turn over and stand as a black line across the wall)
+    const shell = () => { const P = m.geometry.attributes.position, N = m.geometry.attributes.normal, p = [], nr = [], [a, b, c] = [0, 1, 2].map(() => new THREE.Vector3());
+      for (let i = 0; i < m.geometry.groups[cols.length].start; i += 3) { a.fromBufferAttribute(P, i); b.fromBufferAttribute(P, i + 1); c.fromBufferAttribute(P, i + 2);
+        const L = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)); if (b.sub(a).cross(c.sub(a)).length() < 0.012 * L) continue;
+        for (let k = i * 3; k < i * 3 + 9; k++) { p.push(P.array[k]); nr.push(N.array[k]); } }
+      const h = own(new THREE.BufferGeometry()); h.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); h.setAttribute('normal', new THREE.Float32BufferAttribute(nr, 3)); return h; };
+    m.userData.hullGeo = (open || SEEN_INTO) && faces.some(f => (f.holes || []).length) ? shell() : plain; m.userData.T = depth;
     m.userData.slab = jag => thickGeo(faces, depth, cols.length, jag, ws);                    // (a site's walls: real slabs)
     m.userData.slabRims = () => { const r = []; solidGeo(faces, depth, cols.length, true, r, true); return r; }; // (their openings' frames, back edge on the inner face)
     g.add(m); return m;
@@ -1725,8 +1642,9 @@ if ( vShW.w > 0.5 ) {
   }
   // (flush: as thatchRoof's)
   function roofOn(g, col, [x0, z0, x1, z1], wallH, rise, t, alongX, side, end0, end1, flush = null){
+    if (g.userData.piece) g.userData.roof = true;
     const F = flush || [], half = (alongX ? z1 - z0 : x1 - x0) / 2, slope = rise / half, ridgeTop = wallH + rise + t;
-    const s0 = F[0] ? 0.01 : side, s1 = F[1] ? 0.01 : side, e0 = F[2] ? 0.01 : end0, e1 = F[3] ? 0.01 : end1, v0 = wallH + t - slope * s0, v1 = wallH + t - slope * s1;
+    const s0 = F[0] ? F[0] < 0 ? F[0] : 0.01 : side, s1 = F[1] ? 0.01 : side, e0 = F[2] ? 0.01 : end0, e1 = F[3] ? 0.01 : end1, v0 = wallH + t - slope * s0, v1 = wallH + t - slope * s1;
     if (alongX) roofShell(g, col, x0 - e0, z0 - s0, x1 + e1, z1 + s1, v0, ridgeTop, t, true, s0 + half, v1, [F[2], F[3]]);
     else roofShell(g, col, x0 - s0, z0 - e0, x1 + s1, z1 + e1, v0, ridgeTop, t, false, s0 + half, v1, [F[2], F[3]]);
   }
@@ -1755,8 +1673,7 @@ if ( vShW.w > 0.5 ) {
     m.userData.hullW = HULL * 0.45; // light: the flat end's hard rim would balloon a full outline
     g.add(m); return m;
   };
-  // A small team pennant (drawPennant: 8px pole, 7px triangle flag).
-  // A camp's little team pennant: it swings on its pole (animateModels, the 'pennant' pivot); damaged, it comes down
+  // A little team pennant (8px pole, 7px triangle flag): it swings on its pole (animateModels, the 'pennant' pivot); damaged, it comes down
   // with the big flags (buildingDamage: 'flagPole').
   function pennant(g, x, z, y0, col){
     pole(g, '#1c1208', [x, y0, z], [x, y0 + 8 / HPX, z], 0.012, 'line').name = 'flagPole';
@@ -2032,10 +1949,43 @@ if ( vShW.w > 0.5 ) {
   // patch of ground, the world's being the ground art's
   const offMap = e => e.id < 0 && !e.warm;
   // Which sides of a house stand hard against another house: [z0, z1, x0, x1] (thatchRoof's flush). Viewer-only.
-  function houseFlush(e){
-    if (e.id < 0) return null;
-    const is = (x, y) => { const t = map[y] && map[y][x], o = t && t.occupied != null ? entitiesById.get(t.occupied) : null; return !!(o && o.btype === 'HOUSE' && o.hp > 0); };
-    return [is(e.x, e.y - 1), is(e.x, e.y + 1), is(e.x - 1, e.y), is(e.x + 1, e.y)];
+  const houseFlush = e => e.id < 0 ? null : [houseAt(e.x, e.y - 1), houseAt(e.x, e.y + 1), houseAt(e.x - 1, e.y), houseAt(e.x + 1, e.y)];
+  // The parts of a house or a hall (houseForm, barracksForm), walls and roofs; flush: the sides hard against another house
+  function houseParts3(g, e, F, flush = []){
+    const a = ageOf(e), tc = teamColor(e.team), beam = a >= 2 ? '#57432e' : WOOD.beam, frame = a >= 2 ? '#efe8d8' : WOOD.beam, thick = 0.035;
+    const alongX = p => (p.end === 'a') !== F.turn, boxOf = ([a0, b0, a1, b1]) => F.turn ? [e.x + b0, e.y + a0, e.x + b1, e.y + a1] : [e.x + a0, e.y + b0, e.x + a1, e.y + b1];
+    const sides = p => alongX(p) ? flush : [flush[2], flush[3], flush[0], flush[1]];   // (across its ridge, then along it)
+    const M = F.parts[F.roof], wing = F.parts.find(p => p.back != null), open = !e.complete || e.openTop;
+    for (const p of F.parts) { if (p === wing) continue;
+      const box = boxOf(p.b), X = alongX(p), y0 = p.y / HPX, y1 = (p.y + p.H) / HPX, f = p.R ? houseFaces(...box, y1, p.R / HPX - thick, X, open) : boxFaces(...box, y0, y1), end = X ? 'x1' : 'z1', long = X ? 'z1' : 'x1';
+      const frames = FACES.map(k => [k, box]), studs = [[p, box, X]];
+      if (open) { if (!p.R) delete f.top; if (y0) delete f.bottom; }   // (no floor between the storeys: broken open, one looks down through both)
+      const at = {}, along = (q, face, u) => (face === 'long') === (q.end === 'a') ? u : 1 - u;   // (at: whose face a window's hole goes in, the long one's may be in two; along: u, from the face's left as seen, on the map)
+      if (wing && p === M) {   // (the wing: one room with the main one — its three walls run out of a gap in the long one)
+        const wb = boxOf(wing.b), w = houseFaces(...wb, y1, wing.R / HPX - thick, !X, open), wEnd = X ? 'z1' : 'x1', ws = X ? ['x0', 'x1'] : ['z0', 'z1'];
+        const segs = [[p.b[0], wing.b[0]], [wing.b[2], p.b[2]]].filter(q => q[0] < q[1]).map(([a0, a1]) => boxOf([a0, p.b[1], a1, p.b[3]]));
+        frames.splice(frames.findIndex(q => q[0] === long), 1); delete f[long]; segs.forEach((b, i) => { f['long' + i] = boxFaces(...b, y0, y1)[long]; frames.push([long, b]); });
+        for (const k of [...ws, wEnd]) { f['w' + k] = w[k]; frames.push([k, wb]); } for (const k of ['s0', 's1', 'bottom']) if (w[k]) f['w' + k] = w[k]; studs.push([wing, wb, !X]);
+        at.long = u => f['long' + (segs.length > 1 && p.b[0] + (p.b[2] - p.b[0]) * u > wing.b[0] ? 1 : 0)];
+        for (const [, u, wd, v0, v1] of wing.win) f['w' + wEnd].holes.push(hole(wEnd, wb, along(wing, 'gable', u), y0 + v0 / HPX, wd * (wEnd[0] === 'x' ? wb[3] - wb[1] : wb[2] - wb[0]), (v1 - v0) / HPX)); }
+      if (y0) for (const k in f) f[k].loop = f[k].loop.map(q => q[1] === 0 ? [q[0], y0, q[2]] : q);
+      if (p.skin === 'wood') solid(g, [WOOD.plankL + '|planks', WPOST], posted(f, box, 0.075, 1), { line: soft(true) });
+      else { for (const [face, u, w, v0, v1] of p.win) { const k = face === 'long' ? long : end; (at[face] ? at[face](u) : f[k]).holes.push(hole(k, box, along(p, face, u), y0 + v0 / HPX, w * (k[0] === 'x' ? box[3] - box[1] : box[2] - box[0]), (v1 - v0) / HPX)); }
+        solid(g, p.skin === 'stone' ? '#d8d0bd|stone' : AGE_WALLS[1].gl + '|plaster', Object.values(f), { line: soft(false), room: WINDOW_ROOM });
+        if (p.skin === 'plaster') { for (const [fc, b] of frames) { timberFrame(g, beam, fc, b, y0, y1); if (p.rail) onFace(g, beam, fc, ...b, 0, 1, y0 + p.rail[0] / HPX, y0 + p.rail[1] / HPX, 0.015); }
+          for (const [q, b, X] of studs) { const [gx, gz] = X ? [0.012, 0.025] : [0.025, 0.012], cx = X ? b[2] : (b[0] + b[2]) / 2, cz = X ? (b[1] + b[3]) / 2 : b[3]; boxAt(g, beam, cx - gx, cz - gz, cx + gx, cz + gz, y1, y1 + q.R / HPX - 0.07, false); } }   // (its gables' studs)
+        for (const [q, b] of studs) for (const [face, u, w, v0, v1] of q.win) { const k = q === wing ? (X ? 'z1' : 'x1') : face === 'long' ? long : end; frame3(g, frame, k, b, along(q, face, u), y0 + v0 / HPX, w * (k[0] === 'x' ? b[3] - b[1] : b[2] - b[0]), (v1 - v0) / HPX); } }
+    }
+    g.userData.siteFloor = boxOf(F.parts[0].b);
+    if (F.roof) g.userData.siteTuck = [M.y / HPX, F.parts[0].b[0] - M.b[0]];   // (an upper storey's foot, and how far it stands out)
+    const rp = piece(g);   // (one roof, set in one go)
+    // the roofs: a wing's runs back into the main one's slope; hard against another house, no overhang on that side
+    for (const p of F.parts.slice(F.roof)) { const X = alongX(p), y1 = (p.y + p.H) / HPX, rise = p.R / HPX - thick;
+      if (!a) thatchRoof(rp, tc, boxOf(p.b), y1, rise, X, sides(p));
+      else if (p.back == null) { const Fl = sides(p); roofOn(rp, tc + '|shingles', boxOf([Fl[2] ? 0 : p.b[0], p.b[1], Fl[3] ? 1 : p.b[2], p.b[3]]), y1, rise, thick, X, 0.07, 0.06, 0.06, Fl); }   // (to the next house's)
+      else { roofOn(rp, tc + '|shingles', boxOf([p.b[0], p.back, p.b[2], p.b[3]]), y1, rise, thick, X, 0.07, 0, 0.06, p.b[0] > M.b[0] ? null : [-0.004 - HULL]);   // (in a line with the main one's end wall: kept inside its face, ink and all)
+        const mb = (M.b[1] + M.b[3]) / 2, k = (M.b[3] - mb) / M.R, mid = (p.b[0] + p.b[2]) / 2, half = p.b[2] - mid, at = (u, y) => { const [x, z] = boxOf([u, mb + (M.H + M.R - y) * k, 0, 0]); return [x, (M.y + y) / HPX + 0.004, z]; }, low = p.H - p.R / half * 0.07;   // (the valleys, inked)
+        for (const s of p.b[0] > M.b[0] ? [-1, 1] : [1]) pole(rp, '#1c1208', at(mid + s * half * 0.05, p.H + p.R * 0.95), at(mid + s * (half + 0.07), low), 0.011, 'line'); } }
   }
   let tcShadeMat = null, shieldGeo = null, stakeTip = null;
   const MODELS = {
@@ -2055,27 +2005,13 @@ if ( vShW.w > 0.5 ) {
       const crop = new THREE.Mesh(cropGeo(w, h, fseed % 15), cropMat(offMap(e) ? -1 : cropMask(e))); crop.position.set(e.x, 0, e.y); crop.name = 'crop';
       crop.userData.siteOwn = true; g.add(crop);   // (its material its own: freed with it)
     },
-    // Cottage under a gable (drawGableBlock: W 32, hh 16, wall 16, roof 20). Dark: plank walls under a thick thatch and
-    // the owner's ridge roll (every Dark building is thatched: THATCH); Feudal: plaster, half-timbering, the owner's
-    // shingles; Castle: whitewash, darker oak. A brick chimney (smoking) from Feudal on. Brace and chimney placed per house (houseLayout, shared
-    // with the 2D art).
+    // Its parts as houseForm lays them out (the 2D's too): Dark one plank room under a thick thatch and the owner's ridge
+    // roll; Feudal plaster framed in timber under the owner's shingles; Castle that on a stone floor. A smoking brick chimney from Feudal on.
     HOUSE(g, e){
-      const a = ageOf(e), x0 = e.x, z0 = e.y, x1 = e.x + 1, z1 = e.y + 1, box = [x0, z0, x1, z1];
-      const wallH = 16 / HPX, roofH = 20 / HPX, tc = teamColor(e.team), L = houseLayout(e);
-      const wall = a === 0 ? WOOD.plankL : AGE_WALLS[Math.min(a, 2)].gl, beam = a >= 2 ? '#57432e' : WOOD.beam;
-      const thick = 0.035, rise = roofH - thick, f = houseFaces(x0, z0, x1, z1, wallH, rise, true, !e.complete || e.openTop);
-      if (a !== 1) { if (a === 0) solid(g, [wall + '|planks', WPOST], posted(f, box, 0.075, 1), { line: soft(true) }); else solid(g, ['#d8d0bd|stone', wall + '|plaster'], gabled(f, 1), { line: soft(false) }); }
-      else solid(g, wall + (a === 0 ? '|planks' : '|plaster'), Object.values(f), { line: soft(false) });
-      if (a > 0 && !(a >= 2)) for (const fc of FACES) timberFrame(g, beam, fc, box, wallH, L.braceBay(fc));   // (no door: the house reads cleaner without one)
-      // the roof: Dark thatch (thick, deep eaves) under the owner's ridge roll; later the owner's shingles
-      const rp = piece(g);
-      const flush = houseFlush(e);   // (hard against another house: no overhang on that side)
-      if (a === 0) thatchRoof(rp, tc, box, wallH, rise, true, flush);
-      else roofOn(rp, tc + '|shingles', box, wallH, rise, thick, true, 0.05, 0.1, 0.13, flush);
-      // (drawGableBlock: ridge along x through the middle, 20px up; the roof rests on the gable walls, overhanging 13% past
-      // the front (+x) gable, 10% past the back and 5% past the eaves — the overhang and the back slope's end show, as the art)
-      if (a >= 1) { // chimney: along the ridge (per house), 30% down the +z slope, 16px proud; a dark flue, smoke from it
-        const cx = x0 + L.chimney, cz = z0 + 0.665, top = wallH + 0.67 * roofH + 16 / HPX, ch = piece(g), capT = top + 3 / HPX;
+      const a = ageOf(e), F = houseForm(e, a);
+      houseParts3(g, e, F, houseFlush(e) || []);
+      if (a) { // the chimney: along the main ridge, 30% down its near slope, 16px proud; a dark flue, smoke from it
+        const p = F.parts[F.roof], u = p.b[0] + (p.b[2] - p.b[0]) * F.chimney, v = (p.b[1] + p.b[3]) / 2 + (p.b[3] - p.b[1]) * 0.165, cx = e.x + (F.turn ? v : u), cz = e.y + (F.turn ? u : v), wallH = (p.y + p.H) / HPX, top = wallH + (0.67 * p.R + 16) / HPX, ch = piece(g), capT = top + 3 / HPX;
         boxAt(ch, '#9a4a34', cx - 0.08, cz - 0.08, cx + 0.08, cz + 0.08, wallH, top);
         for (const k of [0.12, 0.24, 0.36]) boxAt(ch, '#7f3b29', cx - 0.082, cz - 0.082, cx + 0.082, cz + 0.082, top - k, top - k + 0.012, false);
         boxAt(ch, '#8d857a', cx - 0.11, cz - 0.11, cx + 0.11, cz + 0.11, top, capT);
@@ -2169,44 +2105,31 @@ if ( vShW.w > 0.5 ) {
       if (e.complete) flag(g, x + mid / 2, z + mid / 2, F, a >= 2 ? keepH + 28 * k / HPX - F : 42 * k / HPX, tc, k);
     },
     // The hall along the back (windows facing the yard) and a drill yard with straw dummies;
-    // from Feudal a spear rack, a target, hay and a horse. Per age as the 2D (BARRACKS_ART): Dark planks under thatch in
-    // a stake stockade; Feudal plaster, half-timber and shields; Castle a stone ground storey (drawBuilding
-    // BARRACKS, authored 2x2 ×1.5). Yard props are thin: hull outline, no ink.
+    // from Feudal a spear rack, a target, hay and a horse; the hall's shape barracksForm's (Dark: BARRACKS_ART's, in
+    // a stake stockade), the yard on drawBuilding BARRACKS' grid. Yard props are thin: hull outline, no ink.
     BARRACKS(g, e){
       const x = e.x, z = e.y, W = e.w || 3, s = W / 2, tc = teamColor(e.team), a = ageOf(e);
       // BP(a, b): the art's compound grid (b across the hall → +x, a along it → -z).
       const BP = (A, B) => ({ x: x + s + (0.406 + B / 32 - 1) * s, z: z + s + (1.031 - A / 32 - 1) * s });
       const h0 = BP(30, -13), h1 = BP(-30, 13), wallH = 24 * s / HPX, roofH = 12 * s / HPX, BA = BARRACKS_ART, k = s / 32;
-      const wall = a === 0 ? WOOD.plankL + '|planks' : AGE_WALLS[Math.min(a, 2)].gl + '|plaster', hall = [h0.x, h0.z, h1.x, h1.z];
-      const f = houseFaces(...hall, wallH, roofH, false, !e.complete || e.openTop);
-      // (u on the yard wall x1 runs a = 30 → -30)
-      const uA = A => (30 - A) / 60;
-      for (const A of BA.windows) f.x1.holes.push(hole('x1', hall, uA(A), (0.6) * wallH, BA.winW * k, (0.15) * wallH));
-      if (a === 0) solid(g, [wall, WPOST], posted(f, hall, 0.08, 1), { line: soft(true), room: WINDOW_ROOM }); else solid(g, wall, Object.values(f), { line: soft(false), room: WINDOW_ROOM });
-      if (a >= 1) { // half-timbering (the 2D's): sill (Feudal), the storey rail, plate, corner posts, studs on the long walls;
-        // at Castle the lower storey is stone, flush: laid on each face to the rail, its ends closing the corners
-        const beam = a >= 2 ? '#57432e' : WOOD.beam, d = 0.016, stone = a >= 2, [r0, r1] = BA.railV, lo = stone ? r1 : 0.09;
-        for (const fc of FACES) { const long = fc[0] === 'x', n = long ? 60 : 26, B = 1.6 / n;
-          const on = (u0, u1, y0, y1, col = beam, dd = d) => onFace(g, col, fc, ...hall, u0, u1, y0 * wallH, y1 * wallH, dd);
-          const band = (y0, y1, col, dd, e = 0) => on(-e, 1 + e, y0, y1, col, dd);
-          if (stone) band(0, r0, '#ded5c2|stone', 0.012, 0.012 / ((long ? hall[3] - hall[1] : hall[2] - hall[0]) || 1)); else band(0, 0.09);
-          band(r0, r1, beam, d); on(0, 1, 0.91, 1);
-          on(0, B, stone ? r0 : 0.09, 0.91); on(1 - B, 1, stone ? r0 : 0.09, 0.91);
-          if (long) for (const A of BA.studs) on(uA(A) - B / 2, uA(A) + B / 2, lo, 0.91); }
-      }
-      for (const A of BA.windows) frame3(g, a ? '#6e5138' : WPOST, 'x1', hall, uA(A), 0.6 * wallH, BA.winW * k, 0.15 * wallH);
-      if (a >= 1 && e.complete) {
-        // heater shields on the yard wall's studs (on the stone at Castle), in team colour; hung, as the yard's gear, once finished
-        if (!shieldGeo) { const sh = new THREE.Shape(BARRACKS_SHIELD.map(([u, w]) => new THREE.Vector2(u, w)));
-          shieldGeo = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false }).rotateY(Math.PI / 2); }
-        // (outlined with ink on its own edges: a shell round a plate this close to the wall loses to the wall)
-        for (const A of BA.shields) { const u = uA(A);
-          const m = inked(shieldGeo, mat(tc), hall[2] + 0.018, BA.shieldV * wallH, hall[1] + (hall[3] - hall[1]) * u, 0.014, BA.shieldR * s / HPX, BA.shieldR * k, 30);
-          m.userData.hullGeo = null; g.add(m); }
-      }
-      if (a === 0) thatchRoof(piece(g), tc, hall, wallH, roofH, false); else roofOn(piece(g), tc + '|shingles', hall, wallH, roofH, 0.04, false, 0.06, 0.05, 0.05);
+      // the hall: Dark, planks under thatch; from Feudal a house's parts (barracksForm), shields on its yard wall
+      let top = wallH + roofH;
+      if (a) { const F = barracksForm(a), M = F.parts[F.roof]; top = (M.y + M.H + M.R) / HPX;
+        houseParts3(g, e, F); g.userData.siteBase = [x + M.b[1], z + M.b[0], x + M.b[3], z + M.b[2]];
+        if (e.complete) { // (hung, as the yard's gear, once finished)
+          if (!shieldGeo) { const sh = new THREE.Shape(BARRACKS_SHIELD.map(([u, w]) => new THREE.Vector2(u, w)));
+            shieldGeo = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false }).rotateY(Math.PI / 2); }
+          // (outlined with ink on its own edges: a shell round a plate this close to the wall loses to the wall)
+          for (const p of F.parts) for (const [u, sy] of p.shields || []) {
+            const m = inked(shieldGeo, mat(tc), x + p.b[3] + 0.018, sy / HPX, z + p.b[0] + (p.b[2] - p.b[0]) * u, 0.014, BA.shieldR * s / HPX, BA.shieldR * k, 30);
+            m.userData.hullGeo = null; g.add(m); } } }
+      else { const hall = [h0.x, h0.z, h1.x, h1.z], f = houseFaces(...hall, wallH, roofH, false, !e.complete || e.openTop), uA = A => (30 - A) / 60;   // (u on the yard wall x1 runs a = 30 → -30)
+        for (const A of BA.windows) f.x1.holes.push(hole('x1', hall, uA(A), 0.6 * wallH, BA.winW * k, 0.15 * wallH));
+        solid(g, [WOOD.plankL + '|planks', WPOST], posted(f, hall, 0.08, 1), { line: soft(true), room: WINDOW_ROOM });
+        for (const A of BA.windows) frame3(g, WPOST, 'x1', hall, uA(A), 0.6 * wallH, BA.winW * k, 0.15 * wallH);
+        thatchRoof(piece(g), tc, hall, wallH, roofH, false); }
       const y0 = BP(30, 13), y1 = BP(-30, 51);
-      if (offMap(e)) patch(g, '#bfa38a|soil', y0.x, y0.z, y1.x, y1.z);                      // the yard (in the world: the ground's own worn earth — groundArt)
+      if (offMap(e) && !e.at) patch(g, '#bfa38a|soil', y0.x, y0.z, y1.x, y1.z);                      // the yard (in the world: the ground's own worn earth — groundArt)
       const fh = 9 * s / HPX, posts = [[-30, 13], [-30, 26], [-30, 38.5], [-30, 51], [-15, 51], [0, 51], [15, 51], [30, 51], [30, 13], [30, 26], [30, 38.5]];
       // The fence stops a hand's width short of the hall (or its stone), so both keep their outlines.
       const gap = 0.035 + 0.05, backX = BP(0, 13).x + gap;
@@ -2252,7 +2175,7 @@ if ( vShW.w > 0.5 ) {
         if (e.complete) horse(g, BP(14, 33), a >= 2 ? '#e9e6de' : '#8b5a2b', a >= 2 ? '#9a948a' : '#3f2810', e.id * 0.37 % 1, tc);
       }
       const fp = BP(30, 0); // on the far gable's ridge end
-      if (e.complete) flag(g, fp.x, fp.z + 0.02, wallH + roofH, 22 * s / HPX, tc);
+      if (e.complete) flag(g, fp.x, fp.z + 0.02, top, 22 * s / HPX, tc);
     },
     // render-buildings' DOCK_LAY in its frame (dockFrame: u along the shore, v out to sea): a fishing stage — pilings under
     // the decks' corners, the plank decks (dockPlanks), the hut on its stilts with its door to the
@@ -2260,112 +2183,90 @@ if ( vShW.w > 0.5 ) {
     DOCK(g, e){
       return dock3(g, e);
     },
-    // Hut with a door in its right face and a team pennant; in front, a log
-    // pile (three logs along SE) (drawBuilding LCAMP).
-    // Laid out on the tile: the art's screen offsets overlap in plan.
-    LCAMP(g, e){
-      // Feudal on: a two-storey timber shed, its gable to the view — a loft door high in it, a hoist beam out over it with a
-      // log on its rope; sawn planks stacked beside it (Castle: on a stone plinth). drawBuilding LCAMP draws the same.
-      if (ageOf(e) >= 1) {
-        const a = ageOf(e), x = e.x, z = e.y, b0 = a >= 2 ? 0.12 : 0, box = [x + 0.36, z + 0.1, x + 0.94, z + 0.6], wallH = 0.58, rise = 0.28, ov = 0.08;
-        if (a >= 2) boxAt(g, '#d8d0bd', box[0] - 0.02, box[1] - 0.02, box[2] + 0.02, box[3] + 0.02, 0, b0);
-        const f = houseFaces(...box, wallH, rise, false, !e.complete || e.openTop);
-         f.x1.holes.push(hole('x1', box, 0.5, 0.26, 0.09, 0.09));
-        for (const fc of Object.values(f)) { fc.loop = fc.loop.map(([px, py, pz]) => [px, py + b0, pz]); for (const h of fc.holes || []) h.at = [h.at[0], h.at[1] + b0, h.at[2]]; }
-        solid(g, ['#b89868|planks', WPOST], posted(f, box, 0.06, 1), { line: soft(true) });
-        roofOn(piece(g), teamColor(e.team) + '|shingles', box, b0 + wallH, rise, 0.035, false, 0.05, ov, ov);   // (as much over the back as the front)
-        const pl = prop(g, e, 0.92);
-        for (let j = 0; j < 4; j++) boxAt(pl, j % 2 ? '#c8a476' : '#d6b588', x + 0.06, z + 0.1, x + 0.28, z + 0.56, j * 0.035, (j + 1) * 0.035);   // sawn planks
-        if (e.complete) {
-        const cx = (box[0] + box[2]) / 2, top = b0 + wallH + rise - 0.05, bz = box[3] + 0.17, lr = 0.07;
-        pole(g, '#6e5138', [cx, top, box[3] - 0.05], [cx, top, bz], 0.02);                                         // the hoist beam
-        // the load: a log hauled up to the loft and let down again on its rope (animateModels: rope scaled to its length,
-        // the log at its end). Viewer-only.
-        const hoist = new THREE.Group(); hoist.name = 'hoist'; hoist.position.set(cx, top - 0.02, bz - 0.02); g.add(hoist);
-        hoist.userData = { lo: top - 0.02 - (b0 + lr + 0.02), hi: 0.12, phase: (x * 3.1 + z * 1.7) % 1 };
-        const rope = new THREE.Group(); rope.name = 'hoistRope'; hoist.add(rope); pole(rope, '#3a3027', [0, 0, 0], [0, -1, 0], 0.005);
-        const load = new THREE.Group(); load.name = 'hoistLog'; hoist.add(load); log(load, TREE_BARK, 0, 0, 0.4, lr, true, 0, TREE_CUT); }
-      }
-      const hut = ageOf(e) >= 1 ? null : campHut(g, e, '#b89868|planks', '#8a6a48|shingles');
-      // Everything inside the tile, in front of the hut (z > 0.625), the pile lower than its walls. (Feudal on: no pile — the
-      // hoisted log is the camp's wood)
-      const rr = 0.075, lz = e.y + 0.81;
-      if (ageOf(e) === 0) { for (const [dz, y] of [[-rr, rr], [rr, rr], [0, rr * (1 + Math.sqrt(3))]]) log3(prop(g, e, 0.87 + (dz + rr) * 0.2 + y * 0.2), e.x + 0.29, y, lz + dz, 0.5, rr); }
-      else if (ageOf(e) === 0) { for (const dz of [-rr, rr]) log(g, TREE_BARK, e.x + 0.29, lz + dz, 0.5, rr, true, rr, TREE_CUT);
-        log(g, TREE_BARK, e.x + 0.29, lz, 0.5, rr, true, rr * (1 + Math.sqrt(3)), TREE_CUT); } // resting in the two's groove
-      return hut;
-    },
-    // Dark Age: the hut in dark timber. Later a shaft house: an open shed on four posts round a fire pit, the hipped
-    // roof closing in a collar under a head-frame whose wheel winds a bucket up out of the pit and back.
-    // In front, heaps of gold and quarried stone (drawBuilding MCAMP).
-    MCAMP(g, e){
-      if (ageOf(e) === 0) campHut(g, e, '#7a6a55|planks', '#55483a|shingles');   // (the 2D art's dark timber mine shed)
-      else shaftHouse(g, e);
-      const gold = prop(g, e, 0.3), stone = prop(g, e, 0.4);
-      for (const [dx, dz, r, y, col] of [[0.24, 0.78, 0.06, 0, '#d1a017'], [0.34, 0.72, 0.055, 0, '#c99815'], [0.3, 0.88, 0.065, 0, '#e8b90f'], [0.4, 0.84, 0.05, 0, '#d1a017'], [0.32, 0.8, 0.05, 0.07, '#e8b90f']])
-        rock(gold, col, e.x + dx, e.y + dz, r, r * 1.4).position.y = y;                                          // the gold heap (drawBuilding MCAMP's)
-      if (ageOf(e) === 0) { for (const [x, z, r, col] of [[0.8, 0.8, 0.15, '#9d9d9d'], [0.6, 0.96, 0.07, '#8c8c8c']]) rock(stone, col, e.x + x, e.y + z, r); return; }
-      for (const [dx, dz, r, y] of [[0.8, 0.8, 0.07, 0], [0.9, 0.76, 0.055, 0], [0.84, 0.9, 0.06, 0], [0.73, 0.88, 0.045, 0], [0.85, 0.82, 0.05, 0.07]])
-        rock(stone, '#9d9d9d', e.x + dx, e.y + dz, r, r * 1.4).position.y = y;                                       // the stone heap
-    },
+    // Two leg-frames under a beam, a tool at work on it (campThings)
+    LCAMP: camp3, MCAMP: camp3,
     // Tapered tower (8-sided plank in the Dark Age, round masonry after) with
     // a door, a wooden cone cap and turning canvas sails (drawBuilding MILL).
     MILL(g, e){
       return mill3(g, e);
     },
-    // Slim shaft (timber / pale stone) with an arrow slit in each face, a
-    // narrower 4px cap slab under an 8px team pyramid (bastion merlons on a
-    // Castle-age stone tower) and a flag (drawBuilding tower branch).
-    TOWER(g, e){
-      const a = ageOf(e), isP = e.btype === 'PTOWER', x = e.x, z = e.y;
-      const col = isP ? '#b89868|planks' : '#cfc8b6|wall', H = (isP ? 32 : 40) / HPX, tc = teamColor(e.team);
-      const box = [x + 0.28, z + 0.28, x + 0.72, z + 0.72];
-      const f = boxFaces(...box, 0, H), sY = H - (isP ? 18 : 20) / HPX, sH = (isP ? 8 : 10) / HPX;
-      const fuse = !isP && a >= 2, mW = 0.12;   // (Castle: the shaft rises into its merlons, one solid — the Castle's crenelFaces)
-      const fc = fuse ? crenelFaces(...box, 0, H, [[0, 0], [1, 0], [0, 1], [1, 1]].map(([mx, mz]) => [box[0] + mW / 2 + mx * 0.32, box[1] + mW / 2 + mz * 0.32]), mW, 7 / HPX) : f;
-       // arrow slits
-      if (fuse) solid(g, [col, '#e4dcca'], [...FACES.map(n => fc[n]), fc.bottom, ...(fc.deck ? [fc.deck] : [])], { depth: mW, top: 1 });
-      else { solid(g, [col, WPOST], isP ? posted(f, box, 0.055, 1) : Object.values(f)); const o = 3 / 64, y = H - 1.5 / HPX, rise = (isP ? 16 : 18) / HPX; roof3(piece(g), tc, box[0] - o, box[1] - o, box[2] + o, box[3] + o, y, rise); if (e.complete) flag(g, x + 0.5, z + 0.5, y + rise, null, tc); return; }
-      if (fuse) {
-        if (e.complete) flag(g, x + 0.5, z + 0.5, H, null, tc);
-      } else {
-        const c0 = [x + 0.31, z + 0.31, x + 0.69, z + 0.69], cy = H + 4 / HPX;
-        boxAt(g, col, ...c0, H, cy);
-        const rise = 14 / HPX; // 'peaked': roofH 8 + bhh 6 above the cap slab
-        pyramid(piece(g), tc + '|shingles', ...c0, cy, rise);
-        if (e.complete) flag(g, x + 0.5, z + 0.5, cy + rise, null, tc);
-      }
-    },
-    // Paved plaza; on three corner tiles a stall — a little striped tent on four posts (stallTent) — over its goods (grain sacks, gold, stone); a crate and a log
-    // on the front tile (drawBuilding MARKET, drawMarketPlaza).
+    // Paved plaza; brass scales on the back tile (scales3), on the side ones a stall — a little striped tent on four posts (stallTent) — over its goods (gold,
+    // stone); a crate and a log on the front tile (drawBuilding MARKET, drawMarketPlaza).
     MARKET(g, e){
       const x = e.x, z = e.y, W = e.w || 3, tc = teamColor(e.team), H = (24) / HPX;
       patch(g, '#b7b2a6|slabs', x, z, x + W, z + W);
       const r = 21 / 32 / 2, gd = new THREE.Group(); gd.name = 'goods'; g.add(gd); // (the goods: gone with the awnings when it's damaged)
-      for (const [tx, tz, good] of [[0, 0, 'sacks'], [0, W - 1, 'gold'], [W - 1, 0, 'stone']]) {
+      for (const [tx, tz, good] of [[0, W - 1, 'gold'], [W - 1, 0, 'stone']]) {
         const cx = x + tx + 0.5, cz = z + tz + 0.5;
         // its posts up into the tent's thick cloth (outlined, no ink ring round their tops: the TC's), the tent over them
-        for (const [j, [px, pz]] of [[-r, -r], [r, -r], [-r, r], [r, r]].entries()) pole(propPost(g, e, marketPostWhen(good === 'sacks' ? 0 : good === 'gold' ? 1 : 2, j)), WOOD.post, [cx + px, 0, cz + pz], [cx + px, H - MARKET_TENT.thick * 0.9 / HPX, cz + pz], 0.028, 'rod');
+        for (const [j, [px, pz]] of [[-r, -r], [r, -r], [-r, r], [r, r]].entries()) pole(propPost(g, e, marketPostWhen(good === 'gold' ? 1 : 2, j)), WOOD.post, [cx + px, 0, cz + pz], [cx + px, H - MARKET_TENT.thick * 0.9 / HPX, cz + pz], 0.028, 'rod');
         stallTent(piece(g), cx, cz, r + 0.045, H, tc);   // (its corners clear of the posts: they stand wholly under it)
         const gp = e.complete ? gd : prop(g, e, 0.55 + 0.1 * (tx / 2 + tz));                    // (a site: dropped in before their tents)
-        // drawGood: plump grain sacks / a pyramid of gold bars / squared stone blocks
-        if (good === 'sacks') for (const [dx, dz, c] of [[-0.12, -0.14, '#bfa36c'], [-0.13, 0.15, '#d9c08c'], [0.15, -0.02, '#cdb27a']]) sack3(gp, cx + dx, cz + dz, 0.145, 0.27, c);
-          if (good === 'gold') for (const [dx, dz, y] of [[-0.02, -0.11, 0], [-0.02, 0.11, 0], [-0.02, 0, 0.115]]) block3(gp, '#f0b830', cx + dx, cz + dz, 0.2, 0.095, y, 0.115, 0.18);
-          if (good === 'stone') for (const [dx, dz, y, s] of [[-0.13, 0.05, 0, 0.12], [0.13, -0.04, 0, 0.115], [0, 0, 0.21, 0.105]]) block3(gp, '#a9aeac', cx + dx, cz + dz, s, s, y, 0.21, 0.04);
-          continue;
-        if (good === 'sacks') for (const [dx, dz] of [[-0.14, 0.03], [0.14, -0.03]]) ball(gd, '#c9a86a', cx + dx, 0.12, cz + dz, 0.13, 0.92);
-        if (good === 'gold') for (const [i, layer] of [[0, 0], [1, 0], [2, 0], [0.5, 1], [1.5, 1], [1, 2]]) {
-          const bx = cx - 0.2 + i * 0.14, y = layer * 0.075;
-          boxAt(gd, '#e8b90f', bx - 0.065, cz - 0.12, bx + 0.065, cz + 0.12, y, y + 0.075);
-        }
-        if (good === 'stone') for (const [dx, dz, sz, y] of [[-0.13, -0.05, 0.11, 0], [0.13, 0.05, 0.11, 0], [0, 0, 0.1, 0.2]]) // two blocks, one across them
-          boxAt(gd, '#9a9a9a', cx + dx - sz, cz + dz - sz, cx + dx + sz, cz + dz + sz, y, y + 0.2);
+        const w = good === 'gold' ? 0.11 : 0.115; for (const [i, [dz, y]] of [[-w, 0], [w, 0], [0, w === 0.11 ? 0.142 : 0.172]].entries()) for (const q of campIngot(good, i, [cx, y, cz + dz], i === 1)) campShape(gp, q);   // (the camps' own)
       }
+      scales3(g, e, tc);
       const cr = { x: x + 2.47, z: z + 2.22 }, lg = { x: x + 2.52, z: z + 2.64 }; // on the front tile, clear of each other
       crate3(e.complete ? gd : prop(g, e, 0.8), cr.x, cr.z, 0.2, 0.36); for (const [dz, y] of [[-0.1, 0.1], [0.1, 0.1], [0, 0.273]]) log3(e.complete ? gd : prop(g, e, 0.84 + (dz + 0.1) * 0.15 + (y - 0.1) * 0.3), lg.x, y, lg.z + dz + 0.03, 0.55, 0.1); return;
     },
   };
-  MODELS.PTOWER = MODELS.TOWER;
+  // The Market's scales, on SCALES' measures and scalesSway's motion (render-buildings.js, the 2D's too)
+  function scales3(g, e, tc){
+    const S = SCALES, i = ageOf(e) > 1 ? 1 : 0, H = S.H[i], here = p => { const o = new THREE.Group(); o.position.set(e.x + S.at[0], 0, e.y + S.at[1]); o.rotation.y = Math.PI / 4; o.scale.setScalar(S.k); p.add(o); return o; };
+    const tube = (o, col, P, rf, n, m) => { const path = new THREE.CatmullRomCurve3(P.map(q => new THREE.Vector3(q[0], q[1], 0))), geo = own(new THREE.TubeGeometry(path, n, 1, m, false)), A = geo.attributes.position, q = new THREE.Vector3();
+      for (let a = 0; a <= n; a++) { path.getPointAt(a / n, q); const k = rf(a / n); for (let b = 0; b <= m; b++) { const v = a * (m + 1) + b; A.setXYZ(v, q.x + (A.getX(v) - q.x) * k, q.y + (A.getY(v) - q.y) * k, A.getZ(v) * k); } }
+      const u = new THREE.Mesh(geo, mat(col)); u.userData.hullGeo = geo; o.add(u); };
+    const closed = P => [[0, P[0][1]], ...P, [0, P[P.length - 1][1]]], base = here(prop(g, e, S.when.base)), post = here(propPost(g, e, S.when.column));
+    for (const [col, P] of S.base[i]) lathe3(base, col === 'team' ? tc : col, closed(P), 0, 0, 0, 24);
+    lathe3(post, S.brass, closed(S.column[i]), 0, 0, 0, 16); lathe3(post, S.dark, [[0, H - 0.26], [0.075, H - 0.255], [0.09, H - 0.23], [0.075, H - 0.205], [0, H - 0.2]], 0, 0, 0, 16);
+    const beam = new THREE.Group(), pans = [0, 1].map(s => { const u = new THREE.Group(), { R, rim, deep } = S, bowl = []; u.scale.setScalar(S.bowl);
+      for (let a = 0; a <= 6; a++) { const q = a / 6 * Math.PI / 2; bowl.push([R * Math.sin(q), rim - deep * Math.cos(q)]); }
+      lathe3(u, S.brass, [...bowl, [R * 1.02, rim]], 0, 0, 0, 24); lathe3(u, S.lip, [[R * 0.95, rim - 0.006], [R * 1.05, rim - 0.006], [R * 1.05, rim + 0.022], [R * 0.95, rim + 0.022]], 0, 0, 0, 24); const inner = lathe3(u, S.inside, bowl.slice().reverse().map(([r, h]) => [r * 0.95, h + 0.016]), 0, 0, 0, 24); if (inner) inner.userData.hullGeo = null;
+      pole(u, S.dark, [0, S.ropeTop, 0], [0, 0.01, 0], 0.014); const ring = (x, y) => { const geo = own(new THREE.TorusGeometry(S.ring.r, S.ring.w, 6, 14)), o = new THREE.Mesh(geo, mat(S.brass)); o.userData.hullGeo = geo; o.position.set(x, y, 0); u.add(o); };
+      // (each rope from its ring's hole on the rim to the one at the top)
+      for (const q of [-R, R]) { const y = rim + 0.01 + S.ring.up; ball(u, S.dark, q, rim + 0.012, 0, 0.026); ring(q, y); pole(u, S.rope, [q, y, 0], [0, S.ropeTop, 0], S.ropeR); ball(u, S.rope, q, y, 0, S.ropeR * 1.15); }
+      ring(0, S.ropeTop); ball(u, S.rope, 0, S.ropeTop, 0, S.ropeR * 1.3);
+      const load = new THREE.Group(); load.position.y = S.floor; u.add(load);
+      if (s) sack3(load, 0, 0, 0.19, 0.28, S.sack); else S.apples.forEach(([x, y, z], j) => blob(load, S.apple[j], x, y, z, S.appleR));
+      return u; });
+    tube(beam, S.brass, S.beam, S.thick, 32, 8); for (const s of [-1, 1]) { ball(beam, S.dark, s * S.W, S.end, 0, 0.034); ball(beam, tc, 0, 0, s * 0.062, 0.042); }
+    const o = animPart(new THREE.Group(), (o, t) => { const [th, ...swing] = scalesSway(t), [B, ...P] = o.children; B.rotation.z = th; scalesHang(th).forEach(([x, y], s) => { P[s].position.set(x, y, 0); P[s].rotation.z = swing[s]; }); });
+    o.add(beam, ...pans); o.position.y = H; o.userData.anim(o, 0);
+    const hang = e.complete ? new THREE.Group() : prop(g, e, S.when.beam); if (e.complete) { hang.name = 'goods'; g.add(hang); } here(hang).add(o);   // (goods by its name: a broken market has lost it)
+  }
+  // The stone Watch Tower's and the Stone Gate's round post about (cx, cz), on ROUND_POST's measures (render-buildings.js,
+  // its 2D too): the shaft, and the parapet flared out on it round a sunk floor (Castle: rising into merlons); a gate's roof.
+  function roundPost(g, cx, cz, L, tc, wins = null){   // (wins: [sill, height, width] art px and tiles, an opening in its side to each way)
+    const { n } = ROUND_POST, r = L.r || ROUND_POST.r, foot = L.foot || r, ST = L.wood ? [PALE_BARK, PALE_CUT, ROUND_POST.boards] : ['#cfc8b6|wall', '#e0d8c6', ROUND_POST.boards], TAU = 2 * Math.PI, y = h => h / HPX, o = { line: soft3(L.wood ? '#6b4a28' : '#8f8573'), thresh: 60 };
+    const ring = (q, h) => Array.from({ length: n }, (_, k) => { const a = (k - 0.5) / n * TAU; return [cx + q * Math.cos(a), y(h), cz + q * Math.sin(a)]; });
+    const face = (loop, out, mat = 0) => ({ loop, out, holes: [], mat }), over = (q, h, mat = 1) => face(ring(q, h), [0, 1, 0], mat);
+    // its sides from ring to ring, [r, height] up
+    const sides = rows => rows.slice(1).flatMap(([q1, h1], i) => { const [q0, h0] = rows[i], A = ring(q0, h0), B = ring(q1, h1), dy = y(h1 - h0), dr = (q1 - q0) * Math.cos(Math.PI / n), l = Math.hypot(dy, dr);
+      return A.map((p, k) => { const a = k / n * TAU, m = (k + 1) % n; return face([p, A[m], B[m], B[k]], [Math.cos(a) * dy / l, -dr / l, Math.sin(a) * dy / l]); }); });
+    const shaft = sides([[foot, 0], [r, L.wall]]), ap = r * Math.cos(Math.PI / n); if (wins) shaft.forEach((f, k) => { if (k % (n / 4) === 0) f.holes = [{ at: [cx + ap * Math.round(Math.cos(k / n * TAU)), y(wins[0]), cz + ap * Math.round(Math.sin(k / n * TAU))], w: wins[2], h: y(wins[1]) }]; });
+    solid(g, ST, [...shaft, face(ring(foot, 0), [0, -1, 0]), ...L.wood ? [] : [over(r, L.wall)]], { ...o, depth: SITE_TH * 0.8, top: L.wood ? 1 : null });
+    { const q = ring(foot + 0.006, 0.16), P = q.flatMap((p, k) => [V3(p), V3(q[(k + 1) % n])]), m = new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(P)), ink); g.add(m); }   // (its foot's line)
+    if (L.wood) { const [b0, b1] = L.band, w = h => r + (foot - r) * (1 - h / L.wall) + 0.008, S = [], lr = L.lip[0] + 0.002;   // (its owner's band; its cracks, and its rim's joints)
+      solid(g, tc, [...sides([[w(b0), b0], [w(b1), b1]]), face(ring(w(b0), b0), [0, -1, 0]), over(w(b1), b1, 0)], { ...o, depth: 0.02, T: 0.001 });
+      for (let k = 0; k < n; k++) { const at = (q, h) => { const a = (k - 0.5) / n * TAU; return new THREE.Vector3(cx + q * Math.cos(a), y(h), cz + q * Math.sin(a)); }; for (const [a, b] of [[[1.5, 9], [4, 13]][k % 2], [b1 + 1 + k % 3, L.wall - 2]]) S.push(at(w(a) - 0.005, a), at(w(b) - 0.005, b)); if (k % 2) S.push(at(lr, L.lip[2]), at(lr, L.lip[3])); }
+      g.add(new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(S)), o.line)); }
+    if (L.cone) { const [q, h0, H] = L.cone, h = H / HPX, prof = coneRings(L.cone).map(([a, b]) => new THREE.Vector2(Math.max(a, 1e-4), y(b - h0))), geo = open => own(new THREE.LatheGeometry(open ? prof : [new THREE.Vector2(1e-4, 0), ...prof], 28)), pc = piece(g), m = new THREE.Mesh(geo(true), mat(tc + '|shingles'));
+      m.position.set(cx, y(h0), cz); m.userData.hullGeo = geo(false); pc.add(m); round(pc, shadeHex(tc, 0.62), cx, cz, q - 0.01, q, y(h0) - 0.03, y(h0) + 0.001, 28, 'hull'); ball(pc, '#e8c84a', cx, y(h0) + h + 0.02, cz, 0.035); }
+    if (!L.lip) return;
+    const [lr, l0, l1, l2] = L.lip, ir = lr - L.th, F = sides([[r, l0], [lr, l1]]);   // (open below: the shaft runs up into it)
+    const H = L.merlon, B = ring(lr, l1), W = ring(lr, l2), T = ring(lr, H), D = ring(ir, L.floor), I = ring(ir, l2), J = ring(ir, H);
+    for (let k = 0; k < n; k++) { const m = (k + 1) % n, a = k / n * TAU, nrm = [Math.cos(a), 0, Math.sin(a)], inn = nrm.map(v => -v), b0 = a - Math.PI / n, b1 = a + Math.PI / n;
+      if (!H || k % 2) { F.push(face([B[k], B[m], W[m], W[k]], nrm)); if (!L.wood) F.push(face([W[k], W[m], I[m], I[k]], [0, 1, 0], 1), face([D[k], D[m], I[m], I[k]], inn)); continue; }
+      F.push(face([B[k], B[m], W[m], T[m], T[k], W[k]], nrm), face([T[k], T[m], J[m], J[k]], [0, 1, 0], 1), face([D[k], D[m], I[m], J[m], J[k], I[k]], inn),
+        face([W[k], T[k], J[k], I[k]], [Math.sin(b0), 0, -Math.cos(b0)], 1), face([W[m], T[m], J[m], I[m]], [-Math.sin(b1), 0, Math.cos(b1)], 1)); }
+    F.push(over(ir, L.floor, 2));
+    solid(g, ST, F, L.wood ? { ...o, T: 0.001, depth: L.th, top: 1 } : { ...o, T: 0.001, depth: L.th / 2 });   // (cut through, a merlon is stone all the way; a wooden rim is one wall, its top and inside solid's own)
+  }
+  MODELS.TOWER = MODELS.PTOWER = (g, e) => {
+    const L = roundLay(e.btype, ageOf(e)), cx = e.x + 0.5, cz = e.y + 0.5, tc = teamColor(e.team), F = L.floor / HPX, at = TOWER_FLAG.at;
+    roundPost(g, cx, cz, L, tc);
+    g.userData.roof = TOWER_REST.map(() => ({ y: F }));   // (its garrison up there: roofArchers)
+    if (e.complete) flag(g, cx + at, cz + at, F, TOWER_FLAG.tall / HPX, tc, 0.85);
+  };
   // A vertical face cut along its run into strips at the given cuts (world coordinate along it: x for a z-face, z for an
   // x-face): each strip its own face, in the material mats[i] (null: the face's own), its openings with it. Strips of one
   // face share their seams exactly, so a solid keeps them one body (wallBody: a seam is inside it, no band).
@@ -2415,31 +2316,72 @@ if ( vShW.w > 0.5 ) {
     }
     return F;
   }
-  // The Castle: render-buildings' CASTLE_PARTS as stone solids (the TC keep's masonry) — arrow slits in the towers,
-  // windows in the keep; merlons at castleMerlonSpots; the keep's team spire and flag.
+  // The Castle: render-buildings' CASTLE_PARTS — its walls the wall pieces' model, its towers and keep the Watch Tower's.
   MODELS.CASTLE = (g, e) => {
-    const x = e.x, z = e.y, tc = teamColor(e.team), col = ['#ded5c2|stone', '#e0d8c6'], mW = CASTLE_MERLON, mH = 7 / HPX;   // (the merlons and the walk plain, as the Castle TC's)
-    for (const q of CASTLE_PARTS.flat()) {
-      const box = [x + q.b[0], z + q.b[1], x + q.b[2], z + q.b[3]], y0 = q.y0 / HPX;
-      // (a curtain runs a little into the tower at each end: one piece with it, no seam where they meet)
-      if (q.kind === 'wall') { const k = q.edge[0] === 'u' ? 1 : 0; box[k] -= 0.05; box[k + 2] += 0.05; }
-      if (q.kind === 'roof') {   // (its base the crown's parapet inner face: the roof meets the merlons, neither through nor short of them)
-        const cr = CASTLE_PARTS.flat().find(p => p.kind === 'crown' && p.y1 === q.y0), rb = cr ? [x + cr.b[0] + mW, z + cr.b[1] + mW, x + cr.b[2] - mW, z + cr.b[3] - mW] : box;
-        roof3(piece(g), tc, ...rb, y0, q.rise / HPX, 0); continue; }
-      const y1 = q.y1 / HPX, cren = q.kind === 'wall' || q.kind === 'crown';
-      const f = cren ? crenelFaces(...box, y0, y1, castleMerlonSpots(q).map(([u, v]) => [x + u, z + v]), mW, mH) : boxFaces(...box, y0, y1);
-      if (q.kind === 'shaft') for (const n of q.out) f[n].holes.push(hole(n, box, 0.5, 20 / HPX, 0.08, 10 / HPX));
-      if (q.kind === 'keep') for (const n of FACES) f[n].holes.push(hole(n, box, 0.5, 36 / HPX, 0.16, 11 / HPX));
-      if (q.kind === 'keep') for (const n of FACES) frame3(g, '#efe8d8', n, box, 0.5, 36 / HPX, 0.16, 11 / HPX);
-      const line = soft3('#8f8573');
-      if (!cren) { solid(g, col, Object.values(f), { depth: mW / 2, line }); continue; }
-      solid(g, col, [...FACES.map(n => f[n]), f.bottom, ...(f.deck ? [f.deck] : [])], { depth: mW, top: 1, line });   // (walls a merlon thick: their top the walk and the merlons)
-    }
-    const roof = CASTLE_PARTS.flat().find(q => q.kind === 'roof');
-    if (e.complete) flag(g, x + 2, z + 2, (roof.y0 + roof.rise) / HPX, null, tc);
+    const x = e.x, z = e.y, tc = teamColor(e.team), W = CASTLE_WIN;
+    for (const q of CASTLE_PARTS) { const cx = x + q.at[0], cz = z + q.at[1];
+      if (q.S) stoneWallModel(g, q.S, cx, cz, tc, !e.complete || isHurt(e)); else roundPost(g, cx, cz, q.L, tc, q.kind === 'keep' ? [W.h, W.tall + W.w * HPX / 2, W.w] : null); }
+    if (e.complete) flag(g, x + 2, z + 2, (CASTLE_KEEP.cone[1] + CASTLE_KEEP.cone[2]) / HPX, null, tc);
     // the yard's walkers (yardWalkers)
     if (e.complete) g.userData.yard = Array.from({ length: BLDGS.CASTLE.garrisonCap }, () => ({ y: 0 }));
   };
+
+  {
+  // ---- The Monastery: a small abbey on 3x3 tiles, on MON_LAY's measures (render-monastery.js, its 2D too), from the
+  // footprint's corner: x right-down, z left-down (the front faces +z), y up ----
+  const CS = '#ded5c2|stone', CT = '#ece4d2', GLASS_ROOM = '#31446b';
+  const cLine = () => soft3('#8f8573');
+  // a side view (x, y) run along z; mats: a material per side of it
+  const prismZ = (pr, z0, z1, mats = []) => { const n = pr.length; let A = 0; pr.forEach((p, i) => { const q = pr[(i + 1) % n]; A += p[0] * q[1] - q[0] * p[1]; }); const s = A > 0 ? 1 : -1;
+    return [...pr.map((p, i) => { const q = pr[(i + 1) % n]; return { loop: [[p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1]], out: [s * (q[1] - p[1]), -s * (q[0] - p[0]), 0], holes: [], mat: mats[i] || 0 }; }), { loop: pr.map(p => [p[0], p[1], z0]), out: [0, 0, -1], holes: [] }, { loop: pr.map(p => [p[0], p[1], z1]), out: [0, 0, 1], holes: [] }]; };
+  // a shape on a wall: at its foot's middle, n its way out; d proud of it
+  const onWall = (g, col, shape, at, n, d, off = 0) => { const m = new THREE.Mesh(own(new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false, curveSegments: 8 })), mat(col)); m.rotation.y = Math.atan2(n[0], n[1]); const l = Math.hypot(...n); m.position.set(at[0] + n[0] / l * off, at[1], at[2] + n[1] / l * off); m.userData.siteCut = true; g.add(m); return m; };
+  const archShape = (w, h, kind, b = 0) => { const s = new THREE.Shape(archPts(w, h, kind, b).map(p => new THREE.Vector2(...p))); return s; };
+  const frame = (g, at, n, w, h, kind, col = CT, b = 0.026, d = 0.016) => { const s = archShape(w, h, kind, b); s.holes.push(new THREE.Path(archPts(w, h, kind, 0, 0.0001).map(p => new THREE.Vector2(...p)))); onWall(g, col, s, at, n, d); };
+  // an opening on a face, framed
+  const NF = { x0: [-1, 0], x1: [1, 0], z0: [0, -1], z1: [0, 1] };
+  const win = (g, f, face, box, u, y, w, h, kind = 'p', o = {}) => { const q = { ...hole(face, box, u, y, w, h), arch: kind }; f[face].holes.push(q); if (o.frame !== false) frame(g, q.at, NF[face], w, h, kind, o.col, o.b); };
+  const rose3 = (g, at, n, r) => { const ring = new THREE.Shape(); ring.absarc(0, 0, r * 1.2, 0, Math.PI * 2); const hl = new THREE.Path(); hl.absarc(0, 0, r, 0, Math.PI * 2); ring.holes.push(hl); const c = onWall(g, CT, ring, at, n, 0.03); c.userData.hullGeo = c.geometry; c.userData.hullW = HULL * 0.5; const disc = (R, x, y, col, off) => { const s = new THREE.Shape(); s.absarc(x, y, R, 0, Math.PI * 2); onWall(g, col, s, at, n, 0.004, off); };
+    disc(r, 0, 0, '#2b3550', 0.002); for (let i = 0; i < 8; i++) { const t = (i + 0.5) * Math.PI / 4; disc(r * 0.235, Math.cos(t) * r * 0.66, Math.sin(t) * r * 0.66, i % 2 ? '#d9604f' : '#6fa8dc', 0.007); } disc(r * 0.28, 0, 0, '#e8b93c', 0.009); };
+  // …a real way through: its arches as rings round the opening in the wall, its leaves a piece of their own in the wall's thickness
+  const doorway3 = (g, e, at, n, w, h, kind) => { const ring = (b, col, d, off) => { const s = archShape(w, h, kind, b); s.holes.push(new THREE.Path(archPts(w, h, kind, 0, 0.0001).map(p => new THREE.Vector2(...p)))); onWall(g, col, s, at, n, d, off); }; ring(0.075, CT, 0.035); ring(0.045, '#a59b87', 0.003, 0.035); ring(0.022, CT, 0.002, 0.038);
+    const p = prop(g, e, MON_WHEN.door[0]); if (p !== g) p.userData.slide = MON_WHEN.door; onWall(p, '#7a4a2a', archShape(w + 0.016, h + 0.008, kind), at, n, 0.004, -0.01); onWall(p, '#3a2214', new THREE.Shape([[-0.006, 0], [0.006, 0], [0.006, h * 0.97], [-0.006, h * 0.97]].map(q => new THREE.Vector2(...q))), at, n, 0.002, -0.0055); };
+  const orb = (g, x, y, z, k = 1) => { pole(g, '#b98a2a', [x, y - 0.03, z], [x, y + 0.13 * k, z], 0.014 * k, 'rod'); ball(g, '#e8b93c', x, y + 0.16 * k, z, 0.048 * k); };
+  // (a site cuts what this adds at its build line: pressed down onto it, an arch would lie across the gap)
+  const cutOff = (g, add) => { const n = g.children.length; add(); for (const c of g.children.slice(n)) c.traverse(o => { if (o.isMesh) o.userData.siteCut = true; }); };
+  // (stone right through: thinner than a site's hollow walls, whose two sides would cross in it)
+  const stone3 = (g, col, faces, o) => { const m = solid(g, col, faces, o); delete m.userData.slab; return m; };
+  // the dark indoors behind a site's windows, once it's roofed (when), in its place at once: as the finished one's
+  const indoors = (g, e, when, col, x0, z0, x1, z1, y1) => { if (e.complete) return; const p = piece(g); p.userData.prop = when; p.userData.flat = true; const d = new THREE.Mesh(unitBox, interiorMat(CS, col)); d.scale.set(x1 - x0, y1, z1 - z0); d.position.set((x0 + x1) / 2, y1 / 2, (z0 + z1) / 2); p.add(d); };
+  let bellGeo = null;
+  MODELS.MONASTERY = (g0, e) => {
+    const g = new THREE.Group(), L = MON_LAY, tc = teamColor(e.team), [x0, z0, x1, z1] = L.hall, H = L.H, M = 1.5, V2 = q => new THREE.Vector2(...q), both = P => [...P, ...mirrorRun(P).slice(1)].map(([x, y]) => [M + x, y]);   // (both: a half-profile and its other half)
+    const cuts = [], slice = (loops, z0, z1) => cuts.push({ loops: loops.map(l => l.map(([x, y]) => [x + e.x, y])), z0: z0 + e.y, z1: z1 + e.y }); if (!e.complete) g0.userData.cuts = cuts;   // (its cut parts' tops on a site: capMesh)
+    // the hall: its long walls and back, the back's round top behind the last rib; dark indoors once it's roofed
+    const f = boxFaces(x0, z0, x1, z1, 0, H); delete f.top; delete f.z1; for (const [a, b] of L.bays) for (const k of ['x0', 'x1']) win(g, f, k, L.hall, ((a + b) / 2 - z0) / (z1 - z0), L.win.y, L.win.w, L.win.h, 'r');
+    const back = both([[L.W, H], ...L.vault.map(([x, y]) => [x, y + L.t])]), whole = e.complete && !e.openTop;   // (its round top, its edge within the rib's; one wall with the rest of it, once it is whole)
+    if (whole) f.z0.loop = [[x0, 0], [x1, 0], [x1, H], ...back, [x0, H]].map(([x, y]) => [x, y, z0]);
+    solid(g, CS, Object.values(f), { line: cLine(), room: GLASS_ROOM, T: 0.05, open: e.openTop }); indoors(g, e, MON_WHEN.bays[2], GLASS_ROOM, x0 + 0.055, z0 + 0.055, x1 - 0.055, z1 - 0.005, H - 0.03); indoors(g, e, MON_WHEN.bays[2], '#2a211c', M - 0.3, z1 - 0.004, M + 0.3, z1, H - 0.03);
+    { const z = z0 + 0.044; slice([back], z0, z); if (!whole) cutOff(g, () => stone3(g, CS, prismZ(back, z0, z), { thresh: 175 })); }
+    // the roof, a piece between each two ribs
+    const up = both(L.vault.map(([x, y]) => [x, y + L.t])), roof = [...up, ...both(L.vault).reverse()], mats = roof.map((_, i) => i < up.length - 1 ? 0 : 1);
+    L.bays.forEach(([a, b], i) => { const p = piece(g); p.userData.when = MON_WHEN.bays[i]; solid(p, [tc + '|shingles', shadeHex(tc, 0.72)], prismZ(roof, a, b, mats), { line: soft3(shadeHex(tc, 0.62)), thresh: 40 }); });
+    // the ribs, each one band of stone up from the ground, over the roof and down again
+    cutOff(g, () => { const P = [...both(L.ribO), ...both(L.ribI).reverse()]; for (const z of L.ribs) { slice([P], z - L.ribW, z + L.ribW); stone3(g, CT, prismZ(P, z - L.ribW, z + L.ribW), { line: cLine(), thresh: 40 }); } });
+    // the front wall, its doorway and the bell's arch right through it; its stone edges
+    const [zb, zf] = L.front, put = (pts, holes, col, z, d) => { slice([pts, ...holes.map(o => archPts(o.w, o.h, 'r', 0, 0.0001).map(q => [M + q[0], q[1] + o.y]))], z, z + d); const s = new THREE.Shape(pts.map(([x, y]) => V2([x - M, y]))); for (const o of holes) s.holes.push(new THREE.Path(archPts(o.w, o.h, 'r', 0, 0.0001).map(q => V2([q[0], q[1] + o.y])))); const m = onWall(g, col, s, [M, 0, z], [0, 1], d); m.add(new THREE.LineSegments(own(creaseEdges(m.geometry, 35)), cLine())); m.userData.hullGeo = m.geometry; };
+    put(both(L.side), [L.bell, { ...L.door, y: 0.0001 }], CS, zb, zf - zb); doorway3(g, e, [M, 0, zf], [0, 1], L.door.w, L.door.h, 'r'); rose3(g, [M, L.rose[0], zf], [0, 1], L.rose[1]);
+    for (const [i, P] of L.caps.entries()) { const O = MON_EDGES[i], run = q => put(q, [], CT, zb - L.capO, zf - zb + 2 * L.capO); if (i) run([...both(O), ...both(P).reverse()]); else for (const s of [1, -1]) run([...O, ...P.slice().reverse()].map(([x, y]) => [M + s * x, y])); }
+    { const p = prop(g, e, MON_WHEN.orb); orb(p, M, 2.75, (zb + zf) / 2, 0.95); }
+    // the bell on its beam (goods by its name: a broken one's gone with its roof, before its arch goes)
+    if (!bellGeo) { bellGeo = own(new THREE.LatheGeometry([...MON_BELL.map(([r, d]) => V2([r, -d])), V2([0.001, -0.2])].reverse(), 20)); bellGeo.userData.kept = true; }
+    const hang = new THREE.Group(), o = animPart(new THREE.Group(), (o, t) => { o.rotation.x = bellSwing(t); }); hang.name = 'goods'; o.position.set(M, L.bell.at, (zb + zf) / 2); o.scale.setScalar(L.bell.k); o.add(inked(bellGeo, mat('#e0a92f'), 0, -MON_HANG, 0, 1, 1, 1)); ball(o, '#6d4a1c', 0, -0.25, 0, 0.032);
+    { const Y = MON_YOKE, q = v => v / L.bell.k; boxAt(o, '#7a5232', -q(Y.w), -q(Y.t), q(Y.w), q(Y.t), q(Y.lo), q(Y.hi)); pole(o, '#4b4a50', [-q(Y.axle), 0, 0], [q(Y.axle), 0, 0], q(0.022));   // (its headstock, strapped, on its axle)
+      for (const x of [-Y.strap, Y.strap]) boxAt(o, '#4b4a50', q(x - Y.sw), -q(Y.t + 0.008), q(x + Y.sw), q(Y.t + 0.008), q(Y.lo - 0.008), q(Y.hi + 0.008), false); pole(o, '#c48f26', [0, -MON_HANG - 0.008, 0], [0, q(Y.lo), 0], q(Y.neck)); }
+    if (e.complete) { hang.add(o); g.add(hang); } else { const p = prop(g, e, MON_WHEN.bell[0]); p.userData.slide = MON_WHEN.bell; p.add(o); }
+    g0.userData.strike = MON_WHEN.strike; for (const c of g.children.slice()) { c.position.x += e.x; c.position.z += e.y; g0.add(c); }
+  };
+  }
 
   // A horse in side profile along local x (barracks yard; drawYardHorse): a
   // rounded barrel on four tapered legs and dark hooves, an arched neck and a
@@ -2486,7 +2428,7 @@ if ( vShW.w > 0.5 ) {
             for (int i = 0; i < 8; i++) {
               vec4 h = uHits[i];
               if (distance(ip.xz, h.xy) < 0.4 && h.z < 2.0) {
-                float amp = ${crown ? '0.1 * exp(-h.z * 2.4) * sin(h.z * 18.0 - 0.8)' : '0.11 * exp(-h.z * 3.2) * sin(h.z * 26.0)'};
+                float amp = ${crown ? '0.14 * exp(-h.z * 2.4) * sin(h.z * 18.0 - 0.8)' : '0.15 * exp(-h.z * 3.2) * sin(h.z * 26.0)'};
                 W += vec3(cos(h.w), 0.0, sin(h.w)) * amp;
               }
             }
@@ -2568,7 +2510,7 @@ if ( vShW.w > 0.5 ) {
     return geo;
   }
   function initFeatures(){
-    _m = new THREE.Matrix4(); _q = new THREE.Quaternion(); _p = new THREE.Vector3(); _s = new THREE.Vector3(); _c = new THREE.Color(); _c2 = new THREE.Color(); _e = new THREE.Euler();
+    _m = new THREE.Matrix4(); _q = new THREE.Quaternion(); _q2 = new THREE.Quaternion(); _p = new THREE.Vector3(); _s = new THREE.Vector3(); _c = new THREE.Color(); _c2 = new THREE.Color(); _e = new THREE.Euler();
     FALL_AXIS = new THREE.Vector3(Math.SQRT1_2, 0, Math.SQRT1_2);
     const one = new THREE.Vector3(1, 1, 1), sway = swaying(new THREE.MeshLambertMaterial({ color: '#ffffff' })); // colored per tree
     const leaf = crownLight(shadowSlack(swaying(new THREE.MeshLambertMaterial({ color: '#ffffff' }), true), 1.6)), leafF = crownLight(shadowSlack(new THREE.MeshLambertMaterial({ color: '#ffffff' }), 1.6)), hullSway = screenHull(swaying(hullWorldMat.clone()), HULL, 1.5), hullCrown = inkBehind(screenHull(swaying(hullWorldMat.clone(), true), HULL, 1.5), 0.22), hullFell = inkBehind(screenHull(hullWorldMat.clone(), HULL, 1.5), 0.22);
@@ -2576,7 +2518,8 @@ if ( vShW.w > 0.5 ) {
     for (const mtl of [leaf, hullCrown]) Object.assign(mtl, { stencilWrite: true, stencilRef: CROWN_BIT, stencilWriteMask: CROWN_BIT, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
     HULL_MATS.add(hullSway).add(hullCrown).add(hullFell);
     const spun = (pts, n) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), n);
-    const trunk = spun([[TRUNK_R * 1.55, 0], [TRUNK_R * 1.12, 0.05], [TRUNK_R * 0.95, 0.14], [TRUNK_R * 0.88, TREE_H]], 10);   // (its foot spread, as the 2D's)
+    const TRUNK_FOOT = [[0, 0], [TRUNK_R * 1.55, 0], [TRUNK_R * 1.12, 0.05], [TRUNK_R * 0.95, 0.14]], BREAK_R = TRUNK_R * (0.95 - 0.07 * (STUMP_H - 0.14) / (TREE_H - 0.14));   // (its radius at the break: treeFall)
+    const trunk = spun([...TRUNK_FOOT, [TRUNK_R * 0.88, TREE_H]], 10);   // (its foot spread, as the 2D's)
     // Three crown shapes so a forest isn't stamped: the 2D's own puffs (TREE_CROWNS). A face wholly inside another puff
     // is left out: that is about half of them, and a forest is hundreds of crowns.
     const crowns = TREE_CROWNS.map(c => { const g = merged(c.map(([r, x, y, z], i) => new THREE.SphereGeometry(r, i ? 7 : 8, i ? 5 : 6).translate(x, y, z)));
@@ -2590,10 +2533,19 @@ if ( vShW.w > 0.5 ) {
       g.setAttribute('crownFold', new THREE.Float32BufferAttribute(fold, 4)); return g; });
     part('trunk', trunk, sway, one, HULL, hullSway);
     crowns.forEach((c, i) => part('crown' + i, c, leaf, one, HULL, hullCrown));
-    part('trunkF', trunk, new THREE.MeshLambertMaterial({ color: TREE_BARK }), one, HULL); // felled: no sway
-    crowns.forEach((c, i) => part('crownF' + i, c, leafF, one, HULL, hullFell));
-    part('stump', new THREE.CylinderGeometry(TRUNK_R * 1.15, TRUNK_R * 1.7, STUMP_H, 12).translate(0, STUMP_H / 2, 0),
-      [mat(TREE_BARK), mat(TREE_CUT), mat(TREE_BARK)], one, HULL); // drawStump: a pale cut top
+    // felled: no sway, and only what is over the break (treeFall), from there up, its cut end pale
+    part('trunkF', new THREE.CylinderGeometry(TRUNK_R * 0.88, BREAK_R, TREE_H - STUMP_H, 10).translate(0, (TREE_H - STUMP_H) / 2, 0), [mat(TREE_BARK), mat(TREE_BARK), mat(TREE_CUT)], one, HULL);
+    crowns.forEach((c, i) => part('crownF' + i, c.clone().translate(0, -STUMP_H, 0), leafF, one, HULL, hullFell));
+    // (the stump: the same trunk under the break, a pale cut top)
+    const low = spun([...TRUNK_FOOT, [BREAK_R, STUMP_H]], 10), top = new THREE.CircleGeometry(BREAK_R, 10).rotateX(-Math.PI / 2).translate(0, STUMP_H, 0), stump = merged([low, top]), nLow = low.index.count;
+    stump.addGroup(0, nLow, 0); stump.addGroup(nLow, top.index.count, 1);
+    part('stump', stump, [mat(TREE_BARK), mat(TREE_CUT)], one, HULL);
+    // a trunk being cut (drawTreeCut's pale cut): the trunk itself with a notch in to a waist at the break, three depths
+    const bare = swaying(new THREE.MeshLambertMaterial({ color: new THREE.Color(TREE_CUT) })), bk = new THREE.Color(TREE_BARK); bare.color.r /= bk.r; bare.color.g /= bk.g; bare.color.b /= bk.b;   // (over the bark's colour per tree)
+    [[0.75, 0.022], [0.55, 0.034], [0.38, 0.045]].forEach(([w, d], i) => {
+      const up = spun([[BREAK_R, STUMP_H + d], [TRUNK_R * 0.88, TREE_H]], 10), dn = spun([...TRUNK_FOOT, [BREAK_R, STUMP_H - d]], 10), cut = spun([[BREAK_R, STUMP_H - d], [BREAK_R * w, STUMP_H], [BREAK_R, STUMP_H + d]], 10);
+      const g = merged([dn, up, cut]), n = dn.index.count + up.index.count; g.addGroup(0, n, 0); g.addGroup(n, cut.index.count, 1);
+      part('notch' + i, g, [sway, bare], one, HULL, hullSway); });
     // Ore boulders: a low-poly spun profile, flat-shaded; colored per instance.
     const rock = new THREE.LatheGeometry([[0, 0], [0.95, 0], [1.02, 0.35], [0.82, 0.74], [0.4, 0.98], [0, 1]].map(([a, b]) => new THREE.Vector2(a, b)), 7).toNonIndexed();
     rock.computeVertexNormals();
@@ -2639,7 +2591,7 @@ if ( vShW.w > 0.5 ) {
     part('streak', new THREE.CylinderGeometry(0.006, 0.014, 0.42, 5).translate(0, -L - 0.21, 0), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.32, depthWrite: false }), null);
   }
   let putTile = -1; // the map tile (y·MAP + x) the next put() belongs to: a click on the instance picks that tile
-  let _m, _q, _p, _s, _c, _c2, _e, _e2, FALL_AXIS; // scratch, made once THREE has loaded (initFeatures)
+  let _m, _q, _q2, _p, _s, _c, _c2, _e, _e2, FALL_AXIS; // scratch, made once THREE has loaded (initFeatures)
   function put(name, x, y, z, sx, sy, sz, rotY = 0, color){
     const f = feat[name];
     if (!room(f)) return;
@@ -2653,7 +2605,8 @@ if ( vShW.w > 0.5 ) {
   // ~6x more trees than the view (behind and beside the camera), ~45% of a battle frame's triangles. A turn or zoom
   // re-lists at once (viewTurned), so nothing pops in at the edges.
   const _fFr = { fr: null, m: null, s: null }, featView = { pos: null, dir: null, fov: 0 };
-  function refreshFeatures(){
+  // (all: whatever the camera sees — the lab's one tree, listed before its camera is set)
+  function refreshFeatures(all = false){
     for (const k in feat) feat[k].n = 0;
     fallers = []; glints = [];
     const R = RANGE + 4, cx = Math.floor(eye.x), cy = Math.floor(eye.y);
@@ -2663,16 +2616,16 @@ if ( vShW.w > 0.5 ) {
     for (let y = Math.max(0, cy - R); y < Math.min(MAP, cy + R); y++) for (let x = Math.max(0, cx - R); x < Math.min(MAP, cx + R); x++) {
       const t = seenTile(x, y);   // (in the fog: as last seen)
       if (!t.res || t.res <= 0 || !(fog[y] && fog[y][x])) continue;
-      _fFr.s.center.set(x + 0.5, elevAny ? 0.8 + groundH(x + 0.5, y + 0.5) - camLift : 0.8, y + 0.5); if (!_fFr.fr.intersectsSphere(_fFr.s)) continue; // (radius 2.5: a crown's reach, plus the margin a turn eats before the re-list)
+      _fFr.s.center.set(x + 0.5, elevAny ? 0.8 + groundH(x + 0.5, y + 0.5) - camLift : 0.8, y + 0.5); if (!all && !_fFr.fr.intersectsSphere(_fFr.s)) continue; // (radius 2.5: a crown's reach, plus the margin a turn eats before the re-list)
       const wx = x + 0.5, wz = y + 0.5; putTile = y * MAP + x;
       if (t.t === TERRAIN.FOREST) {
         const k = treeSize(x, y); // the art's per-tree size noise (render-terrain)
         const shade = (r, x0 = wx, z0 = wz) => put('shadow', x0, 0.006, z0, 2 * r, 1, 2 * r);
-        if (t.res > 60) { // each tree its own: crown shape, turn, proportions, shade, a nudge off the grid
-          const h = n => tileHash(x, y, n);
-          const tx = wx + (h(1) - 0.5) * 0.2, tz = wz + (h(2) - 0.5) * 0.2, rot = h(3) * 6.283, kw = k * (0.9 + h(4) * 0.2), kh = k * (0.9 + h(5) * 0.22);
+        // each tree its own: crown shape, turn, proportions, shade, a nudge off the grid
+        const h = n => tileHash(x, y, n), tx = wx + (h(1) - 0.5) * 0.2, tz = wz + (h(2) - 0.5) * 0.2, rot = h(3) * 6.283, kw = k * (0.9 + h(4) * 0.2), kh = k * (0.9 + h(5) * 0.22);
+        if (t.res > 60) {
           shade(0.36 * CROWN_K * kw, tx, tz);
-          put('trunk', tx, 0, tz, kw, kh, kw, rot, _c2.set(TREE_BARK).multiplyScalar(0.9 + h(6) * 0.2).getHex());
+          put(t.res < 100 ? 'notch' + Math.min(2, Math.floor(treeCut(t.res) * 3)) : 'trunk', tx, 0, tz, kw, kh, kw, rot, _c2.set(TREE_BARK).multiplyScalar(0.9 + h(6) * 0.2).getHex());
           put('crown' + Math.floor(h(7) * 3), tx, 0, tz, kw, kh, kw, rot, treeGreen(treeShade(x, y)));
           continue;
         }
@@ -2680,10 +2633,10 @@ if ( vShW.w > 0.5 ) {
         // treeFellTicks, a render-side map) — a stump, the tree falling or lying
         // beside it while wood remains above 20, then just the stump.
         const key = x + ',' + y;
-        if (!treeFellTicks.has(key)) treeFellTicks.set(key, fog[y][x] === 2 ? tick : tick - T30(40));   // (first met in the fog already cut: it lies there)
-        put('stump', wx, 0, wz, k, k, k); shade(0.14 * k);
-        const falling = tick - treeFellTicks.get(key) < T30(40);
-        if (falling || t.res > 20) fallers.push({ wx, wz, k, key, crown: Math.floor(tileHash(x, y, 7) * 3), col: treeGreen(treeShade(x, y)) });
+        if (!treeFellTicks.has(key)) treeFellTicks.set(key, fog[y][x] === 2 ? tick : tick - FELL_TICKS * 3);   // (first met in the fog already cut: it lies there)
+        put('stump', tx, 0, tz, kw, kh, kw, rot); shade(0.14 * k, tx, tz);
+        const falling = tick - treeFellTicks.get(key) < FELL_TICKS;
+        if (falling || t.res > 20) fallers.push({ ti: putTile, wx: tx, wz: tz, k, kw, kh, rot, key, crown: Math.floor(h(7) * 3), col: treeGreen(treeShade(x, y)) });
       } else if (t.t === TERRAIN.GOLD || t.t === TERRAIN.STONE) {
         // A main boulder with two smaller ones tucked in behind it (the art's
         // cluster), all worn lower together as it is mined. Per tile: the whole
@@ -2735,30 +2688,26 @@ if ( vShW.w > 0.5 ) {
     return camera.getWorldDirection(_fFr.d || (_fFr.d = new THREE.Vector3())).dot(featView.dir) < 0.985   // ~10°
       || camera.position.distanceToSquared(featView.pos) > 2.25 || Math.abs(camera.fov - featView.fov) > 3;
   }
-  // Villagers chopping near the camera drive the trees they hit: the blow lands
-  // when their 2D work swing does (render-units: phRaw = aTick·0.055 + id·0.37,
-  // the strike ending as it wraps), so the shake and chips match the axe.
+  // Villagers felling near the camera: the blow lands as their swing wraps — chips, leaves, and the tree shakes (treeBlows,
+  // render-units; a felled one's blows: updateVillager3D).
   // (the 8 shaken: the nearest the camera, the one followed first — in entity order a busy woodline's first 8 took
   // them and the rest, the player's own included, chopped trees that never stirred; chips for every one in range)
-  const lastPh = new Map(), chips = [], _choppers = [];
+  const lastPh = new Map(), chips = [], _blown = [];
   function updateTreeHits(){
-    const H = treeHits.value, C = _choppers; C.length = 0;
     for (const e of entities) {
-      if (e.type !== 'unit' || e.utype !== 'villager' || e.task !== 'chop' || e.path.length || !(e.gatherX >= 0) || e.carrying >= e.carryMax || hasUpgrade(e.team, 'bow_saw')) continue;   // (full: done chopping)
-      const d2 = (e.x - camAt.x) ** 2 + (e.y - camAt.y) ** 2;
-      if (d2 > 400 || !atGatherTile(e, e.gatherX, e.gatherY)) continue;
-      C.push([e.id === followId ? -1 : d2, e]);
+      if (e.type !== 'unit' || e.utype !== 'villager' || e.task !== 'chop' || e.path.length || !(e.gatherX >= 0) || e.carrying >= e.carryMax || map[e.gatherY][e.gatherX].res <= 60) continue;   // (full: done chopping)
+      if ((e.x - camAt.x) ** 2 + (e.y - camAt.y) ** 2 > 400 || !atGatherTile(e, e.gatherX, e.gatherY)) continue;
+      const kind = hasUpgrade(e.team, 'bow_saw') ? 'saw' : 'chop', ph = workPhase(e, kind), last = lastPh.get(e.id); lastPh.set(e.id, ph);
+      if (!(ph < last)) continue;
+      treeBlow(e, kind); if (kind === 'saw') continue;
+      const tx = e.gatherX + 0.5, tz = e.gatherY + 0.5, ang = Math.atan2(tz - (e.y + 0.5), tx - (e.x + 0.5));
+      chipBurst(tx - Math.cos(ang) * 0.12, CHIP_AT, tz - Math.sin(ang) * 0.12, ang); leafFall(tx, 1.2, tz, treeSize(e.gatherX, e.gatherY));
     }
-    C.sort((a, b) => a[0] - b[0] || a[1].id - b[1].id);
-    let n = 0;
-    for (const [, e] of C) {
-      const ph = workPhase(e, 'chop'), tx = e.gatherX + 0.5, tz = e.gatherY + 0.5;          // the 3D chop's own cycle: the blow lands as it wraps
-      const ang = Math.atan2(tz - (e.y + 0.5), tx - (e.x + 0.5));
-      if (n < 8) H[n++].set(tx, tz, ph / VIL_RATE.chop / 30, ang);                     // seconds since the blow
-      if (lastPh.has(e.id) && ph < lastPh.get(e.id)) chipBurst(tx - Math.cos(ang) * 0.12, CHIP_AT, tz - Math.sin(ang) * 0.12, ang);
-      lastPh.set(e.id, ph);
-    }
-    for (; n < 8; n++) H[n].set(1e6, 1e6, 9, 0);
+    const H = treeHits.value, B = _blown; B.length = 0;
+    for (const [key, b] of treeBlows) { const age = treeBlowAge(key); if (age > 2) { treeBlows.delete(key); continue; }
+      const [x, y] = key.split(',').map(Number); B.push([b.by === followId ? -1 : (x - camAt.x) ** 2 + (y - camAt.y) ** 2, y * MAP + x, x, y, age, b.ang]); }
+    B.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    for (let n = 0; n < 8; n++) { const b = B[n]; if (b) H[n].set(b[2] + 0.5, b[3] + 0.5, b[4], b[5]); else H[n].set(1e6, 1e6, 9, 0); }
   }
   // Short-lived bits (chips, smoke, dust) are one instanced mesh a kind, not a mesh each. Each is plain data (p, s,
   // col, and a rotation or an opacity), written to its instance every frame (bitsDraw).
@@ -2787,7 +2736,21 @@ if ( vShW.w > 0.5 ) {
   const bitCols = new Map(), bitCol = c => { let k = bitCols.get(c); if (!k) bitCols.set(c, k = new THREE.Color(c)); return k; };
   // Wood chips off the bark where the axe bites (CHIP_AT: the blow's height), thrown out to either side and up — not
   // straight back at the chopper, past the eye — falling and fading. Cosmetic (Math.random: never the sim).
-  const CHIP_AT = 0.38;
+  const CHIP_AT = TREE_STUMP_H;
+  // A felled tree strikes the ground: dust rolls out all round its crown, leaves are shaken off it (as the 2D's drawFellDust)
+  let fallWas = 0;
+  function fellBurst(x, z, k){
+    if (!seenAt(x, z)) return;
+    for (let i = 0; i < 16; i++) { const a = (i + Math.random()) * Math.PI / 8, d = (0.32 + 0.2 * Math.random()) * k; puffBurst(x + Math.cos(a) * d, 0.05, z + Math.sin(a) * d, 1, '#dcc8a0', 0.05 + 0.04 * Math.random()); }
+    for (let i = 0; i < 10; i++) { const a = i * 2.4, sp = 0.35 + Math.random() * 0.4;
+      chips.push({ p: new THREE.Vector3(x + Math.cos(a) * 0.3 * k, 0.65 * k, z + Math.sin(a) * 0.3 * k), s: new THREE.Vector3(0.075, 0.01, 0.045), col: bitCol('#a9dc6a'), rx: 0, rz: 0, v: new THREE.Vector3(Math.cos(a) * sp, 0.9 + Math.random() * 0.5, Math.sin(a) * sp), age: 0 }); }
+  }
+  // a few leaves shaken out of a crown about (x, z), y up (of a tree's size k), drifting down
+  function leafFall(x, y, z, k){
+    if (!seenAt(x, z)) return;
+    for (let i = 0; i < 3; i++) { const a = Math.random() * 6.28, d = 0.45 * k;
+      chips.push({ p: new THREE.Vector3(x + Math.cos(a) * d, (y + 0.4 * Math.random()) * k, z + Math.sin(a) * d), s: new THREE.Vector3(0.075, 0.01, 0.045), col: bitCol('#a9dc6a'), rx: a, rz: 0, g: 1.3, v: new THREE.Vector3(Math.cos(a) * 0.12, 0, Math.sin(a) * 0.12), age: 0 }); }
+  }
   function chipBurst(x, y, z, ang){
     if (!seenAt(x, z)) return;
     for (let i = 0; i < 9; i++) {
@@ -2797,7 +2760,7 @@ if ( vShW.w > 0.5 ) {
   }
   function updateChips(dt){
     for (let i = chips.length - 1; i >= 0; i--) {
-      const c = chips[i]; c.age += dt; c.v.y -= 3.4 * dt; c.p.addScaledVector(c.v, dt); c.rx += dt * 12; c.rz += dt * 9;
+      const c = chips[i]; c.age += dt; c.v.y -= (c.g || 3.4) * dt; c.p.addScaledVector(c.v, dt); c.rx += dt * 12; c.rz += dt * 9;
       if (c.p.y < 0.007) { c.p.y = 0.007; c.v.set(0, 0, 0); }
       if (c.age > 1.5) chips.splice(i, 1);
     }
@@ -2852,22 +2815,20 @@ if ( vShW.w > 0.5 ) {
     updatePopups(dt);
     wind.value = aTick;
     updateTreeHits(); updateChips(dt); updateFlyers(dt); updateSheaves(dt); foamDraw();
-    // A cut tree pivots on its stump's top toward screen-right, coming to rest where its crown meets the ground.
-    // As 2D, it lies mostly on its own square: a little smaller, and slid back off the stump as it goes down so the
-    // crown ends near the square's edge rather than across the next tile.
-    const T = feat.trunkF, CF = [feat.crownF0, feat.crownF1, feat.crownF2], SF = feat.shadowF, FIT = 0.85;
+    // A cut tree goes down over its stump toward screen-right (treeFall: the 2D's own).
+    const fallNow = tick + simFrac(), step = Math.max(0, Math.min(T30(20), fallNow - fallWas)); fallWas = fallNow;
+    const T = feat.trunkF, CF = [feat.crownF0, feat.crownF1, feat.crownF2], SF = feat.shadowF;
     // (all lying still and the list as last sent: nothing to redo — chopped trees lie for minutes, were rebuilt every frame)
-    if (fallers !== fallSent) { let moving = false; SF.n = 0;
+    if (fallers !== fallSent || treeBlows.size && fallers.some(f => treeKnock(f.key))) { let moving = false; SF.n = 0;
     const dir = _e2 = _e2 || new THREE.Vector3(0, 1, 0).applyAxisAngle(FALL_AXIS, -Math.PI / 2); // the way it falls, on the ground
     T.n = 0; for (const C of CF) C.n = 0;
     for (const f of fallers) { const C = CF[f.crown]; if (!room(T, C)) break;
-      const u = Math.min(1, (tick - treeFellTicks.get(f.key)) / T30(40)), sc = f.k * (1 + (FIT - 1) * u); if (!(u >= 1)) moving = true;
-      const rest = Math.acos(Math.min(1, Math.max(0, (CROWN_R * sc - STUMP_H * f.k) / (TREE_H * sc))));
-      const back = Math.max(0, (TREE_H + CROWN_R) * f.k * FIT - 1.05) * u * u;                  // slides with the fall
-      _m.compose(_p.set(f.wx - dir.x * back, STUMP_H * f.k, f.wz - dir.z * back), _q.setFromAxisAngle(FALL_AXIS, -rest * u * u), _s.set(sc, sc, sc)); // accelerating, like a real fall
-      T.mesh.setMatrixAt(T.n++, _m); C.mesh.setColorAt(C.n, _c.set(f.col)); C.mesh.setMatrixAt(C.n++, _m);
+      const t = fallNow - treeFellTicks.get(f.key), u = Math.max(0, Math.min(1, t / FELL_TICKS)), { down, turn, back, up } = treeFall(f.k, u), knock = u >= 1 ? treeKnock(f.key) : 0; if (!(u >= 1) || knock) moving = true;
+      if (t >= FELL_TICKS * FELL_HIT && t - step < FELL_TICKS * FELL_HIT) fellBurst(f.wx + dir.x * 0.72 * f.k, f.wz + dir.z * 0.72 * f.k, f.k);
+      _m.compose(_p.set(f.wx - dir.x * back, STUMP_H * f.kh + up, f.wz - dir.z * back), _q.setFromAxisAngle(FALL_AXIS, knock - turn).multiply(_q2.setFromAxisAngle(_s.set(0, 1, 0), f.rot)), _s.set(f.kw, f.kh, f.kw));
+      T.tiles[T.n] = C.tiles[C.n] = f.ti; T.mesh.setMatrixAt(T.n++, _m); C.mesh.setColorAt(C.n, _c.set(f.col)); C.mesh.setMatrixAt(C.n++, _m);
       // its shadow, as the 2D's (felledTreeShadow: along the fall, from the stump)
-      for (const [a, along, across] of felledTreeShadow(f.k, u)) { if (!room(SF)) break;
+      for (const [a, along, across] of felledTreeShadow(f.k, down)) { if (!room(SF)) break;
         _m.compose(_p.set(f.wx + dir.x * a, 0.006, f.wz + dir.z * a), _q.setFromAxisAngle(_s.set(0, 1, 0), Math.atan2(-dir.z, dir.x)), _s.set(2 * along, 1, 2 * across)); SF.mesh.setMatrixAt(SF.n++, _m); }
     }
     for (const f of [T, ...CF]) { f.mesh.count = f.n; f.hull.count = f.n; sendInst(f.mesh, f.n); }
@@ -3308,7 +3269,7 @@ if ( vShW.w > 0.5 ) {
       const kn = [(hip[0] + foot[0]) / 2 + dy / d * h, (hip[1] + foot[1]) / 2 - dx / d * h, z];   // forward of the hip→foot line
       const knee = [2 * kn[0] - (hip[0] + foot[0]) / 2, 2 * kn[1] - (hip[1] + foot[1]) / 2, z];  // the hose passes through the knee
       tube(g, LEG, P(...hip), P(...knee), P(...foot), ar(o.dress ? 0.85 : 0.95));
-      blob(g, BOOT, ...P(fx + 0.6, 3.9 - lift, z), ar(o.dress ? 1.3 : 1.5), ar(0.9), ar(o.dress ? 1 : 1.2));
+      blob(g, o.wizard ? WIZ_COL.boot : BOOT, ...P(fx + 0.6, 3.9 - lift, z), ar(o.dress ? 1.3 : 1.5), ar(0.9), ar(o.dress ? 1 : 1.2));
     }
     fpTag(g, g0);
     // Upper body and head can move on their own (animation): o.torso {yaw, lean,
@@ -3326,7 +3287,8 @@ if ( vShW.w > 0.5 ) {
     const toU = new THREE.Matrix4().copy(U.matrixWorld).invert().multiply(g.matrixWorld), UK = UNIT_SCALE / PX;
     const u0 = U.children.length;
     const local = pt => { if (U === g) return pt; const v = V3(P(...pt)).applyMatrix4(toU); return [v.x / UK, 5 - (v.y - Y) / UK, v.z / UK]; };
-    if (o.dress) { // one smooth dress from the hem up, rising into the head (DRESS_SHAPES)
+    if (o.wizard) wizBody(U, tc, Y);
+    else if (o.dress) { // one smooth dress from the hem up, rising into the head (DRESS_SHAPES)
       const prof = DRESS_SHAPES.tunic; // hem → skirt → waist → bust → shoulder → neck up into the head
       const hem = prof[0][1], geo = own(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(ar(r), chh(y) - chh(hem))), farRig() ? 9 : 20));   // (a far unit's tunic: 9 sides)
       const m = new THREE.Mesh(geo, mat(tc)); m.position.set(0, chh(hem) + Y, 0); m.userData.hullGeo = geo; U.add(m);
@@ -3392,7 +3354,7 @@ if ( vShW.w > 0.5 ) {
       const emptyDangling = !best && hand[1] > -5; // hand dangling at waist/hips without a tool/weapon/hold
       const forcedHide = o.fpArmHide && o.fpArmHide.includes(s);
       const hideArm = forcedHide || emptyDangling;   // (an arm raised to a load on the shoulder stays: it holds it up in view)
-      tube(U, SKIN, P(...shA), P(...bend), endM, ar(1.05));
+      tube(U, o.wizard ? tc : SKIN, P(...shA), P(...bend), endM, ar(o.wizard ? 1.35 : 1.05));
       tube(U, tc, P(...shA), P(...bend), P(...hand), ar(1.45), 0, 0.22);    // the puffy sleeve: the tube's first stretch
       // first person shows active forearms; empty dangling or overhead arms collapse (fpHide)
       if (hideArm) {
@@ -3406,7 +3368,7 @@ if ( vShW.w > 0.5 ) {
       if (hideArm) fpTag(U.children[U.children.length - 1], 0, true);
       if (o.swingArm === s) for (const c of U.children.slice(a0)) c.traverse(q => { q.userData.fpSwing = true; });   // first person: this arm alone swings (rigPose)
     }
-    const hat = o.hat; hn = H.children.length;
+    const hat = o.hat; hn = H.children.length; if (o.wizard) wizHead(H, tc, P, Y, pivotAt(H, [0, -14], [0, 0.3]));
     if (hat === 'hair') blob(H, HAIR, ...P(-0.6, -15.6), ar(3.9), ar(3.2), ar(4.1), HEAD_RES); // (hair and helmets: the head's resolution, or its round skin shows through)
     if (hat === 'long') { // straight long hair: a smooth cap over the crown to the brow, and one curtain
       // falling from the brow to the shoulders all round, open at the front for the face.
@@ -3442,6 +3404,59 @@ if ( vShW.w > 0.5 ) {
     }
     if (o.plume) blob(H, teamColorLight ? teamColorLight(myTeam) : tc, ...P(-1.5, -20), ar(1.2), ar(4.5), ar(1));
     fpTag(H, hn);
+  }
+  // ---- The wizard (js/render-wizard.js: the 2D's own rings and poses, here in the round) ----
+  // Rings stood one on another, each [x, y, radius] in art px; lids: closed at both ends. A fourth number, from the foot
+  // up: a colour for the stretch above that ring — a band in the surface itself (one laid over it fought with it from afar)
+  function ringLoft(g, col, rings, lift = 0, sz = 1, ink = true, lids = ink){
+    if (rings[0][1] < rings[rings.length - 1][1]) rings = rings.slice().reverse();   // (from the foot up, or its faces look inward)
+    const n = farRig() ? 9 : 20, pos = [], idx = [], rest = [], bands = [], add = (x, y, z) => pos.push(ax(x), chh(y) + lift, ar(z)) / 3 - 1;
+    const at_ = rings.map(([x, y, r]) => { const i0 = pos.length / 3; for (let k = 0; k < n; k++) { const a = k / n * 2 * Math.PI; add(x + r * Math.cos(a), y, r * sz * Math.sin(a)); } return i0; });
+    for (let i = 0; i + 1 < rings.length; i++) for (let k = 0; k < n; k++) { const a = at_[i] + k, b = at_[i] + (k + 1) % n, c = at_[i + 1] + k, d = at_[i + 1] + (k + 1) % n, q = [a, c, b, b, c, d]; idx.push(...q); (rings[i][3] ? bands : rest).push(...q); }
+    if (lids) for (const [i, up] of [[0, false], [rings.length - 1, true]]) { const c = add(rings[i][0], rings[i][1], 0); for (let k = 0; k < n; k++) { const a = at_[i] + k, b = at_[i] + (k + 1) % n; const q = up ? [a, c, b] : [a, b, c]; idx.push(...q); rest.push(...q); } }
+    const geo = own(new THREE.BufferGeometry()); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(pos.length / 3 * 2).fill(0), 2)); geo.setIndex(idx); geo.computeVertexNormals();
+    const part = q => { const s = own(new THREE.BufferGeometry()); for (const k in geo.attributes) s.setAttribute(k, geo.attributes[k]); s.setIndex(q); return s; };
+    const m = new THREE.Mesh(bands.length ? part(rest) : geo, mat(col)); if (ink) m.userData.hullGeo = geo; g.add(m);   // (its outline: the whole's)
+    if (bands.length) g.add(new THREE.Mesh(part(bands), mat(rings.find(q => q[3])[3]))); return m;
+  }
+  function wizBody(U, tc, Y){
+    ringLoft(U, tc, [[0, 3.05, 4.9, WIZ_COL.gold], [0, 2.6, 5.35, WIZ_COL.gold], [0, 1.4, 5.32], [0, 1.35, 5.2], ...WIZ_ROBE.filter(q => q[0] > 0 && q[1] < 1).map(([r, y]) => [0, y, r])], Y);   // (its hem gold)
+    ringLoft(U, wizDark(tc), WIZ_CAPE.map(([r, y]) => [0, y, r + 0.15]), Y, 1.04);
+  }
+  function wizHead(H, tc, P, Y, T){   // T: the hat's own frame, tipped back so the eyes show under the brim
+    ringLoft(H, WIZ_COL.beard, WIZ_BEARD, Y);
+    blob(H, WIZ_COL.beard, ...P(-0.5, -15.2), ar(4.1), ar(3), ar(4.35), HEAD_RES); blob(H, WIZ_COL.beard, ...P(-1.2, -13.6), ar(3.2), ar(3.5), ar(4), HEAD_RES);
+    const [bR, bY, bH] = WIZ_HAT.brim, C = WIZ_HAT.cone, mid = C[0].map((v, i) => (v + C[1][i]) / 2);
+    // (one piece: the brim's underside, its rolled edge, the cone standing on it, its gold band)
+    ringLoft(T, tc, [[0, bY + 0.3, 3.6], [0, bY + bH, bR - 0.5], [0, bY + 0.3, bR], [0, bY - 0.25, bR - 0.15], [C[0][0], C[0][1] - 0.15, C[0][2] + 0.42, WIZ_COL.gold], [mid[0], mid[1], mid[2] + 0.3], [mid[0], mid[1] - 0.05, mid[2]], ...C.slice(1)], Y);
+  }
+  // The staff, its hand's grip at the group's origin and its shaft up y: the branch, its twigs, the light in its curl
+  function wizStaff(g, glow = 0, light = 'rest'){
+    const F = WIZ_STAFF, s = new THREE.Group(), q = ([k, f]) => [ar(f * 0.42), ar(k), ar(f * 0.9)], [lk, lf, lr] = F.light, c = q([lk, lf]);
+    artLimb(s, WIZ_COL.wood, F.knots.map(q), F.knots.map(v => ar(v[2])));
+    for (const a of F.twigs) artLimb(s, WIZ_COL.wood, a.pts.map(q), a.r.map(v => ar(v)));
+    // (a light and a glow for each magic, those not in use folded away: a rig's parts never come and go)
+    for (const k in WIZ_LIGHT) { const b = blob(s, WIZ_LIGHT[k][0], ...c, ar(lr), ar(lr), ar(lr), HEAD_RES); if (k !== light) b.scale.setScalar(1e-3); }
+    for (const e of [-1, 1]) artDab(s, '#ffffff', c[0] + e * ar(lr * 0.52), c[1] + ar(lr * 0.62), c[2] - e * ar(lr * 0.24), ar(lr * 0.3));   // a glint on either face
+    for (const k of ['heal', 'convert']) for (const [r, o] of [[lr + 2 + 1.6 * glow, 0.3], [lr + 3 + 3 * glow, 0.2]]) {
+      const m = new THREE.Mesh(wizBall || (wizBall = new THREE.SphereGeometry(1, 24, 16)), wizGlow(WIZ_LIGHT[k][2], o)); m.position.set(...c); m.scale.setScalar(ar(k === light && glow > 0.02 ? r * Math.min(1, glow * 2) : 1e-3)); m.renderOrder = 4; s.add(m); }
+    g.add(s); return s;
+  }
+  let wizBall = null;   // (its far half only: a light behind the staff, never a haze over it)
+  const isGlow = o => !!(o.material && o.material.userData && o.material.userData.glow);   // (a mesh of several materials: a list, no userData)
+  const wizGlows = new Map(), wizGlow = (col, o) => { let m = wizGlows.get(col + o); if (!m) wizGlows.set(col + o, m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: o, depthWrite: false, side: THREE.BackSide })), m.userData.glow = true; return m; };   // (glow: light, not a shape — no outline round it)
+  function wizardFrame(g, body, kind, t, tc, who0){
+    const who = { ...who0, hat: null, dress: 'tunic', wizard: true };   // (his own hat, not a villager's straw one under it)
+    if (kind === 'die') { const age = t * DIE_LAB.life, { skel, life } = DIE_LAB, fade = age < skel ? 1 : Math.max(0, Math.min(1, (life - age) / 1500));
+      const tg = new THREE.Group(); tg.userData.fade = fade; g.add(tg); droppedItem(tg, age, WIZ_DROP, it => wizStaff(it));
+      if (age < skel) { const p = villagerDeathPose(age), pv = new THREE.Group(); pv.position.set(ax(-2.4), 0, 0); g.add(pv); pv.add(body); body.position.x = -ax(-2.4); pv.rotation.z = p.fall;
+        human(body, tc, { ...who, hands: p.hands, torso: p.torso, headYaw: p.headYaw, feet: wizFallFeet(p) }); }
+      else { const sk = bonesModel(HUMAN_BONES); sk.userData.fade = fade; g.add(sk); }
+      return; }
+    const p = (WIZARD_POSE[kind] || WIZARD_POSE.idle)(t), h = p.hands[1], tilt = Math.atan(p.staff);
+    if (p.bob) body.position.y = p.bob * UNIT_SCALE / PX;
+    human(body, tc, { ...who, hands: p.hands, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds: [{ at: h, dir: [Math.sin(tilt), Math.cos(tilt), 0], hand: 1 }] });
+    const s = wizStaff(body, p.glow || 0, p.light); s.position.set(...at(...h)); s.rotation.z = -tilt;
   }
   // The lines a soldier's hands grip (human's o.holds): the weapon's shaft, the bow's stave and the arrow at the string,
   // the shield's bar (the clip opening toward the shield)
@@ -4460,6 +4475,7 @@ if ( vShW.w > 0.5 ) {
       addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
     if (opt.unit && SOLDIER_POSE[opt.unit]) { const eq = opt.eq || soldierEquip(opt.unit, 0, 0, 0, false); soldierFrame(g, body, opt.unit, kind, t, eq, tc, opt, who);
       addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
+    if (opt.unit === 'wizard') { wizardFrame(g, body, kind, t, tc, who); addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
     const person = (p, holds) => human(body, tc, { ...who, hands: p.hands, elbows: p.elbows, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds, laden: p.laden });
     if (kind === 'walk' || kind === 'barrow' || kind === 'plow') { const p = walkPose(kind === 'plow' ? t : t); body.position.y = p.bob * UNIT_SCALE / PX;
       const push = kind !== 'walk', grips = [[6.5, -6.5, -3.9], [6.5, -6.5, 3.9]];
@@ -4562,9 +4578,9 @@ if ( vShW.w > 0.5 ) {
     // The map's own drawing of real entities (js/lab-shell.js's stage), in the lab's scene: buildings and boats with every
     // part that moves — and the bits any subject throws up (dust, smoke, foam).
     map: {
-      open(sc, cam){ scene = sc; camera = cam; },
-      // dt: the clock's step, in seconds of the art's (0: paused)
-      frame(dt){
+      open(sc, cam){ scene = sc; camera = cam; initFeatures(); },
+      // dt: the clock's step, in seconds of the art's (0: paused); at: the tile of a tree on stage, if one is
+      frame(dt, at){
         rTick = tick - 1 + simFrac(); aTick = rTick * 30 / TPS; wind.value = aTick;
         bakesLeft = rigTemplateBudget = firstSamples = rigSampleUntil = Infinity; bldSpent = -Infinity;
         const seen = new Set();
@@ -4573,11 +4589,15 @@ if ( vShW.w > 0.5 ) {
         wallRuns(); animateModels(dt);
         for (const e of entities) if (isNavalUnit(e)) updateVillager3D(e, dt);
         for (const [id, v] of villagers) if (!entitiesById.has(id)) { dropVillager(v); villagers.delete(id); }
-        updateChips(dt); updateFlyers(dt); foamDraw(); updateSeaRings();
+        if (at || feat.stump.n || feat.crown0.n || feat.crown1.n || feat.crown2.n) { eye = { x: at ? at.x : 0, y: at ? at.y : 0 }; refreshFeatures(true); animateFeatures(dt); }
+        else { updateChips(dt); updateFlyers(dt); foamDraw(); }
+        updateSeaRings();
       },
       objs: () => entities.map(e => solids.get(e.id) || villagers.get(e.id)).filter(r => r && r.obj).map(r => r.obj),
       fell: e => { bringDown(e); e.hp = 0; entities.splice(entities.indexOf(e), 1); entitiesById.delete(e.id); },
-      clear: () => dropFalls(),
+      // (all of it, now: the next stage's entities take the same ids)
+      clear(){ dropFalls(); for (const M of [solids, towerLinks]) { for (const r of M.values()) dropSolid(r); M.clear(); } for (const M of [villagers, crewRigs]) { for (const v of M.values()) dropVillager(v); M.clear(); }
+        chips.length = smokes.length = puffs.length = 0; updateChips(0); updateFlyers(0); },
     },
     // A finished building exactly as the map draws it at full health (refreshModel: the model, its outline shells, baked).
     finished: (btype, age = 0) => { const g = new THREE.Group(); labBuilt(g, btype, age, {}); addHulls(g); bakeStill(g); return g; },
@@ -4585,7 +4605,7 @@ if ( vShW.w > 0.5 ) {
     kinds: ['idle', 'walk', 'flee', 'carry', 'barrow', 'chop', 'saw', 'mine', 'farm', 'plow', 'forage', 'butcher', 'build', 'repair', 'drop', 'fight', 'die'],
     frame: animFrame,
     // the same frame at the game's detail: poly 0.6 = a near unit (the rig), POLY_LOW = a far one (rig LOD)
-    framePoly: (poly, ...a) => { const p0 = POLY; POLY = poly; try { return animFrame(...a); } finally { POLY = p0; } },
+    framePoly: (poly, ...a) => { const p0 = POLY; POLY = poly; if (poly === POLY_LOW) HEAD_RES = HEAD_RES_LOW; try { return animFrame(...a); } finally { POLY = p0; HEAD_RES = HEAD_RES_FULL; } },
     POLY_GAME: 0.6, get POLY_LOW(){ return POLY_LOW; },   // (a getter: POLY_LOW is declared further down this closure)
     // the prop builders (icons.html poses tech and resource icons from them): the game's own parts, nothing new
     kit: () => ({ mat, blob, tube, pole, ball, round, rock, boxAt, tool, sword, spear, bow, roundShield, kiteShield, bowSaw, knife, flag, pennant,
@@ -4890,7 +4910,7 @@ if ( vShW.w > 0.5 ) {
       const v = RIG_DIRV[c.dir] || [1, 0]; vilCorpses.set(c.id, r = { lookId: c.id, obj: null, key: '', blood, yaw: -Math.atan2(v[1], v[0]) });
     }
     // the lab's death on the corpse's age: the fall (≤1.8s, 50ms steps), then the bones (or the weathered wreck)
-    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
+    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' || ut === 'wizard' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
     if (ut === 'tradecart') opt.load = (c.carrying || 0) > 0;                  // the corpse keeps the load it died with
     const bones = age >= CORPSE_SKEL, lab = bones ? DIE_LAB.skel + 10 : Math.min(age, 1800), step = bones ? -1 : Math.floor(lab / 50);
     r.x = c.x + 0.5; r.z = c.y + 0.5;                                              // (where it lies: the rig's detail follows the distance, as a living unit's)
@@ -5065,69 +5085,68 @@ if ( vShW.w > 0.5 ) {
     return Array.from({ length: N }, (_, n) => !e.exhausted && (growth > (((n * 7 + fseed) % N + 0.5) / N) || (sp && (n * 7 + fseed) % N === sp.k)));
   }
 
-  // Camp hut (drawBuildingBlock half-width 20 → 0.625-tile block: wall 14px,
-  // pyramid roof 8px) in the tile's back-right corner, so the props fit in
-  // front; a door in its right (+x) face (drawDoorRight) and a team pennant.
-  // The mining camp's shaft house (MCAMP, Feudal on). Its live parts are 'anim' groups (animateModels).
-  const fireMats = new Map(), fireMat = col => fireMats.get(col) || fireMats.set(col, new THREE.MeshBasicMaterial({ color: col })).get(col);
+  const fireMats = new Map(), fireMat = (col, two = false) => fireMats.get(col) || fireMats.set(col, new THREE.MeshBasicMaterial({ color: col, side: two ? THREE.DoubleSide : THREE.FrontSide })).get(col);
   const animPart = (o, f) => { o.name = 'anim'; o.userData.anim = f; return o; };
-  function shaftHouse(g, e){
-    const { b0, wH, Yr, Yc, rc, ho, H, wr, wy, po, lo, hi } = SHAFT, TW = '#8a6a44', grp = () => new THREE.Group();
-    const cx = e.x + SHAFT.cx, cz = e.y + SHAFT.cz, hw = SHAFT.hw, X0 = cx - hw, X1 = cx + hw, Z0 = cz - hw, Z1 = cz + hw;
-    boxAt(g, '#a89f8e|rough', X0 - 0.03, Z0 - 0.03, X1 + 0.03, Z1 + 0.03, 0, b0);                       // the stone floor
-    const pr = 0.022, bt = 0.044;   // open all round: four corner posts, a ring of beams under the eaves
-    for (const px of [X0 + pr, X1 - pr]) for (const pz of [Z0 + pr, Z1 - pr]) boxAt(propPost(g, e, SHAFT_WHEN.post(+(px > cx), +(pz > cz))), TW, px - pr, pz - pr, px + pr, pz + pr, b0, wH - 0.04);
-    const part = when => e.complete ? piece(g) : prop(g, e, when), rf = part(SHAFT_WHEN.roof);   // (the beams come with the roof)
-    for (const [a0, c0, a1, c1] of [[X0, Z0, X1, Z0 + bt], [X0, Z1 - bt, X1, Z1], [X0, Z0 + bt, X0 + bt, Z1 - bt], [X1 - bt, Z0 + bt, X1, Z1 - bt]]) boxAt(e.complete ? g : rf, TW, a0, c0, a1, c1, wH - 0.04, wH);
-    // the roof: hipped up to the collar, an open timber box round the shaft's way out
-    const sk = frustumFaces(cx, cz, (hw + SHAFT.ov) * Math.SQRT2, rc * Math.SQRT2, Yr - wH, 4, 0, false).filter(q => Math.abs(q.out[1]) < 0.5);
-    for (const q of sk) q.loop = q.loop.map(([px, py, pz]) => [px, py + wH, pz]);
-    solid(rf, teamColor(e.team) + '|shingles', sk);
-    const hd = part(SHAFT_WHEN.tower), cf = boxFaces(cx - rc, cz - rc, cx + rc, cz + rc, Yr - 0.03, Yc);   // the winding tower: one drop-in
-    solid(hd, TW + '|planks', [cf.x0, cf.x1, cf.z0, cf.z1], { T: rc - ho, depth: rc - ho, top: 0 });
-    const lb = 0.105, lt = 0.07, leg = (sx, sz, y) => { const r = lb + (lt - lb) * (y - Yc) / (H - Yc); return [cx + sx * r, y, cz + sz * r]; };
-    const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]], yb = (Yc + H) / 2;
-    for (const [sx, sz] of cs) pole(hd, TW, leg(sx, sz, Yc), leg(sx, sz, H), 0.022);
-    cs.forEach(([sx, sz], i) => { const [tx, tz] = cs[(i + 1) % 4]; pole(hd, TW, leg(sx, sz, yb), leg(tx, tz, yb), 0.014); });   // (one brace ring)
-    boxAt(hd, TW + '|planks', cx - 0.1, cz - 0.1, cx + 0.1, cz + 0.1, H, H + 0.035);                        // the cap
-    for (const s of [-1, 1]) boxAt(hd, TW, cx - 0.025, cz + s * 0.035, cx + 0.025, cz + s * 0.065, H + 0.035, wy + 0.02);   // bearing blocks, the axle through them
-    pole(hd, '#3a3027', [cx, wy, cz - 0.075], [cx, wy, cz + 0.075], 0.012);
-    const wheel = wg => { wg.position.set(cx, wy, cz); hd.add(wg);   // (in the tower: they go with it)
-      const rim = new THREE.Mesh(own(new THREE.TorusGeometry(wr, 0.02, 6, 24)), mat('#86643f')); rim.userData.hullGeo = rim.geometry; wg.add(rim);
-      for (const an of [0, Math.PI / 2]) pole(wg, '#a5835a', [-Math.cos(an) * wr, -Math.sin(an) * wr, 0], [Math.cos(an) * wr, Math.sin(an) * wr, 0], 0.013); };
-    if (!e.complete) { wheel(grp()); return; }
-    boxAt(g, '#14110e', cx - po, cz - po, cx + po, cz + po, b0, b0 + 0.003, false);      // the pit
-    // its fire: a breathing glow, flames licking up, smoke rising through the tower
-    const glow = new THREE.Mesh(own(new THREE.PlaneGeometry(po * 1.2, po * 1.2).rotateX(-Math.PI / 2)), new THREE.MeshBasicMaterial({ color: '#ff8a2a' }));
-    glow.position.set(cx, b0 + 0.005, cz); g.add(animPart(glow, (o, t) => { const k = 0.6 + 0.4 * Math.sin(t * 0.08) * Math.sin(t * 0.031); o.material.color.setRGB(1, 0.3 + 0.3 * k, 0.06 * k); }));
-    for (const [dx, dz, fh, col, ph] of [[-0.05, -0.03, 0.09, '#ff7a1a', 0], [0.05, 0.04, 0.11, '#ffb02e', 2], [0, 0, 0.15, '#ffd44a', 4], [-0.03, 0.05, 0.08, '#ff7a1a', 1], [0.05, -0.05, 0.08, '#ff7a1a', 3]]) {
-      const fl = new THREE.Mesh(own(new THREE.ConeGeometry(0.036, 1, 6).translate(0, 0.5, 0)), fireMat(col)); fl.position.set(cx + dx, b0, cz + dz);
-      g.add(animPart(fl, (o, t) => { o.scale.y = fh * (0.75 + 0.25 * Math.sin(t * 0.21 + ph) + 0.12 * Math.sin(t * 0.47 + ph * 2)); }));
+  // The camps, on campThings' shapes and campPose's motion (render-camps.js, the 2D's too)
+  let campTeam = '#fff', wireGeo = null;
+  // a drawn edge: a square rod with open ends, 8 triangles
+  const wire = (g, col, a, b, r) => { const m = pole(g, col, a, b, r, 'line'); m.geometry = wireGeo || (wireGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 4, 1, true)); return m; };
+  function campShape(g, s){
+    const at = s.at || [0, 0, 0], put = (geo, m, hull = geo) => { const o = new THREE.Mesh(own(geo), m); o.position.set(...at); if (hull) o.userData.hullGeo = hull; g.add(o); return o; }, lathe = (p, n) => new THREE.LatheGeometry(p.map(q => new THREE.Vector2(...q)), n);
+    if (s.k === 'rod') pole(g, s.col, s.a, s.b, s.r);
+    else if (s.k === 'lash') pole(g, s.col || campTeam, s.a, s.b, s.r);   // (a band of cloth in its team's colour)
+    else if (s.k === 'eye') { pole(g, s.col, [-s.w, 0, 0], [s.w, 0, 0], s.r); pole(g, s.col, [0, 0, 0], [0, -s.h, 0], s.sr); }
+    else if (s.k === 'box') { const [x0, y0, z0, x1, y1, z1] = s.b; boxAt(g, s.col, x0, z0, x1, z1, y0, y1, s.ink ? 'hull' : false); }
+    else if (s.k === 'thatch') thatchRoof3(g, campTeam, s.p.b, s.p.H / HPX, s.p.R / HPX - 0.035, true, []);
+    else if (s.k === 'log') log3(g, (s.x0 + s.x1) / 2, s.y || 0, s.z || 0, s.x1 - s.x0, s.r, s.col);
+    // (the marks on a gold bar; the dark between two)
+    else if (s.k === 'lines') { if (s.mark) { const c = '#' + s.col.match(/\d+/g).slice(0, 3).map(k => (+k).toString(16).padStart(2, '0')).join(''); for (const { p } of s.L) p.slice(1).forEach((q, i) => wire(g, c, p[i], q, 0.0065 * s.w)); } }
+    else if (s.k === 'gap') { const sh = new THREE.Shape(s.p.map(([a, b]) => new THREE.Vector2(-a, b))); put(new THREE.ExtrudeGeometry(sh, { depth: s.l, bevelEnabled: false }).rotateY(Math.PI / 2).translate(-s.l / 2, 0, 0), fireMat('#1c1200'), null); }
+    else if (s.k === 'mesh') {
+      const cols = new Map(), all = [], lines = [], geo = (P, N) => { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); q.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); if (N) q.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); else q.computeVertexNormals(); return q; };
+      for (const { p, col, round } of s.f) { if (!cols.has(col)) cols.set(col, [[], []]); const [P, N] = cols.get(col);
+        for (let i = 1; i + 1 < p.length; i++) { const T = [p[0], p[i], p[i + 1]], n = new THREE.Vector3().crossVectors(V3(T[1]).sub(V3(T[0])), V3(T[2]).sub(V3(T[0]))); if (n.lengthSq() < 1e-14) continue; n.normalize();
+          for (const q of T) { P.push(...q); all.push(...q); if (round) { const l = Math.hypot(q[1], q[2]) || 1; N.push(0, q[1] / l, q[2] / l); } else N.push(n.x, n.y, n.z); } }
+        if (s.edge) p.forEach((q, i) => lines.push(V3(q), V3(p[(i + 1) % p.length]))); }
+      let hull = geo(all); for (const [col, [P, N]] of cols) { put(geo(P, N), mat(col), hull); hull = null; }
+      if (s.ink) { const seen = new Set(); for (let i = 0; i < lines.length; i += 2) { const q = [lines[i], lines[i + 1]].map(v => v.toArray()), k = q.map(v => v.map(c => c.toFixed(3)).join()).sort().join('|'); if (!seen.has(k)) { seen.add(k); wire(g, s.ink, ...q, 0.0065); } } }
+      else if (s.edge) g.add(new THREE.LineSegments(own(new THREE.BufferGeometry().setFromPoints(lines)), soft3('#6f685c')));
     }
-    (g.userData.smoke = g.userData.smoke || []).push([cx - 0.1, wy + wr + 0.1, cz + 0.1]);   // (the 2D's: risen through the tower, clear of the wheel)
-    // the wheel turns as its rope winds: the bucket up out of the pit to under the cap, a pause, back down
-    wheel(animPart(grp(), (o, t) => { o.rotation.z = -shaftLift(t) * (hi - lo) / wr; }));
-    const lift = animPart(grp(), (o, t) => { const y = lo + shaftLift(t) * (hi - lo); o.children[0].position.y = y; o.children[1].position.y = y + 0.1; o.children[1].scale.y = wy - wr - y - 0.1; });
-    lift.position.set(cx, 0, cz); hd.add(lift);
-    const bk = grp(); lift.add(bk); round(bk, '#5c4430', 0, 0, 0.055, 0.062, 0, 0.1, 10, true, '#e8b90f');
-    const rope = grp(); lift.add(rope); pole(rope, '#3a3027', [0, 0, 0], [0, 1, 0], 0.005);
-    g.traverse(o => { if (o.userData.anim) o.userData.anim(o, 0); });   // (posed at rest: a site or a damaged camp stands still)
+    else if (s.k === 'turn') { const P = s.p, top = P[P.length - 1]; put(lathe([...P, [0.0001, top[1]]], 16), mat(s.col)); if (s.top) round(g, s.top, 0, 0, top[0] * 0.82, top[0] * 0.82, top[1], top[1] + 0.004, 14, false); }
+    else if (s.k === 'ring') { put(lathe([[s.r, 0], [s.r, s.h], [s.r - s.t, s.h], [s.r - s.t, 0.02]], 18), mat(s.col + '|wall', true), new THREE.CylinderGeometry(s.r, s.r, s.h, 18, 1, true).translate(0, s.h / 2, 0)); round(g, s.in, at[0], at[2], s.r - s.t, s.r - s.t, 0, 0.03, 14, false); }
+    else if (s.k === 'flame') put(lathe([[0.001, 0], [s.w * 0.75, s.h * 0.16], [s.w, s.h * 0.36], [s.w * 0.6, s.h * 0.68], [0.001, s.h]], 8), fireMat(s.col), null);
+    else if (s.k === 'wheel') { const q = s.r - s.t; put(lathe([[s.r, -s.h], [s.r, s.h], [q, s.h], [q, -s.h], [s.r, -s.h]], 24).rotateZ(Math.PI / 2), mat(s.col)); for (const [y, z] of [[q + 0.01, 0], [0, q + 0.01]]) pole(g, s.col, [0, -y, -z], [0, y, z], 0.015); }
+    else if (s.k === 'stream') s.p.slice(1).forEach((q, i) => pole(g, i % 2 ? '#ffd65a' : s.col, s.p[i], q, s.r, 'line'));
+    else if (s.k === 'star') { const sh = new THREE.Shape(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, q = i % 2 ? 0.2 : 1; sh[i ? 'lineTo' : 'moveTo'](q * Math.cos(a), q * Math.sin(a)); } put(new THREE.ShapeGeometry(sh).rotateX(-0.5).rotateY(Math.PI / 4), fireMat('#fffbe0', true), null); }
+    else if (s.k === 'puff') for (const [x, y, z, r] of CAMP_PUFF) { const o = put(new THREE.SphereGeometry(r, 9, 6), fireMat('#e6d3ac'), null); o.position.set(x, y, z); }
   }
-  function campHut(g, e, wallCol, roofCol){
-    const s = 20 / 32, wallH = 14 / HPX, box = [e.x + 1 - s, e.y, e.x + 1, e.y + s];
-    if (offMap(e)) patch(g, '#8a7252|soil', e.x, e.y, e.x + 1, e.y + 1); // drawCampClearing: packed dirt over the whole tile (in the world: the ground's own)
-    const f = boxFaces(...box, 0, wallH);
-    if (!e.complete || e.openTop) delete f.top;                       // (a site: open till its roof goes on; a damaged one, open under it)
-    
-    solid(g, [wallCol, shadeHex(wallCol.split('|')[0], 0.7)], posted(f, box, 0.06, 1), { line: soft(true) });
-    // 'peaked' block roof: in the art's projection its apex sits roofH + bhh
-    // (8 + 10px) above the wall top — a pyramid on the block's own corners.
-    // (Dark: a thatched hip, the turned straw roof on four sides over the block's corners)
-    const dark = ageOf(e) === 0, rise = (dark ? 24 : 18) / HPX;
-    if (dark) thatchCone3(piece(g), (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) * Math.SQRT1_2 + 0.12, wallH - 0.05, rise + 0.05, 4, teamColor(e.team));
-    else if (dark) thatchCone(piece(g), (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) * Math.SQRT1_2 + 0.07, wallH - 0.05, rise + 0.05, 4, Math.PI / 4);
-    else pyramid(piece(g), roofCol, ...box, wallH, rise);
-    if (e.complete) pennant(g, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, wallH + rise, teamColor(e.team));   // (the apex: eave + rise + wallH − eave)
+  const campPut = (o, m) => { o.position.set(m.x || 0, m.y || 0, m.z || 0); o.rotation.set(m.rx || 0, m.ry || 0, m.rz || 0); const k = m.s || 1; o.scale.set(k * (m.sx || 1), k * (m.sy || 1), k); };
+  // (a copy in the world — it knows its camp, and goes by that one's work, campWork — holds only the variants that show: three
+  // walks every child, seen or not)
+  function campMove(o){
+    const U = o.userData, e = U.camp !== undefined && entitiesById.get(U.camp), W = e && campWork(e, U.look); if (W && !W.on && U.clk === W.clk && U.look !== 'gold') return;   // (at rest, as it stands)
+    if (W) U.clk = W.on ? -1 : W.clk; const P = W ? campPoseOf(e, U.look) : campPose(U.look, 0);
+    if (U.camp !== undefined && !U.all) { U.all = o.children.slice(); for (const c of U.all) c.traverse(q => { if (q !== c) { q.updateMatrix(); q.matrixAutoUpdate = false; } }); }
+    if (U.all) o.children.length = 0;
+    for (const c of U.all || o.children) { const [name, v] = c.userData.thing, m = P[name], on = !!m && m.v === v; c.visible = on; if (on) { campPut(c, m); if (U.all) o.children.push(c); } }
+  }
+  function camp3(g, e){
+    campTeam = teamColor(e.team); const look = campLook(e), T = campThings(look), at = new THREE.Vector3(e.x, 0, e.y), here = p => { const o = new THREE.Group(); o.position.copy(at); p.add(o); return o; }, whole = e.complete && !e.openTop, broke = whole && e.maxHp ? campBroke(e.hp / e.maxHp) : 0;
+    if (offMap(e) && !e.at) patch(g, '#8a7252|soil', e.x, e.y, e.x + 1, e.y + 1);   // (in the world: the ground's own worn earth)
+    if (broke) { for (const q of campWreck(look, broke)) if (!q.s[0].from) { const o = new THREE.Group(); for (const s of q.s) campShape(o, s); campPut(o, q.m); here(g).add(o); } return; }
+    if (isShed(look)) {   // (going up: board by board, each let down onto the last; nothing in it moves)
+      for (const q of T.still) for (const b of !e.complete && q.boards || [q]) { const p = q.grow ? propPost(g, e, b.when) : prop(g, e, b.when); if (p !== g) p.userData.low = true; const o = here(p); for (const s of b.s) campShape(o, s); }
+      return; }
+    const tool = whole ? g : e.complete ? piece(g) : prop(g, e, CAMP_WHEN.tool);   // (broken: its beams go with its tool, its legs down to stumps)
+    for (const q of T.still) { if (q.over) continue; const o = here(!e.complete ? (q.grow ? propPost : prop)(g, e, q.when) : q.when === CAMP_WHEN.floor ? g : tool); for (const s of q.s) campShape(o, s);
+      if (q.grow && e.openTop) { const { a, b, r, col } = q.s[0], k = 0.2 + 0.12 * tileHash(q.l * 10 | 0, 3, 5); campShape(here(g), { k: 'rod', a, b: a.map((v, i) => v + (b[i] - v) * k), r, col }); } }
+    if (!whole) {   // (a site or a broken one: it stands still)
+      const P = campPose(look, 0), stock = e.complete ? g : prop(g, e, CAMP_WHEN.goods);
+      for (const name in P) { const V = T.live[name], good = name[0] === 'g'; if (!V || 'bits star dust'.includes(name) || (good && !e.complete && name !== 'g0')) continue;
+        const o = new THREE.Group(); for (const s of V.v[P[name].v]) campShape(o, s); campPut(o, P[name]); here(good ? stock : tool).add(o); }
+      return; }
+    const A = animPart(here(g), campMove); A.userData.look = look;
+    for (const name in T.live) T.live[name].v.forEach((v, i) => { const o = new THREE.Group(); o.userData.thing = [name, i]; for (const s of v) campShape(o, s); A.add(o); });
   }
 
   // A building is some 50 parts (and as many outline shells): 50+ draw calls each, most of a crowded view's. Its still
@@ -5154,18 +5173,18 @@ if ( vShW.w > 0.5 ) {
   // twenty wool puffs; the outlines follow the same spheres.
   function animalModel(kind, tc){ const p0 = POLY; POLY = 0.6; try { return ANIMAL_MODELS[kind](tc); } finally { POLY = p0; } }
   function bakeStill(g){
-    const live = []; g.traverse(o => { if (o.name === 'flag' || o.name === 'sails' || o.name === 'pennant' || o.name === 'cloth' || o.name === 'plate' || o.name === 'hoist' || o.name === 'anim' || o.name === 'crop' || o.name === 'ownEarth') live.push(o); else if (o.name === 'horseNeck' && o.parent && o.parent !== g) live.push(o.parent); });
+    const live = []; g.traverse(o => { if (o.name === 'flag' || o.name === 'sails' || o.name === 'pennant' || o.name === 'cloth' || o.name === 'plate' || o.name === 'anim' || o.name === 'crop' || o.name === 'ownEarth') live.push(o); else if (o.name === 'horseNeck' && o.parent && o.parent !== g) live.push(o.parent); });
     const lift = live.filter(o => !live.some(p => p !== o && p.getObjectById(o.id)));   // (outermost only)
     g.updateMatrixWorld(true);
     const hold = new THREE.Group(); hold.updateMatrixWorld(true);
     // (a moving part merged too: round its own pivots — a horse's neck, head, tail — or whole, as the sails that only turn)
-    for (const o of lift) { hold.attach(o); if (o.name === 'cloth' || o.name === 'plate' || o.name === 'crop' || o.name === 'ownEarth') continue; if (o.name === 'sails') bakeWhole(o); else if (o.name === 'hoist' || o.name === 'anim') o.children.forEach(c => bakeRigid(c, null, true)); else bakeRigid(o, null, true); }   // (a hoist: its rope and its log, each moving on its own)
+    for (const o of lift) { hold.attach(o); if (o.name === 'cloth' || o.name === 'plate' || o.name === 'crop' || o.name === 'ownEarth') continue; if (o.name === 'sails') bakeWhole(o); else if (o.name === 'anim') o.children.forEach(c => bakeRigid(c, null, true)); else bakeRigid(o, null, true); }   // (its parts, each moving on its own)
     bakeWhole(g);
     for (const o of lift) g.attach(o);
   }
   // A finished building's still parts never move: their matrices made once, not recomposed by three every frame (a town
   // is hundreds of them). Its moving parts (bakeStill's live ones, a horse) keep updating, under their frozen parents.
-  const LIVE_PARTS = new Set(['flag', 'sails', 'pennant', 'cloth', 'plate', 'hoist', 'anim']);
+  const LIVE_PARTS = new Set(['flag', 'sails', 'pennant', 'cloth', 'plate', 'anim']);
   function freezeStill(g){
     const f = o => { if (LIVE_PARTS.has(o.name) || o.children.some(c => c.name === 'horseNeck')) return;
       o.matrixAutoUpdate = false; o.updateMatrix(); o.children.forEach(f); };
@@ -5177,8 +5196,8 @@ if ( vShW.w > 0.5 ) {
     for (const c of g.children.slice()) g.remove(c);
     for (const c of baked.children.slice()) { if (c.geometry && c.geometry.userData.baked) c.geometry.userData.own = true; g.add(c); } // (own: dropSolid frees it)
   }
-  // (models the same in every age: an age-up re-keyed every farm and market, rebuilt for nothing)
-  const AGELESS = new Set(['FARM', 'MARKET']);
+  // (models the same in every age: an age-up re-keyed every farm, rebuilt for nothing)
+  const AGELESS = new Set(['FARM', 'MONASTERY', 'LCAMP', 'MCAMP']);
   // A finished building's model is the same for every building of its kind, age and team: made ONCE, at the origin, and
   // each building takes a copy placed by its position — its geometry shared (a second barracks, an age-up's fifty
   // buildings: no model made again). Not a house or a farm (their shape is their spot's: their neighbours, their crop),
@@ -5186,18 +5205,19 @@ if ( vShW.w > 0.5 ) {
   // spots in the world (smoke) and a horse's gait seed set here.
   // A building's model at the game's detail (the units' own, 0.6: its round parts — a Barracks' horse, a stall's goods —
   // were built at the lab's, most of the model's triangles). The lab and the icons build theirs whole (MODELS).
-  function gameModel(btype, g, e){ const p0 = POLY; POLY = 0.6; try { MODELS[btype](g, e); } finally { POLY = p0; } }
-  const SHARED_MODELS = new Set(['TC', 'BARRACKS', 'LCAMP', 'MCAMP', 'MILL', 'TOWER', 'PTOWER', 'MARKET', 'CASTLE']);
+  function gameModel(btype, g, e){ SEEN_INTO = !e.complete || !!e.openTop; const p0 = POLY; POLY = 0.6; try { MODELS[btype](g, e); } finally { POLY = p0; SEEN_INTO = false; } }
+  const SHARED_MODELS = new Set(['TC', 'BARRACKS', 'LCAMP', 'MCAMP', 'MILL', 'TOWER', 'PTOWER', 'MARKET', 'CASTLE', 'MONASTERY']);
   const bldTemplates = new Map();
   function sharedModel(e, key){
     const sk = e.btype + '|' + key; let T = bldTemplates.get(sk);
-    if (!T) { const eL = { ...e, x: 0, y: 0 }; T = new THREE.Group();
+    if (!T) { const eL = { ...e, x: 0, y: 0, at: { x: e.x, y: e.y } }; T = new THREE.Group();
       gameModel(e.btype, T, eL); footPlate(T, eL); addHulls(T); bakeStill(T); const c = centerOf(eL); levelGeo(T, c.x, c.y, true);
       T.traverse(o => { if (o.geometry) o.geometry.userData.own = false; });   // (shared: never freed with a building)
       bldTemplates.set(sk, T); }
     const g = T.clone(), src = [], dst = []; T.traverse(o => src.push(o)); g.traverse(o => dst.push(o));
     for (let i = 0; i < src.length; i++) { const o = dst[i]; o.userData = { ...src[i].userData };   // (clone() copies userData through JSON: an anim's function lost)
       if (o.userData.horseSeed !== undefined) o.userData.horseSeed = e.id * 0.37 % 1; }
+    for (const o of dst) if (o.userData.look) { o.userData.camp = e.id; campMove(o); }
     g.position.set(e.x, 0, e.y); g.userData.bid = e.id;
     if (g.userData.smoke) g.userData.smoke = g.userData.smoke.map(([x, y, z]) => [x + e.x, y, z + e.y]);
     freezeStill(g); return g;
@@ -5205,7 +5225,7 @@ if ( vShW.w > 0.5 ) {
   // A model's key: what shapes it
   function modelKey(e, hurt){
     return (AGELESS.has(e.btype) ? '-' : ageOf(e)) + ':' + teamColor(e.team) + ':' + (e.w || 0) + 'x' + (e.h || 0) + ':' + (e.complete ? 1 : 0) + (hurt ? ':hurt' : '')
-      + (e.btype === 'FARM' ? (e.exhausted ? ':x' : '') : e.btype === 'HOUSE' ? ':' + (houseFlush(e) || []).map(Number).join('') : e.btype === 'DOCK' ? ':' + dockSide(e.x, e.y) : '');   // (a Dock: which way it faces — its site, its model)
+      + (e.btype === 'FARM' ? (e.exhausted ? ':x' : '') : e.btype === 'HOUSE' ? houseKey(e) + (houseFlush(e) || []).map(Number).join('') : e.btype === 'DOCK' ? ':' + dockSide(e.x, e.y) : e.btype === 'LCAMP' || e.btype === 'MCAMP' ? ':' + campLook(e) + (e.complete && e.maxHp ? campBroke(e.hp / e.maxHp) : '') : '');   // (a Dock: which way it faces — its site, its model)
   }
   function refreshModel(e){
     const hurt = isHurt(e);
@@ -5236,22 +5256,23 @@ if ( vShW.w > 0.5 ) {
       g.traverse(o => {
         if (o.name === 'horseNeck') horses.push({ neck: o, head: o.getObjectByName('horseHead'), tail: o.parent.getObjectByName('horseTail'), seed: o.parent.userData.horseSeed });
       });
-      const pennants = [], cloths = [], hoists = [], anims = []; g.traverse(o => { if (o.name === 'anim') anims.push(o); if (o.name === 'pennant') pennants.push(o); if (o.name === 'cloth') cloths.push(o); if (o.name === 'hoist') hoists.push(o); });
-      rec = { obj: g, key, cloths, crop: e.btype === 'FARM' ? g.getObjectByName('crop') : null, earth: e.btype === 'FARM' ? g.getObjectByName('ownEarth') : null, sails: g.getObjectByName('sails'), horses, pennants, hoists, anims, smoke: g.userData.smoke, barracks: e.btype === 'BARRACKS', roof: e.complete && g.userData.roof ? g.userData.roof.map(p => ({ ...p, obj: null, key: '' })) : null, yard: g.userData.yard ? g.userData.yard.map(p => ({ ...p, obj: null, key: '' })) : null, team: e.team, age: ageOf(e) };
+      const pennants = [], cloths = [], anims = []; g.traverse(o => { if (o.name === 'anim') anims.push(o); if (o.name === 'pennant') pennants.push(o); if (o.name === 'cloth') cloths.push(o); });
+      rec = { obj: g, key, cloths, crop: e.btype === 'FARM' ? g.getObjectByName('crop') : null, earth: e.btype === 'FARM' ? g.getObjectByName('ownEarth') : null, sails: g.getObjectByName('sails'), horses, pennants, anims, smoke: g.userData.smoke, barracks: e.btype === 'BARRACKS', roof: e.complete && g.userData.roof ? g.userData.roof.map(p => ({ ...p, obj: null, key: '' })) : null, yard: g.userData.yard ? g.userData.yard.map(p => ({ ...p, obj: null, key: '' })) : null, team: e.team, age: ageOf(e) };
       if (!e.complete) { rec.site = cp.drive; rec.siteOf = e.id; }
       else if (hurt) { const b = BLDGS[e.btype]; rec.dmg = buildingDamage(g, e.x, e.y, e.w || b.w, e.h || b.h, cp.drive, cp.look); rec.dmg.jump(Math.min(DMG_FROM, e.hp / e.maxHp)); }
       solids.set(e.id, rec);
       bldSpent += performance.now() - tb;
     }
   }
-  // open ground (a plaza, a field), water, a shed on posts: no walls to scaffold
-  const openSite = (btype, age) => btype === 'MARKET' || btype === 'FARM' || btype === 'DOCK' || (btype === 'MCAMP' && age > 0);
-  // a finished building hurt enough to show it (a farm is worn out, not broken)
-  const isHurt = e => e.complete && e.btype !== 'FARM' && e.hp < e.maxHp * DMG_FROM;
+  // open ground (a plaza, a field), water, a shed on posts, one post: no walls to scaffold
+  const openSite = btype => btype === 'MARKET' || btype === 'FARM' || btype === 'DOCK' || btype === 'LCAMP' || btype === 'MCAMP';
+  // a finished building hurt enough to show it (a farm is worn out, not broken; a camp's wrecks are models of their own: campWreck)
+  const isHurt = e => e.complete && e.btype !== 'FARM' && e.btype !== 'LCAMP' && e.btype !== 'MCAMP' && e.hp < e.maxHp * DMG_FROM;
   // ---- A construction site: the finished model rising from the ground (cut at the build height, never squashed — the
   // roof, windows and door keep their shape), inside a scaffold whose work deck rides
   // the cut. g: a finished, baked model; its footprint (x0, z0, w, h). Returns { set(progress 0..1) }.
-  const SITE_LIVE = new Set(['flag', 'flagPole', 'pennant', 'sails', 'millShaft', 'goods', 'plate', 'hoist', 'anim', 'ownEarth']); // a site's parts with their own life: never merged
+  const SITE_LIVE = new Set(['flag', 'flagPole', 'pennant', 'sails', 'millShaft', 'goods', 'plate', 'anim', 'ownEarth']); // a site's parts with their own life: never merged
+  const ROOFED_SHADE = 0.2;   // (…and under a whole roof, through the windows)
   const SITE_SHADE = 0.66; // how much light reaches inside a broken building's walls (their inner faces, and the ground they enclose)
   // Finished: the scaffold comes down in a ring of dust round the footprint.
   function siteDone(e){
@@ -5274,7 +5295,7 @@ if ( vShW.w > 0.5 ) {
     let ox = Infinity, oz = Infinity; for (const f of faces) for (const p of f.loop) { if (p[0] < ox) ox = p[0]; if (p[2] < oz) oz = p[2]; }
     ox = Math.floor(ox); oz = Math.floor(oz);
     const r = v => Math.round(v * 1e4), at = p => r(p[0] - ox) + ',' + r(p[1]) + ',' + r(p[2] - oz);
-    const key = D + '|' + nMats + '|' + jag + '|' + (wallSpec ? wallSpec.top : '') + '|' + faces.map(f => f.loop.map(at).join(';') + '>' + f.out.join(',') + '>' + (f.mat || 0) + (f.cut ? 'c' : '') + (f.lining ?? '') + '>' + (f.holes || []).map(h => at(h.at) + ':' + r(h.w) + ':' + r(h.h)).join(';')).join('/');
+    const key = D + '|' + nMats + '|' + jag + '|' + (wallSpec ? wallSpec.top : '') + '|' + faces.map(f => f.loop.map(at).join(';') + '>' + f.out.join(',') + '>' + (f.mat || 0) + (f.cut ? 'c' : '') + (f.lining ?? '') + '>' + (f.holes || []).map(h => at(h.at) + ':' + r(h.w) + ':' + r(h.h) + (h.arch || '')).join(';')).join('/');
     let g = thickCache.get(key);
     if (!g) { const sh = p => [p[0] - ox, p[1], p[2] - oz];
       thickCache.set(key, g = thickGeoMake(faces.map(f => ({ ...f, loop: f.loop.map(sh), holes: (f.holes || []).map(h => ({ ...h, at: sh(h.at) })) })), D, nMats, jag, wallSpec)); }
@@ -5310,7 +5331,7 @@ if ( vShW.w > 0.5 ) {
       const to3 = q => o.clone().addScaledVector(u, q.x).addScaledVector(v, q.y);
       const b = buckets[f.mat || 0], wall = Math.abs(n.y) < 0.5, contour = pts.map(to2);
       const cl = f.cut ? 1 : 0;   // (cut: a site cuts this wall at its build line, not pressing it down — a storey over another's)
-      const holes = wall ? (f.holes || []).map(h => { const c = to2(V3(h.at)); return [[c.x - h.w / 2, c.y], [c.x + h.w / 2, c.y], [c.x + h.w / 2, c.y + h.h], [c.x - h.w / 2, c.y + h.h]].map(q => new THREE.Vector2(...q)); }) : [];
+      const holes = wall ? (f.holes || []).map(h => { const c = to2(V3(h.at)); return (h.arch ? archPts(h.w, h.h, h.arch).map(q => [c.x + q[0], c.y + q[1]]) : [[c.x - h.w / 2, c.y], [c.x + h.w / 2, c.y], [c.x + h.w / 2, c.y + h.h], [c.x - h.w / 2, c.y + h.h]]).map(q => new THREE.Vector2(...q)); }) : [];
       const all = contour.concat(...holes), tris = THREE.ShapeUtils.triangulateShape(contour, holes);
       if (!wall) { for (const [i0, i1, i2] of tris) put(b, to3(all[i0]), to3(all[i1]), to3(all[i2]), n, 1); continue; }
       // the inner face straight in (level), not along a leaning wall's tilted facing: both faces keep every height, so a
@@ -5332,8 +5353,8 @@ if ( vShW.w > 0.5 ) {
         // from its own foot up. Rising, it is the wall's own cut; a ruin's is its broken top (the solid's, a rim's planks).
         if (w.y >= 0.5) quad(sh || !jag ? b : tB, a, c, w, 0, 0, cl && foot > 1e-4 ? foot : -1);
         else quad(w.y < -0.5 ? b : tB, a, c, w, 0); }
-      for (const h of holes) { const loop = h.map(to3), hc = loop[0].clone().add(loop[2]).multiplyScalar(0.5);   // (an opening's sides: in the shade too)
-        for (let k = 0; k < 4; k++) { const a = loop[k], c = loop[(k + 1) % 4]; quad(b, a, c, hc.clone().sub(a.clone().add(c).multiplyScalar(0.5)), 1); } }
+      for (const h of holes) { const loop = h.map(to3), hc = loop.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(loop.length);   // (an opening's sides: in the shade too)
+        for (let k = 0; k < loop.length; k++) { const a = loop[k], c = loop[(k + 1) % loop.length]; quad(b, a, c, hc.clone().sub(a.clone().add(c).multiplyScalar(0.5)), 1); } }
     }
     // Sliced into thin horizontal bands: pressing a triangle's upper corners straight down is exact only for one that
     // doesn't reach far past the build height (a long diagonal one — round a window, up a gable — would open a gap).
@@ -5415,7 +5436,7 @@ if ( vShW.w > 0.5 ) {
     return m;
   }
   // jag: a damaged building (buildingDamage) — walls broken to a jagged top, pieces crumbling; no scaffold.
-  const SITE_NOISE = `float siteH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  const SITE_NOISE = `float siteH(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
     float siteN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       return mix(mix(siteH(i), siteH(i + vec2(1.0, 0.0)), f.x), mix(siteH(i + vec2(0.0, 1.0)), siteH(i + vec2(1.0, 1.0)), f.x), f.y); }`;
   // A site, or a damaged building's look, is made ONCE a kind (its btype and model key) and copied for each building:
@@ -5465,7 +5486,7 @@ if ( vShW.w > 0.5 ) {
     let pd = sitePending.get(tk);
     if (!pd) { const g0 = new THREE.Group(), b = BLDGS[e.btype], w = e.w || b.w, h = e.h || b.h; g0.userData.levelAs = e;
       gameModel(e.btype, g0, hurt ? { ...e, openTop: true } : e); footPlate(g0, e); addHulls(g0);
-      pd = { g: g0, e, look: hurt ? damageLook(g0) : null, it: constructionSiteGen(g0, e.x, e.y, w, h, !hurt && !openSite(e.btype, ageOf(e)), hurt) }; sitePending.set(tk, pd);
+      pd = { g: g0, e, look: hurt ? damageLook(g0) : null, it: constructionSiteGen(g0, e.x, e.y, w, h, !hurt && !openSite(e.btype), hurt) }; sitePending.set(tk, pd);
       if (sitePending.size > 8) sitePending.delete(sitePending.keys().next().value);   // (one never asked for again — its building gone: dropped)
       if (over()) return null; }
     let r; for (;;) { r = pd.it.next(); if (r.done) break; if (over()) return null; }
@@ -5488,9 +5509,9 @@ if ( vShW.w > 0.5 ) {
     g.position.set(off[0], 0, off[1]); g.userData.bid = e.id; g.userData.tpl = tp;
     if (g.userData.smoke) g.userData.smoke = g.userData.smoke.map(([x, y, z]) => [x + off[0], y, z + off[1]]);
     // (the planes are world-space and level: moved along the ground they cut the same; the levelling centre moves with it)
-    const U = { siteY: { value: 0 }, siteJag: { value: 0 }, crumble: S0.crumble ? { value: 0 } : null, below: S0.below.clone(),
+    const U = { siteY: { value: 0 }, siteJag: { value: 0 }, siteShade: { value: S0.siteShade.value }, crumble: S0.crumble ? { value: 0 } : null, below: S0.below.clone(),
       level: S0.level ? { value: S0.level.value.clone().add(new THREE.Vector2(off[0], off[1])) } : null };
-    const uni = { siteY: U.siteY, siteJag: U.siteJag, crumble: U.crumble, hillAtU: U.level }, made = new Map();
+    const uni = { siteY: U.siteY, siteJag: U.siteJag, siteShade: U.siteShade, crumble: U.crumble, hillAtU: U.level }, made = new Map();
     const cp = m => { if (!S0.mats.has(m)) return m; let c = made.get(m); if (c) return c;
       c = m.clone(); const ob = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; if (m.defines) c.defines = { ...m.defines };   // (clone() keeps a ShaderMaterial's defines only)
       c.onBeforeCompile = function(sh, r){ ob.call(this, sh, r); for (const k in uni) if (uni[k] && sh.uniforms[k]) sh.uniforms[k] = uni[k]; }; c.onBeforeCompile.fow = ob.fow;
@@ -5500,7 +5521,8 @@ if ( vShW.w > 0.5 ) {
       o.userData.siteOwn = ms.every(m => S0.mats.has(m)); });
     const set0 = S0.set0.map(q => ({ ...q, obj: M(q.obj), at: null }));
     const S = { ...S0, ...U, off, set0, tops: S0.tops.map(q => set0[S0.set0.indexOf(q)]), later: S0.later.map(([o, y]) => [M(o), y]), floors: S0.floors.map(M),
-      flags: S0.flags.map(M), goods: S0.goods.map(M), sc: M(S0.sc), lifts: S0.lifts && S0.lifts.map(q => ({ ...q, obj: M(q.obj), at: null })) };
+      flags: S0.flags.map(M), goods: S0.goods.map(M), body: S0.body.map(M), plot: M(S0.plot), dark: M(S0.dark), caps: M(S0.caps), sc: M(S0.sc), lifts: S0.lifts && S0.lifts.map(q => ({ ...q, obj: M(q.obj), at: null })) };
+    if (S.caps) { S.caps.geometry = own(S.caps.geometry.clone()); S.caps.userData.cuts = S0.caps.userData.cuts; }   // (each its own height)
     const look = tp.look && { ...tp.look, box: tp.look.box.clone().translate(new THREE.Vector3(off[0], 0, off[1])) };
     return { obj: g, drive: siteDrive(S), look };
   }
@@ -5514,7 +5536,23 @@ if ( vShW.w > 0.5 ) {
     solid(g, col, N.flatMap(([nx, nz], k) => { const n = (k + 1) % 4; return [{ loop: [at(O[k], y1), at(O[n], y1), at(I[n], y1), at(I[k], y1)], out: [0, 1, 0] }, { loop: [at(O[k], y0), at(O[n], y0), at(I[n], y0), at(I[k], y0)], out: [0, -1, 0] },
       { loop: [at(O[k], y0), at(O[n], y0), at(O[n], y1), at(O[k], y1)], out: [nx, 0, nz] }, { loop: [at(I[k], y0), at(I[n], y0), at(I[n], y1), at(I[k], y1)], out: [-nx, 0, -nz] }]; }));
   }
+  let siteDarkMat = null, sitePlotMat = null;
+  // The tops of a site's cut parts (userData.cuts: outlines [x, y] with their holes, run from z0 to z1), as faces at the
+  // build line, moved up with it: without them a cut part is a hollow shell, its far sides and ink showing inside.
+  // (A hair over the line: the walls pressed onto it lie there too.)
+  function capMesh(cuts){
+    const n = 6 * cuts.reduce((s, c) => s + c.loops.reduce((k, l) => k + l.length, 0), 0), geo = own(new THREE.BufferGeometry()), at = (v, k) => new THREE.Float32BufferAttribute(v, k);
+    geo.setAttribute('position', at(new Float32Array(n * 3), 3)); geo.setAttribute('normal', at(new Float32Array(n * 3).map((_, i) => i % 3 === 1 ? 1 : 0), 3)); geo.setAttribute('slide', at(new Float32Array(n * 3), 3));   // (not pressed down)
+    const m = new THREE.Mesh(geo, mat('#ece4d2')); m.name = 'siteCaps'; m.frustumCulled = false; m.userData.cuts = cuts; return m;
+  }
+  function capsAt(m, y){
+    const A = m.geometry.attributes.position, P = A.array, h = y + 0.002; let k = 0;
+    for (const { loops, z0, z1 } of m.userData.cuts) { const X = [];
+      for (const L of loops) L.forEach(([a, b], i) => { const [c, d] = L[(i + 1) % L.length]; if ((b > y) !== (d > y)) X.push(a + (c - a) * (y - b) / (d - b)); });
+      X.sort((a, b) => a - b); for (let i = 0; i + 1 < X.length; i += 2) for (const [x, z] of [[X[i], z0], [X[i], z1], [X[i + 1], z1], [X[i], z0], [X[i + 1], z1], [X[i + 1], z0]]) { P[k++] = x; P[k++] = h; P[k++] = z; } }
+    A.needsUpdate = true; m.geometry.setDrawRange(0, k / 3); }
   function* constructionSiteGen(g, x0, z0, w, h, scaffold = true, jag = false){
+    const caps = !jag && g.userData.cuts ? capMesh(g.userData.cuts) : null; if (caps) g.add(caps);
     g.updateMatrixWorld(true);
     // Pieces (piece(): roofs, caps, awnings) are set in place whole once the walls reach them; the rest rises by the cut.
     const pieces = [], isPiece = o => o.userData.piece;
@@ -5526,20 +5564,21 @@ if ( vShW.w > 0.5 ) {
     // the base: what stands on the ground and carries the building (its walls — not a fence, post or prop)
     for (const c of g.children) walk(c, o => { if (!o.isMesh || HULL_MATS.has(o.material)) return; mb.setFromObject(o, true);
       if (mb.min.y < 0.05 && mb.max.y >= 0.5 * box.max.y) base.union(mb); });
+    if (g.userData.siteBase) { const [bx, bz, cx, cz] = g.userData.siteBase; base.min.set(bx, 0, bz); base.max.set(cx, box.max.y, cz); }   // (told by its model: a hall whose ground floor is low under the next)
     const H = Math.max(0.2, box.isEmpty() ? all.max.y : box.max.y);
     // The walls grow by squishing, never cutting: whatever stands above the build height is pressed down onto it, so a
     // wall's own top comes down with it (its depth showing, openings above closed over). Flat faces (clipOnly) and the ink
     // lines are cut there instead; a box's team-coloured top waits for the finished building.
-    const below = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), siteY = { value: 0 }, siteJag = { value: 0 };
+    const below = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), siteY = { value: 0 }, siteJag = { value: 0 }, siteShade = { value: jag ? SITE_SHADE : 1 };   // (siteShade: the light inside; going up, none lost till its roof is on)
     // (levelAs: a warm-up's stand-in, no entity behind it — levelled as its kind is, or it compiles programs no site uses)
     const built = new Map(), level = standsLevel(entitiesById.get(g.userData.bid) || g.userData.levelAs) ? { value: new THREE.Vector2(x0 + w / 2, z0 + h / 2) } : null;
     const cutMat = m => { let c = built.get(m); if (c) return c;
       c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.onBeforeRender = m.onBeforeRender;
       if (m.isLineBasicMaterial) c.clippingPlanes = [below];                           // (ink: cut at the top, not pressed onto it)
       else { const ob = m.onBeforeCompile, key = m.customProgramCacheKey.call(m), lit = !!m.isMeshLambertMaterial && !m.flatShading;
-        c.onBeforeCompile = (sh, r) => { if (ob) ob.call(c, sh, r); sh.uniforms.siteY = siteY; sh.uniforms.siteJag = siteJag;
+        c.onBeforeCompile = (sh, r) => { if (ob) ob.call(c, sh, r); sh.uniforms.siteY = siteY; sh.uniforms.siteJag = siteJag; sh.uniforms.siteShade = siteShade;
           // the top: level while building; broken (siteJag: how far it dips, by a smooth noise along the walls) when damaged
-          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float clipOnly; attribute float inside; attribute vec3 slide; attribute float capFloor; uniform float siteY; uniform float siteJag; varying float vSiteY; varying float vClip; varying vec3 vSiteW; varying float vInside; varying float vSiteTop; varying float vCapFloor;\n' + SITE_NOISE)
+          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float clipOnly; attribute float inside; attribute vec3 slide; attribute float capFloor; uniform float siteY; uniform float siteJag; varying float vSiteY; varying float vClip; varying vec3 vSiteW; varying float vInside; varying float vSiteTop; varying float vCapFloor; varying float vHullLift;\n' + SITE_NOISE)
             .replace('#include <begin_vertex>', `#include <begin_vertex>
               {
                 #ifdef USE_INSTANCING
@@ -5553,9 +5592,9 @@ if ( vShW.w > 0.5 ) {
                 #ifndef SITE_HULL
                   if (clipOnly < 0.5 && sw.y > sy) { sw.xyz -= slide * (sw.y - sy); transformed = (inverse(siteM) * sw).xyz; }
                 #endif
-                vSiteW = sw.xyz; vInside = inside; }`);
+                vSiteW = sw.xyz; vInside = inside; vHullLift = 0.008; }`);
           // a surface pressed flat onto the top (found per pixel, so a wall's side is never touched) is lit and patterned as a top
-          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float siteY; varying float vCapFloor; uniform float siteJag; varying float vSiteY; varying float vClip; varying vec3 vSiteW; varying float vInside; varying float vSiteTop;\n' + SITE_NOISE)
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float siteShade; uniform float siteY; varying float vCapFloor; uniform float siteJag; varying float vSiteY; varying float vClip; varying vec3 vSiteW; varying float vInside; varying float vSiteTop; varying float vHullLift;\n' + SITE_NOISE)
             .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
               // (the broken top found per pixel: a cut part's top read off its corners was straight across a deck while the
               // walls round it broke ragged — the deck overhung them)
@@ -5563,7 +5602,8 @@ if ( vShW.w > 0.5 ) {
               if (vClip > 0.5 && vSiteY > siteTopPx + 1e-4) discard;
               if (siteY <= vCapFloor + 1e-4) discard;   // (a cut storey's cap: not till the build passes its foot — below, the storey under it caps)
               #ifdef SITE_HULL
-                if (vSiteW.y > siteTopPx) discard;   // an outline: cut at the broken top (pressed, it laid a black sheet over it)
+                bool upright = abs(normalize(cross(dFdx(vSiteW), dFdy(vSiteW))).y) < 0.3;   // (a slanting side near the top: seen from behind it's a black sheet, not a line)
+                if (vSiteW.y > siteTopPx + (siteJag > 0.0 ? (upright ? -0.02 : -0.25) : (upright ? vHullLift : -0.02))) discard;   // an outline: cut at the broken top (pressed, it laid a black sheet over it)
               #endif
               // (a cut part's inside — a beam's, a box's — seen through its open top, is its cut: drawn as a top, it reads filled
               // at the build line; a wall has a real cap there. Not the outline shell's: it is drawn from its back faces.)
@@ -5574,15 +5614,15 @@ if ( vShW.w > 0.5 ) {
               bool sitePressed = siteCap || (vSiteW.y >= vSiteTop - 1e-4 && (siteJag > 0.0 || abs(normalize(cross(dFdx(vSiteW), dFdy(vSiteW))).y) > 0.98));`)
             .replace('abs(normalize(vWNrm))', 'abs(sitePressed ? vec3(0.0, 1.0, 0.0) : normalize(vWNrm))')
             // the inside of the walls (and of its openings) in the walls' shade
-            .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (vInside > 0.5 && !sitePressed) gl_FragColor.rgb *= SITE_SHADE;');
+            .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (vInside > 0.5 && !sitePressed) gl_FragColor.rgb *= siteShade;');
           if (lit) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  if (sitePressed) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);'); };
         c.onBeforeCompile.fow = !!(ob && ob.fow);                        // (a source already fog-patched: not patched again — a double patch won't compile)
         c.customProgramCacheKey = () => key + (jag ? ':siteJ' : ':site');
-        c.defines = { ...(c.defines || {}), SITE_SHADE: (jag ? SITE_SHADE : 1).toFixed(3) };   // (going up: no roof on it, so no shade inside)
+        c.defines = { ...(c.defines || {}) };
         if (HULL_MATS.has(m)) c.defines.SITE_HULL = '';
         // a lintel pressed down faces down: from above it must still close its opening's slot
         if (!HULL_MATS.has(m)) c.side = THREE.DoubleSide; }
-      if (INTERIOR_MATS.has(m) || (HULL_MATS.has(m) && !jag)) c.visible = false;     // (no bold outline on an open, half-built shell: the finished building gets it; a damaged one keeps its own, pressed down with its broken walls)
+      if (INTERIOR_MATS.has(m) || false) c.visible = false;
       if (level) levelMat(c, level);
       built.set(m, c); return c; };
     // every mesh of a site says what it is (the site shader reads these; an unset attribute reads garbage)
@@ -5598,7 +5638,7 @@ if ( vShW.w > 0.5 ) {
       if (Array.isArray(o.material) && o.material.length === 6) o.material = o.material.map((m, i) => i === 2 ? o.material[0] : m); // (a box: its body on top)
       o.material = Array.isArray(o.material) ? o.material.map(f) : f(o.material); o.userData.siteOwn = true; };
     const set0 = [];
-    for (const c of g.children) if (isPiece(c)) { const b = new THREE.Box3().setFromObject(c); set0.push({ obj: c, y0: c.position.y, base: b.min.y, top: b.max.y, at: null, prop: c.userData.prop, flat: c.userData.flat, grow: c.userData.grow, cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 });
+    for (const c of g.children) if (isPiece(c)) { const b = new THREE.Box3().setFromObject(c); set0.push({ obj: c, y0: c.position.y, base: b.min.y, top: b.max.y, at: null, prop: c.userData.prop, roof: c.userData.roof, when0: c.userData.when, flat: c.userData.flat, slide: c.userData.slide, grow: c.userData.grow, low: c.userData.low, cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2 });
       if (c.userData.prop) bakeStill(c); }
     const floors = [];
     const slabs = []; for (const c of g.children) walk(c, o => { if (o.isMesh && o.userData.slab) slabs.push(o); });
@@ -5606,6 +5646,9 @@ if ( vShW.w > 0.5 ) {
       const rl = o.children.find(k => k.userData.rims); if (rl) rl.geometry = own(new THREE.BufferGeometry().setFromPoints(o.userData.slabRims()));
       floors.push(floorShade(o, jag)); yield; }
     for (const f of floors) if (f) g.add(f);
+    if (!jag) for (const o of slabs) for (const k of o.children) if (k.isMesh && HULL_MATS.has(k.material)) { const q = k.geometry.index ? k.geometry.toNonIndexed() : k.geometry, P = q.attributes.position, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), keep = [];
+        for (let i = 0; i < P.count; i += 3) { a.fromBufferAttribute(P, i); b.fromBufferAttribute(P, i + 1).sub(a); c.fromBufferAttribute(P, i + 2).sub(a); if (b.cross(c).normalize().y > -0.98) keep.push(i, i + 1, i + 2); }
+        const n = own(new THREE.BufferGeometry()); for (const [key, at] of Object.entries(q.attributes)) n.setAttribute(key, new THREE.Float32BufferAttribute(keep.flatMap(i => Array.from({ length: at.itemSize }, (_, j) => at.array[i * at.itemSize + j])), at.itemSize)); k.geometry = n; }
     for (const c of g.children.slice()) walk(c, o => swap(o, cutMat));
     // a part that starts above the build height isn't there yet (a cap on the walls, a beam higher up) — pressing it down
     // would lay it over the open top
@@ -5615,7 +5658,7 @@ if ( vShW.w > 0.5 ) {
     // the rest, merged by material (as a finished building): what comes and goes on its own (pieces, parts above the
     // build line, flags, goods, a horse, the floor shade) is lifted out first and put back as it was
     { const keep = new Set([...set0.map(q => q.obj), ...later.map(([o]) => o), ...floors.filter(Boolean)]);
-      g.traverse(o => { if (SITE_LIVE.has(o.name) || o.userData.keepWhole) keep.add(o); else if (o.name === 'horseNeck' && o.parent && o.parent !== g) keep.add(o.parent); });
+      g.traverse(o => { if (o === caps || SITE_LIVE.has(o.name) || o.userData.keepWhole) keep.add(o); else if (o.name === 'horseNeck' && o.parent && o.parent !== g) keep.add(o.parent); });
       const lift = [...keep].filter(o => ![...keep].some(p => p !== o && p.getObjectById(o.id)));
       g.updateMatrixWorld(true); const hold = new THREE.Group(); hold.updateMatrixWorld(true);
       for (const o of lift) hold.attach(o);
@@ -5639,53 +5682,65 @@ if ( vShW.w > 0.5 ) {
     // high edge), dropping the last bit into place; the walls rise over the first 85%, the pieces crowning them (roof,
     // cap, then a chimney) follow one by one.
     const tops = set0.filter(q => !q.prop && q.top >= H * 0.98).sort((a, b) => a.base - b.base);
-    for (const q of set0) { const i = tops.indexOf(q); q.when = q.prop ? q.prop : i < 0 ? q.top / H * 0.85 : 0.85 + 0.12 * (i + 1) / tops.length; }
+    for (const q of set0) { const i = tops.indexOf(q); q.when = q.when0 ? q.when0 : q.prop ? q.prop : i < 0 ? q.top / H * 0.85 : 0.85 + 0.12 * (i + 1) / tops.length; }
     // (all a site's own state — its uniforms, clip planes and the parts it shows, hides and drops — in S: siteDrive works
     // it, siteCopy re-binds it to a copy)
-    const S = { H, jag, set0, tops, later, floors, siteY, siteJag, below, level, off: [0, 0], flags: [], goods: [], mats: new Set(built.values()) };
+    const S = { H, jag, caps, set0, tops, later, floors, siteY, siteJag, siteShade, below, level, off: [0, 0], flags: [], goods: [], mats: new Set(built.values()) };
+    // (what is there from the first course: out of sight on a site with only its poles in, siteRise)
+    { const own1 = new Set([...set0.map(q => q.obj), ...later.map(q => q[0])]); S.body = !jag && (scaffold || set0.length) ? g.children.filter(o => !own1.has(o) && o.name !== 'plate') : [];   // (never its plate: the selection's outline)
+      if (S.body.length) { const m = S.plot = new THREE.Mesh(own(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2)), sitePlotMat || (sitePlotMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: SHADOW, depthWrite: false })));
+        m.position.set(x0 + w / 2, 0.008, z0 + h / 2); g.add(m); } }   // (…and its plot marked till then, as the 2D's: siteBare)
+    if (!jag && g.userData.siteFloor) {   // (its ground as dark as the rest, seen through the windows once the roof is on)
+      const [bx, bz, cx, cz] = g.userData.siteFloor, m = S.dark = new THREE.Mesh(own(new THREE.PlaneGeometry(cx - bx - 0.1, cz - bz - 0.1).rotateX(-Math.PI / 2)), siteDarkMat || (siteDarkMat = new THREE.MeshBasicMaterial({ color: WINDOW_ROOM })));
+      m.position.set((bx + cx) / 2, 0.02, (bz + cz) / 2); m.visible = false; g.add(m); }
     if (jag) { // damaged: the pieces crumble (their own cut materials)
       const crumble = S.crumble = { value: 0 }, own2 = new Map();
       const crumbleMat = m => { let c = own2.get(m); if (c) return c; c = m.clone(); const ob = m.onBeforeCompile, key = m.customProgramCacheKey.call(m);
         c.onBeforeCompile = (sh, r) => { if (ob) ob.call(c, sh, r); sh.uniforms.crumble = crumble;
           sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCrW;').replace('#include <project_vertex>', '#include <project_vertex>\nvCrW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
           sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float crumble; varying vec3 vCrW;\n' + SITE_NOISE)
-            .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  if (siteN(vCrW.xz * 4.5 + vCrW.y * 3.1) * 0.8 + siteN(vCrW.xz * 13.0 - vCrW.y * 7.0) * 0.2 < crumble) discard;'); };  // (ragged holes that spread)
+            .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  if (siteN(vCrW.xz * 4.5 + vCrW.y * 3.1) * 0.8 + siteN(vCrW.xz * 13.0 - vCrW.y * 7.0) * 0.2 < crumble' + (HULL_MATS.has(m) ? ' * 1.4' : '') + ') discard;'); };  // (ragged holes that spread)
         c.onBeforeCompile.fow = !!(ob && ob.fow); c.customProgramCacheKey = () => key + ':crumble'; c.side = HULL_MATS.has(m) ? m.side : THREE.DoubleSide;
         if (level) levelMat(c, level);
         own2.set(m, c); S.mats.add(c); return c; };
       for (const q of set0) q.obj.traverse(o => { if (o.material) { o.material = Array.isArray(o.material) ? o.material.map(crumbleMat) : crumbleMat(o.material); o.userData.siteOwn = true; } });
-      g.traverse(o => { if (o.name === 'flag' || o.name === 'flagPole' || o.name === 'pennant' || o.name === 'sails' || o.name === 'millShaft') S.flags.push(o); else if (o.name === 'goods' || o.name === 'hoist') S.goods.push(o); });   // (a hoist: gone with the beam it hangs from)
+      g.traverse(o => { if (o.name === 'flag' || o.name === 'flagPole' || o.name === 'pennant' || o.name === 'sails' || o.name === 'millShaft') S.flags.push(o); else if (o.name === 'goods') S.goods.push(o); });
     } else if (scaffold) { // the scaffold (scaffoldShape, render-buildings: the 2D's too), a stage a group, round the base (its walls)
       const [p0, q0, p1, q1] = base.isEmpty() ? [x0, z0, x0 + w, z0 + h] : [base.min.x, base.min.z, base.max.x, base.max.z];
+      S.strike = g.userData.strike;
       const { stages, posts } = scaffoldShape(p0, q0, p1, q1, H), sc = new THREE.Group();
-      S.lifts = []; for (const { y, parts, post } of stages) { yield; const o = new THREE.Group();
-        for (const q of parts) if (q.a) pole(o, SCAFFOLD[q.col], q.a, q.b, q.r); else ringBoard(o, SCAFFOLD.deck, q);
-        addHulls(o); bakeStill(o); sc.add(o); S.lifts.push({ obj: o, y, grow: post, foot: post && parts[0].a[1], at: null }); }
+      S.lifts = []; for (const { y, parts, post, deck, lo, at: when } of stages) { yield; const o = new THREE.Group();
+        for (const q of parts) if (q.a) pole(o, SCAFFOLD[q.col], q.a, q.b, q.r); else ringBoard(o, SCAFFOLD.deck, tuckDeck(q, deck, g.userData.siteTuck));
+        addHulls(o); bakeStill(o); sc.add(o); S.lifts.push({ obj: o, y, when, parts, post, deck, lo, grow: post, foot: post && parts[0].a[1], at: null }); }
       g.add(sc); Object.assign(S, { sc, posts });
     }
     return siteDrive(S);
   }
+  // (a deck just under an overhanging storey: its boards run in beneath it, or the gap shows as a ragged line)
+  const tuckDeck = (q, y, tuck) => { if (!tuck || !q.i || y > tuck[0] + 1e-3 || y < tuck[0] - 0.12) return q; const d = SCAFFOLD.gap + tuck[1] * 0.5, [a, b, c, e] = q.i; return { ...q, i: [a + d, b + d, c - d, e - d] }; };
   // A site's (or a damaged building's) controller over its state S (constructionSite): set(progress), or damage(health).
   function siteDrive(S){
-    const { H, set0, tops, later, floors, siteY, siteJag, below } = S;
-    const setRing = y => { siteY.value = y; for (const [o, y0] of later) o.visible = y > y0 + 0.005; };
+    const { H, set0, tops, later, floors, siteY, siteJag, siteShade, below } = S, roofs = set0.filter(q => q.roof);   // (under its roof it is dark inside, as a finished one's rooms are through its windows)
+    const setRing = y => { siteY.value = y; for (const o of S.body) o.visible = y > 0; if (S.plot) S.plot.visible = y <= 0; if (S.caps) capsAt(S.caps, y); for (const [o, y0] of later) o.visible = y > y0 + 0.005; };
     const setPieces = p => { const now = artNow();
       for (const q of set0) { const on = p >= q.when - 1e-6;
         if (on && q.at == null) q.at = now; else if (!on) q.at = null;
-        const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : q.prop ? SITE_FALL_MS : SITE_DROP_MS)) : 0;
+        const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : q.prop && !q.low ? SITE_FALL_MS : SITE_DROP_MS)) : 0;
         q.obj.visible = on; if (q.flat) continue;
-        if (!q.prop) { q.obj.position.y = q.y0 + (1 - k) * (1 - k) * 0.22; continue; }
+        if (q.slide) { q.obj.position.y = q.y0 + (q.top - q.base) * Math.min(1, Math.max(0, 1 - (p - q.slide[0]) / (q.slide[1] - q.slide[0]))); continue; }   // (a door let down in its doorway, as a gate's)
+        if (!q.prop || q.low && !q.grow) { q.obj.position.y = q.y0 + (1 - k) * (1 - k) * 0.22; continue; }
         if (q.grow) { growPost(q.obj, k, q.y0, q.base); continue; }
         // (an object: falls as a thing does, with a puff where it lands — none for what was there before it came in view)
         q.obj.position.y = q.y0 + (1 - k * k) * 0.55;
-        if (k < 1) q.down = false; else if (!q.down) { q.down = true; if (scene && p < q.when + 0.15) puffBurst(q.cx + S.off[0], q.base + 0.03, q.cz + S.off[1], 3); } } };
-    const rise = p => Math.min(1, Math.max(0, p) / (set0.length ? 0.85 : 1));
+        if (k < 1) q.down = false; else if (!q.down) { q.down = true; if (scene && p < q.when + 0.15) puffBurst(q.cx + S.off[0], q.base + 0.03, q.cz + S.off[1], 3); } }
+      if (roofs.length) siteShade.value = roofs.every(q => q.at != null && now - q.at >= SITE_DROP_MS * 0.7) ? ROOFED_SHADE : 1; if (S.dark) S.dark.visible = siteShade.value < 1; };
+    const rise = p => S.sc || set0.length ? siteRise(p) : Math.min(1, Math.max(0, p));
     if (S.jag) { // damaged, health f: the pieces crumble away (95% → 55%, or none), then the walls break down to nothing
       const { crumble, flags, goods } = S, R0 = 0.95, R1 = set0.length ? 0.55 : R0;   // the pieces' stretch, then the walls'
       const damage = f => {
         const k = Math.min(1, Math.max(0, (R0 - f) / (R0 - R1 || 1)));
         // (the noise sits mostly within 0.2–0.9)
-        crumble.value = set0.length && k > 0 ? 0.2 + 0.72 * k : 0; for (const q of set0) { q.obj.visible = k < 1; q.obj.position.y = q.y0; }
+        crumble.value = set0.length && k > 0 ? 0.2 + 0.72 * k : 0; if (roofs.length) siteShade.value = ROOFED_SHADE + (SITE_SHADE - ROOFED_SHADE) * Math.min(1, k * 2); for (const q of set0) { q.obj.visible = k < 1; q.obj.position.y = q.y0; }
         const wv = Math.min(1, Math.max(0, f / R1)), y = H * wv;
         siteY.value = f >= R1 ? H + 1 : y; siteJag.value = f >= R1 ? 0 : Math.min(y, 0.06 + 0.4 * H * (1 - wv));
         below.constant = f >= R1 ? H + 1 : Math.max(0, y - siteJag.value);           // (ink only below the lowest break)
@@ -5699,9 +5754,10 @@ if ( vShW.w > 0.5 ) {
     }
     if (!S.sc) { const set = p => { const y = H * rise(p); below.constant = y; setRing(y); setPieces(p); }; set(0); return { set, S }; } // (a wall piece: too small for one)
     // the scaffold comes down as the roof goes on (the first piece crowning the walls), never through it
-    const { sc, lifts, posts, off } = S, down = tops.length ? tops[0].when : set0.length ? 0.85 : 1;
+    const { sc, lifts, posts, off } = S, down = S.strike ? S.strike[1] : tops.length ? tops[0].when : set0.length ? 0.85 : 1;
     const set = p => { const y = H * rise(p); below.constant = y; setRing(y); setPieces(p); const now = artNow();
-      for (const q of lifts) { const on = y >= q.y; if (!on) q.at = null; else if (q.at == null) q.at = now; const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : SITE_DROP_MS)) : 0; q.obj.visible = on; if (q.grow) growPost(q.obj, k, 0, q.foot); else q.obj.position.y = (1 - k) * (1 - k) * 0.22; }
+      for (const q of lifts) { const on = q.when != null ? p >= q.when : y >= q.y; if (!on) q.at = null; else if (q.at == null) q.at = now; const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : SITE_DROP_MS)) : 0; q.obj.visible = on; if (q.grow) growPost(q.obj, k, 0, q.foot); else q.obj.position.y = (1 - k) * (1 - k) * 0.22;
+        if (S.strike && p > S.strike[0]) { const z = struckStage(q, H * (S.strike[1] - p) / (S.strike[1] - S.strike[0])); q.obj.visible = on && !!z; if (z && q.post) { const t = Math.max(0.02, z.k); q.obj.scale.y = t; q.obj.position.y = q.foot * (1 - t); } else if (z) q.obj.position.y += z.dy; } }
       if (sc.visible && p >= down && scene && p < 1) for (const [x, z] of posts) puffBurst(x + off[0], 0.04, z + off[1], 2); // (in the game: dust as it comes down)
       sc.visible = p < down; };
     set(0);
@@ -5827,7 +5883,7 @@ if ( vShW.w > 0.5 ) {
         if (r.obj) { const fy = fog[Math.floor(f.z)]; r.obj.position.set(f.x, 0, f.z); r.obj.rotation.y = -f.hd; r.obj.visible = !!window.fogDisabled || !!(fy && fy[Math.floor(f.x)] === 2); } } }
     for (const [f, r] of crewRigs) if (!live.has(f)) { dropVillager(r); crewRigs.delete(f); }
   }
-  // A TC's garrisoned villagers up on the keep (render-units' roofCrew: where each stands, walking, aiming), posed here
+  // A TC's garrisoned villagers up on the keep, a Watch Tower's on its top (render-units' roofCrew: where each stands, walking, aiming), posed here
   // with a bow, each its own villager's look; they loose as the sim spawns the volley (MIL_IMPACT.archer)
   function roofArchers(rec){
     const e = entitiesById.get(rec.obj.userData.bid); if (!e) return;
@@ -5840,7 +5896,7 @@ if ( vShW.w > 0.5 ) {
       const t = f.moving ? (f.walk / 0.6) % 1 : R.firing ? (ph + i * 0.04) % 1 : (aTick * 0.004 + i * 0.37) % 1;
       r.lookId = v ? v.id : i; rigPose(r, kind, t, !!(v && v.female), opt, tc);
       if (r.obj) { r.obj.position.set(f.x + 0.5, R.down ? 0 : r.y, f.y + 0.5);   // (down: on the ground inside the broken keep)
-        r.obj.rotation.y = -f.hd; r.obj.visible = rec.obj.visible; }
+        r.obj.rotation.y = -f.hd; r.obj.visible = rec.obj.visible && !(R.down && isTowerBtype(e.btype)); }
     });
   }
   // A Castle's garrison up its towers (with a bow, loosing with its volleys: roofArchers') and in its yard
@@ -5866,9 +5922,7 @@ if ( vShW.w > 0.5 ) {
       if (rec.sails) rec.sails.rotation.z += dt * 0.9;
       if (rec.smoke && !rec.site && !rec.dmg && rec.obj.visible && (rec.smokeT = (rec.smokeT || Math.random()) - dt) <= 0) { // chimney smoke (the 2D's drawChimneySmoke)
         rec.smokeT = 0.55 + Math.random() * 0.3; for (const [x, y, z] of rec.smoke) chimneyPuff(x, y, z); }
-      if (rec.hoists && rec.obj.visible && !rec.site && !rec.dmg) for (const h of rec.hoists) { const L = hoistLength(h.userData, aTick);   // (the lumber camp's log, up and down)
-        namedPart(h, 'hoistRope').scale.y = L; namedPart(h, 'hoistLog').position.y = -L; }
-      if (rec.anims && rec.anims.length && rec.obj.visible && !rec.site && !rec.dmg) for (const o of rec.anims) o.userData.anim(o, aTick);   // (the mining camp's wheel, bucket and fire)
+      if (rec.anims && rec.anims.length && rec.obj.visible && !rec.site && !rec.dmg) for (const o of rec.anims) o.userData.anim(o, aTick);   // (a camp at work, the Monastery's bell)
       if (rec.pennants) for (const p of rec.pennants) p.rotation.y = 0.35 * Math.sin(t * 0.9 + p.userData.phase) + 0.12 * Math.sin(t * 2.3 + p.userData.phase * 2); // (swinging in the wind)
       if (rec.earth) { const fe = entitiesById.get(rec.obj.userData.bid); rec.earth.visible = !!fe && !groundShowsField(fe); }
       // (a field being sown: its sheaf grows each frame, not at the static refresh)
@@ -5878,7 +5932,7 @@ if ( vShW.w > 0.5 ) {
       if (rec.door) { // gates slide their door up as they open (read-only)
         const ge = entitiesById.get(rec.doorOf);
         // (out of sight it stays as it was left: an enemy's gate doesn't work in the fog)
-        if (!ge || buildingFogLevel(ge) === 2) { const y = ge ? (ge.gateProgress || 0) * 26 / HPX : 0; rec.door.position.y += (y - rec.door.position.y) * Math.min(1, dt * GATE_EASE); }   // (eased: the sim swings it in big steps — gateDrawn)
+        if (!ge || buildingFogLevel(ge) === 2) { const y = ge ? (ge.gateProgress || 0) * gateRise(ge.btype) / HPX : 0; rec.door.position.y += (y - rec.door.position.y) * Math.min(1, dt * GATE_EASE); }   // (eased: the sim swings it in big steps — gateDrawn)
       }
       if (rec.barracks) { const be = entitiesById.get(rec.obj.userData.bid); if (be && be.complete) barracksCrew(be); }   // (its yard's spearmen: yardCrews3D)
       if (rec.roof) roofArchers(rec);
@@ -5976,15 +6030,15 @@ if ( vShW.w > 0.5 ) {
     const like = (x, y) => { const n = occupantAt(x, y); return !!n && n.team === e.team && isWallLike(n); };
     if (e.complete) for (const [dx, dy] of [[1, 0], [0, 1], [1, -1], [1, 1]]) { if (dx && dy && !wallDiag(like, e.x, e.y, dx, dy)) continue; const n = occupantAt(e.x + dx, e.y + dy);
       if (n && n.id !== e.id && n.team === e.team && isTowerBtype(n.btype) && n.complete) want.push([dx, dy, n, towerLinkMat(e, n)]); }
-    const key = want.map(([dx, dy, n, m]) => dx + ',' + dy + ',' + m + ',' + ageOf(n)).join(';') + ':' + teamColor(e.team) + ':' + ageOf(e);
+    const key = want.map(([dx, dy, n, m]) => dx + ',' + dy + ',' + m + ',' + ageOf(n)).join(';') + ':' + teamColor(e.team) + ':' + ageOf(e) + ':' + stoneLay(e.team).h;
     let rec = towerLinks.get(e.id);
     if (rec && rec.key === key) return rec;
     if (rec) { dropSolid(rec); towerLinks.delete(e.id); rec = null; }
     if (!want.length) return null;
     const g = new THREE.Group();
     for (const [dx, dy, n, m] of want) {
-      const arms = [e.x + 0.5, e.y + 0.5, dx && dy ? (dy < 0 ? 2 : 3) : dx ? 0 : 1, ...(dx && dy ? [0.15, Math.SQRT2 - 0.15] : [pillarHalf(e), 1 - pillarHalf(n)]), 0, 0];
-      Object.assign(arms, { bare: true, turned: false, dg: 0, post: null });
+      const stone = m !== 'wood', arms = stone ? [] : [e.x + 0.5, e.y + 0.5, dx && dy ? (dy < 0 ? 2 : 3) : dx ? 0 : 1, ...(dx && dy ? [0.15, Math.SQRT2 - 0.15] : [pillarHalf(e), 1 - pillarHalf(n)]), 0, 0];
+      if (stone) arms.stone = [{ S: stoneShape(stoneLinkArms(roundFoot(e), roundFoot(n), dx, dy), stoneLay(e.team), 0), x: e.x + 0.5 + dx / 2, z: e.y + 0.5 + dy / 2 }];
       g.add(wallModel({ btype: m === 'wood' ? 'WALL' : 'SWALL', x: e.x, y: e.y, w: 1, h: 1, team: e.team, complete: true, hp: 1, maxHp: 1 }, arms).obj);
     }
     scene.add(g); rec = { obj: g, key }; towerLinks.set(e.id, rec); return rec;
@@ -6172,7 +6226,7 @@ if ( vShW.w > 0.5 ) {
   // lines, by soldierEquip's rules.
   const RIG_UNITS = ut => ut !== 'ram' && ut !== 'tradecart' && ut !== 'trebuchet' && ut !== 'fishingship' && ut !== 'ferry' && ut !== 'barge'; // vehicles keep the pose cache (their building-style parts carry ink lines)
   const VIL_SOUND = { chop: 'chop', split: 'chop', mine: 'mine', build: 'build', repair: 'build' }; // the 2D work sounds, by 3D action
-  const MIL3D = new Set(['militia', 'spearman', 'archer', 'scout', 'knight', 'ram', 'tradecart', 'trebuchet', 'fishingship', 'ferry', 'barge']);
+  const MIL3D = new Set(['militia', 'spearman', 'archer', 'wizard', 'scout', 'knight', 'ram', 'tradecart', 'trebuchet', 'fishingship', 'ferry', 'barge']);
   // (MIL_IMPACT, soldierEquip, the soldier poses: render-units — shared with the 2D)
   const MIL_STRIDE = { walk: 0.62, gallop: 1.3, roll: 0.76, cart: CART_STRIDE }; // cart: one ox stride = 1/6 of a wheel turn (r ≈ 0.27, circumference 1.695)                 // ground per cycle (the ram: one wheel turn)
   function soldierPose(e, v){
@@ -6207,13 +6261,10 @@ if ( vShW.w > 0.5 ) {
   // Where each action's target sits in the villager's own frame (tiles, +x ahead): villagerWorkReach (render-units,
   // shared with the 2D) — the model steps in so the tool meets it.
   const workAt = villagerWorkReach;
-  // The point the villager works on: a resource tile's centre, a carcass, or the
+  // The point the villager works on: a resource tile's centre (a tree: treeWork), a carcass, or the
   // nearest point of the building's footprint (building / repairing).
   function workTarget(e, kind){
-    if ((kind === 'chop' || kind === 'saw' || kind === 'mine') && e.gatherX >= 0) return [e.gatherX + 0.5, e.gatherY + 0.5];
-    if (kind === 'split' && e.gatherX >= 0) { // the nearest point along the fallen trunk (it falls toward +x −z, animateFeatures)
-      const sx = e.gatherX + 0.5, sz = e.gatherY + 0.5, L = TREE_H * 0.7, dx = Math.SQRT1_2, dz = -Math.SQRT1_2;
-      const u = Math.max(0.15, Math.min(1, ((e.x + 0.5 - sx) * dx + (e.y + 0.5 - sz) * dz) / L)); return [sx + dx * L * u, sz + dz * L * u]; }
+    if (kind === 'mine' && e.gatherX >= 0) return [e.gatherX + 0.5, e.gatherY + 0.5];
     if (kind === 'forage' && e.gatherX >= 0) return [e.gatherX + 0.5, e.gatherY + 0.5];
     if (kind === 'butcher' || kind === 'fight') { const t = entitiesById.get(e.target); if (t) { // a unit where it's drawn; a building at the nearest point of its footprint (not its corner tile)
       if (t.type === 'building') return [Math.max(t.x, Math.min(t.x + (t.w || 1), e.x + 0.5)), Math.max(t.y, Math.min(t.y + (t.h || 1), e.y + 0.5))];
@@ -6227,9 +6278,9 @@ if ( vShW.w > 0.5 ) {
   // Is the ground at (x, z) in sight? Cosmetic effects (dust, chips, smoke, cut wheat, debris) spawn only there: the
   // fog's shading only dims what stands in it, so one sprung in the shroud showed what the shroud hides.
   const seenAt = (x, z) => { if (window.fogDisabled) return true; const r = fog[Math.floor(z)]; return !!r && r[Math.floor(x)] === 2; };
-  function puffBurst(x, y, z, n = 4, col = '#cbb892'){
+  function puffBurst(x, y, z, n = 4, col = '#cbb892', s = 0.03){
     if (!seenAt(x, z)) return;
-    for (let i = 0; i < n; i++) puffs.push({ p: new THREE.Vector3(x + (Math.random() - 0.5) * 0.12, y, z + (Math.random() - 0.5) * 0.12), s: 0.03, a: 0.7, col: bitCol(col), age: 0 });
+    for (let i = 0; i < n; i++) puffs.push({ p: new THREE.Vector3(x + (Math.random() - 0.5) * 0.12, y, z + (Math.random() - 0.5) * 0.12), s, s0: s, a: 0.7, col: bitCol(col), age: 0 });
   }
   let _usph = null; const unitSphere = () => _usph || (_usph = new THREE.SphereGeometry(1, 8, 6));
   // a chimney's smoke: soft grey puffs rising slowly, drifting, swelling and thinning out (updateFlyers)
@@ -6254,7 +6305,7 @@ if ( vShW.w > 0.5 ) {
       p.p.y += dt * 0.14; p.p.x -= dt * p.dx; p.p.z -= dt * p.dx * 0.6; p.s = 0.035 * (1 + p.age * 1.4);
       p.a = 0.45 * Math.max(0, 1 - p.age / 2.6);
       if (p.age > 2.6) smokes.splice(i, 1); }
-    for (let i = puffs.length - 1; i >= 0; i--) { const p = puffs[i]; p.age += dt; p.s = 0.03 * (1 + p.age * 3); p.p.y += dt * 0.08; p.a = Math.max(0, 0.7 - p.age);
+    for (let i = puffs.length - 1; i >= 0; i--) { const p = puffs[i]; p.age += dt; p.s = p.s0 * (1 + p.age * 3); p.p.y += dt * 0.08; p.a = Math.max(0, 0.7 - p.age);
       if (p.age > 0.8) puffs.splice(i, 1); }
     bitsDraw(hazeMesh = hazeMesh || bitsMesh(unitSphere(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 400, true), smokes.length && puffs.length ? smokes.concat(puffs) : smokes.length ? smokes : puffs);
     for (let i = flying.length - 1; i >= 0; i--) { // a thrown load: an arc from the hands into the drop-off, a puff where it lands
@@ -6336,8 +6387,8 @@ if ( vShW.w > 0.5 ) {
           flying.push({ obj: o, age: 0, dur: vmUnit ? 0.6 : 0.5, h: vmUnit ? 0.1 : 0.35, yaw: ty, a: a0, b: [bx, 0.22, bz] }); } } }
     // Working: face the target and step in so the tool meets it — as far as the sim lets a worker stand off (a sheep
     // from its 1.5-tile ring, a tree from a diagonal neighbour), ≤ 1.6 tiles off the sim spot; it walks there (below).
-    const W = !fpRest && workAt()[pReal.kind], T = W && workTarget(e, pReal.kind);   // (the ready hands borrow the forager's pose: not at work — counted as work, its walk stopped striding)
-    if (T) { const ph = Math.atan2(T[1] - (e.y + 0.5), T[0] - (e.x + 0.5)), c = Math.cos(ph), sn = Math.sin(ph);
+    const tree = fpRest ? null : treeWork(e, pReal.kind), W = tree ? tree.W : !fpRest && workAt()[pReal.kind], T = tree ? tree.at.map(q => q + 0.5) : W && workTarget(e, pReal.kind);   // (the ready hands borrow the forager's pose: not at work — counted as work, its walk stopped striding)
+    if (T) { const ph = tree ? tree.hd : Math.atan2(T[1] - (e.y + 0.5), T[0] - (e.x + 0.5)), c = Math.cos(ph), sn = Math.sin(ph);
       const px = T[0] - (W[0] * c - W[1] * sn), pz = T[1] - (W[0] * sn + W[1] * c);
       if ((px - tx) ** 2 + (pz - tz) ** 2 < 1.6 * 1.6) { tx = px; tz = pz; }
       if (!isDrawnMoving(e) || !e.path.length) { ty = -ph; setHeading(e, ph); } // at work: turned to what it works on (a path-less press step into its place is a sidestep)
@@ -6346,10 +6397,11 @@ if ( vShW.w > 0.5 ) {
         const hitX = T[0] - c * 0.08, hitZ = T[1] - sn * 0.08;
         if (p.kind === 'mine') oreChips(hitX, 0.22, hitZ, ph, e.task === 'mine_gold' ? ['#e8b90f', '#f5d44a', '#9d9d9d'] : ['#9d9d9d', '#bdbdbd', '#7c7c7c']);
         else if (p.kind === 'butcher') oreChips(hitX, 0.15, hitZ, ph, ['#f2eddd', '#b33']);
-        else if (p.kind === 'split') chipBurst(T[0], 0.08, T[1], ph);
+        else if (p.kind === 'split') { const k = treeSize(e.gatherX, e.gatherY); treeBlow(e, 'split'); chipBurst(T[0], 0.3, T[1], ph); leafFall(e.gatherX + 0.5 + 0.5 * k, 0.7, e.gatherY + 0.5 - 0.5 * k, k); }
         else { puffBurst(hitX, 0.3, hitZ, 3); if (p.kind === 'build') chipBurst(hitX, 0.25, hitZ, ph); }
       }
     } else if (p.kind === 'fight' || p.target) { const t2 = workTarget(e, 'fight'); if (t2) { const h = Math.atan2(t2[1] - (e.y + 0.5), t2[0] - (e.x + 0.5)); ty = -h; setHeading(e, h); } } // face whom (or what) it strikes
+    else if (p.kind === 'heal' || p.kind === 'convert') { const t2 = entitiesById.get(e.healId); if (t2 && (t2.x !== e.x || t2.y !== e.y)) { const h = Math.atan2(t2.y - e.y, t2.x - e.x); ty = -h; setHeading(e, h); } }
     // Sounds: the 2D draw plays work swings and the ram's thud/creak, but only for
     // units on the 2D screen — one the 3D view shows beyond it sounds from here,
     // at its 3D blow (never both). Viewer-only, like the 2D's.
@@ -6361,7 +6413,7 @@ if ( vShW.w > 0.5 ) {
       if (e.utype === 'ram' && p.kind === 'walk') { const ck = Math.floor((aTick + e.id * 7) / 90);
         if (v.creak !== undefined && v.creak !== ck && (GAME_SPEED < 4 || ck % 2 === 0) && off2D()) playSound('ram_creak', e.x, e.y); v.creak = ck; }
     }
-    v.lastT = p.t; v.t = p.t; v.farm = p.kind === 'farm' || p.kind === 'plow' ? [e.gatherX, e.gatherY] : null;
+    v.lastT = p.t; v.t = p.t; v.farm = p.kind === 'farm' ? [e.gatherX, e.gatherY] : null;
     if (p.kind === 'farm') { const pts = window.__pov3dLab.toolHead('farm', Math.floor(p.t * VIL_STEPS) / VIL_STEPS), c = Math.cos(-v.yaw), sn = Math.sin(-v.yaw);
       for (const i of [2, 4, 6]) { const q = pts[i]; if (q.y < 0.2) bladePush.push([v.x + q.x * c - q.z * sn, v.z + q.x * sn + q.z * c]); } } // the blade skimming the crop
     // The sim walks straight legs (smoothPath, js/pathfinding.js): a mover is drawn at its TRUE spot, facing its leg —
@@ -6369,9 +6421,11 @@ if ( vShW.w > 0.5 ) {
     // (the drawn spot runs a tick behind the sim: still gliding into the final spot after the sim has stopped, it is moving)
     // (isDrawnMoving, as the 2D's: a press-slide into reach is the walk-in's, not a walk — counted, a returning butcher
     // crouched as it slid in, stood to walk the rest, and crouched again)
+    const plow = p.kind === 'plow' && !v.throw ? plowSpot(e, v, { x: v.x - 0.5, y: v.z - 0.5 }, gdt) : null; if (!plow) v.plow = null;
     const mv = isDrawnMoving(e), gliding = (tx - (e.x + 0.5)) ** 2 + (tz - (e.y + 0.5)) ** 2 > 1e-6, far = (tx - v.x) ** 2 + (tz - v.z) ** 2 > 4;
     let nx, nz;
-    if (T && mv && !e.path.length && !v.throw && e.utype === 'villager' && !far) {
+    if (plow) { nx = plow.x + 0.5; nz = plow.y + 0.5; ty = -plow.hd; setHeading(e, plow.hd); p = { ...p, t: plow.t }; }
+    else if (T && mv && !e.path.length && !v.throw && e.utype === 'villager' && !far) {
       // pressing into its work spot (the sim's walk-in, a step a tick): drawn on its true, interpolated spot, walking and
       // facing its slide; the last sidestep onto the work spot comes once it stands (below). Aimed at the work spot instead
       // — re-aimed every tick from the stepping spot — it went in a jerk a tick, crouched.
@@ -7717,7 +7771,8 @@ if ( vShW.w > 0.5 ) {
     }
     return out;
   }
-  const RES_PARTS = ['trunk', 'crown0', 'crown1', 'crown2', 'stump', 'gold', 'stone', 'puff', 'berry'];
+  const RES_PARTS = ['trunk', 'notch0', 'notch1', 'notch2', 'crown0', 'crown1', 'crown2', 'stump', 'trunkF', 'crownF0', 'crownF1', 'crownF2', 'gold', 'stone', 'puff', 'berry'];
+  let everywhere = null;
   function pick(cx, cy){
     if (!_ray) { _ray = new THREE.Raycaster(); _ray.layers.enable(RUN_LAYER); } _ndc = _ndc || new THREE.Vector2(); _v3 = _v3 || new THREE.Vector3();
     const r = renderer.domElement.getBoundingClientRect();
@@ -7749,7 +7804,9 @@ if ( vShW.w > 0.5 ) {
       const b = o2 && entitiesById.get(o2.userData.bid); if (b && h.distance < bd) { bd = h.distance; building = b; break; } }
     // resources: a raycast on the tree / rock / bush instances, each tagged with its tile
     let resource = null, rd = Infinity;
-    for (const h of _ray.intersectObjects(RES_PARTS.map(n => feat[n] && feat[n].mesh).filter(Boolean), false)) {
+    const resMeshes = RES_PARTS.map(n => feat[n] && feat[n].mesh).filter(Boolean);
+    everywhere = everywhere || new THREE.Sphere(new THREE.Vector3(), Infinity); for (const m of resMeshes) m.boundingSphere = everywhere;   // (three works its bounds out once, from an empty list: they are re-listed as the view moves)
+    for (const h of _ray.intersectObjects(resMeshes, false)) {
       const ti = feat[h.object.userData.feat].tiles[h.instanceId], tl = ti >= 0 && map[Math.floor(ti / MAP)][ti % MAP];
       if (tl && tl.res > 0 && RES_TILE.has(tl.t)) { resource = { x: ti % MAP, y: Math.floor(ti / MAP), type: tl.t }; rd = h.distance; break; }
     }
@@ -7937,6 +7994,8 @@ if ( vShW.w > 0.5 ) {
       mapToScreen = (x, y) => { const p = ovProj(x, 0, y); return p.behind ? { sx: -9999, sy: -9999 } : p; };
       worldSegmentScreen = ovSegment;
       window.__pick3D = hoverXY && (window.settingGuard || window.settingRally || window.settingTrap) ? pick(hoverXY.x, hoverXY.y) : null;          // the flag ghost reads the hovered tile (screenToTile)
+      const V = { lit: 0.55, foot: drawnAt, P: (x, y, h) => ovProj(x, h * SPELL_TILE, y) }; drawSpells(true, V); drawSpells(false, V);
+      if (P3) drawSwooshes({ shot: P3, ahead: Math.min(1, (performance.now() - arrowT0) / (1000 / TPS)) * PROJECTILE_TILES_PER_TICK, P: (x, y, h) => ovProj(x + 0.5, h / HPX, y + 0.5) });
       drawParticles();
       drawOrderOverlays();
       // a loaded ram flies its team flag + rider count (own team), as the 2D painter
@@ -7957,12 +8016,13 @@ if ( vShW.w > 0.5 ) {
       if (u.id === followId && mode === 'eye') continue;
       if (world && !drawnUnits.has(u.id)) continue;                              // (no bar floating where no model is drawn)
       const idle = u.team === myTeam && isWorkerUnit(u) && !(isNavalUnit(u) && !boatFishes(u)) && !u.task && !u.target && !layingTrap(u);   // (a crewed fishing ship's too: its villager idle aboard)
-      if (u.hp >= u.maxHp && !idle) continue;
+      if (u.hp >= u.maxHp && !idle && !(u.castT > 0)) continue;
       const [x, z] = drawnAt(u); if ((x - camAt.x) ** 2 + (z - camAt.y) ** 2 > RANGE * RANGE) continue;
       const top = ovProj(x, (PICK_H[u.utype] || 0.32) * 2 + 0.06, z); if (top.behind) continue;
       if (u.hp < u.maxHp) { const sx = top.sx, y = top.sy - 8;
         ovx.fillStyle = '#000000'; ovx.fillRect(sx - 9, y, 18, 5); ovx.fillStyle = '#300'; ovx.fillRect(sx - 8, y + 1, 16, 3);
         ovx.fillStyle = u.hp / u.maxHp > 0.5 ? '#0c0' : '#c00'; ovx.fillRect(sx - 8, y + 1, 16 * u.hp / u.maxHp, 3); }
+      if (u.castT > 0) { const sx = top.sx, y = top.sy - 15; ovx.fillStyle = '#000'; ovx.fillRect(sx - 9, y, 18, 5); ovx.fillStyle = '#c98bff'; ovx.fillRect(sx - 8, y + 1, 16 * castShare(u), 3); }   // (converting: how far along)
       if (idle) marks.q.push([x, isNavalUnit(u) && !boatLook(u).oars ? ar(boatSpec(u).mast[1] * BOAT_K) + 0.2 : (PICK_H[u.utype] || 0.32) * 2 + 0.17, z, 0.24, u.id]);   // (a sailing boat's: over its masthead)
     }
     // buildings: HP/construction bar, train or research progress, garrison count — above the roof
@@ -8045,7 +8105,7 @@ if ( vShW.w > 0.5 ) {
         v.obj.traverse(o => { if (o.isGroup) o.renderOrder = 10; });                              // the unit draws after its x-ray
         v.obj.updateWorldMatrix(true, true);
         v.obj.traverseVisible(o => {
-          if (!o.isMesh || o.isInstancedMesh) return;
+          if (!o.isMesh || o.isInstancedMesh || isGlow(o)) return;
           const one = (key, geo, hull) => { const mat = skinnedTwin(hull ? xray.userData.rimOf(u.team) : xray.userData.mask, o.isSkinnedMesh);
             let t = xTwins.get(key);
             if (!t || t.geometry !== geo) {
@@ -8142,7 +8202,7 @@ if ( vShW.w > 0.5 ) {
       const roots = [root, ...((rec.crews || []).map(r => r.obj).filter(o => o && o.visible))];
       for (const r of roots) r.updateWorldMatrix(true, true);
       for (const r of roots) r.traverseVisible(o => {
-        if (!o.isMesh || o.isInstancedMesh || !o.geometry.attributes.position) return;
+        if (!o.isMesh || o.isInstancedMesh || !o.geometry.attributes.position || isGlow(o)) return;
         const shell = o.material && o.material.side === THREE.BackSide, vw = o.geometry.userData.views;
         if (vw && !bld) { twin(o, 0, M.maskInk, vw.hull); twin(o, 1, M.mask, vw.body); twin(o, 2, M.rimU, vw.hull); }   // (a rig's one mesh: its shell and its body)
         else if (shell && !bld) { twin(o, 0, M.maskInk, o.geometry); twin(o, 1, M.rimU, o.geometry); }  // a unit's ink shell: its ink marked, the rim pushed wider
@@ -8197,7 +8257,7 @@ if ( vShW.w > 0.5 ) {
     if (isWallBtype(placing) || isGateBtype(placing) || isTowerBtype(placing)) for (const p of pieces) if (ok && p.ok !== false) {
       for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) ghostAt.set(y * MAP + x, p); ghostSig += p.x + ',' + p.y + ',' + p.w + ',' + p.h + ';'; }
     if (ghostSig) ghostSig = placing + ':' + ghostSig;
-    const key = placing + ':' + ageBonus(myTeam) + ':' + ok + ':' + pieces.map(p => p.x + ',' + p.y + ',' + p.w + ',' + p.h + ',' + p.ok).join(';') + (placing === 'DOCK' ? ':' + dockFrame(pieces[0]).side : '');   // (a Dock faces its shore)
+    const key = placing + ':' + ageBonus(myTeam) + ':' + ok + ':' + pieces.map(p => p.x + ',' + p.y + ',' + p.w + ',' + p.h + ',' + p.ok).join(';') + (placing === 'DOCK' ? ':' + dockFrame(pieces[0]).side : placing === 'MCAMP' ? ':' + campLook(pieces[0]) : '');   // (a Dock faces its shore)
     if (!ghost || ghost.key !== key) {
       if (ghost) dropGhost();
       const g = new THREE.Group(), parts = [];
@@ -8210,6 +8270,7 @@ if ( vShW.w > 0.5 ) {
       } else {
         const p = pieces[0];
         try { MODELS[placing](g, { ...p, x: 0, y: 0, at: { x: p.x, y: p.y } }); } catch (err) { boxAt(g, '#ffffff', 0, 0, p.w, p.h, 0, 0.5); }   // (at: its spot — a Dock reads its shore there)
+        g.traverse(o => { if (o.userData.look) campMove(o); });   // (a camp's moving parts, at rest)
         g.position.set(p.x, 0, p.y); parts.push([g, ok]);
       }
       // see-through in its own colours (2D: the art at 55%); outline shells and the TC's under-deck shade sheets hidden — a
@@ -8469,7 +8530,8 @@ if ( vShW.w > 0.5 ) {
     dropUnits(); dropBuildings();
   }
   // Fetch three.js and set up the renderer and scene while the menu is up, so a match opens straight into 3D.
-  if (preferredView() !== '2d' && !navigator.webdriver)
+  // (not in the lab: it has a scene of its own, which this one would replace)
+  if (preferredView() !== '2d' && !navigator.webdriver && !window.LabShell)
     window.addEventListener('load', () => setTimeout(() => loadThree().then(() => { ensurePip(); if (!renderer) initScene(); rehearse(); }).catch(() => {}), 500), { once: true });
   window.__povYaw = a => { if (a !== undefined) yaw = a; return yaw; }; // dev: the view's heading (tests; given one, sets it)
   window.__povAnimYaw = id => { const a = animals.get(id); return a ? a.yaw : null; }; // dev: an animal's drawn heading (tests)

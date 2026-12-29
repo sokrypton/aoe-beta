@@ -1396,6 +1396,7 @@ function restartGame(difficulty){
   resetTeamVision(); // sim visibility grids reset with the world — see js/core.js
   treeFellTicks.clear(); // fresh map, fresh tree-fall animation state — see js/core.js
   corpseImpactFxDone.clear();
+  if (typeof sweepDrawStates !== 'undefined') sweepDrawStates(() => true);   // (kept by unit id, and ids start over)
   workSwingCycles.clear();
   buildingFxTick.clear();
 

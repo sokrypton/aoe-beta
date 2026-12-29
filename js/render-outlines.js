@@ -265,13 +265,13 @@ function _renderRingGroup(infos, originLeft, originTop, bufW, bufH, color='#ffff
 // state not in the key) — they stay on the live drawBuilding path.
 // Key axes that DO change the shape: btype, depth-split part, footprint w/h,
 // the h override, owner age (materials/keep geometry), and complete (some
-// body geometry only draws when finished), and the way a Dock faces. Follows _treeArtCache; render-only,
+// body geometry only draws when finished), the way a Dock faces, and a house's shape among its neighbours. Follows _treeArtCache; render-only,
 // no determinism impact.
 const _bldgSilCache = new Map();
 function _bldgSil(en, part){
   const b = BLDGS[en.btype];
   const age = (typeof teamAge!=='undefined' && teamAge && isPlayerTeam(en.team)) ? (teamAge[en.team]||0) : 0;
-  const key = en.btype+'|'+(part||'')+'|'+b.w+'|'+b.h+'|'+(en.h===undefined?'':en.h)+'|'+age+'|'+(en.complete?1:0)+siteKey(en)+(en.btype==='DOCK'?'|'+dockSide(en.x,en.y):'');
+  const key = en.btype+'|'+(part||'')+'|'+b.w+'|'+b.h+'|'+(en.h===undefined?'':en.h)+'|'+age+'|'+(en.complete?1:0)+siteKey(en)+(en.btype==='DOCK'?'|'+dockSide(en.x,en.y):'')+houseKey(en);
   let a = _bldgSilCache.get(key);
   if(a) return a;
   // Extents about the footprint-top corner — same generous box the candidate

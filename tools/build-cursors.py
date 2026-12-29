@@ -1,131 +1,36 @@
-# The action cursors (desktop): 16x16 pixel art, each a grid of palette letters, outlined black (4-neighbour) and saved
-# at 2x as cursors/<action>.png. Edit a grid, run: python3 tools/build-cursors.py. Hotspots live in js/input.js (ACT_CURSORS).
+# The Wizard's two action cursors, drawn here in the look of the others (those: tools/import-cursors.py), 34x34:
+# cursors/convert.png, his staff with its light lit purple (WIZ_LIGHT, js/render-wizard.js), and cursors/heal.png, a heart.
+# Run: python3 tools/build-cursors.py. Hotspots live in js/input.js (ACT_CURSORS).
 import os
-# 16x16 pixel-art action cursors: shapes painted on a grid, then a black outline pass (4-neighbour)
-from PIL import Image
-P = dict(K=(20,16,12), w=(197,138,75), d=(138,90,43), s=(226,231,236), g=(160,168,178), G=(98,106,116), y=(232,185,15), Y=(170,125,10),
-         b=(222,170,96), B=(156,107,46), r=(214,52,68), R=(140,24,40), f=(170,190,204), F=(110,135,155), e=(240,246,248), t=(214,187,138), T=(160,128,80), L=(110,190,60), n=(60,44,30))
-def icon(rows):
-    rows = [r.ljust(16, '.') for r in rows] + ['.' * 16] * (16 - len(rows))
-    im = Image.new('RGBA', (16, 16), (0, 0, 0, 0)); px = im.load()
-    for y, r in enumerate(rows):
-        for x, c in enumerate(r):
-            if c != '.': px[x, y] = P[c] + (255,)
-    # outline: transparent pixels touching paint (4-neighbour) turn black
-    out = im.copy(); po = out.load()
-    for y in range(16):
-        for x in range(16):
-            if px[x, y][3]: continue
-            if any(0 <= x+dx < 16 and 0 <= y+dy < 16 and px[x+dx, y+dy][3] and px[x+dx,y+dy][:3] != P['K'] for dx, dy in ((1,0),(-1,0),(0,1),(0,-1))):
-                po[x, y] = P['K'] + (255,)
-    return out
-ICONS = {
- 'chop': [
-  '................',
-  '.....gG.........',
-  '....sgGG........',
-  '...ssgGG........',
-  '.sssggG.........',
-  'sssgg.wd........',
-  'ssgg...wd.......',
-  '.sg.....wd......',
-  '.........wd.....',
-  '..........wd....',
-  '...........wd...',
-  '............wd..',
-  '.............wd.',
-  '..............w.',
- ],
- 'mine': [
-  '................',
-  '................',
-  '......sssgg.....',
-  '....sssgG.......',
-  '...swGGG........',
-  '...sGGG.........',
-  '..ssGGwd........',
-  '..sgG.wwd.......',
-  '..sG...wwd......',
-  '..g.....wwd.....',
-  '..g......wwd....',
-  '..........wwd...',
-  '...........wwd..',
-  '............wwd.',
-  '.............w..',
- ],
- 'forage': [  # basket of berries
-  '................',
-  '....bBBBBb......',
-  '...b......b.....',
-  '..rRrrRrrrRr....',
-  '.rrRrrrRrRrrr...',
-  '.bbBbbBbbBbbB...',
-  '.bBbbBbbBbbBb...',
-  '..bbBbbBbbBb....',
-  '..BbbBbbBbbB....',
-  '...BBBBBBBB.....',
- ],
- 'fish': [
-  '................',
-  '................',
-  '................',
-  '...........F....',
-  '...ffff...FF....',
-  '..ffffffFFF.....',
-  '.efnfffffFF.....',
-  '.eeeeffffFF.....',
-  '..eeeeeeFFF.....',
-  '...eeee...FF....',
-  '...........F....',
- ],
- 'build': [
-  '................',
-  '....ss..........',
-  '...ssgg.........',
-  '..ssggG.........',
-  '.ssggG..........',
-  '.sggGwd.........',
-  '..gG..wd........',
-  '.......wd.......',
-  '........wd......',
-  '.........wd.....',
-  '..........wd....',
-  '...........wd...',
-  '............wd..',
-  '.............wd.',
-  '..............w.',
- ],
- 'attack': [  # sword, point up-left
-  's...............',
-  '.ss.............',
-  '.sss............',
-  '..sss...........',
-  '...ssg..........',
-  '....ssg.........',
-  '.....ssg........',
-  '......ssg.yY....',
-  '.......sgyY.....',
-  '........yY......',
-  '.......yYdd.....',
-  '......yY..dd....',
-  '...........dd...',
-  '............yY..',
- ],
- 'board': [  # an anchor
-  '.....gG.........',
-  '....g..G........',
-  '.....gG.........',
-  '..gggsgggG......',
-  '.....sG.........',
-  '.....sG.........',
-  '.....sG.........',
-  '.s...sG...G.....',
-  '.ss..sG..GG.....',
-  '..sssssgGG......',
-  '....ssgG........',
- ],
-}
+from PIL import Image, ImageDraw
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cursors')
-os.makedirs(OUT, exist_ok=True)
-for k, rows in ICONS.items():
-    icon(rows).resize((32, 32), Image.NEAREST).save(os.path.join(OUT, k + '.png'))
+S=8;N=34
+def shade(layers):
+    """layers: list of (colour, drawfn) painted in order on a 34 grid by majority; then a 2-px dark outline, as the others have"""
+    px=[[None]*N for _ in range(N)]
+    for col,fn in layers:
+        m=Image.new('L',(N*S,N*S),0); fn(ImageDraw.Draw(m)); m=m.resize((N,N),Image.BOX)
+        for y in range(N):
+            for x in range(N):
+                if m.getpixel((x,y))>=128: px[y][x]=col
+    im=Image.new('RGBA',(N,N))
+    for y in range(N):
+        for x in range(N):
+            if px[y][x]: im.putpixel((x,y),tuple(int(px[y][x][i:i+2],16) for i in(1,3,5))+(255,))
+            elif any(0<=y+b<N and 0<=x+a<N and px[y+b][x+a] for a in(-2,-1,0,1,2) for b in(-2,-1,0,1,2) if a*a+b*b<=4): im.putpixel((x,y),(16,10,14,255))
+    return im
+def E(x,y,r,ry=None): ry=ry or r; return lambda d:d.ellipse([(x-r)*S,(y-ry)*S,(x+r)*S,(y+ry)*S],fill=255)
+def P(*p): return lambda d:d.polygon([(a*S,b*S) for a,b in p],fill=255)
+def L(w,*p):
+    def f(d):
+        for a,b in zip(p,p[1:]): d.line([a[0]*S,a[1]*S,b[0]*S,b[1]*S],fill=255,width=int(w*S))
+        for a in p: d.ellipse([(a[0]-w/2)*S,(a[1]-w/2)*S,(a[0]+w/2)*S,(a[1]+w/2)*S],fill=255)
+    return f
+def orb(x,y,r,d,m,l): return [(d,E(x,y,r)),(m,E(x-r*.14,y-r*.14,r*.78)),(l,E(x-r*.3,y-r*.32,r*.4)),('#ffffff',E(x-r*.38,y-r*.42,r*.2))]
+PU=('#6a2fb8','#a05cf0','#d2a8ff'); GR=('#1f8a3a','#4cc85a','#a8f0a0')
+hook=[(17.5,4.6),(12,3.8),(7,6),(4.8,10.5),(6.5,15),(11,18),(29.5,30.5)]
+def staff(c): return [('#6b4226',L(3.6,*hook)),('#a8703c',L(2,*[(a-.5,b-.5) for a,b in hook])),('#d9a565',L(.9,*[(a-1,b-1) for a,b in hook[4:]]))]+orb(14,10.6,4.6,*c)
+def save(name, layers): shade(layers).save(os.path.join(OUT, name + '.png'))
+save('convert', staff(PU))
+def heart(k,dx=0,dy=0): return lambda d:[E(11+dx,12.3+dy,7.2*k)(d),E(23+dx,12.3+dy,7.2*k)(d),P((17+dx-13.2*k,15.8+dy),(17+dx+13.2*k,15.8+dy),(17+dx,30.5*k+dy+(1-k)*14))(d)]
+save('heal', [(GR[0],heart(1)),(GR[1],heart(.86,-.7,-.7)),(GR[2],E(9.5,10.5,2.4)),('#ffffff',P((15,11.5),(19,11.5),(19,23.5),(15,23.5))),('#ffffff',P((11,15.5),(23,15.5),(23,19.5),(11,19.5)))])

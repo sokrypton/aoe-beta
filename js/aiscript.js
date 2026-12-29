@@ -29,7 +29,7 @@ const AI_SCRIPT_LEVERS = {
   maxAge: ['int', 0, 2], ageUpVils: ['ages3'], ageUpTick: ['ages3sec'],
   // buildings
   maxBarracks: ['int', 0, 8], barracksVil: ['int', 0, 100], walls: ['bool'], wallAge: ['int', 0, 2],
-  wallRadius: ['int', 3, 12], maxTowers: ['int', 0, 12],
+  wallRadius: ['int', 3, 12], maxTowers: ['int', 0, 12], wizards: ['int', 0, 10],
   // army and attacks
   armyCap: ['int', 0, 200], darkAgeArmy: ['int', 0, 60], armyPerVil: ['num', 0, 3], armyReserve: ['int', 0, 100], attackSize: ['int', 1, 60],
   waveCap: ['int', 1, 100], commitPercent: ['int', 0, 100], attackTick: ['sec'], waveCooldown: ['sec'],

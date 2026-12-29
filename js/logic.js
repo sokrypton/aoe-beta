@@ -327,7 +327,7 @@ const RETRY = Object.freeze({
   CHASE_BLOCKED:'chaseBlocked', HARVEST_WAIT:'harvestWait',
   FLEE_RAID:'fleeRaid', FLEE_BEAR:'fleeBear', GUARD_RETURN:'guardret',
   DROP_WAIT:'dropWait', DROP_TUCK:'dropTuck', DROP_THROW:'dropThrow', GARRISON:'garrison', FOLLOW:'follow',
-  MOVE:'move', BUILD:'build', REAIM:'reaim', REACT:'react',
+  MOVE:'move', BUILD:'build', REAIM:'reaim', REACT:'react', HEAL:'heal', CONVERT:'convert',
 });
 
 // An AI unit acts on being hit only once it has been under attack for its reaction time (aiReactTicks: real seconds,
@@ -2774,28 +2774,46 @@ function countSiteWorker(bt){
 // explored grid + simRandInt. Only reached with an empty path (arrived);
 // re-pick on a light cadence so a blocked pick doesn't churn every tick.
 // Manual orders replace the scout order (execUnitCommand).
-// Keeps clear of a bear (it barely outruns one, and its way led through the den), of enemy soldiers it sees, and of
-// an enemy building that shoots (a tower, a Town Center, a Castle): recon, not a fighter — it rode into them and was
-// lost, five and more a game. Checked on the move (its way re-laid), and it never keeps a mark: answering a tower's
-// arrow, it stood under it.
+// Keeps clear of a bear (it barely outruns one), of enemy soldiers it sees, and of an enemy building that shoots (a
+// tower, a Town Center, a Castle): recon, not a fighter. scoutDanger marks that ground; its routes go round it, and
+// caught inside it rides out. (Routes must know it too: only turning back at its edge, a scout in a corner past a Castle
+// set off through it and turned back forever.) It never keeps a mark: answering a tower's arrow, it stood under it.
+const SCOUT_DANGER_NEAR=16;   // soldiers and bears farther off will have moved by the time it gets there
+let _scoutDanger=null;        // scratch: filled afresh on every call
+function scoutDanger(e){
+  const N=MAP*MAP, M=_scoutDanger&&_scoutDanger.length===N?_scoutDanger.fill(0):(_scoutDanger=new Uint8Array(N));
+  const mark=(x,y,r,round)=>{ for(let ty=Math.max(0,Math.ceil(y-r));ty<=Math.min(MAP-1,y+r);ty++)for(let tx=Math.max(0,Math.ceil(x-r));tx<=Math.min(MAP-1,x+r);tx++)
+    if(!round||(tx-x)*(tx-x)+(ty-y)*(ty-y)<=r*r)M[tx+ty*MAP]=1; };
+  for(const t of entities){
+    if(t.hp<=0)continue;
+    if(t.type==='building'){ const B=BLDGS[t.btype];
+      if(t.complete&&B.atk>0&&isEnemyOf(e.team,t)&&entityVisibleToTeam(t,e.team)){ const c=footprintCenter(t); mark(c.x,c.y,(B.range||0)+3,false); } }
+    else if(!t.garrisonedIn&&Math.abs(t.x-e.x)<=SCOUT_DANGER_NEAR&&Math.abs(t.y-e.y)<=SCOUT_DANGER_NEAR&&(t.utype==='bear'||(isEnemyOf(e.team,t)&&isSoldierUnit(t)&&!isSiegeUnit(t.utype)&&entityVisibleToTeam(t,e.team))))
+      mark(t.x,t.y,AUTOSCOUT_BEAR_R,true);
+  }
+  return M;
+}
 function autoScoutShy(e){
   if(e.target){ e.target=null; e.explicitAttack=false; }
   if((tick+e.id)%AUTOSCOUT_REPICK_EVERY!==0)return;
-  let b=closestUnitNear(e,AUTOSCOUT_BEAR_R,u=>u.utype==='bear'||(isEnemyOf(e.team,u)&&isSoldierUnit(u)&&!isSiegeUnit(u.utype)&&entityVisibleToTeam(u,e.team)));
-  if(!b) for(const t of entities){ if(t.type!=='building'||!t.complete||t.hp<=0||!(BLDGS[t.btype].atk>0)||!isEnemyOf(e.team,t))continue;
-    const c=footprintCenter(t); if(Math.abs(c.x-e.x)<=(BLDGS[t.btype].range||0)+3&&Math.abs(c.y-e.y)<=(BLDGS[t.btype].range||0)+3&&entityVisibleToTeam(t,e.team)){ b=c; break; } }
-  if(!b)return;
-  const dx=e.x-b.x, dy=e.y-b.y, l=Math.sqrt(dx*dx+dy*dy)||1, sp=findSpawnTile(Math.round(e.x+dx/l*8),Math.round(e.y+dy/l*8),4);
-  if(sp)pathUnitTo(e,sp.x,sp.y);
+  const M=scoutDanger(e), rx=Math.round(e.x), ry=Math.round(e.y);
+  if(M[rx+ry*MAP]){
+    const sp=findSpawnTile(rx,ry,SCOUT_DANGER_NEAR,null,false,null,(x,y)=>!M[x+y*MAP]&&regionReaches(e.x,e.y,x,y,e.id,0));
+    if(sp)pathUnitTo(e,sp.x,sp.y);
+    return;
+  }
+  // the way ahead now runs into danger (it came into sight, or moved): a new way, picked at once (updateAutoScoutTick)
+  let ax=e.x, ay=e.y;
+  for(const n of e.path){ if(lineEnters(M,ax,ay,n.x,n.y)){ clearUnitPath(e); return; } ax=n.x; ay=n.y; }
 }
 function updateAutoScoutTick(e){
   if(e.target){ e.target=null; e.explicitAttack=false; }
   if(e.path.length===0 && (tick+e.id)%AUTOSCOUT_REPICK_EVERY===0){
-    let home=teamTC(e.team)||null;
-    let pt=(typeof pickExploreWaypoint==='function')?pickExploreWaypoint(e.team, home, landmassNear(e.x,e.y)):null;   // (the island it stands on)
-    if(pt)pathUnitTo(e,pt.x,pt.y);
+    const M=scoutDanger(e), x=Math.round(e.x), y=Math.round(e.y);
+    if(M[x+y*MAP])return;   // (no way out of it: autoScoutShy looked)
+    const pt=pickExploreWaypoint(e.team, teamTC(e.team)||null, landmassNear(e.x,e.y), M);   // (the island it stands on)
+    if(pt)setUnitPath(e,findPath(x,y,pt.x,pt.y,e.id,0,null,null,false,M),M);
   }
-  return;
 }
 
 // ---- IDLE MILITARY (auto-attack acquire + guard return + anchor drift) ----
@@ -3064,7 +3082,7 @@ function updateVillagerDropoff(e){
     if(tick<th.next) return;
     retryClear(e,RETRY.DROP_THROW);
     resourceStore(e.team)[e.carryType]+=e.carrying;
-    e.carrying=0;
+    e.carrying=0; drop.lastDropTick=tick;   // (for the renderers: a camp is set to work by it, campWork)
     avoidClear(e,'drops');
     if(e.prevTask){e.task=e.prevTask;e.prevTask=null;}
     else {
@@ -3718,6 +3736,91 @@ function updateFollowOrder(e){
   }
 }
 
+// A unit changes hands (converted; a scenario's Change Ownership): its orders and work go, and so does whatever its old
+// side had set on it — and whatever its new side was doing to it.
+function changeUnitOwner(u, team){
+  u.team=team; u.possessed=false;
+  issueOrder(u,null); clearUnitPath(u);
+  u.target=null; u.task=null; u.prevTask=null; u.savedTask=null; u.buildTarget=null; u.buildQueue=[]; u.gatherX=-1; u.gatherY=-1;
+  u.explicitAttack=false; u.explicitReseed=false; u.retreatUntil=0; u.groupSpeed=undefined; u.defendX=u.x; u.defendY=u.y;
+  if(u.castT)u.castT=0;
+  for(const g of entities){
+    if(g.target===u.id&&sameSide(g.team,team)&&g!==u){ g.target=null; g.explicitAttack=false; clearUnitPath(g); }
+    const o=g.order; if(!o||o.id!==u.id||sameSide(g.team,team))continue;
+    if(o.kind==='escort')issueOrder(g,{kind:'guard',x:Math.round(u.x),y:Math.round(u.y)}); else if(o.kind==='follow'){ issueOrder(g,null); clearUnitPath(g); }
+  }
+  dropFromSelection(u.id);
+  refreshPopulationCounts();
+}
+
+// A wizard sent to convert (order 'convert'): walks to within wizardCastReach and holds his magic on it, e.castT ticks
+// so far; it gets clear of him, and he starts over. Done, it is his side's, and he gathers his power (e.recharge).
+function wizardConvert(e){
+  const t=entitiesById.get(e.order.id), casting=(e.castT||0)>0;
+  if(!canConvert(e,t)||e.recharge>0||!entityVisibleToTeam(t,e.team)){ issueOrder(e,null); clearUnitPath(e); e.castT=0; e.healId=null; retryClear(e,RETRY.CONVERT); return; }
+  if(dist(e,t)>wizardCastReach(e.team)+(casting?1.5:0)){
+    e.castT=0; e.healId=null;
+    if(!retryReady(e,RETRY.CONVERT))return;
+    pathUnitTo(e,Math.round(t.x),Math.round(t.y));
+    if(e.path.length)retryStamp(e,RETRY.CONVERT,T30(20));
+    else if(retryFail(e,RETRY.CONVERT,T30(30),3))issueOrder(e,null);
+    return;
+  }
+  if(e.path.length)clearUnitPath(e);
+  e.healId=t.id; e.castT=(e.castT||0)+1;
+  if(!casting)onConvertBegun(e,t);
+  if(t.utype==='dragon'){ if(!t.target&&t.awake&&!t.rouse)t.target=e.id; const by=castersOn(e,t);
+    if(by.reduce((n,o)=>n+o.castT,0)>=TAME_POWER){ dragonTame(t,e.team,by.map(o=>o.id)); for(const o of by){ o.castT=0; o.healId=null; o.recharge=wizardRecharge(o.team); issueOrder(o,null); } }
+    return; }
+  if(e.castT<WIZARD_CAST)return;
+  const old=t.team;
+  e.castT=0; e.healId=null; e.recharge=wizardRecharge(e.team); issueOrder(e,null);
+  changeUnitOwner(t,e.team);
+  spawnParticles(t.x,t.y,'#c98bff',14,0.06,2.2); spawnParticles(t.x,t.y,teamColor(e.team),10,0.05,2);
+  if(window.playSound)window.playSound('convert',t.x,t.y);
+  if(!window.__resim){ const n=UNITS[t.utype].name;
+    if(old===myTeam)showMsg(`Your ${n} has been turned against you!`); else if(e.team===myTeam)showMsg(`The ${n} is yours!`); }
+  checkKnockout(old,t.utype==='villager');
+}
+// The one under the magic turns on the wizard, as on anyone who strikes it; its owner is warned.
+function onConvertBegun(w,t){
+  if(t.utype==='dragon'){ if(!t.awake)t.target=w.id; return; }   // (it wakes)
+  t.lastHitTick=tick;
+  if(shouldRetaliate(t,w)){ if(t.utype==='villager')stashVillagerTask(t); t.target=w.id; t.task=null; clearUnitPath(t); }
+  if(t.team===myTeam&&!window.__resim){ showMsg(`An enemy Wizard is turning your ${UNITS[t.utype].name}!`); if(window.playSound)window.playSound('alert'); }
+}
+
+// A wizard heals from where it stands (e.healId; atkCooldown its clock): the one its order names, walked up to first —
+// done, the order ends — else the nearest wounded in reach. One with no order goes to a wounded one in sight.
+function updateWizard(e){
+  if(e.recharge>0)e.recharge--;
+  if(e.order&&e.order.kind==='convert'){ wizardConvert(e); return; }
+  e.castT=0;
+  const o=e.order&&e.order.kind==='heal'?e.order:null;
+  let t=entitiesById.get(o?o.id:e.healId);
+  if(!canHeal(e,t))t=null;
+  if(o){
+    if(!t){ issueOrder(e,null); clearUnitPath(e); retryClear(e,RETRY.HEAL); }
+    else if(dist(e,t)>WIZARD_REACH){
+      e.healId=null;
+      if(!retryReady(e,RETRY.HEAL))return;
+      pathUnitTo(e,Math.round(t.x),Math.round(t.y));
+      if(e.path.length)retryStamp(e,RETRY.HEAL,T30(20));
+      else if(retryFail(e,RETRY.HEAL,T30(30),3)){ issueOrder(e,null); retryStamp(e,RETRY.HEAL,T30(300)); }   // (no way to it: left be a while)
+      return;
+    } else if(e.path.length)clearUnitPath(e);
+  }
+  if(e.path.length||e.task){ e.healId=null; return; }
+  if(t&&dist(e,t)>WIZARD_REACH+0.5)t=null;   // (a little slack: it steps about at the edge of reach)
+  if(!t&&(tick+e.id)%ACQUIRE_STAGGER===0){
+    const goes=!e.order&&!e.possessed&&retryReady(e,RETRY.HEAL);
+    t=closestUnitNear(e,goes?WIZARD_SIGHT:WIZARD_REACH,u=>canHeal(e,u));
+    if(t&&dist(e,t)>WIZARD_REACH){ issueOrder(e,{kind:'heal',id:t.id}); t=null; }
+  }
+  e.healId=t?t.id:null;
+  if(t&&!e.atkCooldown){ t.hp=Math.min(t.maxHp,t.hp+1); e.atkCooldown=WIZARD_HEAL_EVERY; }
+}
+
   // Multi-leg pathing: if the current task/target-free move order only got a
   // partial route last time (far-off destination, blocked by obstacles, etc.),
   // automatically continue toward the original goal once the current leg ends,
@@ -3879,6 +3982,8 @@ function updateUnit(e){
   if(e.utype==='tradecart'){
     updateTradeCart(e);
   }
+
+  if(e.utype==='wizard')updateWizard(e);
 
   dropPathIfInPosition(e);
   if(e.idleFarm!=null&&(e.task||e.target||e.order||e.path.length>0))e.idleFarm=null; // any new job ends the wait
@@ -4172,19 +4277,23 @@ function handleDeath(e,killerTeam){
   // no buildings and no units (sheep don't count, they change hands).
   // …and the knockout: a team that loses its last Town Center with no villager left to build another — or its last
   // villager with no Town Center to train one — is out. (Only on those deaths: a scenario's army-only team stands.)
-  if(isPlayerTeam(e.team)){
+  checkKnockout(e.team,e.btype==='TC'||e.utype==='villager');
+}
+// (core: what the team lost was a Town Center or a villager)
+function checkKnockout(team,core){
+  if(isPlayerTeam(team)){
     for(let t=0;t<NUM_TEAMS;t++){
       if(!defeatedTeams[t]&&teamEliminated(t))defeatedTeams[t]=true;
     }
-    if(!defeatedTeams[e.team]&&(e.btype==='TC'||e.utype==='villager')&&!teamHasTC(e.team,null,true)&&!teamCanRebuild(e.team)){
-      defeatedTeams[e.team]=true;
+    if(!defeatedTeams[team]&&core&&!teamHasTC(team,null,true)&&!teamCanRebuild(team)){
+      defeatedTeams[team]=true;
       // (knocked out with an ally standing, its soldiers fight on beside it: checkAllianceVictory ends the match only when
       // the whole side is out — no Town Center and no villagers on any of its teams)
       if(!window.__resim){
         let allyAlive=false;
-        for(let t=0;t<NUM_TEAMS;t++)if(t!==e.team&&sameSide(t,e.team)&&!defeatedTeams[t])allyAlive=true;
-        if(e.team===localHumanTeam)showMsg(allyAlive?'Your town is lost: you are defeated! Your soldiers can still fight beside your ally.':'Your town is lost: you are defeated!');
-        else if(sameSide(e.team,localHumanTeam))showMsg('Your ally has been knocked out!');
+        for(let t=0;t<NUM_TEAMS;t++)if(t!==team&&sameSide(t,team)&&!defeatedTeams[t])allyAlive=true;
+        if(team===localHumanTeam)showMsg(allyAlive?'Your town is lost: you are defeated! Your soldiers can still fight beside your ally.':'Your town is lost: you are defeated!');
+        else if(sameSide(team,localHumanTeam))showMsg('Your ally has been knocked out!');
       }
     }
     checkAllianceVictory();

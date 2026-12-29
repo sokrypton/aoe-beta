@@ -1393,6 +1393,36 @@ function pageSuite() {
       assertEq(JSON.stringify(r.ids), JSON.stringify(r.ab), 'undo restores BOTH previously selected units');
     });
 
+    await tapT('wizard: a tap on a wounded friend heals him; on a sound one, picks him', async () => {
+      const pts = await page.evaluate(tapStage(`
+        const w=createUnit('wizard',28,28,0), hurt=createUnit('militia',31,29,0), sound=createUnit('militia',34,30,0);
+        hurt.hp=5; selected=[w]; window.__cmds.length=0; window.__wz=[w.id,hurt.id,sound.id];
+        window.__pts=(scr)=>({ h: scr(31.2,29.2), s: scr(34.2,30.2) });`));
+      const r = await page.evaluate(`(()=>{
+        handleTap(${pts.h.x}, ${pts.h.y}, false);
+        const cmd = JSON.stringify(window.__cmds), w = entitiesById.get(window.__wz[0]);
+        selected=[w]; handleTap(${pts.s.x}, ${pts.s.y}, false);
+        return { cmd, hurt: window.__wz[1], sound: window.__wz[2], picked: selected.map(s=>s.id).join() };
+      })()`);
+      if (!r.cmd.includes('"followId":' + r.hurt)) throw new Error('no heal order sent: ' + r.cmd);
+      assertEq(r.picked, String(r.sound), 'a sound friend is selected');
+    });
+
+    await tapT('wizard: a tap on an enemy sends him to convert it; the cursor says so', async () => {
+      const pts = await page.evaluate(tapStage(`
+        const w=createUnit('wizard',28,28,0), foe=createUnit('militia',32,29,1);
+        selected=[w]; window.__cmds.length=0; window.__wz=[w.id,foe.id];
+        window.__pts=(scr)=>({ f: scr(32.2,29.2) });`));
+      const r = await page.evaluate(`(()=>{
+        const w = entitiesById.get(window.__wz[0]), ready = hoverActionAt(${pts.f.x}, ${pts.f.y});
+        w.recharge = 9; const spent = hoverActionAt(${pts.f.x}, ${pts.f.y}); w.recharge = 0;
+        handleTap(${pts.f.x}, ${pts.f.y}, false);
+        const cmd = window.__cmds.find(c => c.targetId === window.__wz[1]); if (cmd) execCommand(cmd, 0);
+        return { ready, spent, sent: !!cmd, order: w.order && w.order.kind };
+      })()`);
+      assertEq(JSON.stringify(r), JSON.stringify({ ready: 'convert', spent: 'none', sent: true, order: 'convert' }), 'tap on an enemy');
+    });
+
     await tapT('undo: a new match does not inherit the previous one\'s undo', async () => {
       const r = await page.evaluate(tapStage(`
         const a=createUnit('militia',28,28,0), b=createUnit('militia',31,29,0);

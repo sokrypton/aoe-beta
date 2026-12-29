@@ -25,11 +25,13 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `lockstep.js` | lockstep netcode: command scheduling, snapshot ring, rollback, resync/rejoin |
 | `net.js` / `net-sync.js` / `lobby.js` | PeerJS host-relay star, seat/token identity, lobby config |
 | `determinism.js` | `simChecksum` / `detEntityHash` — the desync tripwire |
-| `save.js` | save format **v14** (RLE map, derived `occupied`, RLE explored grids, scenario script + state, AI scripts, barracks guard, Fish Traps) |
+| `save.js` | save format **v15** (RLE map, derived `occupied`, RLE explored grids, scenario script + state, AI scripts, barracks guard, Fish Traps) |
 | `loop.js` | the per-tick `update()` orchestrator |
 | `init.js` | boot, menus, match start paths |
 | `render*.js`, `ui.js`, `audio.js` | viewer-only (never read by the sim) |
 | `render-dragon.js`, `render-seadragon.js` | the dragons: one pose and one shape each (`dragonAnim` → `dragonShape`), which the 2D art and the 3D model (`pov3d.js`) both draw — change a dragon's look here, never in one view |
+| `render-wizard.js`, `render-monastery.js` | the Wizard's shape, colours and poses (both views draw from them) and the Monastery's layout + 2D drawing; its 3D model is `MODELS.MONASTERY` (`pov3d.js`) |
+| `render-camps.js` | the Lumber and Mining Camps' looks (axe / bow saw; gold / stone by the nearest ore, `campLook`): shapes (`campThings`), motion (`campPose`) and the 2D drawing; the 3D builds the same shapes (`camp3`, `pov3d.js`) |
 | `HORSE`, `horseGait`, `horseFall`, `HORSE_BONES` (`render-units.js`) | the cavalry horse for both views: its shape, gaits, fall and bones — `artHorseRig2D` paints them, `pov3d.js`'s `artHorseKit` builds them |
 | `lab-shell.js`, `lab2d.js`, `lab3d.js` | the animation lab (`lab.html`): its panel, its 2D and 3D views — see `tools/README.md` |
 | `pov3d.js` | Eye View / character mode: three.js — unit billboards of the 2D art; buildings and resources (trees, ore, berries) as simple 3D models; steering goes through `autopilot`/`possess` commands |

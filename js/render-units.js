@@ -3,6 +3,7 @@
 const ART_TURN = { scout: 0.16, knight: 0.14, tradecart: 0.075, ram: 0.06, trebuchet: 0.05 }, ART_TURN_FOOT = 0.26, ART_TURN_Q = 32, artTurns = new Map();
 function artTurn(e, want = e.dir !== undefined ? e.dir : e.utype === 'ram' || e.utype === 'trebuchet' || e.utype === 'tradecart' ? 7 : 0){
   if (!UNITS[e.utype]) return want;
+  if (e.utype === 'villager') { const S = vil2DState.get(e.id); if (S && S.face != null) want = S.face; }   // (turned to its work, whoever asks: its shadow too — two wants a frame and the first won)
   if (e.utype === 'sheep' || e.utype === 'bear') { const s = (e.utype === 'sheep' ? sheep2DState : bear2D).get(e.id); return s && s.hd !== undefined ? s.hd / Math.PI * 4 : want; }   // (they ease their own: the shadow keeps under them)
   const now = (tick + (typeof accumulator === 'undefined' ? 0 : Math.max(0, Math.min(1, accumulator / timeStep)))) * 30 / TPS, s = artTurns.get(e.id), w = want * Math.PI / 4; if (!s) { artTurns.set(e.id, { h: w, at: now }); return want; }
   const dt = now - s.at, d = Math.atan2(Math.sin(w - s.h), Math.cos(w - s.h)), r = (ART_TURN[e.utype] || ART_TURN_FOOT) * Math.max(0.35, Math.min(1, Math.abs(d) / 0.6)); s.at = now;
@@ -231,7 +232,7 @@ function drawCorpse(c){
     // under the body: the villager rig falls backward; a thrown rider lies where he landed (drawPerson2D), not under his horse
     const Pd = projKit((c.dir || 0) * Math.PI / 4).P, at = (rider ? Pd(-0.8 + 0.25 * HORSE_TILE, 0, -0.72 * HORSE_TILE - 13)
       : c.utype === 'bear' ? Pd(0, 0, -0.38 * HORSE_TILE)                                                           // (rolled a body-height onto its side)
-      : c.utype === 'villager' || FOOT_SOLDIERS.has(c.utype) ? Pd(-12, 0, 0) : [0, 0]).map(v => v * UNIT_SCALE);   // (under his back: he falls backward)
+      : isFootUnit(c.utype) ? Pd(-12, 0, 0) : [0, 0]).map(v => v * UNIT_SCALE);   // (under his back: he falls backward)
     let dry = Math.max(0, Math.min(1, (age - 8000) / 8000));
     let poolA = 0.7 * Math.min(1, bp * 3) * (1 - dry * 0.55);
     X.fillStyle = 'rgba(' + Math.round(120 - 40*dry) + ', ' + Math.round(25*dry) + ', ' + Math.round(10*dry) + ', ' + poolA.toFixed(3) + ')';
@@ -535,7 +536,7 @@ const CART_RECENTER = 13.5 * 1.32;                                              
 const cartRot = (p, ax, a) => { const c = Math.cos(a), s = Math.sin(a), [x, y, z] = p;   // three's rotation about one axis
   return ax === 'x' ? [x, y * c - z * s, y * s + z * c] : ax === 'y' ? [x * c + z * s, y, -x * s + z * c] : [x * c - y * s, x * s + y * c, z]; };
 const addV = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const shadeHex = (hex, f) => { const n = parseInt(hex.slice(1), 16); return '#' + [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(v * f).toString(16).padStart(2, '0')).join(''); };
+const shadeHex = (hex, f) => { const n = parseInt(hex.slice(1), 16); return '#' + [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.min(255, Math.round(v * f)).toString(16).padStart(2, '0')).join(''); };
 // a box [x0,x1]×[y0,y1]×[z0,z1] through m: one outlined hull, its visible faces filled on it (the top lit, the sides by
 // which way they turn: top > left > right), sorted as one piece by its centre
 function box2D(k, m, col, top, x0, y0, z0, x1, y1, z1, bias = 0){
@@ -2075,15 +2076,29 @@ const GRIP_OUT = 3.6;
 const VIL_RATE = { split: 0.021, chop: 0.022, saw: 0.034, mine: 0.021, build: 0.03, repair: 0.034, farm: 0.019, plow: 0.03, forage: 0.019, butcher: 0.036, fight: 0.042, idle: 0.0085 };
 // a work cycle's phase on the clock clk (authored ticks: pov3d's aTick, the 2D's animTick), each villager offset
 const villagerWorkPhase = (e, k, clk) => { const r = clk * VIL_RATE[k] + e.id * 0.37; return ((r % 1) + 1) % 1; };
-// The axe lands as the chop's phase wraps (as the 3D's updateTreeHits): chips off the bark, and the tree it bit jolts
-// (treeHits2D: tile → the blow's art time and the side it leans to; drawTreeEntity shakes it). Viewer-only.
-const _chopPh2D = new Map(), treeHits2D = new Map();
-function chopBlow2D(e, t){
-  const last = _chopPh2D.get(e.id); _chopPh2D.set(e.id, t);
-  if (last == null || t >= last || window._maskDraw || !(e.gatherX >= 0)) return;
+// A blow on a tree lands as the work's phase wraps, both views. treeBlows: tile → when (the art's clock), which way (ang on
+// the ground, side on screen) and whose. A standing tree shakes (drawTreeEntity; pov3d's updateTreeHits), a saw's stroke
+// as a blow already dying down; a felled one jumps where it lies (treeKnock). Viewer-only.
+const treeBlows = new Map(), _blowPh2D = new Map(), SAW_SOFT = 3 * Math.PI / 26;   // (a whole swing on: it starts from rest)
+function treeBlow(e, kind){
   const dx = e.gatherX - e.x, dy = e.gatherY - e.y;
-  treeHits2D.set(e.gatherX + ',' + e.gatherY, { at: artNow(), side: (dx - dy) >= 0 ? 1 : -1 });   // (away from the chopper, on screen)
-  spawnParticles(e.gatherX + 0.5 - dx * 0.25, e.gatherY + 0.5 - dy * 0.25, '#c9a15e', 5, 0.035, 1.6);
+  treeBlows.set(e.gatherX + ',' + e.gatherY, { at: artNow() - (kind === 'saw' ? SAW_SOFT * 1000 : 0), ang: Math.atan2(dy, dx), side: dx - dy >= 0 ? 1 : -1, by: e.id });
+}
+// seconds since a tree's last blow (9: none, or a clock begun again)
+function treeBlowAge(key){ const b = treeBlows.get(key), t = b ? (artNow() - b.at) / 1000 : 9; return t < 0 ? 9 : t; }
+// how far a blow has a felled tree up off its stump (rad, about its cut end): two or three hops, dying down
+function treeKnock(key){ const t = treeBlowAge(key); return t < 0.75 ? 0.13 * Math.exp(-4.5 * t) * Math.abs(Math.sin(4 * Math.PI * t)) : 0; }
+function chopBlow2D(e, t, kind){
+  const last = _blowPh2D.get(e.id); _blowPh2D.set(e.id, { t, kind });
+  if (!last || last.kind !== kind || t >= last.t || window._maskDraw || !(e.gatherX >= 0)) return;
+  treeBlow(e, kind); if (kind === 'saw') return;
+  const x = e.gatherX, y = e.gatherY, split = kind === 'split', n0 = particles.length;
+  spawnParticles(...treeWork(e, kind).at, '#d8b98a', 5, 0.05, 0.5); for (let i = n0; i < particles.length; i++) particles[i].z += TREE_STUMP_H;
+  // leaves shaken out of its crown (lying, that is off to screen right)
+  const [hue, L] = TREE_GREENS[treeShade(x, y)], k = treeSize(x, y), at = split ? 0.5 * k : 0;
+  for (let i = 0; i < 3; i++) { const r = () => cosmeticRandom() - 0.5, a = 0.7 * k * r(), life = randInt(30, 42);
+    particles.push({ type: 'leaf', x: x + at + a, y: y - at - a, z: (split ? 0.9 : 1.15 + 0.5 * cosmeticRandom()) * k, vx: 0.012 * r(), vy: 0.012 * r(), vz: split ? 0.03 : 0, gravity: 0.0022, drag: 0.98,
+      spin: 6 * r(), vspin: 0.3 * r(), life, maxLife: life, size: 2.4, color: `hsl(${hue - 12},56%,${Math.round(L * 135)}%)` }); }
 }
 const WALK_TILES = { walk: 0.62, carry: 0.62, barrow: 0.66, plow: 0.5, flee: 1.0 }; // ground covered per stride cycle
 
@@ -2095,8 +2110,9 @@ const CHOP_R = 8.6;
 // The lower fist sits ON the handle, a fist's width below the upper one toward
 // the butt (dir: world-style, y up; art y runs down).
 const onHandle = (grip, dir, d = 2.2) => { const L = Math.hypot(...dir); return [grip[0] - dir[0] / L * d, grip[1] + dir[1] / L * d, grip[2] - dir[2] / L * d]; };
-function chopYaw(t){ // 70% slow wind-up to 140°, 30% fast strike round to −20°
-  return t < 0.7 ? -20 + 160 * (1 - Math.cos(Math.PI * t / 0.7)) / 2 : 140 - 160 * Math.pow((t - 0.7) / 0.3, 1.6);
+const BITE = 0.14;   // the blade stays in the wood this much of the cycle, then is drawn out
+function chopYaw(t){ // the bite, a slow wind-up to 140°, 30% fast strike round to −20°
+  return t < 0.7 ? -20 + 160 * easeC((t - BITE) / (0.7 - BITE)) : 140 - 160 * Math.pow((t - 0.7) / 0.3, 1.6);
 }
 // The whole body chops: feet planted apart, lead foot forward; the torso
 // winds back toward the tool side (weight on the back foot, leaning back),
@@ -2106,8 +2122,8 @@ function chopYaw(t){ // 70% slow wind-up to 140°, 30% fast strike round to −2
 function chopPose(t){
   const f = chopYaw(t) * Math.PI / 180, c = Math.cos(f), s = Math.sin(f);
   const wind = Math.max(0, s), strike = t >= 0.7 ? (t - 0.7) / 0.3 : 0;
-  const y = -8 - 2.2 * wind;                                                              // raised a little in the wind-up
-  const grip = [CHOP_R * c, y, CHOP_R * s], dir = [c, -0.18 + 0.7 * wind, s], low = onHandle(grip, dir);
+  const y = -5.4 - 4.8 * wind;                                                            // raised in the wind-up; the blow at the tree's break (TREE_STUMP_H)
+  const grip = [CHOP_R * c, y, CHOP_R * s], dir = [c, -0.35 + 0.87 * wind, s], low = onHandle(grip, dir);
   const yaw = -0.85 * Math.max(-0.35, Math.min(2.45, f));                                // a big twist with the swing (+z side = back)
   const lean = -0.16 * wind + 0.26 * Math.sin(Math.PI * Math.min(1, strike * 1.2));
   const dip = 1.1 * Math.max(0, Math.sin(Math.PI * (strike - 0.55) / 0.45));
@@ -2124,8 +2140,8 @@ function chopPose(t){
 // back over the head — down to the blow ahead; the body arches back as it's
 // raised and bends into the blow with a knee dip. θ: the hands' arc angle,
 // φ: the handle's (it leads the arc by `cock` at the top, `lead` at the blow).
-function overheadPose(t, { top, low, R, cock, lead, split = 0.6 }){
-  const raise = t < split ? easeC(t / split) : 1 - Math.pow((t - split) / (1 - split), 1.7), strike = t >= split ? (t - split) / (1 - split) : 0;
+function overheadPose(t, { top, low, R, cock, lead, split = 0.6, bite = 0 }){
+  const raise = t < split ? easeC((t - bite) / (split - bite)) : 1 - Math.pow((t - split) / (1 - split), 1.7), strike = t >= split ? (t - split) / (1 - split) : 0;
   const th = (low + (top - low) * raise) * Math.PI / 180, ph = th + (lead + (cock - lead) * raise) * Math.PI / 180;
   const d = [Math.cos(ph), Math.sin(ph), 0], grip = [1.5 + R * Math.cos(th), -9.5 - R * Math.sin(th), 0];
   const butt = [grip[0] - d[0] * 2.2, grip[1] + d[1] * 2.2, 0];
@@ -2134,7 +2150,7 @@ function overheadPose(t, { top, low, R, cock, lead, split = 0.6 }){
     torso: { yaw: 0, lean, dip: 1.4 * Math.max(0, Math.sin(Math.PI * (strike - 0.5) / 0.5)) }, headYaw: 0, feet: [[1.8, 0], [-1.4, 0]] };
 }
 const minePose = t => overheadPose(t, { top: 74, low: -26, R: 6.8, cock: 40, lead: -12 });   // the point driven down into the rock
-const splitPose = t => overheadPose(t, { top: 70, low: -30, R: 10, cock: 40, lead: -14 });  // a felled trunk: the axe brought straight down onto it
+const splitPose = t => overheadPose(t, { top: 70, low: 6, R: 10, cock: 40, lead: -8, bite: BITE });  // a felled trunk: the axe brought straight down into it, at the height it lies
 const buildPose = t => overheadPose(t, { top: 62, low: -8, R: 7.4, cock: 34, lead: 8, split: 0.55 }); // the handle level at the blow: the face lands flat on the post
 // Scythe: the blade always points the same way — toward the cutting side,
 // square to the snath (it never flips). It mows on one stroke only, swept
@@ -2151,11 +2167,11 @@ function mowPose(t){
 // the waist SAW_X ahead, teeth into the bark, the frame tipped back toward
 // the villager (SAW_TIP from flat, so the arch clears his body) — stroked side
 // to side along the blade, both hands on the middle of the bow.
-const SAW_X = 14.5, SAW_Z = 12.2, SAW_Y = -6, SAW_TIP = 1.35; // the saw's near end at z = SAW_Z − 4 (art px)
+const SAW_X = 14.5, SAW_Z = 12.2, SAW_Y = -2.4, SAW_TIP = 1.35; // the saw's near end at z = SAW_Z − 4 (art px)
 function sawPose(t){ const off = 3 * Math.sin(2 * Math.PI * t);
   // both fists round the frame's top bar (bowSaw: 6.5px above the blade), either side of its middle
   const bow = 6.4, bx = SAW_X - Math.sin(SAW_TIP) * bow, by = SAW_Y - Math.cos(SAW_TIP) * bow;
-  return { off, hands: [[bx, by, SAW_Z - 12.7 - off], [bx, by, SAW_Z - 10.3 - off]], torso: { yaw: 0.1 * off - 0.15, lean: 0.2, dip: 0.5 }, feet: [[1.6, 0], [-1.2, 0]] }; }
+  return { off, hands: [[bx, by, SAW_Z - 12.7 - off], [bx, by, SAW_Z - 10.3 - off]], torso: { yaw: 0.1 * off - 0.15, lean: 0.32, dip: 0.9 }, feet: [[1.6, 0], [-1.2, 0]] }; }
 // forage: one hand at a time reaches into the bush, plucks (a small tug) and
 // drops the berry into the other, cupped at the belly; the hands trade each pick.
 const FORAGE_REACH = [[9.4, -4.6, -2.4], [9.8, -6.8, 2.6]];
@@ -2249,18 +2265,30 @@ function butcherPose(t){
 const WALL_X = 10.5, REP_HIT = [5.6, -4.5, 6.2], REP_UP = [1.6, -14, 9.5];
 // Where each job's target sits from the villager at the blow (tiles: [ahead, across]) — its tool's head at impact on
 // the shared poses (as toolHead lays a tool along its dir from the grip): both views step a worker in by it so the
-// tool meets the trunk, the rock, the post. A tree's target is its trunk's centre: the axe's edge meets its bark.
+// tool meets the trunk, the rock, the post. (a tree's: treeWork)
 let WORK_REACH = null;
 function villagerWorkReach(){
   if (WORK_REACH) return WORK_REACH;
-  const U = UNIT_SCALE / (HALF_TW * Math.SQRT2), TRUNK = 2.2 / (HALF_TW * Math.SQRT2) * 1.35;   // art px → tiles; the 3D tree's trunk radius
+  const U = UNIT_SCALE / (HALF_TW * Math.SQRT2);   // art px → tiles
   const head = (pose, lx, ly) => { const P = pose(0.9999), dl = Math.hypot(...P.dir), d = P.dir.map(v => v / dl), ed = P.edge[0] * d[0] + P.edge[1] * d[1] + P.edge[2] * d[2];
     let e = P.edge.map((v, i) => v - d[i] * ed); const el = Math.hypot(...e) || 1; e = e.map(v => v / el);
     const k = GRIP_OUT + 13 * 0.55 + ly; return [(P.grip[0] + d[0] * k + e[0] * lx) * U, (P.grip[2] + d[2] * k + e[2] * lx) * U]; };
-  const n = Math.hypot(-0.34, -0.94), chop = head(chopPose, 5, -1.5), mine = head(minePose, 4.6, -1.4);
-  return WORK_REACH = { chop: [chop[0] - 0.34 / n * TRUNK * 1.05, chop[1] - 0.94 / n * TRUNK * 1.05], saw: [(SAW_X + 0.6) * U + TRUNK * 0.9, (SAW_Z - 11.5) * U],
+  const mine = head(minePose, 4.6, -1.4);
+  return WORK_REACH = { chop: head(chopPose, 5, -1.5), saw: [(SAW_X + 0.6) * U, (SAW_Z - 11.5) * U],
     mine: [mine[0] + 0.17, mine[1]], split: head(splitPose, 5, -1.5), forage: [FORAGE_REACH[1][0] * U + 0.16, 0], butcher: [10 * U + 0.52, 0],
     build: head(buildPose, 3.75, 0), repair: [WALL_X * U, 0] };
+}
+// A villager at a tree, both views (sim coords): at — where its blade goes in; hd — its heading; W — where that is in its
+// own frame. A standing trunk is cut from where it stands, the blade in to half its thickness; a felled one across its bare
+// part, between the cut end and the crown, from whichever side it is on.
+function treeWork(e, kind){
+  const x = e.gatherX, y = e.gatherY; if (!(x >= 0) || (kind !== 'chop' && kind !== 'saw' && kind !== 'split')) return null;
+  const h = n => tileHash(x, y, n), tx = x + (h(1) - 0.5) * 0.2, ty = y + (h(2) - 0.5) * 0.2, R = villagerWorkReach()[kind], q = Math.SQRT1_2;   // (its nudge off the grid: drawTreeEntity)
+  if (kind === 'split') { const dx = e.x - tx, dy = e.y - ty, a = (dx - dy) * q, b = (dx + dy) * q, side = b < -0.01 ? -1 : 1;   // (a: along the fall; b: toward the viewer)
+    const f = Math.max(-1.3, Math.min(0.6, Math.atan2(a, Math.abs(b)))), s = Math.max(-0.12, Math.min(0.08, a * 0.12)), u = -Math.sin(f), v = -side * Math.cos(f);
+    return { at: [tx + s * q, ty - s * q], hd: Math.atan2((v - u) * q, (v + u) * q), W: R }; }
+  const r = TREE_TRUNK_R * treeSize(x, y) * (0.9 + h(4) * 0.2) * 0.45, n = kind === 'saw' ? [1, 0] : [-0.342, -0.94];   // (n: the way the edge goes in, chopPose's −20°)
+  return { at: [tx, ty], hd: Math.atan2(ty - e.y, tx - e.x), W: [R[0] + n[0] * r, R[1] + n[1] * r] };
 }
 function repairPose(t){
   const w = t < 0.6 ? easeC(t / 0.6) : 1 - Math.pow((t - 0.6) / 0.4, 1.6);        // 1 = wound up over the shoulder
@@ -2348,7 +2376,6 @@ function villagerAction(e, stride, clk){
     if (e.carrying > 0 && !farmWalk && (e.path.length > 0 || e.task === 'return' || !e.task)) { const end = e.path[e.path.length - 1];
       const haul = end && e.gatherX >= 0 && Math.hypot(end.x - e.gatherX, end.y - e.gatherY) >= BARROW_HAUL;
       kind = up('wheelbarrow') && haul ? 'barrow' : 'carry'; opt.load = villagerLoad(e); }
-    else if (farmWalk && up('heavy_plow')) kind = 'plow';
     else if (isRetreatingUnit(e)) kind = 'flee';
     else if (VIL_TOOL[e.task]) opt.tool = VIL_TOOL[e.task];
     if (kind === 'barrow' && !(e.carrying > 0)) opt.load = null;
@@ -2366,13 +2393,12 @@ function villagerAction(e, stride, clk){
     if (e.task === 'chop') { const felled = e.gatherX >= 0 && map[e.gatherY] && map[e.gatherY][e.gatherX].res <= 60; // a cut tree lies felled: split the trunk on the ground
       kind = felled ? 'split' : up('bow_saw') ? 'saw' : 'chop'; opt.up = { double: up('double_bit_axe') }; }
     else if (e.task === 'mine_gold' || e.task === 'mine_stone') { kind = 'mine'; opt.up = { bright: e.task === 'mine_gold' && up('gold_mining') }; }
-    else if (e.task === 'build') kind = bt && bt.complete ? 'repair' : 'build';
-    else if (e.task === 'farm') { kind = up('heavy_plow') ? 'plow' : 'farm'; opt.up = { bright: up('horse_collar') }; }
+    else if (e.task === 'build') kind = bt && bt.complete ? 'repair' : bt && bt.btype === 'FARM' && up('heavy_plow') ? 'plow' : 'build';   // (the plow is for planting: a farm is reaped with the scythe)
+    else if (e.task === 'farm') { kind = 'farm'; opt.up = { bright: up('horse_collar') }; }
     else if (e.task === 'forage') kind = 'forage';
     else if (!e.task && e.target) { const tg = entitiesById.get(e.target); kind = tg && tg.utype === 'sheep_carcass' ? 'butcher' : 'fight'; }
   } else if (e.carrying > 0) { opt.load = villagerLoad(e); return { kind: 'carry', t: 0.25, opt }; } // waiting with a load
   const t = villagerWorkPhase(e, kind, clk);
-  if (kind === 'chop') chopBlow2D(e, t);
   return { kind, t, opt };
 }
 // death (drawCorpse's staged sequence, in the round), by age in ms: struck —
@@ -2544,6 +2570,7 @@ const soldierGear = e => e.__civ ? { ...soldierEquip('archer', 0, 0, 0, false), 
 // the swing over and over. stride: tiles walked, clk: the idle clock (authored ticks). Viewer-only.
 const SOLDIER_STRIDE = { walk: 0.62, gallop: 1.3 };
 function soldierAction(e, stride, clk){
+  if (e.utype === 'wizard') return wizardAction(e, stride, clk);
   const ut = e.utype, opt = { unit: ut, eq: soldierGear(e) }, cav = ut === 'scout' || ut === 'knight';
   const rof = (UNITS[ut] && UNITS[ut].rof) || T30(60), cd = e.atkCooldown || 0;
   // (__animAttack: the gallery / lab preview swings on its own clock, no target)
@@ -2567,10 +2594,13 @@ const ROOF_SIDES = [[[0, 1], v => [v, 0.86]], [[1, 0], v => [0.86, v]], [[0, -1]
 const roofCrews = new WeakMap();
 // below this health the 3D keep's walls break (pov3d buildingDamage: walls from 55%): the crew shoots from the ground inside it
 const ROOF_CREW_HP = 0.55;
-function roofFloor(e){ const mid = (e.w || 4) / 2, rim = mid * (1 - 38 / 48) / 2; return { x0: e.x - 0.5 + rim, y0: e.y - 0.5 + rim, w: mid - 2 * rim }; }
+// A tower's: one lookout on its open top, for all inside (the count by its flag)
+const TOWER_REST = [[0.56, 0.56]];
+function roofFloor(e){ if (isTowerBtype(e.btype)) return { x0: e.x - 0.3, y0: e.y - 0.3, w: 0.6 };
+  const mid = (e.w || 4) / 2, rim = mid * (1 - 38 / 48) / 2; return { x0: e.x - 0.5 + rim, y0: e.y - 0.5 + rim, w: mid - 2 * rim }; }
 function roofCrew(e){
   let R = roofCrews.get(e); if (!R) roofCrews.set(e, R = { figs: [], cdLast: null, firedAt: null, aim: null, at: animTick, volley: -1, shot: 0 });
-  const n = e.complete && e.garrison ? Math.min(e.garrison.length, ROOF_REST.length) : 0, cd = e.atkCooldown || 0, reload = BUILDING_RELOAD;
+  const n = e.complete && e.garrison ? Math.min(e.garrison.length, (isTowerBtype(e.btype) ? TOWER_REST : ROOF_REST).length) : 0, cd = e.atkCooldown || 0, reload = BUILDING_RELOAD;
   if (cd > T30(6) && (R.cdLast == null || cd > R.cdLast)) R.firedAt = tick;
   R.cdLast = cd;
   R.down = e.hp < e.maxHp * ROOF_CREW_HP;
@@ -2578,8 +2608,9 @@ function roofCrew(e){
   if (R.firing) for (const p of projectiles) if (p.attackerId === e.id) { R.aim = [p.tx, p.ty]; break; }
   const F = roofFloor(e), cx = F.x0 + F.w / 2, cy = F.y0 + F.w / 2, dt = Math.max(0, Math.min(10, animTick - R.at)); R.at = animTick;
   // where each stands: at rest its own spot; shooting, the parapets that face the mark, the best first, four a side
-  let slots = ROOF_REST;
-  if (R.firing && R.aim) { const ax = R.aim[0] - cx, ay = R.aim[1] - cy, l = Math.hypot(ax, ay) || 1;
+  let slots = isTowerBtype(e.btype) ? TOWER_REST : ROOF_REST;
+  if (isTowerBtype(e.btype)) { if (R.firing && R.aim) { const a = Math.atan2(R.aim[1] - cy, R.aim[0] - cx); slots = [[0.5 + 0.2 * Math.cos(a), 0.5 + 0.2 * Math.sin(a)]]; } }   // (at the side facing its mark)
+  else if (R.firing && R.aim) { const ax = R.aim[0] - cx, ay = R.aim[1] - cy, l = Math.hypot(ax, ay) || 1;
     const sides = ROOF_SIDES.map(sd => ({ sd, d: (sd[0][0] * ax + sd[0][1] * ay) / l })).sort((a, b) => b.d - a.d);
     slots = []; for (const { sd } of sides.slice(0, 2)) for (const v of [0.38, 0.62, 0.15, 0.85]) slots.push(sd[1](v));
     const [a, b] = [sides[0].sd[0], sides[1].sd[0]], cu = a[0] || b[0], cv = a[1] || b[1];   // the ninth: a step behind the corner
@@ -2601,7 +2632,7 @@ function roofCrew(e){
 const roofShots = new WeakMap();
 function roofShot(p){
   if (roofShots.has(p)) return roofShots.get(p);
-  const b = entitiesById.get(p.attackerId), R = b && b.btype === 'TC' && roofCrews.get(b);
+  const b = entitiesById.get(p.attackerId), R = b && (b.btype === 'TC' || isTowerBtype(b.btype) && !(roofCrews.get(b) || {}).down) && roofCrews.get(b);
   let S = null;
   // a Castle's: its tower crew in turn, at the bow (CASTLE_TOP up, the bow 19 above the feet)
   const Y = b && b.btype === 'CASTLE' && castleYards.get(b), up = Y && animTick - Y.at <= 2 ? Y.list.filter(f => f.top) : [];
@@ -2610,7 +2641,7 @@ function roofShot(p){
   // (only a crew that is there and being drawn — emptied, it shoots as the sim's)
   else if (R && R.figs.length && b.garrison && b.garrison.length && animTick - R.at <= 2) { if (R.volley !== tick) { R.volley = tick; R.shot = 0; }
     const f = R.figs[R.shot++ % R.figs.length], k = (b.w || 4) / 3;
-    S = { x: f.x, y: f.y, h: R.down ? 0 : 55 * k, inside: R.down }; }   // (the keep floor 55×k up)
+    S = { x: f.x, y: f.y, h: isTowerBtype(b.btype) ? towerFloor(b) : R.down ? 0 : 55 * k, inside: R.down }; }   // (the keep floor 55×k up)
   roofShots.set(p, S); return S;
 }
 // ---- A Castle's garrison (both views; viewer-only, from the sim's garrison, reload and arrows) ----
@@ -2618,15 +2649,17 @@ function roofShot(p){
 // loosing its volleys from there; the rest stroll in the courtyard between the curtain walls and the keep. Each is in
 // its place from the moment it goes in (the sim parks it mid-footprint at once); one moved up to a tower climbs its
 // stair from the yard corner at its foot. Coords: tiles from the footprint's corner (CASTLE_PARTS' u, v);
-// its sim tile is e.x - 0.5 + u. A tower top's floor: its crown's top, CASTLE_TOP art px up.
-const YARD_LO = 1.15, YARD_HI = 2.85, CASTLE_TOP = 51;
-const YARD_SPOTS = [[YARD_LO, YARD_LO], [YARD_HI, YARD_LO], [YARD_HI, YARD_HI], [YARD_LO, YARD_HI], [1.25, 3.25], [2.75, 3.25]];
-for (const t of [1.3, 1.7, 2.3, 2.7]) YARD_SPOTS.push([t, 0.75], [3.25, t], [0.75, t], [t, 3.25]);
-// the tower tops' posts: [u, v] of its tile corner, the post beside its middle, facing out (hd), the yard corner below
+// its sim tile is e.x - 0.5 + u. A tower top's floor: CASTLE_TOP art px up (CASTLE_TOWER's, js/render-buildings.js).
+const YARD_LO = 1.15, YARD_HI = 2.85, CASTLE_TOP = 48;
+// Where they stand in the yard, the best seen first (the 2D's view: the keep hides its middle, the near walls their
+// feet): along the back walls toward the yard's two side corners, one before those, last behind the keep and under the near walls
+const YARD_SPOTS = [[0.95, 2.45], [0.95, 1.95], [1.45, 2.5], [0.95, 2.85], [0.95, 1.45], [1.4, 2.95]].flatMap(([u, v]) => [[u, v], [v, u]]).concat([[1, 1], [1.45, 1.45], [2.9, 1.9], [1.9, 2.9], [2.9, 2.4], [2.4, 2.9], [2.85, 2.85], [2.5, 2.5]]);   // (one for each of a full garrison)
+// the tower tops' posts: [u, v] of its tile corner, the two side by side as the 2D sees them,
+// each facing out (hd; on a side tower the inner one looks out along the near wall, not at the other's back), the yard corner below
 const CASTLE_TOWERS = [[3, 3], [0, 3], [3, 0], [0, 0]].map(([tu, tv]) => { const du = tu ? 1 : -1, dv = tv ? 1 : -1, k = 0.2 / Math.SQRT2;
   return { tu, tv, foot: [tu ? YARD_HI : YARD_LO, tv ? YARD_HI : YARD_LO], hd: Math.atan2(dv, du),
-    posts: [[tu + 0.5 - dv * k, tv + 0.5 + du * k], [tu + 0.5 + dv * k, tv + 0.5 - du * k]] }; });
-const CASTLE_POSTS = CASTLE_TOWERS.flatMap((T, t) => T.posts.map(p => ({ t, at: p })));
+    posts: [-1, 1].map(s => ({ at: [tu + 0.5 + s * k, tv + 0.5 - s * k], hd: du === dv || s === du ? Math.atan2(dv, du) : du > 0 ? 0 : Math.PI / 2 })) }; });
+const CASTLE_POSTS = CASTLE_TOWERS.flatMap((T, t) => T.posts.map(p => ({ t, ...p })));
 const YARD_CLIMB = T30(45);   // (up the tower's stair: out of sight)
 // A loop round the square [lo, hi]²: the point s along it, and the nearest point's s
 function loopAt(s, lo, hi){ const n = hi - lo, L = 4 * n; s = ((s % L) + L) % L; const k = Math.min(3, Math.floor(s / n)), d = s - k * n;
@@ -2644,6 +2677,7 @@ function loopRoute(P, Q, lo, hi){
   out.push(loopAt(b, lo, hi), Q); return out;
 }
 const yardHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const yardFacing = f => Math.atan2(3.2 - f.v, 3.2 - f.u) + (yardHash(f.id, f.n + 7) - 0.5) * 1.4;   // (toward the yard's front, each a little its own way)
 const castleYards = new WeakMap();
 const CASTLE_TOPS_HP = 0.55;
 function castleYard(e){
@@ -2660,7 +2694,7 @@ function castleYard(e){
   const G = e.complete && e.garrison ? e.garrison : [], live = new Set(G);
   for (const id of [...Y.figs.keys()]) if (!live.has(id)) { const f = Y.figs.get(id); if (f.post != null) Y.posts[f.post] = null; Y.figs.delete(id); }   // (out: the sim sets it outside at once; the gate lifts after it)
   const taken = new Set(); for (const f of Y.figs.values()) if (f.post == null) taken.add(f.spot);
-  const freeSpot = (id, k) => { const n = YARD_SPOTS.length; let i = Math.floor(yardHash(id, k) * n); for (let j = 0; j < n && taken.has(i); j++) i = (i + 1) % n; return i; };
+  const freeSpot = (id, k) => { const n = Math.min(YARD_SPOTS.length, taken.size + 2); let i = Math.floor(yardHash(id, k) * n); for (let j = 0; j < n && taken.has(i); j++) i = (i + 1) % n; return i; };
   const toPost = (f, k) => { Y.posts[k] = f.id; f.post = k; taken.delete(f.spot); f.spot = -1; };
   // (its towers broken down — below CASTLE_TOPS_HP the damaged model's walls are coming down: pov3d's buildingDamage —
   // nobody stands up them: those up there are at the foot of their tower, in the yard)
@@ -2673,15 +2707,15 @@ function castleYard(e){
     const k = towersUp ? Y.posts.indexOf(null) : -1;
     if (k >= 0) toPost(f, k); else { f.spot = freeSpot(id, 0); taken.add(f.spot); }
     const Q = f.post != null ? CASTLE_TOWERS[CASTLE_POSTS[k].t].foot : YARD_SPOTS[f.spot];
-    if (f.post != null) { f.top = true; [f.u, f.v] = CASTLE_POSTS[k].at; f.hd = CASTLE_TOWERS[CASTLE_POSTS[k].t].hd; } else { [f.u, f.v] = Q; f.hd = Math.atan2(2 - Q[1], 2 - Q[0]); }
+    if (f.post != null) { f.top = true; [f.u, f.v] = CASTLE_POSTS[k].at; f.hd = CASTLE_POSTS[k].hd; } else { [f.u, f.v] = Q; f.hd = yardFacing(f); }
     Y.figs.set(id, f);
   }
   // a post left empty: the first in the yard goes up to it
   for (let k = 0; towersUp && k < Y.posts.length; k++) if (Y.posts[k] == null) { const f = G.map(id => Y.figs.get(id)).find(f => f && f.post == null); if (!f) break;
     toPost(f, k); f.route = loopRoute([f.u, f.v], CASTLE_TOWERS[CASTLE_POSTS[k].t].foot, YARD_LO, YARD_HI); }
   for (const f of Y.figs.values()) {
-    if (f.top) { const T = CASTLE_TOWERS[CASTLE_POSTS[f.post].t]; f.moving = false;
-      f.hd = Y.firing && Y.aim ? Math.atan2(Y.aim[1] - f.v, Y.aim[0] - f.u) : T.hd; continue; }
+    if (f.top) { f.moving = false;
+      f.hd = Y.firing && Y.aim ? Math.atan2(Y.aim[1] - f.v, Y.aim[0] - f.u) : CASTLE_POSTS[f.post].hd; continue; }
     if (f.climb > 0) { if ((f.climb -= dt) <= 0) { f.top = true; [f.u, f.v] = CASTLE_POSTS[f.post].at; } continue; }
     let step = 0.03 * dt;   // (0.9 tiles a second, the roof crew's)
     while (step > 0 && f.route.length) {
@@ -2693,7 +2727,7 @@ function castleYard(e){
     f.moving = f.route.length > 0;
     if (f.moving) { f.faced = false; continue; }
     if (f.post != null) { f.climb = YARD_CLIMB; continue; }   // (at the tower's foot: up its stair)
-    if (!f.faced) { f.hd = Math.atan2(2 - f.v, 2 - f.u) + (yardHash(f.id, f.n + 7) - 0.5) * 2; f.faced = true; }   // (into the yard, each a little its own way)
+    if (!f.faced) { f.hd = yardFacing(f); f.faced = true; }
     if ((f.wait -= dt) > 0) continue;
     // done standing about: off to another free spot along the walls
     taken.delete(f.spot); f.n++; f.spot = freeSpot(f.id, f.n); taken.add(f.spot);
@@ -2865,12 +2899,9 @@ const PERSON_STEPS = 24, personCache = new Map(), PERSON_CACHE = isMobile ? 2000
 // Unlimited outside render() (gallery, labs, the 3D view's billboards).
 let poseBuildBudget = Infinity;
 // The point a villager works on (pov3d's workTarget, in sim coords — a tile's centre at its integer): a resource
-// tile's centre, the nearest point along a felled trunk, a carcass, the nearest point of a building's footprint
+// tile's centre (a tree: treeWork), a carcass, the nearest point of a building's footprint
 function villagerWorkTarget(e, kind){
-  if ((kind === 'chop' || kind === 'saw' || kind === 'mine' || kind === 'forage') && e.gatherX >= 0) return [e.gatherX, e.gatherY];
-  if (kind === 'split' && e.gatherX >= 0) { // along the fallen trunk (it falls toward +x −y: screen right)
-    const L = TREE_TRUNK_H * 0.7, dx = Math.SQRT1_2, dy = -Math.SQRT1_2, u = Math.max(0.15, Math.min(1, ((e.x - e.gatherX) * dx + (e.y - e.gatherY) * dy) / L));
-    return [e.gatherX + dx * L * u, e.gatherY + dy * L * u]; }
+  if ((kind === 'mine' || kind === 'forage') && e.gatherX >= 0) return [e.gatherX, e.gatherY];
   const foot = b => [Math.max(b.x - 0.5, Math.min(b.x + (b.w || 1) - 0.5, e.x)), Math.max(b.y - 0.5, Math.min(b.y + (b.h || 1) - 0.5, e.y))];
   if (kind === 'butcher') { const t = entitiesById.get(e.target); if (t) return t.type === 'building' ? foot(t) : [t.x, t.y]; }
   if ((kind === 'build' || kind === 'repair') && e.buildTarget) { const b = entitiesById.get(e.buildTarget); if (b) return foot(b); }
@@ -2880,12 +2911,31 @@ function villagerWorkTarget(e, kind){
 // it — as far as the sim lets it stand off, ≤ 1.6 tiles from its sim spot; off its spot, it walks there (legs and
 // all, at WALK_IN), else it rides its sim spot. Viewer-only state on S. Returns { act, hd } or null (its own dir).
 const WALK_IN = 0.9;   // tiles per game-second a villager steps to its work spot at (a walk)
+// A farm being planted with the Heavy Plow, both views: up one furrow and down the next (along x, as they're drawn), back
+// along the headland and round again, at a walk. S: the figure's drawn state (its place on the round); from: where it's
+// drawn, sim tiles → { x, y, hd, t }, or null: nothing to plow.
+const PLOW_PACE = 0.6;   // tiles a game-second
+function plowSpot(e, S, from, dt){
+  const b = entitiesById.get(e.buildTarget); if (!b || e.possessed) return null;   // (a steered one stays where its player put it)
+  const R = Array.from({ length: 4 }, (_, i) => { const y = b.y - 0.25 + i * 0.5, x = i % 2 ? [b.x + 1, b.x] : [b.x, b.x + 1]; return [[x[0], y], [x[1], y]]; }).flat();
+  let P = S.plow; if (!P || P.id !== b.id) { P = S.plow = { id: b.id, i: e.id % 4 * 2, walked: 0, hd: 0 }; }   // (each starts on a furrow of its own)
+  let { x, y } = from, left = PLOW_PACE * dt;
+  while (left > 1e-9) { const q = R[P.i], dx = q[0] - x, dy = q[1] - y, d = Math.hypot(dx, dy), s = Math.min(d, left);
+    if (d > 1e-6) { P.hd = Math.atan2(dy, dx); x += dx / d * s; y += dy / d * s; P.walked += s; left -= s; }
+    if (d - s < 1e-6) P.i = (P.i + 1) % R.length; }
+  return { x, y, hd: P.hd, t: (P.walked / WALK_TILES.plow) % 1 };
+}
 function villagerWorkSpot(e, act, S){
   const dt = window._maskDraw ? 0 : simDt(S, 'wt');   // (game seconds: the walk-in keeps the sim's pace)
-  const W = villagerWorkReach()[act.kind], T = W && villagerWorkTarget(e, act.kind), mv = isDrawnMoving(e);
+  const tree = treeWork(e, act.kind), W = tree ? tree.W : villagerWorkReach()[act.kind], T = tree ? tree.at : W && villagerWorkTarget(e, act.kind), mv = isDrawnMoving(e);
+  // (off its spot by the crowd's scatter, and, at a tree, by the 5 art px figures stand under theirs: taken back, so the
+  // blade meets the bark. S.low: how far back that sets it — render.js sorts by where it stands)
+  const { ox: jx, oy: jy } = getUnitGroupOffset(e.id), low = jy + (tree ? 5 * UNIT_SCALE : 0), bx = T ? (low / HALF_TH + jx / HALF_TW) / 2 : 0, by = T ? (low / HALF_TH - jx / HALF_TW) / 2 : 0; S.low = bx + by;
   let tx = e.x, ty = e.y, hd = null;
   const prx = S.prx ?? e.x, pry = S.pry ?? e.y; if (!window._maskDraw) { S.prx = e.x; S.pry = e.y; } // (its true spot last frame)
-  if (T) { const ph = Math.atan2(T[1] - e.y, T[0] - e.x), c = Math.cos(ph), sn = Math.sin(ph), px = T[0] - (W[0] * c - W[1] * sn), py = T[1] - (W[0] * sn + W[1] * c);
+  if (act.kind === 'plow') { const q = plowSpot(e, S, { x: S.wx ?? e.x, y: S.wy ?? e.y }, dt); if (q) { S.wx = q.x; S.wy = q.y; return { act: { ...act, t: q.t }, hd: q.hd }; } }
+  S.plow = null;
+  if (T) { const ph = tree ? tree.hd : Math.atan2(T[1] - e.y, T[0] - e.x), c = Math.cos(ph), sn = Math.sin(ph), px = T[0] - (W[0] * c - W[1] * sn) - bx, py = T[1] - (W[0] * sn + W[1] * c) - by;
     if ((px - e.x) ** 2 + (py - e.y) ** 2 < 1.6 * 1.6) { tx = px; ty = py; }
     if (!mv || !e.path.length) hd = ph; } // (a step into its place, path-less — a press — is a sidestep: it keeps facing its work)
   if (S.wx == null || (S.wx - tx) ** 2 + (S.wy - ty) ** 2 > 4) { S.wx = tx; S.wy = ty; return hd == null ? null : { act, hd }; }
@@ -2967,26 +3017,29 @@ function drawPerson2D(e){
   if (!window._maskDraw) S.stride += Math.hypot(...walkedSince(S, e));
   // a corpse (drawCorpse sets __deathAge): the staged death, the whole body going over backward about a pivot behind the
   // heels (fall, as the 3D's)
-  // a soldier (soldierAction, SOLDIER_POSE) or a villager (villagerAction, VIL2D_POSE): one body, its gear by unit
-  const soldier = e.utype !== 'villager', eq = soldier ? { ...soldierGear(e), pitch: ARROW_PITCH_2D } : null, dying = e.__deathAge != null;
+  // a soldier (soldierAction, SOLDIER_POSE), a villager (villagerAction, VIL2D_POSE) or a wizard (mk: js/render-wizard.js): one body, its gear by unit
+  const mk = e.utype === 'wizard', soldier = e.utype !== 'villager' && !mk, eq = soldier ? { ...soldierGear(e), pitch: ARROW_PITCH_2D } : null, dying = e.__deathAge != null;
   // (__act: a figure that isn't a unit — a barracks' yard guard — says what it does outright)
-  let act = dying ? { kind: 'die', t: 0, opt: {} } : e.__act ? e.__act : soldier ? soldierAction(e, S.stride, animTick) : villagerAction(e, S.stride, animTick);
+  let act = dying ? { kind: 'die', t: 0, opt: {} } : e.__act ? e.__act : mk ? wizardAction(e, S.stride, animTick) : soldier ? soldierAction(e, S.stride, animTick) : villagerAction(e, S.stride, animTick);
   // a villager at work (pov3d's): turned to what it works on and stepped in so its tool meets it (villagerWorkReach) —
   // walking there, and back out after, rather than popping; drawn there (S.wx/S.wy, its drawn spot), facing it
-  let hd = (e.dir || 0) * Math.PI / 4;
+  let hd = (e.dir || 0) * Math.PI / 4, worked = false;
   // a bowman loosing faces its mark (its arrows fly there from the bow: projEnds), not the nearest of the 8 ways
   const mark = e.utype === 'archer' && !eq.civ && act.kind === 'attack' && e.target != null ? entitiesById.get(e.target) : null;
   if (mark) { const c = mark.type === 'building' ? centerOf(mark) : mark; if (c.x !== e.x || c.y !== e.y) hd = Math.atan2(c.y - e.y, c.x - e.x); }
   // (__ride: a figure something carries — a fishing ship's crew — drawn exactly where it's put, never easing into a work spot of its own)
-  if (!soldier && !dying && !e.__ride) { const spot = villagerWorkSpot(e, act, S); if (spot) { act = spot.act; hd = spot.hd; } }
+  if (!soldier && !mk && !dying && !e.__ride) { const spot = villagerWorkSpot(e, act, S); if (spot) { act = spot.act; hd = spot.hd; worked = true; }
+    if (act.kind === 'chop' || act.kind === 'saw' || act.kind === 'split') chopBlow2D(e, act.t, act.kind); }
+  if (soldier || mk) S.wx = S.wy = null;   // (no work spot: one kept from when it was a villager, down in a Castle's yard, would put it off its post)
   // (at a drop-off: the throw, on the sim's hold there, turned to the building; let go, the load flies on by itself)
-  const tp = !soldier && !dying && !e.__ride && !e.__act ? dropThrowPhase(e) : null;
+  const tp = !soldier && !mk && !dying && !e.__ride && !e.__act ? dropThrowPhase(e) : null;
   if (tp == null) S.throw = null;
   else { if (!S.throw) { const b = dropThrowAt(e); if (b) S.throw = { b, load: villagerLoad(e) }; }
     if (S.throw) { const b = S.throw.b, x = S.wx ?? e.x, y = S.wy ?? e.y, c = footprintCenter(b), D = Math.hypot(c.x - x, c.y - y);
       act = { kind: 'drop', t: (1 + (PERSON_STEPS - 2) * tp) / PERSON_STEPS, opt: { load: S.throw.load } }; hd = Math.atan2(c.y - y, c.x - x);
       if (!S.throw.flew && !window._maskDraw && dropThrowT(tp) >= DROP_REL) { S.throw.flew = true; S.fly = { t0: artNow(), x, y, h: hd, load: S.throw.load, dist: Math.min(D, edgeDistToBuilding(x, y, b) + 0.6) }; } } }
   S.push = act.kind === 'barrow' || act.kind === 'plow';   // (its shadow: drawUnitShadow)
+  S.face = !soldier && !mk && !dying && !e.__ride && !e.__act && (worked || tp != null) ? hd / Math.PI * 4 : null;
   if (!dying && !e.__ride && !e.__act) hd = artTurn(e, hd / Math.PI * 4) * Math.PI / 4;
   // (phases snap to PERSON_STEPS a cycle: each pose is built once and cached — the 3D's pose cache, in 2D)
   if (!dying) { act.t = (Math.round(act.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; if (act.legs) act.legs.t = (Math.round(act.legs.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; }
@@ -3012,10 +3065,11 @@ function drawPerson2D(e){
   const sameBuild = !dying && !horse && !act.legs && (!soldier || !!act.opt.eq);
   if (sameBuild && !openTally) { const k = tkey + '@' + Math.round(act.t * PERSON_STEPS) % PERSON_STEPS, b = tallyBuilt.get(k);
     if (b && b.tc === teamColor(e.team)) { tallyBuilt.delete(k); if (b.settle) settleOrder(b.nodes, loop); return b.parts.sort((p, q) => p.d - q.d); } }
-  const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : act.kind === 'row' ? t => rowPose(t, false, !!act.opt.aft) : VIL2D_POSE[act.kind];
+  const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : act.kind === 'row' ? t => rowPose(t, false, !!act.opt.aft) : mk ? WIZARD_POSE[act.kind] : VIL2D_POSE[act.kind];
   const o = pose(act.t), laden = act.opt.load && (act.kind === 'carry' || o.laden), tool = !soldier && (VIL2D_TOOL[act.kind] || (act.kind === 'walk' && act.opt.tool)), up = act.opt.up || {};
   if (act.kind === 'walk' && tool) o.hands = [o.hands[0], VIL_SHOULDER];              // a work tool on the shoulder, the other arm swinging
-  const kit = soldier && !eq.civ, C = HUMAN_COL, dress = !kit && !!e.female, tc = teamColor(e.team), bob = o.bob || 0, TAU = Math.PI * 2;
+  if (mk && dying) o.feet = wizFallFeet(o);
+  const kit = soldier && !eq.civ, C = HUMAN_COL, dress = !kit && (!!e.female || mk), tc = teamColor(e.team), bob = o.bob || 0, TAU = Math.PI * 2;
   const { P, depth, faces, view, parts, add, blob, tube } = projKit(hq * Math.PI / 32);
   const fall = o.fall || 0, cf = Math.cos(fall), sf = Math.sin(fall);
   const rX = horse ? -0.8 : cast ? -0.8 + cast.at[0] * HORSE_TILE : 0, rZ = cast ? cast.at[2] * HORSE_TILE : 0;
@@ -3058,14 +3112,15 @@ function drawPerson2D(e){
   const SKIN_SHADE = 'rgba(60,20,20,0.16)';
   const shadeClip = (path, d, grp, w) => add(SHADE, d, () => { X.save(); X.beginPath(); path(); X.clip(); X.beginPath(); X.rect(-200, -200, 400, 400); X.translate(-w, -w * 0.8); path(); X.fill('evenodd'); X.restore(); X.beginPath(); }, grp, false);
   // torso / dress
-
-  if (dress) { const rings = []; for (let i = 0; i + 1 < VIL_DRESS.length; i++) { const [r0, y0] = VIL_DRESS[i], [r1, y1] = VIL_DRESS[i + 1], n = Math.max(1, Math.ceil(Math.abs(y1 - y0) / 0.5));
+  let robeOpen = false;   // (a fallen wizard's, its foot toward us: his legs in front of it)
+  if (dress) { const ROBE = mk ? WIZ_ROBE : VIL_DRESS, rings = []; for (let i = 0; i + 1 < ROBE.length; i++) { const [r0, y0] = ROBE[i], [r1, y1] = ROBE[i + 1], n = Math.max(1, Math.ceil(Math.abs(y1 - y0) / 0.5));
       for (let j = 0; j < n; j++) { const u = j / n; rings.push([r0 + (r1 - r0) * u, y0 + (y1 - y0) * u]); } }
     // (a lathe seen from above at an angle: its outline is the hull of its rings — the profile narrows from the hem up —
     // one crisp polygon, not a pile of overlapping ellipses whose soft edges stack up)
     const pts = []; for (const [r, y] of rings) for (let k = 0; k < 24; k++) { const th = k / 24 * TAU; pts.push(P(...mU(r * Math.cos(th), y, r * Math.sin(th)))); }
     const hl = loadHull(pts); bodyOutline = hl; add(tc, BODY, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'body');
     shadeClip(() => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, BODY + 0.001, 'body', 1.8);
+    if (mk) robeOpen = wizRobe2D({ add, P, faces, mU, BODY, tc }, dying);
   } else { const t = blob(tc, mU, 0, -6, 0, 4.6, 5, 4.2, 'body'); t.pt.d = BODY; crescent(t, BODY + 0.001, 'body');
     // armor over the tunic (pov3d's armorMat, the 2D read): SCALE — forge-steel scallop rows over the lower torso, the
     // chest left team colour; CHAIN — steel over the whole torso, finer rows, a faint team wash
@@ -3089,13 +3144,15 @@ function drawPerson2D(e){
   if (horse) for (const z of [-1, 1]) { const r = HORSE.rein, k = HORSE.k, a = [r.crest[0] * k, (5 - r.crest[1] + horse.gait.bob) * k, z * r.crestZ * k], b = K(o.hands[0]);
     const t = tube(HORSE_REIN, quadPts(a, a.map((v, i) => (v + b[i]) / 2 - (i === 1 ? 1.6 * HORSE.slack(horse.gait) : 0)), b), 0.4, 'rein'); t.d = depth(a[0], a[2]) > bodyD ? BODY + 0.004 : LEGS - 1; t.outline = false; }
   // legs (behind the tunic: only what shows below it), knee forward, a boot
-  if (!o.riding) for (const s of [-1, 1]) { const [fx, lift] = (o.feet && o.feet[s > 0 ? 1 : 0]) || [0, 0], z = s * (dress ? 1.9 : 2.2), hipY = (dress ? -2 : -3) + dip;
+  if (!o.riding) for (const s of [-1, 1]) { const LG = robeOpen ? BODY + 0.3 : LEGS, [fx, lift] = (o.feet && o.feet[s > 0 ? 1 : 0]) || [0, 0], z = s * (dress ? 1.9 : 2.2), hipY = robeOpen ? 2.9 : (dress ? -2 : -3) + dip;
     const foot = [fx + 0.5, 3.7 - lift, z], hip = [0, hipY, z], seg = (3.7 - (dress ? -2 : -3)) / 2 * 1.02;
-    const dx = foot[0] - hip[0], dy = foot[1] - hip[1], d = Math.hypot(dx, dy) || 1e-6, h = Math.sqrt(Math.max(0, seg * seg - d * d / 4));
+    const dx = foot[0] - hip[0], dy = foot[1] - hip[1], d = Math.hypot(dx, dy) || 1e-6, h = robeOpen ? 0 : Math.sqrt(Math.max(0, seg * seg - d * d / 4));
     const kn = [(hip[0] + foot[0]) / 2 + dy / d * h, (hip[1] + foot[1]) / 2 - dx / d * h, z];
-    tube(C.leg, quadPts(hip, kn.map((v, i) => 2 * v - (hip[i] + foot[i]) / 2), foot).map(K), dress ? 0.85 : 0.95, 'legs').d = LEGS + 0.01 * depth(foot[0], z);
-    artTube({ P, add }, quadPts(hip, kn.map((v, i) => 2 * v - (hip[i] + foot[i]) / 2), foot).map(K), dress ? 0.85 : 0.95, LEGS + 0.0025 + 0.01 * depth(foot[0], z), 'legs', 0.9);
-    blob(C.boot, mG, fx + 0.6, 3.9 - lift, z, dress ? 1.3 : 1.5, 0.9, dress ? 1 : 1.2, 'legs').pt.d = LEGS + 0.005 + 0.01 * depth(foot[0], z); }
+    tube(C.leg, quadPts(hip, kn.map((v, i) => 2 * v - (hip[i] + foot[i]) / 2), foot).map(K), dress ? 0.85 : 0.95, 'legs').d = LG + 0.01 * depth(foot[0], z);
+    artTube({ P, add }, quadPts(hip, kn.map((v, i) => 2 * v - (hip[i] + foot[i]) / 2), foot).map(K), dress ? 0.85 : 0.95, LG + 0.0025 + 0.01 * depth(foot[0], z), 'legs', 0.9);
+    blob(mk ? WIZ_COL.boot : C.boot, mG, fx + 0.6, 3.9 - lift, z, dress ? 1.3 : 1.5, 0.9, dress ? 1 : 1.2, 'legs').pt.d = LG + 0.005 + 0.01 * depth(foot[0], z);
+    // (over the open robe each leg and boot edged: their outline there is the robe's)
+    if (robeOpen) { const w = 0.55; for (const q of [tube('#000', [hip, foot].map(K), 0.85 + w, 'legs'), blob('#000', mG, fx + 0.6, 3.9 - lift, z, 1.3 + w, 0.9 + w, 1 + w, 'legs').pt]) { q.d = LG - 0.02 + 0.01 * depth(foot[0], z); q.outline = false; } } }
   skip();
   // head; the hair over it; the face — a patch of the head on its front, clipped to the head — over the hair where the
   // front faces us (so hair frames a face head-on, shows behind it in profile, and covers the head from behind); eyes
@@ -3150,6 +3207,9 @@ function drawPerson2D(e){
       if (front > 0) tube(hm[6], [mH(4.2, -16, 0), mH(4.3, -12.5, 0)], 0.7, 'head').d = H0 + 0.5; }           // the nasal, down the face
     if (eq.helmet === 'spiked') tube(hm[6], [mH(-0.3, -18.9, 0), mH(-0.3, -22.3, 0)], [0.9, 0.1], 'head').d = onTop(0.4);
     if (eq.feather) tube(teamColorLight(e.team), quadPts([-1.2, -18.2, 0], [-1.6, -22, 0], [-3.2, -25.4, 0], 5).map(q => mH(...q)), [0.7, 1.1, 1.3, 1.1, 0.7, 0.2], 'head').d = onTop(0.35); // Fletching's plume
+  } else if (mk) {
+    const face = cap => { const f = headFaceOutline(hc, mH, view, cap); if (!f) return; const hp = head.pt.path, fp = f.map(q => P(...q)); add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); loadPoly(fp)(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); };
+    wizHead2D({ add, blob, P, faces, mU, mH, H0, BODY, front, hatUp, onTop, shadeClip, tc, face });
   } else if (dress) {
     // straight long hair (as the 3D): a cap over the crown to a flat fringe at the brow, and a curtain falling straight
     // from it to the shoulders all round, open at the front — the face shows through the opening
@@ -3185,7 +3245,7 @@ function drawPerson2D(e){
     if (face) { const hp = head.pt.path, fp = face.map(q => P(...q));
       add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); X.moveTo(...fp[0]); for (const q of fp.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); }
   }
-  if (!kit) { // the straw hat: the brim, the crown standing on it (seen from below, behind it), a band round its foot
+  if (!kit && !mk) { // the straw hat: the brim, the crown standing on it (seen from below, behind it), a band round its foot
     const hat = laden ? STRAW_HAT_LADEN : STRAW_HAT, ct = Math.cos(hat.tip), st = Math.sin(hat.tip), M = (x, y, z) => mH(x * ct + (y + 14) * st, -14 - x * st + (y + 14) * ct, z);
     const o0 = M(0, -14, 0), above = faces(M(0, -15, 0).map((v, i) => v - o0[i])) > 0, [bR, bY, droop] = hat.brim, [cR, cY] = hat.crown[0];
     const ring = (r, y) => Array.from({ length: 36 }, (_, k) => P(...M(r * Math.cos(k / 36 * TAU), y, r * Math.sin(k / 36 * TAU))));
@@ -3221,6 +3281,7 @@ function drawPerson2D(e){
     const R = (x, h, z) => mG(4.7 + x * 1.25, 5 - h * 1.25 + bob * 0.5, z * 1.25);
     toolFront = nearer(R(12, 5, 0)); rigK = { R }; }
   if (rigK) grips.push(0, 1);
+  if (mk && !dying) { grips.push(1); toolFront = nearer(mG(...o.hands[1])); }
   // the bow saw (pov3d's bowSaw, laid on its side against the trunk, the frame tipped back toward him, stroked along its
   // blade): a point (x along it, u up its frame) → his frame; both fists on the bow
   let sawK = null;
@@ -3266,12 +3327,12 @@ function drawPerson2D(e){
     const handBehind = !nearer(hq) && (overBody(P(...hq)) || depth(hq[0], hq[2]) < bodyD - 0.5);
     const foreL = (upperL === NEAR_ARM || gripFront) && !handBehind ? (hand[1] < -9 && nearer(hq) ? RAISED_ARM : NEAR_ARM) : FAR_ARM;
     const side = s > 0 ? 'R' : 'L', limb = { limb: side, swings: WALKS.has(act.kind) && !grips.includes(s > 0 ? 1 : 0) }; skip();
-    tube(C.skin, arm.slice(0, 5).map(q => mU(...q)), 1.05, 'arm').d = upperL;           // shoulder → elbow
+    tube(mk ? tc : C.skin, arm.slice(0, 5).map(q => mU(...q)), 1.05, 'arm').d = upperL;           // shoulder → elbow
     tube(tc, arm.slice(0, 3).map(q => mU(...q)), 1.45, 'arm').d = upperL + 0.001;      // the puffed sleeve: the arm's first stretch (as the 3D's 0.22)
     artTube({ P, add }, arm.slice(2, 5).map(q => mU(...q)), 1.05, upperL + 0.0005, 'arm', 0.8, null, SKIN_SHADE);
     if (!farGrip) mark('upper' + side, arm.slice(1, 5).map(q => mU(...q)), 1.35, 1.35, limb);
     const shArm = shieldL != null && s === shieldArm, foreD = shArm ? shieldL + (shieldFace ? -0.01 : 0.01) : farGrip ? FAR_SIDE + 0.001 : foreL;   // (the shield arm: inside the shield)
-    { const fa = tube(C.skin, arm.slice(4).map(q => mU(...q)), 1.05, 'arm'); fa.d = foreD; fa.fore = true; artTube({ P, add }, arm.slice(4).map(q => mU(...q)), 1.05, foreD + 0.0005, 'arm', 0.8, null, SKIN_SHADE); parts[parts.length - 1].fore = true; }   // elbow → wrist (fore: the reach of the arm an __armsOnly repaint draws again)
+    { const fa = tube(mk ? tc : C.skin, arm.slice(4).map(q => mU(...q)), mk ? [1.25, 1.35, 1.5, 1.6, 1.7] : 1.05, 'arm'); fa.d = foreD; fa.fore = true; artTube({ P, add }, arm.slice(4).map(q => mU(...q)), 1.05, foreD + 0.0005, 'arm', 0.8, null, SKIN_SHADE); parts[parts.length - 1].fore = true; }   // elbow → wrist (fore: the reach of the arm an __armsOnly repaint draws again)
     if (!farGrip) mark('fore' + side, arm.slice(5).map(q => mU(...q)), 1.05, 1.05, limb);
     // a fist over the handle it grips — but under the tool's head where that head covers it on screen, nearer us (a
     // blow coming down at us hides the fists behind it)
@@ -3285,6 +3346,7 @@ function drawPerson2D(e){
   if (toolK) { TOOLS2D[tool].draw({ ...toolK, d: toolFront ? FRONT_TOOL : BACK_TOOL }); const T = TOOLS2D[tool], knife = tool === 'knife', b = knife ? -1.6 : T.top - (tool === 'scythe' ? 17 : 13), e = knife ? 1.4 : T.top - 1;
     const headParts = parts.splice(marked + 2); mark('tool', steps(toolK.at(b, 0), toolK.at(e, 0), 14), 0.9, 0.7);   // (its handle and the shade on it, the first drawn; then its head)
     parts.push(...headParts); mark('toolhead', knife ? steps(toolK.at(1.4, 0), toolK.at(6.5, 0), 5) : steps(toolK.at(T.top - 0.5, -1), toolK.at(T.top - 0.5, tool === 'scythe' ? 7 : 3), 5), knife ? 0.9 : tool === 'mallet' ? 2.2 : 1.4, tool === 'mallet' ? 2 : 0.7, { over: ['tool'] }); }
+  if (mk) wizStaff2D({ add, tube, P, view, mG, mark, steps }, (dying ? nearer(dropXf(e.__deathAge, WIZ_DROP)([0, 0, 0]).map((v, i) => i === 1 ? 5 - v : v)) : toolFront) ? FRONT_TOOL : BACK_TOOL, dying ? null : o, e.__deathAge);
   if (wK) wK.draw({ tube, add, blob, P, faces, quadPts, mG, tc, eq, d: wL != null ? wL : toolFront ? FRONT_TOOL : BACK_TOOL, nearer, depth: q => depth(q[0], q[2]), mark: wL === FAR_SIDE ? null : mark, steps, layers: { BACK_TOOL, BODY, NEAR_ARM, FRONT_TOOL } });
   skip();
   if (shield) { drawShield2D({ add, blob, P, faces, mG, tc, shieldL }, shield, eq.shield); const { c, n } = shield, ax = [-n[2], 0, n[0]], q = eq.shield === 'round' ? 3.8 : 4.4;
@@ -3311,7 +3373,7 @@ function drawPerson2D(e){
   // Fallen with the head lying beyond the feet (on his back, facing the view): the standing order — legs, body, head —
   // is back to front. The head goes under the body, the legs over it.
   if (dying) { const hq = mH(0, -11, 0), fq = mG(0, 4, 0);
-    if (depth(fq[0], fq[2]) - depth(hq[0], hq[2]) > 2) for (const p of parts) { if (p.d >= HEAD && p.d < RAISED_ARM) p.d -= 160; else if (p.d >= LEGS && p.d < BODY) p.d += 60; } }
+    if (depth(fq[0], fq[2]) - depth(hq[0], hq[2]) > 2) for (const p of parts) { if (p.d >= HEAD && p.d < RAISED_ARM && !(mk && p.grp === 'cape')) p.d -= 160; else if (!mk && p.d >= LEGS && p.d < BODY) p.d += 60; } }
   parts.sort((p, q) => p.d - q.d);
   return parts;
   }
@@ -3563,6 +3625,7 @@ function buildBones2D(c, age){
     paintBones(k, k.ID, HORSE_BONES);
     paintBones(k, (x, y, z) => [lx - z, y, lz + x], HUMAN_BONES); mid = [0, -11.2 * HORSE.k]; }                                // (turned so his head lies toward −z, as he rolled)
   else paintBones(k, k.ID, HUMAN_BONES);
+  if (c.utype === 'wizard') { const q = dropXf(age, WIZ_DROP)([0, 0, 0]); wizStaff2D({ ...k, view: k.view }, k.depth(q[0], q[2]) > k.depth(...mid) ? FRONT_TOOL : BACK_TOOL, null, age); }
   if (soldier) soldierDrops2D(c, soldierGear(c), age, { ...k, tc: teamColor(c.team), nearer: q => k.depth(q[0], q[2]) > k.depth(...mid) });
   return k.parts;
 }
@@ -3827,6 +3890,9 @@ function drawUnit(e){
   } else if(e.target){
     let t = entitiesById.get(e.target);
     if(t) { tx = t.x; ty = t.y; }
+  } else if(e.healId != null){
+    let t = entitiesById.get(e.healId);
+    if(t) { tx = t.x; ty = t.y; }
   } else if(e.buildTarget){
     let t = entitiesById.get(e.buildTarget);
     if(t) { tx = t.x; ty = t.y; }
@@ -3942,6 +4008,8 @@ function drawUnit(e){
     X.fillStyle='#300';X.fillRect(bx-8,hpTop+1,16,3);
     X.fillStyle=e.hp/e.maxHp>0.5?'#0c0':'#c00';X.fillRect(bx-8,hpTop+1,16*e.hp/e.maxHp,3);
   }
+  if(e.castT>0){ const cy=sy-36*UNIT_SCALE;   // (converting: how far along)
+    X.fillStyle='#000';X.fillRect(sx-9,cy,18,5); X.fillStyle='#c98bff';X.fillRect(sx-8,cy+1,16*castShare(e),3); }
   // A loaded ram flies a small team flag + rider count (own team only) so you
   // can see at a glance it's manned — the unit-side echo of the building
   // garrison-count flag (render-buildings.js).
@@ -3969,6 +4037,6 @@ function drawUnit(e){
 // villager's holds its last pose, ~44 KB. A stand-in's (a boat's crew, a yard's guard: ids below 0) stays.
 function sweepDrawStates(gone){
   for (const M of [artTurns, artFaces, vil2DState, horse2DState, sheep2DState, bear2D, cart2DState, treb2DState, dragon2D, seadragon2D, boatTurns, boatWays, boatCatches, bargeRamps, bargeLies,
-    boardSeen, boardHops, ashoreHops, lastStood, hopper2D, _chopPh2D]) for (const id of M.keys()) if (id >= 0 && gone(id)) M.delete(id);
+    boardSeen, boardHops, ashoreHops, lastStood, hopper2D, _blowPh2D, wizCasts]) for (const id of M.keys()) if (id >= 0 && gone(id)) M.delete(id);
   for (const M of [cargo2D, fisher2D]) for (const k of M.keys()) if (gone(Math.floor(k / 16))) M.delete(k);   // (by boat and seat: id × 16 + i)
 }

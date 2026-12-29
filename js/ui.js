@@ -351,6 +351,14 @@ const AGE_ICON_VARIANTS = {
   TC:       {0:'TC-dark', 1:'TC-feudal', 2:'TC-castle'},
   // Watch Tower by age (Feudal+; Dark has none — that's PTOWER). WT- cells.
   TOWER:    {1:'WT-feudal', 2:'WT-castle'},
+  HOUSE:    {1:'HOUSE-feudal', 2:'HOUSE-castle'},
+  MILL:     {1:'MILL-feudal', 2:'MILL-castle'},
+  BARRACKS: {1:'BARRACKS-feudal', 2:'BARRACKS-castle'},
+  DOCK:     {1:'DOCK-feudal', 2:'DOCK-castle'},
+  LCAMP:    {1:'LCAMP-feudal', 2:'LCAMP-feudal'},
+  MCAMP:    {1:'MCAMP-feudal', 2:'MCAMP-feudal'},
+  SWALL:    {2:'SWALL-castle'},
+  SGATE:    {2:'SGATE-castle'},
   // Home button = the current age's Town Center top (keep + flag). Base
   // 'home' cell is the fallback when teamAge is unknown (pre-match).
   home:     {0:'home-dark', 1:'home-feudal', 2:'home-castle'},
@@ -406,7 +414,7 @@ function refreshDragonTimer(){
   if (el._key === key) return; el._key = key;
   el.style.display = d ? '' : 'none'; if (!d) return;
   byId('dragon-timer-text').textContent = UNITS[d.utype].name + '  ' + Math.floor(key / 60) + ':' + String(key % 60).padStart(2, '0');
-  byId('dragon-timer-fill').style.width = Math.min(100, d.rideLeft / DRAGON_RIDE * 100) + '%';
+  byId('dragon-timer-fill').style.width = Math.min(100, d.rideLeft / (d.tamers ? DRAGON_TAME : DRAGON_RIDE) * 100) + '%';
   el.classList.toggle('ending', key <= 10);
 }
 function dragonTimerClick(){ const d = myDragon(); if (!d) return; selected = [d]; jumpCameraToTile(d.x, d.y); }
@@ -613,6 +621,7 @@ function updateUI(){
     if (e.type === 'building' && isGateBtype(e.btype)) currentSelectionDetails += ':gl' + selected.filter(s => s.locked).length;
     // Auto Scout state, so the toggle button label flips the instant it lands.
     if (e.utype === 'villager') currentSelectionDetails += ':tc' + (teamHasTC(myTeam) ? 1 : 0);   // (the build menu offers a Town Center with none standing)
+    if (e.utype === 'wizard') currentSelectionDetails += ':cast' + (e.castT > 0 ? Math.floor(50 * castShare(e)) : '-') + '.' + Math.ceil((e.recharge || 0) / TPS);
     if (isLairBeast(e) && e.rideLeft !== undefined) currentSelectionDetails += ':ride' + dragonRideSeconds(e);
     if (e.type === 'unit' && e.utype === 'scout') currentSelectionDetails += ':as' + selected.filter(s => s.order && s.order.kind === 'scout').length;
     // Stance, so the highlighted stance button moves the instant a set-stance
@@ -991,7 +1000,7 @@ function updateUI(){
         ?'Rebuild the selected palisade tower'+(ids.length>1?'s':'')+' as '+(ids.length>1?'stone Watch Towers.':'a stone Watch Tower.')
         :'Rebuild the selected palisade '+(allGates?'gate'+(ids.length>1?'s':''):'piece'+(ids.length>1?'s':''))+' in stone.')
         +' Salvages the old piece (refund scales with HP); villagers build the new one.';
-      let upIcon=allTowers?iconKey('TOWER'):(allGates?'SGATE':'SWALL'); // age-suffixed WT- cell; no bare TOWER icon
+      let upIcon=iconKey(allTowers?'TOWER':allGates?'SGATE':'SWALL'); // age-suffixed WT- cell; no bare TOWER icon
       let upBtn=document.createElement('div');
       upBtn.className='act-btn'; // building icon has no baked frame → keep the button's own border
       upBtn.dataset.tipType='action';
@@ -1526,6 +1535,9 @@ function updateUI(){
       } else if(e.task==='build') stats.push(`<span class="stat-chip" title="Building">🔨${isClassicUI?' Building':''}</span>`);
       else if(e.task==='garrison') stats.push(`<span class="stat-chip" title="Running to shelter">🏰${isClassicUI?' Sheltering':''}</span>`);
       else if(e.utype==='villager' && !e.task && !e.target && e.path.length===0) stats.push(`<span class="stat-chip" title="Idle">💤${isClassicUI?' Idle':''}</span>`);
+      if(e.utype==='wizard'&&e.team===myTeam) stats.push(e.castT>0?`<span class="stat-chip" title="Converting">🔮${Math.floor(100*castShare(e))}%</span>`
+        :e.recharge>0?`<span class="stat-chip" title="Gathering his power: can convert again when it is back">⏳${Math.ceil(e.recharge/TPS/GAME_SPEED)}s</span>`
+        :`<span class="stat-chip" title="Ready to convert an enemy unit">🔮${isClassicUI?' Ready':''}</span>`);
       // A boat's card is its crew's too: who is aboard and their health (they go down with it)
       if(isNavalUnit(e)) for(const id of (e.garrison||[])){ const u=entitiesById.get(id); if(!u)continue;
         stats.push(`<span class="stat-chip" title="Aboard: ${unitName(u.utype,u.team)}, ${Math.ceil(u.hp)}/${u.maxHp} HP"><span class="res-mini-icon icon-${iconKey(u.utype,u.team)}"></span>${isClassicUI?unitName(u.utype,u.team)+' ':''}${Math.ceil(u.hp)}/${u.maxHp}</span>`); }
@@ -1677,15 +1689,16 @@ function updateUI(){
 
         // Economic Sub-Menu
         // Ordered by importance: pop cap first, then food, then the drop
-        // sites. The Town Center is offered only with none standing: a lost
+        // sites, the two camps side by side. The Town Center is offered only with none standing: a lost
         // one can be built again (placeBuilding holds the one-a-team rule).
         let builds=[
           {type:'HOUSE',label:'House',key:'Q'},
           {type:'FARM',label:'Farm',key:'W'},
           {type:'LCAMP',label:'Lumber Camp',key:'E'},
-          {type:'MILL',label:'Mill',key:'R'},
-          {type:'MCAMP',label:'Mining Camp',key:'T'},
+          {type:'MCAMP',label:'Mining Camp',key:'R'},
+          {type:'MILL',label:'Mill',key:'T'},
           {type:'MARKET',label:'Market',key:'Y'}, // Feudal-gated; hidden until then by the filter below
+          {type:'MONASTERY',label:'Monastery',key:'O'}, // (Castle-gated, likewise)
           {type:'TC',label:'Town Center',key:'U'},
           {type:'DOCK',label:'Dock',key:'I'}
         ].filter(bi=>isUnlocked(myTeam,bi.type)&&(bi.type!=='TC'||!teamHasTC(myTeam))&&(bi.type!=='DOCK'||COAST_BELT>0)); // future-proofed via AGE_REQ; no sea, no Dock
@@ -2118,7 +2131,7 @@ window.selectIdleMilitary = function() {
   window.lastIdleMilIndex++;
   selected = [u];
   jumpCameraToTile(u.x, u.y);
-  if (window.playSound) window.playSound('select_military');
+  if (window.playSound) playSelect(u);
   showMsg('Selected idle soldier');
   updateUI();
 };

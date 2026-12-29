@@ -174,7 +174,7 @@ const AGES = [
 // Minimum age index per unit/building type; absent => available from Dark.
 const AGE_REQ = {
   spearman:1, archer:1, scout:1, knight:2, ram:2, trebuchet:2,
-  TOWER:1, SWALL:1, SGATE:1, CASTLE:2,
+  TOWER:1, SWALL:1, SGATE:1, CASTLE:2, MONASTERY:2, wizard:2,
   MARKET:1, tradecart:1, ferry:1, fishtrap:1, barge:2
 };
 function ageReq(type){ return AGE_REQ[type] || 0; }
@@ -218,7 +218,7 @@ function isSiegeUnit(t){ return t === 'ram' || t === 'trebuchet'; }
 // The riders (cavalry): drawn on a horse (horse2D, riderFig), and never garrisoned in a building (AoE2: only foot units).
 function isMountedUnit(t){ return t === 'scout' || t === 'knight'; }
 // A person on foot — what a ram carries (cavalry, siege and carts don't fit).
-function isFootUnit(t){ return t === 'villager' || t === 'militia' || t === 'spearman' || t === 'archer'; }
+function isFootUnit(t){ return t === 'villager' || t === 'militia' || t === 'spearman' || t === 'archer' || t === 'wizard'; }
 // ---- Building-center helpers: THE two spellings, do not inline them. ----
 // centerOf = the TRUE midpoint (fractional for even footprints — a 4-wide TC
 // centers at +2.0): feeds dist()/vector math. centerTile = the floored center
@@ -370,10 +370,21 @@ const UPGRADES = {
   }},
   // At the Dock: a boat whose Fish Trap runs out lays it again by itself (depleteGatherTile). Ours — AoE2's auto-reseed is a setting.
   net_mending: {age:1, cost:{f:75, w:75}, researchTicks:T30(900), name:'Net Mending', desc:'A boat whose Fish Trap runs out lays it again by itself (100 wood each time)'},
+  // At the Monastery, AoE2's costs, times and effects: Sanctity, Fervor, Illumination, Block Printing.
+  // (max / absolute: a wizard converted from a side that had one is not raised twice)
+  enchanted_robe: {age:2, cost:{g:175}, researchTicks:T30(1800), name:'Enchanted Robe', desc:'Wizards +15 hit points', apply(team){
+    entities.forEach(u => { if (u.team===team && u.utype==='wizard' && u.hp>0) { const more = Math.max(0, wizardMaxHp(true) - u.maxHp); u.maxHp += more; u.hp += more; } });
+  }},
+  swift_boots: {age:2, cost:{g:140}, researchTicks:T30(1500), name:'Swift Boots', desc:'Wizards walk 15% faster', apply(team){
+    entities.forEach(u => { if (u.team===team && u.utype==='wizard' && u.hp>0) u.speed = UNITS.wizard.speed * BOOTS_SPEED; });
+  }},
+  spellbook: {age:2, cost:{g:120}, researchTicks:T30(1950), name:'Spellbook', desc:'Wizards gather their power twice as fast after converting'}, // live: wizardRecharge
+  crystal_orb: {age:2, cost:{g:200}, researchTicks:T30(1650), name:'Crystal Orb', desc:'Wizards convert from 3 tiles further away'}, // live: wizardCastReach
 };
-const SAILS_SPEED = 1.2;
+const SAILS_SPEED = 1.2, BOOTS_SPEED = 1.15;
+function wizardMaxHp(robed){ return UNITS.wizard.hp + (robed ? 15 : 0); }
 // Stable bit index per tech (UPGRADES registry order) — teamTechs is a
-// per-team bitmask of researched cards. 16 techs fit a 32-bit int.
+// per-team bitmask of researched cards. A 32-bit int holds 31.
 const UPGRADE_BITS = {};
 Object.keys(UPGRADES).forEach((k, i) => { UPGRADE_BITS[k] = i; });
 // teamTechs-shaped bitmask for a list of tech keys.
@@ -800,7 +811,7 @@ let GAME_SPEED = 2;
 // behind-a-building outline check in render.js).
 const BLDG_HEIGHTS = {
   TC: 80, BARRACKS: 32, HOUSE: 26, LCAMP: 26, MCAMP: 26,
-  MILL: 32, FARM: 6, TOWER: 58, PTOWER: 48, WALL: 26, GATE: 32, DOCK: 40
+  MILL: 32, FARM: 6, TOWER: 58, PTOWER: 48, WALL: 26, GATE: 32, DOCK: 40, MONASTERY: 60
 };
 // FISH: a school in the sea — a water tile holding food (a fishing ship works it from beside it, as a villager a tree).
 // Codes fit 3 bits (the ground art packs a tile's kind in K & 7).
@@ -917,6 +928,8 @@ const BLDGS={
   // AoE2 Castle (DE): 650 stone, 4800 hp, 11 pierce at range 8, armor 8/11, garrison 20, 200 s; it looses 5 arrows
   // unmanned (baseArrows: the AoE2 castle's default 4 extra), one more per garrisoned archer's worth (maxArrows).
   CASTLE:{name:'Castle',w:4,h:4,hp:4800,cost:{s:650},builds:['knight','trebuchet'],buildTime:T30(6000),range:8,atk:11,baseArrows:5,garrisonCap:20,maxArrows:21,armor:{m:8,p:11},desc:'Fortress: shoots a volley of arrows at nearby enemies and trains Knights and Trebuchets. Garrison units for more arrows. Requires the Castle Age.',icon:'🏯'},
+  // AoE2's Monastery (175 wood, 2100 hp, 40 s, 0/7 armor), 3x3 here: a ribbed hall, its bell in the front wall.
+  MONASTERY:{name:'Monastery',w:3,h:3,hp:2100,cost:{w:175},builds:['wizard'],researches:['enchanted_robe','swift_boots','spellbook','crystal_orb'],buildTime:T30(1200),armor:{m:0,p:7},desc:'Trains Wizards, who heal the wounded and turn enemy units to your side, and researches their upgrades. Requires the Castle Age.',icon:'⛪'},
   MARKET:{name:'Market',w:3,h:3,hp:1800,hpAge:[1800,1800,2100],cost:{w:175},builds:['tradecart'],researches:['guilds'],buildTime:T30(1500),armor:{m:0,p:7},walkable:true,desc:'Trains Trade Carts, trades resources for gold, and researches Guilds. Requires the Feudal Age.',icon:'⚖️'},
   // The Dock (AoE2 DE data: 150W, 1800 HP, 35 s, 0/7 armor, LOS 8): built ON the sea against the shore (onWater:
   // canPlace) by villagers on the land beside it; trains Fishing Ships and banks their catch (navalDrop — a villager
@@ -990,6 +1003,9 @@ const UNITS={
   // crew of its own: empty, it waits as a boat does) till Sails. No pop of its own: its people carry theirs.
   ferry:{name:'Ferry',hp:100,atk:0,range:0,speed:1.26,rof:T30(60),armor:{m:4,p:8},cost:{w:125},trainTime:T30(1380),naval:true,garrisonCap:5,transport:true,desc:'Carries five on foot — people, or sheep — across the water, rowed by those aboard (sailed after Sails). Tap the shore to put them ashore; archers aboard shoot when it stops.',icon:'⛵'},
   barge:{name:'Barge',hp:220,atk:0,range:0,speed:1.05,rof:T30(60),armor:{m:4,p:8},cost:{w:225},trainTime:T30(1800),naval:true,garrisonCap:10,transport:true,desc:'A landing barge under sail: carries anything of the land across the water — horses, carts, rams, trebuchets. Ten places: a trebuchet or a ram takes four, a cart two. It lowers its ramp at the shore: they go aboard and ashore over it, one at a time. Tap the shore to put them ashore.',icon:'⛵'},
+  // AoE2's Monk (100 gold, 30 hp, speed 0.7, 51 s): unarmed; heals its side's wounded (updateWizard, js/logic.js) a hit
+  // point every WIZARD_HEAL_EVERY ticks (2.5 a second), from WIZARD_REACH tiles off; converts an enemy (WIZARD_CAST).
+  wizard:{name:'Wizard',hp:30,atk:0,range:0,speed:0.7,rof:T30(60),armor:{m:0,p:0},cost:{g:100},trainTime:T30(1530),desc:'Unarmed. Heals wounded units nearby. Sent at an enemy unit, he turns it to your side after a few seconds of magic, then must gather his power before the next. Not buildings, engines, carts or boats. Several together can tame the dragon.',icon:'🧙'},
   tradecart:{name:'Trade Cart',hp:70,atk:0,range:0,speed:1.0,rof:T30(60),armor:{m:0,p:0},cost:{w:100,g:50},trainTime:T30(1530),desc:'Earns gold trading between your Market and another player’s. Farther Markets pay more.',icon:'🛒'}
 };
 
@@ -1004,6 +1020,24 @@ function isHarmlessAnimal(u){ return HARMLESS_ANIMALS.has(u.utype); }
 function isWildPredator(u){ return u.utype === 'bear' || u.utype === 'dragon' || u.utype === 'seadragon'; }
 // The map's one great beast (the dragon; on Islands the sea dragon): never killed, only beaten into sleep; never picked a fight with unasked.
 function isLairBeast(u){ return u.utype === 'dragon' || u.utype === 'seadragon'; }
+// What a wizard can heal: a wounded creature of its own side, out in the open — nothing of timber (AoE2: repaired instead).
+const WIZARD_REACH = 4, WIZARD_SIGHT = 7, WIZARD_HEAL_EVERY = T30(12);   // (WIZARD_SIGHT: how far off an idle one goes to help)
+function canHeal(w, u){ return !!u && u !== w && u.type === 'unit' && u.hp > 0 && u.hp < u.maxHp && !u.garrisonedIn && isPlayerTeam(u.team) && sameSide(u.team, w.team)
+  && !isWoodVehicle(u) && !isNavalUnit(u) && !isHarmlessAnimal(u); }
+// Converting (AoE2's Monk: 4-10 s by chance, a 62 s recharge; ours a fixed time): WIZARD_CAST ticks unbroken within
+// wizardCastReach of him, then wizardRecharge before the next.
+const WIZARD_CAST_REACH = 6, WIZARD_CAST = T30(180), WIZARD_RECHARGE = T30(1800);
+function wizardCastReach(team){ return WIZARD_CAST_REACH + (hasUpgrade(team, 'crystal_orb') ? 3 : 0); }
+function wizardRecharge(team){ return hasUpgrade(team, 'spellbook') ? Math.round(WIZARD_RECHARGE / 2) : WIZARD_RECHARGE; }
+// The dragon too, wild and on the ground: the magic of all of a side's wizards on it adds up (castPower) to TAME_POWER —
+// it wakes, and fights them — and it is theirs for DRAGON_TAME (js/wildlife.js), while one of them lives.
+const TAME_POWER = T30(2400);
+function canTame(u){ return u.utype === 'dragon' && u.team === GAIA_TEAM && u.hp > 0 && !u.spent && !dragonAloft(u) && tick >= (u.tameReadyAt || 0); }
+function castersOn(w, t){ return entities.filter(o => o.castT > 0 && o.healId === t.id && sameSide(o.team, w.team)); }
+// How far along a wizard's magic is, 0..1 (his bar and his card)
+function castShare(w){ const t = entitiesById.get(w.healId); return !t ? 0 : Math.min(1, t.utype === 'dragon' ? castersOn(w, t).reduce((n, o) => n + o.castT, 0) / TAME_POWER : w.castT / WIZARD_CAST); }
+function canConvert(w, u){ return !!u && canTame(u) || !!u && u.type === 'unit' && u.hp > 0 && !u.garrisonedIn && isPlayerTeam(u.team) && !sameSide(u.team, w.team)
+  && !isWoodVehicle(u) && !isNavalUnit(u) && !isHarmlessAnimal(u) && !isWildPredator(u); }
 function isWoodVehicle(u){ return WOOD_VEHICLES.has(u.utype); }
 // Afloat: the sea is its ground, the land its wall (tilePassable). A unit, or a walker stand-in ({team, naval}).
 function isNavalUnit(u){ return !!u && (u.naval === true || !!(UNITS[u.utype] && UNITS[u.utype].naval)); }
@@ -1036,11 +1070,11 @@ function boatCrewOf(u){ return isNavalUnit(u) && u.garrison && u.garrison.length
 function boatFishes(u){ const c = boatCrewOf(u); return u.utype === 'fishingship' && !!c && c.utype === 'villager'; }   // (a ferry never: it only carries)
 // A SOLDIER fights on its own initiative — auto-engages, answers a sieged
 // ally's call. Not a villager (works), not an animal (bears run their own
-// leashed aggro), not a vehicle (carts are unarmed; rams strike only what
+// leashed aggro), not a wizard (heals), not a vehicle (carts are unarmed; rams strike only what
 // they're ordered onto), not a boat (those aboard fight from it: a ferry called to a sieged building's defence took
 // a target it could never act on).
 function isSoldierUnit(u){
-  return u.type === 'unit' && !isWorkerUnit(u) && !isWildPredator(u)
+  return u.type === 'unit' && !isWorkerUnit(u) && u.utype !== 'wizard' && !isWildPredator(u)
     && !isHarmlessAnimal(u) && !isWoodVehicle(u) && !isNavalUnit(u);
 }
 // Who may ride inside a ram: soldiers on foot (militia, spearmen, archers) — not villagers (AoE2), not cavalry.
@@ -1093,6 +1127,7 @@ const AI_BASE = {
   marketVil: 10,
   dockVil: 12,              // a Dock once the town has this many villagers (and fish in reach)
   maxFishingShips: 5,
+  wizards: 2,               // healers kept once in the Castle Age (planAIWizards); 0: no Monastery
   navy: 1,                  // its boats in a fight (aiNavy): 0 none; 1 archers aboard a ferry — the shore's defence, a raid by sea; 2 a landing beside its attack's objective too
   ecoRatios: {forage:4,chop:4,mine_gold:4,mine_stone:1},
   farmShare: 4,
@@ -1104,7 +1139,7 @@ const AI_BASE = {
   ageSurgeFactor: 0.6,
 };
 const AI_LEVELS = {
-  easy: { ...AI_BASE, navy:0, aiTimeMult:2, name:'Easy', reactSec:2.5, decisionInterval:T30(300), maxVils:25, attackSize:2, waveCap:5, armyCap:8, armyMax:15, civilianMilitia:4, commitPercent:38, armyPerVil:0.3, attacksVillagers:false, wallRadius:4, wallAge:2, maxTowers:1, ageUpVils:[0,18,24], ageUpTick:[0,T30(21600),T30(63000)] },
+  easy: { ...AI_BASE, navy:0, wizards:1, aiTimeMult:2, name:'Easy', reactSec:2.5, decisionInterval:T30(300), maxVils:25, attackSize:2, waveCap:5, armyCap:8, armyMax:15, civilianMilitia:4, commitPercent:38, armyPerVil:0.3, attacksVillagers:false, wallRadius:4, wallAge:2, maxTowers:1, ageUpVils:[0,18,24], ageUpTick:[0,T30(21600),T30(63000)] },
   standard: { ...AI_BASE, aiTimeMult:1.33, name:'Medium', reactSec:1.5, decisionInterval:T30(180), maxVils:40, attackSize:3, waveCap:8, armyCap:12, commitPercent:56, armyPerVil:0.6, wallRadius:6, wallAge:2, maxTowers:1, ageUpVils:[0,20,28], ageUpTick:[0,T30(12600),T30(27000)] },
   hard: { ...AI_BASE, navy:2, aiTimeMult:1, name:'Hard', reactSec:0.8, decisionInterval:T30(120), maxVils:60, attackSize:4, waveCap:10, armyCap:24, commitPercent:75, armyPerVil:0.9, wallRadius:7, wallAge:2, maxTowers:2, ageUpVils:[0,21,30], ageUpTick:[0,T30(9000),T30(19800)] },
 };
@@ -1803,6 +1838,7 @@ function updateTeamVision(){
       else if (isCrewlessBoat(e)) sight = BOAT_EMPTY_LOS;   // (nobody aboard to look out: just enough that its owner finds it in the fog)
       else if (isLairBeast(e)) sight = 11;   // (ridden: from the air it sees far — and ahead of its own speed)
       else if (e.utype === 'scout') sight = 7;
+      else if (e.utype === 'wizard') sight = wizardCastReach(team) + 2;   // (as AoE2's Monk: range 9, LOS 11 — alone, he sees what he turns)
       else if (e.utype === 'trebuchet') sight = 18;   // (AoC LOS 18: it sees as far as it throws, range 16)
       else sight = 5;
       cx = Math.round(e.x);

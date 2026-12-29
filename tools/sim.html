@@ -36,7 +36,10 @@ window.addEventListener('unhandledrejection', e => window.__errors.push('unhandl
 <script src="../js/iso.js"></script>
 <script src="../js/render-terrain.js"></script>
 <script src="../js/render-buildings.js"></script>
+<script src="../js/render-monastery.js"></script>
+<script src="../js/render-camps.js"></script>
 <script src="../js/render-units.js"></script>
+<script src="../js/render-wizard.js"></script>
 <script src="../js/render-rigs.js"></script>
 <script src="../js/render-dragon.js"></script>
 <script src="../js/render-seadragon.js"></script>
@@ -76,6 +79,7 @@ window.runSimulation = async function(opts){
     ticks: parseInt(opts.ticks || 40000, 10), // 40k @ 20tps = ~33 game-min (was 60k @ 30tps)
     seed: (opts.seed !== undefined && opts.seed !== null && opts.seed !== '') ? parseInt(opts.seed, 10) : null,
     rollback: opts.rollback === true || opts.rollback === '1' || opts.rollback === 1,
+    wizards: opts.wizards == null ? null : +opts.wizards,   // (null: each level's own)
     sidestep: opts.sidestep == null ? null : opts.sidestep === true || opts.sidestep === '1',   // (null: the game's own)
     // bears default ON; 'bears=0'/false disables the wild-bear spawns so a
     // self-play match isn't skewed by one AI's villagers being mauled (lets us
@@ -143,6 +147,7 @@ window.runSimulation = async function(opts){
     window.initAudio = () => {}; // a real AudioContext costs ~0.1s per match
     window.showMsg = () => {};
     window.updateUI = () => {};
+    if (cfg.wizards != null) for (const k in AI_LEVELS) AI_LEVELS[k].wizards = cfg.wizards;
     if (cfg.sidestep != null) WALKER_SIDESTEP = cfg.sidestep;
     DET.enabled = cfg.rollback; DET.strict = true; // Math.random-in-sim tripwire stays on
 
@@ -179,6 +184,7 @@ window.runSimulation = async function(opts){
         mil: units.filter(u => isArmyUnit(u.utype)).length,
         rams: units.filter(u => u.utype === 'ram').length,
         trebs: units.filter(u => u.utype === 'trebuchet').length,
+        wizards: units.filter(u => u.utype === 'wizard').length, monasteries: bldgs.filter(b => b.btype === 'MONASTERY').length,
         castles: entities.filter(b => b.type === 'building' && b.team === t && b.btype === 'CASTLE' && b.hp > 0).map(b => b.complete ? 1 : 0.5).reduce((a, b) => a + b, 0),
         // idleVils EXCLUDES sheltering villagers — a bell-garrisoned villager has
         // no task/target/path and was masquerading as "chronically idle", which

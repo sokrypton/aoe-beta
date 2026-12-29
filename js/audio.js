@@ -47,13 +47,17 @@ let _musicIn = null;
 function musicOut() {
   if (!_musicIn) {
     _musicIn = audioCtx.createGain();
-    const verb = audioCtx.createConvolver(), send = audioCtx.createGain();
-    verb.buffer = hallImpulse(2.8);
+    const send = audioCtx.createGain();
     send.gain.value = 0.34;
     _musicIn.connect(getMaster());
-    _musicIn.connect(send); send.connect(verb); verb.connect(getMaster());
+    _musicIn.connect(send); send.connect(hallIn());
   }
   return _musicIn;
+}
+let _hall = null;
+function hallIn() {
+  if (!_hall) { _hall = audioCtx.createConvolver(); _hall.buffer = hallImpulse(2.8); _hall.connect(getMaster()); }
+  return _hall;
 }
 // Stereo hall tail: decaying noise whose highs die first (stone room).
 function hallImpulse(sec) {
@@ -182,7 +186,66 @@ const SOUND_MIX = (() => { const m = {};
   for (const t of ['bell', 'bell_clear']) m[t] = 0.28;                                         // (authored hot, into the compressor: still the loudest cue)
   m.train = 0.45; m.select_villager = 0.45; m.alert = 0.55; m.victory = 0.55; m.defeat = 0.55; m.farm_exhausted = 0.6;
   for (const t of ['fire', 'dragon', 'dragon_step', 'dragon_slam', 'dragon_snore', 'dragon_groan']) m[t] = 0.33;   // (authored big: ≈ 60% of their level on the rest's scale)
+  m.select_wizard = 0.24; m.select_monastery = 0.35;
   return m; })();
+// A bus into `out` that rings in the hall too, as far as `out` lets it (a spatialOut's own volume)
+function ringOut(out, vol) {
+  const b = audioCtx.createGain(), w = audioCtx.createGain(); b.gain.value = vol; w.gain.value = 0.4 * (out.gain ? out.gain.value : 1);
+  b.connect(out); b.connect(w); w.connect(hallIn()); return b;
+}
+// A struck bell: hum, prime, tierce (its minor-key wistfulness), quint, nominal (the note you whistle back) and two upper
+// partials, the low ones ringing far longer; a short clank of the clapper
+function bellStrike(out, now, t0, base, vol, ring) {
+  for (const [m, v, d] of [[0.5, 0.30, 1], [1, 0.34, 0.8], [1.19, 0.20, 0.55], [1.5, 0.12, 0.45], [2, 0.16, 0.35], [2.74, 0.07, 0.22], [3.76, 0.045, 0.15]])
+    tone(out, now, { type: 'sine', f0: base * m, f1: base * m * 0.997, t0, dur: ring * d, vol: v * vol, att: 0.004, detune: rnd(-4, 4) });
+  noiseHit(out, now, { t0, dur: 0.025, vol: 0.14 * vol, type: 'bandpass', f0: base * 4.2, q: 1.4 });
+}
+// A sung voice: a buzz through a throat's three resonances. notes: [start, length, Hz, vowel from, vowel to]; one that
+// starts where the last ends is sung on. at may lie in the past: it comes in partway.
+const VOWELS = { m: [[250, 1], [950, 0.05], [2100, 0.02]], u: [[320, 1], [780, 0.28], [2250, 0.03]], o: [[430, 1], [820, 0.5], [2450, 0.06]], a: [[700, 1], [1120, 0.6], [2500, 0.12]], l: [[340, 0.8], [1080, 0.2], [2500, 0.04]] };
+function sing(out, at, notes, { vol = 0.2, vib = 0.012, det = 0, att = 0.07, rel = 0.16, breath = 0.03 } = {}) {
+  const c = audioCtx, end = Math.max(...notes.map(n => n[0] + n[1])) + 0.4, saw = c.createOscillator(), amp = c.createGain(), lfo = c.createOscillator(), depth = c.createGain(), k = 2 ** (det / 1200);
+  saw.type = 'sawtooth'; amp.gain.value = 0.0001; lfo.frequency.value = rnd(4.6, 5.4); depth.gain.setValueAtTime(0, Math.max(0, at)); depth.gain.linearRampToValueAtTime(notes[0][2] * vib, Math.max(0, at) + 0.6);
+  lfo.connect(depth); depth.connect(saw.frequency);
+  const throat = [5, 8, 11].map(q => { const f = c.createBiquadFilter(), g = c.createGain(); f.type = 'bandpass'; f.Q.value = q; saw.connect(f); f.connect(g); g.connect(amp); return { f, g }; });
+  const chest = c.createBiquadFilter(), cg = c.createGain(); chest.type = 'lowpass'; chest.frequency.value = 240; cg.gain.value = 0.35; saw.connect(chest); chest.connect(cg); cg.connect(amp);
+  const to = (param, v, t, tc) => param.setTargetAtTime(v, Math.max(0, t), tc);
+  notes.forEach(([s, len, hz, v0, v1], n) => {
+    const a = at + s, b = a + len; to(saw.frequency, hz * k, a, n ? 0.035 : 0.001);
+    [v0, v1].forEach((v, j) => VOWELS[v].forEach(([f, g], i) => { const t = j ? a + Math.min(0.16, len * 0.4) : a, tc = j ? 0.06 : 0.025; to(throat[i].f.frequency, f, t, tc); to(throat[i].g.gain, g * [1, 1.4, 1.6][i], t, tc); }));
+    const on = notes[n + 1] && Math.abs(notes[n + 1][0] - s - len) < 0.03;
+    to(amp.gain, vol, a, att / 2); to(amp.gain, on ? vol * 0.45 : 0.0001, b - (on ? 0.07 : rel), on ? 0.025 : rel / 3);
+  });
+  const air = c.createBufferSource(), ag = c.createGain(); air.buffer = noiseBuffer(); air.loop = true; ag.gain.value = breath; air.connect(ag); ag.connect(throat[1].f);
+  amp.connect(out); for (const q of [saw, lfo, air]) { q.start(Math.max(0, at + notes[0][0])); q.stop(at + end); }
+}
+// Selecting or ordering one's own: the voice of the first of them (a building's: the Monastery's bell)
+function playSelect(e) {
+  if (!e || e.team !== myTeam) return;
+  if (e.type === 'building') { if (e.btype === 'MONASTERY' && e.complete) playSound('select_monastery'); return; }
+  playSound(e.utype === 'villager' ? 'select_villager' : e.utype === 'sheep' ? 'sheep' : e.utype === 'wizard' ? 'select_wizard' : 'select_military');
+}
+// The magic in sight, a frame at a time (spellsStep, js/render-wizard.js): over each one being converted a choir swelling
+// as long as the spell takes, let go the moment it breaks or is done; healing, a breath of voices every other second.
+const CHOIR = [[1, 0, 0.2], [1, 8, 0.16], [1.5, -5, 0.15], [2, 4, 0.1], [2, -9, 0.08]], CHANT = [[0, 0.33, 110, 'u', 'o'], [0.33, 0.31, 116.5, 'l', 'a'], [0.64, 0.36, 146.8, 'l', 'o']];
+const _chants = new Map();   // target id → { b: its bus, until }
+let _healSungAt = -1e9;
+function spellSounds(list) {
+  const quiet = window.audioMuted || (window.soundMode || 'all') !== 'all' || gamePaused || gameOver || !audioCtx || audioCtx.state !== 'running', live = new Set();
+  if (!quiet) for (const { w, u, kind } of list) {
+    const at = [u, w].find(q => { const x = Math.round(q.x), y = Math.round(q.y); return y >= 0 && y < MAP && x >= 0 && x < MAP && fog[y][x] === 2; }); if (!at) continue;
+    const now = audioCtx.currentTime;
+    if (kind === 'heal') { if (now - _healSungAt >= 2.2 || now < _healSungAt) { _healSungAt = now; playSound('heal', at.x, at.y); } continue; }
+    if (live.has(u.id)) continue; live.add(u.id);
+    const had = _chants.get(u.id); if (had && now < had.until || !had && _chants.size >= 2) continue;   // (two choirs at once at most)
+    const out = spatialOut(at.x, at.y); if (!out) { live.delete(u.id); continue; }
+    const b = ringOut(out, 0.45), len = Math.max(2.4, WIZARD_CAST / TPS / GAME_SPEED), t0 = now + 0.02 - len * ((w.castT || 0) % WIZARD_CAST) / WIZARD_CAST, swell = audioCtx.createGain();
+    swell.gain.setValueAtTime(0.4 + 0.6 * (now - t0) / len, now); swell.gain.linearRampToValueAtTime(1, t0 + len); swell.connect(b);
+    CHOIR.forEach(([k, det, vol], i) => sing(swell, t0 + i * 0.035, CHANT.map(([s, l, hz, v0, v1]) => [s * len, l * len, hz * k, v0, v1]), { vol, det, att: Math.min(0.3, len * 0.08), rel: 0.3 }));
+    _chants.set(u.id, { b, until: t0 + len });
+  }
+  for (const [id, { b }] of _chants) if (!live.has(id)) { _chants.delete(id); b.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08); setTimeout(() => b.disconnect(), 600); }
+}
 function playSound(type, wx, wy) {
   if (window.__resim) return; // rollback resim replays past ticks silently (js/lockstep.js)
   if (window.audioMuted) return;
@@ -365,6 +428,13 @@ function playSound(type, wx, wy) {
         o1.stop(now + 0.2); o2.stop(now + 0.2);
         break;
       }
+      case 'select_wizard': {   // "mm-hm?"
+        const k = rnd(0.97, 1.03);
+        sing(ringOut(out, 1), now + 0.01, [[0, 0.2, 110 * k, 'm', 'm'], [0.24, 0.32, 147 * k, 'u', 'm']], { vol: 0.42, vib: 0, att: 0.04, rel: 0.1 });
+        break;
+      }
+      case 'select_monastery': bellStrike(ringOut(out, 1), now, 0, 294, 0.4, 2.2); break;
+      case 'heal': { const b = ringOut(out, 0.8); [[293.7, 0.09], [370, 0.06], [440, 0.06]].forEach(([f, vol], i) => sing(b, now + 0.01 + i * 0.05, [[0, 1.5, f, 'u', 'a']], { vol, att: 0.45, rel: 0.6, breath: 0.05 })); break; }
       case 'select_military': {
         // Firm gauntlet-on-shield acknowledgement
         tone(out, now, { type: 'triangle', f0: 140 * p, f1: 68, dur: 0.14, vol: 0.08 });
@@ -417,25 +487,7 @@ function playSound(type, wx, wy) {
       }
       case 'bell':
       case 'bell_clear': {
-        // Church bell: a struck bell is defined by its inharmonic partials —
-        // hum (0.5), prime (1), tierce (minor third ~1.2), quint (1.5),
-        // nominal (2) — with the low partials ringing far longer than the
-        // bright ones, plus a short clapper "clank" at the strike.
-        const strike = (t0, base, volMul, ringDur) => {
-          [ [0.5,  0.30, 1.00],   // hum — longest ring
-            [1.0,  0.34, 0.80],   // prime
-            [1.19, 0.20, 0.55],   // tierce — gives the bell its minor-key wistfulness
-            [1.5,  0.12, 0.45],   // quint
-            [2.0,  0.16, 0.35],   // nominal — the "note" you whistle back
-            [2.74, 0.07, 0.22],   // upper partials — strike brightness
-            [3.76, 0.045,0.15]
-          ].forEach(([mult, vol, durMul]) => {
-            tone(out, now, { type: 'sine', f0: base * mult, f1: base * mult * 0.997,
-              t0, dur: ringDur * durMul, vol: vol * volMul, att: 0.004, detune: rnd(-4, 4) });
-          });
-          // Clapper impact: brief metallic clank
-          noiseHit(out, now, { t0, dur: 0.025, vol: 0.14 * volMul, type: 'bandpass', f0: base * 4.2, q: 1.4 });
-        };
+        const strike = (t0, base, vol, ring) => bellStrike(out, now, t0, base, vol, ring);
         if (type === 'bell') {
           // Alarm: three urgent strikes of a heavy town bell
           const base = 233 * rnd(0.99, 1.01); // ~Bb3 nominal at 2x
@@ -449,6 +501,16 @@ function playSound(type, wx, wy) {
           strike(0,   base,        0.65, 1.8);
           strike(0.4, base * 4/3,  0.6,  2.2);
         }
+        break;
+      }
+      case 'convert': {   // a spell taking hold: a shimmer climbing, over a held low chord
+        const g = audioCtx.createGain(); g.connect(out);
+        g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.1, now + 0.12); g.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+        const note = (type, f, t0, len, v) => { const o = audioCtx.createOscillator(), a = audioCtx.createGain(); o.type = type; o.frequency.value = f;
+          a.gain.setValueAtTime(0.0001, now + t0); a.gain.exponentialRampToValueAtTime(v, now + t0 + 0.03); a.gain.exponentialRampToValueAtTime(0.001, now + t0 + len);
+          o.connect(a); a.connect(g); o.start(now + t0); o.stop(now + t0 + len + 0.02); };
+        [220, 330].forEach(f => note('triangle', f, 0, 1.2, 0.5));
+        [880, 1108.7, 1318.5, 1760].forEach((f, i) => note('sine', f, 0.07 * i, 0.7, 0.55));
         break;
       }
       case 'alert': {
@@ -755,7 +817,7 @@ const MUSIC_MOODS = {
   // clash/arrow SFX of the very battles that trigger them.
   war:    { scale: 'dorian',   bpm: 100, droneVol: 0.024, melVol: 1.7, drum: 'march',  drumVol: 1.8 },
   danger: { scale: 'phrygian', bpm: 116, droneVol: 0.03,  melVol: 1.9, drum: 'urgent', drumVol: 2.0 },
-  // the dragon awake in view: its own theme (playDragonTheme) — slow, heavy, low brass, choir, war drums
+  // a dragon awake in view, about your own town: its own theme (playDragonTheme) — slow, heavy, low brass, choir, war drums
   dragon: { scale: 'harmonic', bpm: 72,  droneVol: 0,     melVol: 1.0, drum: 'dragon', drumVol: 1.0 }
 };
 let _moodHold = { war: 0, danger: 0 };
@@ -838,11 +900,12 @@ function detectMusicMood() {
     entities.forEach(en => {
       if (en.type === 'building') (en.team === myTeam ? myBldgs : theirBldgs).push(en);
     });
-    // The dragon awake — yours to ride, in your sight (fog is viewer-local, and so is the music) or after one of yours — outranks every
-    // other mood; held a phrase after. The sea dragon awake is the same mood: one theme for both beasts.
+    // A dragon awake (either beast), on screen and about your own town — yours to ride, after one of yours or hunted by them —
+    // outranks every other mood; held a phrase after.
+    const mine = id => { const u = id != null && entitiesById.get(id); return !!u && u.hp > 0 && u.team === myTeam; };
     let dragonUp = entities.some(en => { if ((en.utype !== 'dragon' && en.utype !== 'seadragon') || en.hp <= 0 || !en.awake || en.spent) return false;
-      const row = fog[Math.round(en.y)], t = en.target != null && entitiesById.get(en.target);
-      return en.team === myTeam || (row && row[Math.round(en.x)] === 2) || (!!t && t.hp > 0 && t.team === myTeam); });
+      const row = fog[Math.round(en.y)]; if (!(en.team === myTeam || (row && row[Math.round(en.x)] === 2)) || !isUnitOnScreen(en)) return false;
+      return en.team === myTeam || mine(en.target) || entities.some(u => u.team === myTeam && u.target === en.id && u.hp > 0); });
     if (dragonUp) _moodHold.dragon = ambientSeq + 1;
     if (dragonUp || ambientSeq < (_moodHold.dragon || 0)) return 'dragon';
     let danger = false, war = false;

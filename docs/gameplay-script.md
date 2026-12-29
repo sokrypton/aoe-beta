@@ -3,7 +3,7 @@
 A reference for "does a match feel like Age of Empires II?". Part 1 is the script: how a typical 1v1 should unfold,
 what each unit, building and tech is FOR, and the decisions a good player (human or AI) makes. Part 2 checks it
 against what the game does today. Scope stays ours: three ages (Dark → Feudal → Castle), one Town Center per player,
-one Barracks that trains every military unit, no Castle building, monks, relics or Imperial Age. Times are game-time.
+one Barracks that trains every military unit, no relics or Imperial Age. Times are game-time.
 
 ---
 
@@ -127,7 +127,9 @@ one Barracks that trains every military unit, no Castle building, monks, relics 
 | Rams: ride inside (soldiers on foot, not villagers), break buildings, helpless in melee | ✅ | AI loads its wave's foot soldiers. |
 | Victory: no TC and no villager left to rebuild it; the AI never resigns | ✅ | `handleDeath`, `teamHasTC`/`teamCanRebuild`. |
 | **Attack-move** (walk there, fight on the way) | ✖ | Players can only move or attack. The AI's recon march is a plain move. |
-| Second TC / Castle / monks / Imperial Age | ✖ by design | Out of scope (one TC a team; a lost one can be rebuilt). |
+| Second TC / Imperial Age | ✖ by design | Out of scope (one TC a team; a lost one can be rebuilt). |
+| Healers: Monastery → Wizard | ✅ players, ✖ AI | `updateWizard` (logic.js): heals; converts an enemy unit (`wizardConvert`); several tame the dragon (`dragonTame`). No relics; the AI builds no Monastery. |
+| Wizard upgrades (Monastery) | ✅ players, ✖ AI | AoE2's Sanctity, Fervor, Illumination, Block Printing at their own costs: Enchanted Robe, Swift Boots, Spellbook, Crystal Orb (`UPGRADES`, core.js). |
 
 ### AI following the script (self-play, 1v1 hard, 40 games — round r28)
 

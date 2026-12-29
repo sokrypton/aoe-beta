@@ -252,8 +252,9 @@ function drawFoggedUnits(minX, maxX, minY, maxY, hill = null){
   if (list) { list.sort((a, b) => (a.y + a.x) - (b.y + b.x) || a.id - b.id); for (const e of list) drawUnit(e); }
 }
 function render(){
+  stillFrame++; stillBudget = 10;   // (js/render-buildings.js)
   poseBuildBudget = 12; // (js/render-units.js) — lifted again at the end
-  try { renderFrame(); } finally { poseBuildBudget = Infinity; }
+  try { renderFrame(); } finally { poseBuildBudget = stillBudget = Infinity; }
 }
 function renderFrame(){
   // Tree-pool keys encode MAP — a different map size would silently alias
@@ -467,7 +468,7 @@ function renderFrame(){
       } else {
         if (en.utype === 'sheep_carcass') sortVal = en.y + en.x + 0.05;
         else { const S = en.utype === 'villager' && vil2DState.get(en.id);   // (a villager stepped into its work spot sorts there)
-          sortVal = (S && S.wx != null ? S.wy + S.wx : en.y + en.x) + 0.25; }
+          sortVal = (S && S.wx != null ? S.wy + S.wx + (S.low || 0) : en.y + en.x) + 0.25; }
         if (dragonAloft(en)) sortVal += 1000;   // aloft: over every building and tree, never behind one
       }
       en.sortVal = sortVal;
@@ -528,6 +529,7 @@ function renderFrame(){
   X.fill();
 
   if (typeof drawSeaRings === 'function') drawSeaRings();   // (the sea dragon's water landing: js/render-seadragon.js)
+  drawSpells(true);
   _silUnitScratch.length = 0; _silOccScratch.length = 0;
   allDrawable.forEach(e=>{
     // Fog of War checks for entities
@@ -605,6 +607,7 @@ function renderFrame(){
   // frame-to-frame "glitchy" drift between the ring and the real sprite).
   drawOutlines();
 
+  drawSpells(false);
   drawProjectiles(); // Draw archer arrows
   drawParticles();   // Draw fire/dust/blood particles
   drawGhost();
