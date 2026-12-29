@@ -1630,12 +1630,21 @@ function drawTradeCartBody(e){
   }
   const t = a.stride / CART_STRIDE, ti = ((animTick * VIL_RATE.idle + (e.id || 0) * 0.37) % 1 + 1) % 1;
   // (cached by pose, snapped: the walk to PERSON_STEPS, the wheel to its spokes' repeat — a sixth of a turn — standing to 24ths)
-  const Q = (v, n) => Math.round(v * n) / n, spoke = Math.PI / 3, wrap = v => ((v % 1) + 1) % 1, load = e.carrying > 0, roll = Q(wrap(t), 8) * spoke;
-  const pose = rolling ? { load, roll, step: Q(wrap(t), PERSON_STEPS) % 1 } : { load, roll, idle: Q(ti, 24) % 1 };
-  const dir = artTurn(e), key = [dir, load ? 1 : 0, pose.step, pose.idle, roll.toFixed(3), teamColor(e.team)].join('|');
+  const Q = (v, n) => Math.round(v * n) / n, spoke = Math.PI / 3, wrap = v => ((v % 1) + 1) % 1, load = e.carrying > 0, st = Q(wrap(t), strideSteps()) % 1, roll = Q(poseCoarse ? st : wrap(t), poseCoarse ? 4 : 8) * spoke;   // (coarse: the wheel by the walk's own step, so no pose more)
+  const pose = rolling ? { load, roll, step: st } : { load, roll, idle: Q(ti, strideSteps()) % 1 };
+  const dir = artTurn(e); let key = [dir, load ? 1 : 0, pose.step, pose.idle, roll.toFixed(3), teamColor(e.team)].join('|');
   let parts = lruGet(cartCache, key);
-  if (!parts) parts = lruSet(cartCache, key, cartRig2D(dir * Math.PI / 4, pose, teamColor(e.team)), 500);
-  X.save(); if (e.facing === -1) X.scale(-1, 1); paintParts(parts); X.restore();   // (it draws its own heading: undo drawUnit's mirror)
+  // (a new one waits its turn, as a person's: poseBuildBudget; the outline pass draws what was drawn)
+  if (window._maskDraw && a.parts) { parts = a.parts; key = a.key; }
+  else if (!parts && poseBuildBudget <= 0 && a.key && a.load === load && (a.wait = (a.wait || 0) + 1) < 5) { parts = a.parts; key = a.key; }
+  else { a.wait = 0; a.key = key; a.load = load; }
+  if (!parts) { poseBuildBudget--; parts = lruSet(cartCache, key, cartRig2D(dir * Math.PI / 4, pose, teamColor(e.team)), isMobile ? 500 : 1000); parts.kept = true; }
+  a.parts = parts;
+  X.save(); if (e.facing === -1) X.scale(-1, 1);   // (it draws its own heading: undo drawUnit's mirror)
+  // (carts in one pose are one picture, whoever's: 45 fills each, and a road of them; out of drawUnit's scale, into the picture's)
+  if (isMobile) paintParts(parts); else { X.scale(1 / UNIT_SCALE, 1 / UNIT_SCALE);
+    stillArt(e, '', 0, 0, -46, -58, 92, 78, () => { X.scale(UNIT_SCALE, UNIT_SCALE); paintParts(parts); }, 'cart' + key, true); }
+  X.restore();
 }
 // The cart's wreck: the rig's own (cartRig2D's wreck), with chips and dust as it breaks and the ox's blood under it
 function drawTradeCartCorpse(c, sx, sy, age, alpha){
@@ -1691,18 +1700,14 @@ function bodyShadow(e){
   const [f, b, w] = walkBody(e); return { fwd: (f - b) / 2, len: (f + b) / 2 * 0.85, wid: Math.max(0.2, w * 1.1) };   // (side-on, a narrower one read as a line)
 }
 // A grounded contact shadow: an oval lying on the iso ground plane,
-// oriented to the unit's heading. Drawn by mapping the canvas into ground
-// space (columns = the two iso tile axes, exactly toIso) then filling a
-// rotated unit circle — so the 2:1 iso squash, the diagonal tilt, and the
-// per-facing foreshortening all come from the projection, not hand-picked
-// per-view ellipses. Origin nudged toward the lower-right, away from the
+// oriented to the unit's heading, projected as toIso does — so the 2:1
+// squash, the diagonal tilt and the per-facing foreshortening are the
+// projection's own, not hand-picked per view. Origin nudged toward the lower-right, away from the
 // upper-left light, matching the building shadows (buildingShadowPath).
 const PUSH_SHADOW = { fwd: 0.55, len: 0.4, wid: 0.2 };   // the wheelbarrow or plow ahead of a villager (tiles)
 function drawUnitShadow(e, sx, sy){
   let f = UNIT_SHADOW[e.utype] || {len:0.18, wid:0.18};
   let ta = e.faceAng !== undefined ? e.faceAng : isNavalUnit(e) ? boatLook(e).h : artTurn(e) * Math.PI / 4; // facing angle in TILE space (the dragon: its own smooth heading; a boat: its drawn hull — broadside to its school, fishing)
-  X.save();
-  X.fillStyle = SHADOW_FILL;
   // No horizontal nudge: units are small enough that the buildings' cast-
   // to-the-right offset reads as the shadow being off its feet rather than
   // as light direction — center it on the legs (origin x). Drop is per-type
@@ -1712,18 +1717,17 @@ function drawUnitShadow(e, sx, sy){
   // its shadow tucks up to meet them.
   let yoff = f.yoff !== undefined ? f.yoff : 6;
   if(e.utype==='ram' && (e.dir===3 || e.dir===7)) yoff = -1.5;
-  X.transform(HALF_TW, HALF_TH, -HALF_TW, HALF_TH, sx, sy + yoff);
-  { const c = unitShadowCast(e); X.translate(c[0], c[1]); }
-  X.rotate(ta);
-  X.beginPath();
+  const at = unitShadowCast(e), c = Math.cos(ta), n = Math.sin(ta); X.fillStyle = SHADOW_FILL; X.beginPath();
+  // An oval lying on the ground, fwd ahead of its feet, len by wid (tiles): worked out as the oval it is on the screen
+  // (its projection's singular values) — one call, where a transform of its own took seven, for every unit every frame
+  const oval = (fwd, len, wid) => { const u = at[0] + c * fwd, v = at[1] + n * fwd, a = HALF_TW * (c - n) * len, b = -HALF_TW * (c + n) * wid, p = HALF_TH * (c + n) * len, q = HALF_TH * (c - n) * wid;
+    const E = (a + q) / 2, F = (a - q) / 2, G = (p + b) / 2, H = (p - b) / 2, Q = Math.hypot(E, H), R = Math.hypot(F, G);
+    X.ellipse(sx + (u - v) * HALF_TW, sy + yoff + (u + v) * HALF_TH, Q + R, Math.abs(Q - R), (Math.atan2(H, E) + Math.atan2(G, F)) / 2, 0, Math.PI * 2); X.closePath(); };
   // (what he pushes, one shape with his own: no darker where they meet)
-  const push = e.utype === 'villager' && !(e.__deathAge >= 0) && (vil2DState.get(e.id) || {}).push;
-  if (push) { X.ellipse(PUSH_SHADOW.fwd, 0, PUSH_SHADOW.len, PUSH_SHADOW.wid, 0, 0, Math.PI * 2); X.closePath(); }
+  if (e.utype === 'villager' && !(e.__deathAge >= 0) && (vil2DState.get(e.id) || {}).push) oval(PUSH_SHADOW.fwd, PUSH_SHADOW.len, PUSH_SHADOW.wid);
   const bs = e.utype === 'dragon' ? null : bodyShadow(e);
-  if (bs) { X.translate(bs.fwd, 0); X.scale(bs.len, bs.wid); }
-  else X.scale(f.len, f.wid);
-  X.moveTo(1, 0); X.arc(0, 0, 1, 0, Math.PI * 2); X.fill();
-  X.restore();
+  if (bs) oval(bs.fwd, bs.len, bs.wid); else oval(0, f.len, f.wid);
+  X.fill();
 }
 
 // Walking THIS frame: a queued path, or the press-to-contact ring re-armed
@@ -1813,26 +1817,37 @@ function horseGrazePose(sec, seed){
 // A parts list's paths, built once as Path2Ds (a cached pose's — personCache, horseCache, cartCache — is painted every
 // frame; rebuilding its tubes' arcs was most of the cost): the outline, the silhouette, and each outlined part's fill
 // (each its own: two parts' windings can oppose — the blade's tube and its flat face — and a shared nonzero fill
-// cancels where they overlap); a part that paints itself, or lines its edge, stays live. null if a part's path can't
-// be captured (it draws, not just traces).
+// cancels where they overlap); a part that paints itself stays live. null if a part's path can't
+// be captured (it draws, not just traces). pt.cw (blob, tube: wound one way) — these share a fill: neighbours of one
+// solid colour, and all of them in the silhouette.
 function partsPaths(list){
   const cap = fn => { const P = new Path2D(), sv = X; X = P; try { fn(); return P; } catch (err) { return null; } finally { X = sv; } };
-  const out = new Path2D(), all = [], runs = [];
+  const out = new Path2D(), all = [], runs = []; let one = null;
   for (const pt of list) {
-    if (!pt.outline) { const q = cap(pt.path); runs.push(q && !pt.line ? { col: pt.col, path: q } : { pt }); continue; }   // (a shade, a mark: its shape kept too)
-    const q = cap(pt.path); if (!q) return null; all.push(q);
+    if (!pt.outline) { const q = cap(pt.path); runs.push(q ? { col: pt.col, path: q, line: pt.line } : { pt }); continue; }   // (a shade, a mark: its shape kept too)
+    const q = cap(pt.path); if (!q) return null; if (!pt.cw) all.push(q); else { if (!one) all.push(one = new Path2D()); one.addPath(q); }
     if (!pt.merge) { const o = pt.strokePath ? cap(pt.strokePath) : q; if (!o) return null; out.addPath(o); }
-    runs.push({ col: pt.col, path: q, line: pt.line });
+    const cw = pt.cw && !pt.line && pt.col[0] === '#' && pt.col.length === 7, last = runs[runs.length - 1];
+    if (cw && last && last.cw && last.col === pt.col) last.path.addPath(q); else runs.push({ col: pt.col, path: q, line: pt.line, cw });
   }
-  return { out, all, runs, bare: runs.filter(r => !SHADES.has(r.pt ? r.pt.col : r.col)) };
+  return { out, all, runs, bare: null };
+}
+// …its runs without the shades (SHADE_ZOOM), made when first wanted: what a shade parted, one colour, shares a fill again
+function bareRuns(pp){
+  const L = []; for (const r of pp.runs) { if (SHADES.has(r.pt ? r.pt.col : r.col)) continue; const i = L.length - 1, last = L[i];
+    if (!(r.cw && last && last.cw && last.col === r.col)) { L.push(r); continue; }
+    if (!last.own) L[i] = { ...last, path: new Path2D(last.path), own: true }; L[i].path.addPath(r.path); }
+  return pp.bare = L;
 }
 // The shades on a body are about a pixel wide zoomed out past SHADE_ZOOM: left off there (paintParts: bare)
 const SHADES = new Set([ART_SHADE, ART_HIDE, 'rgba(60,20,20,0.16)']), SHADE_ZOOM = 0.75;
 // partTint: colours swapped as a list is painted ({ from: to }) — a person's own skin and hair over a pose everyone shares.
 let partTint = null;
-function paintParts(list, lw = 1){ if (!list.length) return; const TAU = Math.PI * 2, tint = partTint, col = c => tint && tint[c] || c;
+function paintParts(list, lw = 1){ if (!list.length && !list.__pp) return; const TAU = Math.PI * 2, tint = partTint, col = c => tint && tint[c] || c;
   // (sorted, and its paths built on its second paint: a one-off list — a body falling — never pays for them)
-  if (list.__pp === undefined) { list.sort((p, q) => p.d - q.d); if ((list.__n = (list.__n || 0) + 1) >= 2) list.__pp = partsPaths(list); }
+  if (list.__pp === undefined) { list.sort((p, q) => p.d - q.d); if ((list.__n = (list.__n || 0) + 1) >= 2) { list.__pp = partsPaths(list);
+    // (one a cache alone holds, `kept`: its parts have done their work — each holds all it was built from, ~35 KB a pose)
+    if (list.__pp && list.kept) list.splice(0, list.length, ...list.filter(pt => pt.outline && pt.merge)); } }
   const pp = list.__pp;
   X.save(); X.lineJoin = 'round'; X.strokeStyle = '#000'; X.lineWidth = 2.2 * lw / UNIT_SCALE;
   // a silhouette pass (outlines, occluder masks, picking — not the 3D's billboards, which keep the colours) reads only
@@ -1846,7 +1861,7 @@ function paintParts(list, lw = 1){ if (!list.length) return; const TAU = Math.PI
   for (const pt of list) if (pt.outline && pt.merge) { X.save(); for (const m of [].concat(pt.merge)) { X.beginPath(); X.rect(m.c[0] - 200, m.c[1] - 200, 400, 400); X.ellipse(m.c[0], m.c[1], m.r1, m.r2, m.rot, 0, TAU); X.clip('evenodd'); }
     X.beginPath(); (pt.strokePath || pt.path)(); X.stroke(); X.restore(); }
   X.lineWidth = 1.2 * lw / UNIT_SCALE;
-  if (pp) { for (const r of ZOOM < SHADE_ZOOM && !window._povDraw ? pp.bare : pp.runs) { if (r.pt) { X.fillStyle = col(r.pt.col); X.beginPath(); r.pt.path(); X.fill(); if (r.pt.line) X.stroke(); } else { X.fillStyle = col(r.col); X.fill(r.path); if (r.line) X.stroke(r.path); } } }
+  if (pp) { for (const r of ZOOM < SHADE_ZOOM && !window._povDraw ? pp.bare || bareRuns(pp) : pp.runs) { if (r.pt) { X.fillStyle = col(r.pt.col); X.beginPath(); r.pt.path(); X.fill(); if (r.pt.line) X.stroke(); } else { X.fillStyle = col(r.col); X.fill(r.path); if (r.line) X.stroke(r.path); } } }
   else for (const pt of list) { X.fillStyle = col(pt.col); X.beginPath(); pt.path(); X.fill(); if (pt.line) X.stroke(); }
   X.restore(); }
 // A posed model projected into the 2D view at map heading h (rad) — the horse's and the sheep's shared kit. Parts are
@@ -1872,7 +1887,7 @@ function projKit(h, xf = null){
     let a = 0, b = 0, d = 0; for (const [u, v] of ax) { a += u * u; b += u * v; d += v * v; }
     const tr = (a + d) / 2, dd = Math.sqrt(((a - d) / 2) ** 2 + b * b), rot = 0.5 * Math.atan2(2 * b, a - d);
     const r1 = Math.sqrt(tr + dd), r2 = Math.sqrt(Math.max(0, tr - dd)), e = { c, r1, r2, rot, o };
-    e.pt = add(col, dq(o) + bias, () => { X.moveTo(c[0] + r1 * Math.cos(rot), c[1] + r1 * Math.sin(rot)); X.ellipse(c[0], c[1], Math.max(0.4, r1), Math.max(0.4, r2), rot, 0, TAU); }, grp, outline);
+    e.pt = add(col, dq(o) + bias, () => { X.moveTo(c[0] + r1 * Math.cos(rot), c[1] + r1 * Math.sin(rot)); X.ellipse(c[0], c[1], Math.max(0.4, r1), Math.max(0.4, r2), rot, 0, TAU); }, grp, outline); e.pt.cw = true;
     // steel and gold catch the light (pov3d's SHINY): a soft dab toward the upper-left, riding its part's depth
     const sh = SHINE_2D[col];
     if (sh && r2 > 0.6) { const pt = e.pt, hr = 0.34 * Math.min(r1, r2), hx = c[0] - 0.3 * r1, hy = c[1] - 0.38 * r2;
@@ -1881,11 +1896,11 @@ function projKit(h, xf = null){
   // a tube through 2..3 art points: radius r (art px, one per point to taper), round caps, straight segments
   const tube = (col, pts, r, grp, bias = 0) => { const sp = pts.map(q => P(...q)), rs = pts.map((_, i) => Array.isArray(r) ? r[i] : r);
     const dAvg = pts.reduce((t, q) => t + dq(q), 0) / pts.length;
-    return add(col, dAvg + bias, () => { for (let i = 0; i < sp.length; i++) { X.moveTo(sp[i][0] + rs[i], sp[i][1]); X.arc(sp[i][0], sp[i][1], rs[i], 0, TAU); }
+    const pt = add(col, dAvg + bias, () => { for (let i = 0; i < sp.length; i++) { X.moveTo(sp[i][0] + rs[i], sp[i][1]); X.arc(sp[i][0], sp[i][1], rs[i], 0, TAU); }
       for (let i = 0; i + 1 < sp.length; i++) { const [x0, y0] = sp[i], [x1, y1] = sp[i + 1], l = Math.hypot(x1 - x0, y1 - y0) || 1e-6, nx = -(y1 - y0) / l, ny = (x1 - x0) / l, r0 = rs[i], r1 = rs[i + 1];
         // (wound as the caps are, so the overlaps fill solid)
         const q = [[x0 + nx * r0, y0 + ny * r0], [x1 + nx * r1, y1 + ny * r1], [x1 - nx * r1, y1 - ny * r1], [x0 - nx * r0, y0 - ny * r0]]; let ar = 0; for (let j = 0; j < 4; j++) ar += q[j][0] * q[(j + 1) % 4][1] - q[(j + 1) % 4][0] * q[j][1];
-        const qq = ar < 0 ? q.reverse() : q; X.moveTo(...qq[0]); for (let j = 1; j < 4; j++) X.lineTo(...qq[j]); X.closePath(); } }, grp); };
+        const qq = ar < 0 ? q.reverse() : q; X.moveTo(...qq[0]); for (let j = 1; j < 4; j++) X.lineTo(...qq[j]); X.closePath(); } }, grp); pt.cw = true; return pt; };
   // paint: pt.merge (an ellipse from blob) — no outline inside it, the part grows out of it; pt.line — its own thin
   // line over what's behind; pt.strokePath — its outline's shape when its fill is cut (a hole); lw: outline weight (×, for contexts not under UNIT_SCALE)
   const paint = paintParts;
@@ -1905,13 +1920,13 @@ function horse2D(e, tc){
   if (!window._maskDraw) S.stride += Math.hypot(...walkedSince(S, e));
   // (the gallop's phase snaps to PERSON_STEPS, the idle sway to 16 steps: each pose built once, cached by its key)
   const q = (v, n) => Math.round(v * n) / n, moving = isUnitMoving(e);
-  const ph = moving ? (Math.round(((S.stride / HORSE_STRIDE.gallop) % 1 + 1) % 1 * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS : 0;
+  const n = strideSteps(), ph = moving ? (Math.round(((S.stride / HORSE_STRIDE.gallop) % 1 + 1) % 1 * n) % n) / n : 0;
   const nod = moving ? 0 : q(Math.sin(animTick * 0.05 + e.id), 8) * 0.06, tail = moving ? 0 : q(Math.sin(animTick * 0.08 + e.id), 8) * 0.25;
   const key = [e.utype, artTurn(e), tc, moving ? 'g' + ph : nod + ',' + tail].join('|');
   let rig = lruGet(horseCache, key);
   if (!rig) { const gait = moving ? horseGait('gallop', ph) : { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, nod, tail };
     rig = horseRig2D(artTurn(e) * Math.PI / 4, gait, HORSE_PAL[e.utype] || HORSE_PAL.scout, tc, null); rig.gait = gait;
-    lruSet(horseCache, key, rig, 300); }
+    lruSet(horseCache, key, rig, isMobile ? 300 : 600); }
   const gait = rig.gait, m = e.facing === -1 ? -1 : 1;
   const at = f => f && (() => { X.save(); X.scale(m, 1); X.translate(0, 5); f(); X.restore(); });   // (it draws its own heading: undo drawUnit's mirror)
   return { back: at(rig.back), front: at(rig.front), body: at(rig.body), head: at(rig.head), frontHead: rig.frontHead, hind: rig.hind, seat: [rig.seat[0] * m, rig.seat[1] + 5], gait };
@@ -2085,7 +2100,7 @@ function treeBlow(e, kind){
   treeBlows.set(e.gatherX + ',' + e.gatherY, { at: artNow() - (kind === 'saw' ? SAW_SOFT * 1000 : 0), ang: Math.atan2(dy, dx), side: dx - dy >= 0 ? 1 : -1, by: e.id });
 }
 // seconds since a tree's last blow (9: none, or a clock begun again)
-function treeBlowAge(key){ const b = treeBlows.get(key), t = b ? (artNow() - b.at) / 1000 : 9; return t < 0 ? 9 : t; }
+function treeBlowAge(key){ const b = treeBlows.get(key), t = b ? (artNow() - b.at) / 1000 : 9; if (b && t > 2) treeBlows.delete(key); return t < 0 ? 9 : t; }
 // how far a blow has a felled tree up off its stump (rad, about its cut end): two or three hops, dying down
 function treeKnock(key){ const t = treeBlowAge(key); return t < 0.75 ? 0.13 * Math.exp(-4.5 * t) * Math.abs(Math.sin(4 * Math.PI * t)) : 0; }
 function chopBlow2D(e, t, kind){
@@ -2893,11 +2908,18 @@ const quadPts = (a, ctl, c, n = 6) => Array.from({ length: n + 1 }, (_, i) => { 
 // a person's draw layers (drawPerson2D's DRAW ORDER; FAR_SIDE: beyond a horse's far flank, painted before the horse),
 // and its pose cache: the parts built for a pose key
 const FAR_SIDE = -40, BACK_TOOL = -30, FAR_ARM = -20, LEGS = -10, BODY = 0, NEAR_ARM = 50, HEAD = 100, HAIR_FRONT = 150, RAISED_ARM = 200, FRONT_TOOL = 210;
-const PERSON_STEPS = 24, personCache = new Map(), PERSON_CACHE = isMobile ? 2000 : 4000;
+// strideSteps: a stride's phase snaps to these — half as many while the view moves or is far out (render: poseCoarse), where
+// nobody can follow a leg.
+let poseCoarse = false;
+const strideSteps = () => poseCoarse ? PERSON_STEPS / 2 : PERSON_STEPS;
+const PERSON_STEPS = 24, personCache = new Map(), PERSON_CACHE = 2000;
 // New poses a game frame may build (render() sets it, then lifts it): a battle's opening shows thousands of never-seen
-// poses at once (~0.3 ms each) — past the budget a unit keeps last frame's pose and catches up a frame or two later.
-// Unlimited outside render() (gallery, labs, the 3D view's billboards).
-let poseBuildBudget = Infinity;
+// poses at once (~0.3 ms each) — past the budget a unit keeps the pose it has, S.held frames so far, each letting it run the
+// budget 1 further over: the longest held go first. The runs an orderTally takes count too. Unlimited outside
+// render() (gallery, labs, the 3D view's billboards).
+let poseBuildBudget = Infinity; const POSE_BUDGET = 4;
+// …and one never seen before borrows the last pose made of its kind doing the same (a crowd scrolled into view): by look and action.
+const poseLent = new Map();
 // The point a villager works on (pov3d's workTarget, in sim coords — a tile's centre at its integer): a resource
 // tile's centre (a tree: treeWork), a carcass, the nearest point of a building's footprint
 function villagerWorkTarget(e, kind){
@@ -2966,15 +2988,15 @@ function nodeNearer(A, B){ let sum = 0, n = 0;   // > 0: A over B; 0: they don't
 // stay put: the arms, hands, weapon and shield move round them. (node.over: what it always lies over — a fist on its handle)
 const WALKS = new Set(['walk', 'gallop', 'flee']), ORDER_SURE = 0.45, ORDER_SURE_BODY = 1;   // (with a weapon, tool or shield in it; between arms, body and head)
 // loop: what the tally says of each pair (orderTally), so no near-tie flickers from one step to the next.
-const LOOPS = new Set(['walk', 'gallop', 'idle']), orderTallies = new Map();
+const LOOPS = new Set(['walk', 'gallop', 'idle', 'carry', 'barrow', 'plow']), orderTallies = new Map();
 let openTally = null;   // (the one being taken: buildPerson runs for its nodes alone)
 // What a tally's runs built, kept a while: the same step is wanted next, for painting (taken once: settling it moves its parts).
-const tallyBuilt = new Map(), TALLY_BUILT_MAX = 256;
+const tallyBuilt = new Map(), TALLY_BUILT_MAX = 128;
 // How far each pair of nodes lies apart in depth over several steps of the action: a walk's or an idle's over its whole
 // cycle (one order for every step of it), any other's over this step and the ones either side.
 function orderTally(key, act, build){
   const loops = LOOPS.has(act.kind), t0 = act.t, at = q => { q = (Math.round(q * PERSON_STEPS) % PERSON_STEPS + PERSON_STEPS) % PERSON_STEPS; const k = key + '@' + q; let s = orderTallies.get(k);
-    if (!s) { orderTallies.set(k, s = new Map()); openTally = { open: true, sum: s, key: k }; act.t = q / PERSON_STEPS; try { build(); } finally { act.t = t0; openTally = null; } } return s; };
+    if (!s) { orderTallies.set(k, s = new Map()); openTally = { open: true, sum: s, key: k }; poseBuildBudget--; act.t = q / PERSON_STEPS; try { build(); } finally { act.t = t0; openTally = null; } } return s; };
   while (orderTallies.size > 6000) orderTallies.delete(orderTallies.keys().next().value);   // (oldest out, never all at once)
   const whole = loops && orderTallies.get(key); if (whole) return whole;
   const sum = new Map(), h = 1 / PERSON_STEPS;
@@ -3042,7 +3064,7 @@ function drawPerson2D(e){
   S.face = !soldier && !mk && !dying && !e.__ride && !e.__act && (worked || tp != null) ? hd / Math.PI * 4 : null;
   if (!dying && !e.__ride && !e.__act) hd = artTurn(e, hd / Math.PI * 4) * Math.PI / 4;
   // (phases snap to PERSON_STEPS a cycle: each pose is built once and cached — the 3D's pose cache, in 2D)
-  if (!dying) { act.t = (Math.round(act.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; if (act.legs) act.legs.t = (Math.round(act.legs.t * PERSON_STEPS) % PERSON_STEPS) / PERSON_STEPS; }
+  if (!dying) { const n = strideSteps(), m = LOOPS.has(act.kind) ? n : PERSON_STEPS; act.t = (Math.round(act.t * m) % m) / m; if (act.legs) act.legs.t = (Math.round(act.legs.t * n) % n) / n; }
   // a rider sits on the horse rig (horse2D): his seat 14 px up (pov3d's riderFig), riding the gait's rise
   const horse = soldier && isMountedUnit(e.utype) && !dying ? horse2D(e, teamColor(e.team)) : null;
   // a dead rider: his horse goes down (horseDeath2D) and he's thrown clear — off its falling side in an arc, landing on
@@ -3050,12 +3072,15 @@ function drawPerson2D(e){
   const still = dying && e.__deathAge >= DEATH_STILL ? _stillCorpse.get(e) : null;
   const fallen = dying && isMountedUnit(e.utype) ? (still ? still.fallen : horseDeath2D(e, e.__deathAge, teamColor(e.team))) : null;
   const cast = fallen ? horseFall(e.__deathAge).rider : null, thrown = cast ? cast.v : 0;
-  const hq = Math.round(hd / (2 * Math.PI) * 64);   // (the heading in 64 steps: the cache key)
+  const hq = Math.round(hd / (2 * Math.PI) * 64) & 63;   // (the heading in 64 steps, one number a heading: the cache key)
   const key = dying ? null : [e.utype + (e.__ride ? '^' : ''), e.female ? 1 : 0, teamColor(e.team), hq, act.kind, act.t, act.legs ? act.legs.t : '',
     JSON.stringify(act.opt), horse ? [Math.round(horse.gait.bob * 40), Math.round((horse.gait.nod || 0) * 100), isUnitMoving(e) ? 1 : 0, horse.frontHead ? 1 : 0, Math.round(HORSE.slack(horse.gait) * 10)].join(',') : ''].join('|');
+  const kin = [e.utype + (e.__ride ? '^' : '') + (eq && eq.civ ? '~' : ''), e.female ? 1 : 0, teamColor(e.team), act.kind].join('|');
   let parts = still ? still.parts : key && lruGet(personCache, key);
-  if (!parts && poseBuildBudget <= 0 && S.parts && !dying) parts = S.parts;   // (the outline pass too: it must match the sprite)
-  if (!parts) { poseBuildBudget--; parts = buildPerson(); if (key) lruSet(personCache, key, parts, PERSON_CACHE);
+  if (window._maskDraw) { if (S.held || !parts && poseBuildBudget !== Infinity && S.parts) parts = S.parts || parts; }   // (the outline pass: it must match the sprite)
+  else { const n = S.held || 0, lent = parts || dying || poseBuildBudget > (poseCoarse ? -n / 2 : -n) ? null : S.parts || !horse && poseLent.get(kin); S.held = 0;
+    if (lent) { S.held = n + 1; parts = lent; } }
+  if (!parts) { poseBuildBudget--; parts = buildPerson(); if (key) { parts.kept = !horse && !e.__ride; lruSet(personCache, key, parts, PERSON_CACHE); poseLent.set(kin, parts); }
     else if (dying && e.__deathAge >= DEATH_STILL) _stillCorpse.set(e, { parts, fallen }); }
   if (!dying) S.parts = parts;
   function buildPerson(){
@@ -3111,6 +3136,10 @@ function drawPerson2D(e){
     add(col, d, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); X.closePath(); }, grp, false); };
   const SKIN_SHADE = 'rgba(60,20,20,0.16)';
   const shadeClip = (path, d, grp, w) => add(SHADE, d, () => { X.save(); X.beginPath(); path(); X.clip(); X.beginPath(); X.rect(-200, -200, 400, 400); X.translate(-w, -w * 0.8); path(); X.fill('evenodd'); X.restore(); X.beginPath(); }, grp, false);
+  // (the same on a convex outline's points: a plain shape, no clip — its path is kept with the pose. What stays lit goes
+  // round the other way, so it is a hole)
+  const shadeHull = (ps, d, grp, w) => { const lit = polyWithin(ps.map(([x, y]) => [x - w, y - w * 0.8]), ps).reverse();
+    add(SHADE, d, () => { loadPoly(ps)(); if (lit.length > 2) loadPoly(lit)(); }, grp, false); };
   // torso / dress
   let robeOpen = false;   // (a fallen wizard's, its foot toward us: his legs in front of it)
   if (dress) { const ROBE = mk ? WIZ_ROBE : VIL_DRESS, rings = []; for (let i = 0; i + 1 < ROBE.length; i++) { const [r0, y0] = ROBE[i], [r1, y1] = ROBE[i + 1], n = Math.max(1, Math.ceil(Math.abs(y1 - y0) / 0.5));
@@ -3119,7 +3148,7 @@ function drawPerson2D(e){
     // one crisp polygon, not a pile of overlapping ellipses whose soft edges stack up)
     const pts = []; for (const [r, y] of rings) for (let k = 0; k < 24; k++) { const th = k / 24 * TAU; pts.push(P(...mU(r * Math.cos(th), y, r * Math.sin(th)))); }
     const hl = loadHull(pts); bodyOutline = hl; add(tc, BODY, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'body');
-    shadeClip(() => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, BODY + 0.001, 'body', 1.8);
+    shadeHull(hl, BODY + 0.001, 'body', 1.8);
     if (mk) robeOpen = wizRobe2D({ add, P, faces, mU, BODY, tc }, dying);
   } else { const t = blob(tc, mU, 0, -6, 0, 4.6, 5, 4.2, 'body'); t.pt.d = BODY; crescent(t, BODY + 0.001, 'body');
     // armor over the tunic (pov3d's armorMat, the 2D read): SCALE — forge-steel scallop rows over the lower torso, the
@@ -3157,6 +3186,9 @@ function drawPerson2D(e){
   // head; the hair over it; the face — a patch of the head on its front, clipped to the head — over the hair where the
   // front faces us (so hair frames a face head-on, shows behind it in profile, and covers the head from behind); eyes
   const head = blob(C.skin, mH, 0, -14, 0, 4, 4, 4, 'head'); head.pt.d = HEAD;
+  // (the face, its outline's model points: as much of it as lies on the head)
+  const addFace = f => { const cr = Math.cos(head.rot), sr = Math.sin(head.rot), on = polyWithin(f.map(q => P(...q)), Array.from({ length: 40 }, (_, i) => { const u = head.r1 * Math.cos(i / 40 * TAU), v = head.r2 * Math.sin(i / 40 * TAU); return [head.c[0] + u * cr - v * sr, head.c[1] + u * sr + v * cr]; }));
+    if (on.length > 2) add(C.skin, H0 + 0.2, loadPoly(on), 'head', false); };
   const hc = head.o, H0 = HEAD, fw = mH(4, -14, 0), front = faces([fw[0] - hc[0], fw[1] - hc[1], fw[2] - hc[2]]);
   // (what stands on a helmet: over it while its top faces us, behind it once he has fallen with it turned away)
   const hatUp = faces(mH(0, -15, 0).map((v, i) => v - hc[i])) > 0, onTop = d => H0 + (hatUp ? d : 0.05);
@@ -3176,8 +3208,7 @@ function drawPerson2D(e){
     const hm = SOLDIER_HELM[eq.helmet] || SOLDIER_HELM.hood, hcol = eq.helmet === 'hood' ? tc : hm[6];
     if (eq.helmet !== 'kettle') { const hb = blob(hcol, mH, ...hm.slice(0, 6), 'head'); hb.pt.d = H0 + 0.1; artCrescent({ add }, hb, H0 + 0.15, 'head', 0.5); }
     const u0 = mH(0, 0, 0), under = eq.helmet === 'kettle' && faces(mH(0, -1, 0).map((v, i) => v - u0[i])) <= 0, face = under ? null : headFaceOutline(hc, mH, view, hm);   // (under: seen from below its brim)
-    if (face) { const hp = head.pt.path, fp = face.map(q => P(...q));
-      add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); X.moveTo(...fp[0]); for (const q of fp.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); }
+    if (face) addFace(face);
     // a ring round the helmet at height y, radius r: its points, and which face us (the near arc)
     const ringPts = (cx, y, r) => Array.from({ length: 33 }, (_, i) => { const a = i / 32 * TAU, q = mH(cx + r * Math.cos(a), y, r * Math.sin(a)), c = mH(cx, y, 0);
       return { q, near: depth(q[0], q[2]) > depth(c[0], c[2]) }; });
@@ -3196,7 +3227,7 @@ function drawPerson2D(e){
         for (let k = 0; k < 24; k++) { const b = k / 24 * TAU, q = P(...mH(r * Math.cos(b), y, r * Math.sin(b))); pts.push(q); if (!i) foot.add(q); } }
       pts.push(P(...mH(0, hm[1] - hm[4], 0)));
       const hl = loadHull(pts), n = hl.length, i0 = hl.findIndex((q, i) => !foot.has(q) && foot.has(hl[(i + n - 1) % n])), d = H0 + (above ? 0.45 : 0.05);
-      add(hm[6], d, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'head'); shadeClip(() => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, d + 0.0005, 'head', 1.5);
+      add(hm[6], d, () => { X.moveTo(...hl[0]); for (const q of hl.slice(1)) X.lineTo(...q); X.closePath(); }, 'head'); shadeHull(hl, d + 0.0005, 'head', 1.5);
       // (its line runs over the top only: none where it meets the brim)
       const over = []; for (let i = 0; i < n; i++) { const q = hl[(Math.max(0, i0) + i) % n]; if (!foot.has(q)) over.push(q); }
       if (over.length > 1) add(hm[6], d + 0.001, () => { X.moveTo(...over[0]); for (const q of over.slice(1)) X.lineTo(...q); }, 'head', false).line = true; }
@@ -3208,7 +3239,7 @@ function drawPerson2D(e){
     if (eq.helmet === 'spiked') tube(hm[6], [mH(-0.3, -18.9, 0), mH(-0.3, -22.3, 0)], [0.9, 0.1], 'head').d = onTop(0.4);
     if (eq.feather) tube(teamColorLight(e.team), quadPts([-1.2, -18.2, 0], [-1.6, -22, 0], [-3.2, -25.4, 0], 5).map(q => mH(...q)), [0.7, 1.1, 1.3, 1.1, 0.7, 0.2], 'head').d = onTop(0.35); // Fletching's plume
   } else if (mk) {
-    const face = cap => { const f = headFaceOutline(hc, mH, view, cap); if (!f) return; const hp = head.pt.path, fp = f.map(q => P(...q)); add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); loadPoly(fp)(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); };
+    const face = cap => { const f = headFaceOutline(hc, mH, view, cap); if (!f) return; addFace(f); };
     wizHead2D({ add, blob, P, faces, mU, mH, H0, BODY, front, hatUp, onTop, shadeClip, tc, face });
   } else if (dress) {
     // straight long hair (as the 3D): a cap over the crown to a flat fringe at the brow, and a curtain falling straight
@@ -3242,8 +3273,7 @@ function drawPerson2D(e){
     // the face over it: the part of the head sphere in FRONT of the hair ellipsoid along the line of sight (the 3D's
     // hairline is where the two surfaces cross) — found by tracing, an outline marched out from the face's middle
     const face = headFaceOutline(hc, mH, view);
-    if (face) { const hp = head.pt.path, fp = face.map(q => P(...q));
-      add(C.skin, H0 + 0.2, () => { X.save(); X.beginPath(); hp(); X.clip(); X.beginPath(); X.moveTo(...fp[0]); for (const q of fp.slice(1)) X.lineTo(...q); X.closePath(); X.fill(); X.restore(); X.beginPath(); }, 'head', false); }
+    if (face) addFace(face);
   }
   if (!kit && !mk) { // the straw hat: the brim, the crown standing on it (seen from below, behind it), a band round its foot
     const hat = laden ? STRAW_HAT_LADEN : STRAW_HAT, ct = Math.cos(hat.tip), st = Math.sin(hat.tip), M = (x, y, z) => mH(x * ct + (y + 14) * st, -14 - x * st + (y + 14) * ct, z);
@@ -3253,9 +3283,9 @@ function drawPerson2D(e){
     const near = (r, y) => { const a = P(...M(0, y, 0)), u = P(...M(0, y - 1, 0)), n = [u[0] - a[0], u[1] - a[1]], R = ring(r, y), side = R.map(q => (q[0] - a[0]) * n[0] + (q[1] - a[1]) * n[1] <= 0.001 * r === above), i0 = Math.max(0, side.findIndex((v, i) => v && !side[(i + 35) % 36])), out = [];
       for (let i = 0; i < 36 && side[(i0 + i) % 36]; i++) out.push(R[(i0 + i) % 36]); return out.length && out[0][0] > out[out.length - 1][0] ? out.reverse() : out; };
     const line = (ps, d) => { if (ps.length > 1) add('rgba(0,0,0,0)', d, () => { X.moveTo(...ps[0]); for (const q of ps.slice(1)) X.lineTo(...q); }, 'head', false).line = true; };
-    const dB = HAIR_FRONT + 4, dC = dB + (above ? 0.1 : -0.1), brim = loadPoly(loadHull(ring(bR, bY + droop).concat(ring(bR - 0.5, bY - 0.45)))), foot = ring(cR, cY), cr = loadHull(foot.concat(...hat.crown.slice(1).map(q => ring(...q)))), crown = loadPoly(cr);
-    add(hat.col, dB, brim, 'head'); shadeClip(brim, dB + 0.001, 'head', 1.3); line(near(bR, bY + droop), dB + 0.002);
-    add(hat.col, dC, crown, 'head'); shadeClip(crown, dC + 0.001, 'head', 1.5);
+    const dB = HAIR_FRONT + 4, dC = dB + (above ? 0.1 : -0.1), bh = loadHull(ring(bR, bY + droop).concat(ring(bR - 0.5, bY - 0.45))), brim = loadPoly(bh), foot = ring(cR, cY), cr = loadHull(foot.concat(...hat.crown.slice(1).map(q => ring(...q)))), crown = loadPoly(cr);
+    add(hat.col, dB, brim, 'head'); shadeHull(bh, dB + 0.001, 'head', 1.3); line(near(bR, bY + droop), dB + 0.002);
+    add(hat.col, dC, crown, 'head'); shadeHull(cr, dC + 0.001, 'head', 1.5);
     const b0 = near(cR + 0.05, cY), b1 = near(cR, cY - hat.bandH); if (b0.length > 1 && b1.length > 1) add(hat.band, dC + 0.002, loadPoly(b0.concat(b1.reverse())), 'head', false);
     // (the crown's own line against the brim behind it: none along its foot)
     if (above) { const F = new Set(foot.map(q => q.join())), n = cr.length, on = q => F.has(q.join()), i0 = Math.max(0, cr.findIndex((q, i) => !on(q) && on(cr[(i + n - 1) % n]))); line(Array.from({ length: n }, (_, i) => cr[(i0 + i) % n]).filter(q => !on(q)), dC + 0.003); } }
@@ -3403,6 +3433,14 @@ function drawPerson2D(e){
   else paintSet(e.__armsOnly ? parts.filter(p => p.fore || p.d >= HEAD) : parts);
   return true;
 }
+// What of polygon ps lies inside the convex polygon C (both: [x, y] points, either way round)
+function polyWithin(ps, C){
+  let ar = 0; for (let i = 0, j = C.length - 1; i < C.length; j = i++) ar += C[j][0] * C[i][1] - C[i][0] * C[j][1]; const w = ar < 0 ? -1 : 1;
+  for (let i = 0, j = C.length - 1; i < C.length && ps.length; j = i++) { const ax = C[j][0], ay = C[j][1], ex = (C[i][0] - ax) * w, ey = (C[i][1] - ay) * w, out = [];
+    let p = ps[ps.length - 1], a = ex * (p[1] - ay) - ey * (p[0] - ax);
+    for (const q of ps) { const b = ex * (q[1] - ay) - ey * (q[0] - ax); if (a >= 0 !== b >= 0) { const t = a / (a - b); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); } if (b >= 0) out.push(q); p = q; a = b; }
+    ps = out; }
+  return ps; }
 // The loads in 2D (pov3d's load(), in its frame L: x forward, y up, z across, before the ×k cartoon size).
 const loadHull = ps => { ps = ps.slice().sort((p, q) => p[0] - q[0] || p[1] - q[1]); const lo = [], up = [], N = ps.length;
   // (in line, not a helper: thousands of these a second while new poses are built)

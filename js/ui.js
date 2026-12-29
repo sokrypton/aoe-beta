@@ -1,17 +1,5 @@
-// Sprite sheet (sprites.png) covers most BLDGS/UNITS keys directly (class
-// names match btype/utype: icon-HOUSE, icon-villager, etc). Age-variant
-// buildings/units instead have age-suffixed cells (icon-TC-castle,
-// icon-WT-feudal, icon-militia-feudal…) and are always looked up through
-// iconKey()+AGE_ICON_VARIANTS — there is no bare icon-TC/icon-TOWER cell.
-// Anything with no cell (no selection, cancel-only actions) falls back to
-// the emoji glyph. Derived from the ONE cell registry (SPRITE_CELLS,
-// js/page-shell.js) — naming a new cell there is the only step; this set
-// follows.
-const SPRITE_ICON_KEYS = new Set(Object.keys(window.SPRITE_CELLS));
-// Tech keys that have a full-cell research icon (`up-<key>` in SPRITE_CELLS,
-// rows 8-9). Shown via `sprite-icon icon-up-<key>` inside a .research-tile.
-const SPRITE_UP_KEYS = new Set(Object.keys(window.SPRITE_CELLS).filter(k => k.startsWith('up-')).map(k => k.slice(3)));
-
+// Every button's picture comes from ico(key) (js/icons.js), its key a btype, a utype or a name of its own; a building
+// that looks different by age has a key per age (AGE_ICON_VARIANTS), always asked for through iconKey().
 // Market trade cell metadata shared by both skins' exchange UIs: tooltip
 // text, affordability cost and the submit handler for one buy/sell cell.
 // Transactions run in execMarketTrade (deterministic, js/commands.js).
@@ -54,7 +42,7 @@ function appendMktGridRows(act){
       let cell=document.createElement('div');
       cell.className='act-btn mkt-btn mkt-cell';
       let gold=wireMktCell(cell, dir, res);
-      cell.innerHTML=`<div class="btn-emoji sprite-icon icon-${res}"></div>`
+      cell.innerHTML=`<div class="btn-emoji sprite-icon ${ico(res)}"></div>`
         +`<div class="mkt-btn-price">${gold}</div>`;
       row.appendChild(cell);
     });
@@ -75,7 +63,7 @@ function buildMktExchange(){
     RES.forEach(res=>{
       let cell=document.createElement('div');cell.className='mkt-cell';
       let gold=wireMktCell(cell, dir, res);
-      cell.innerHTML=`<div class="mkt-ico sprite-icon icon-${res}"></div>`
+      cell.innerHTML=`<div class="mkt-ico sprite-icon ${ico(res)}"></div>`
         +`<div class="mkt-price">${gold}</div>`;
       row.appendChild(cell);
     });
@@ -105,7 +93,7 @@ function refreshMktPopup(mkt){
     document.body.appendChild(pop);
   }
   pop.style.display='';
-  pop.innerHTML=`<div id="mkt-popup-head"><span class="sprite-icon icon-MARKET" id="mkt-popup-ico"></span><span>Market</span><button type="button" id="mkt-popup-x">✕</button></div>`;
+  pop.innerHTML=`<div id="mkt-popup-head"><span class="sprite-icon ${ico('MARKET')}" id="mkt-popup-ico"></span><span>Market</span><button type="button" id="mkt-popup-x">✕</button></div>`;
   pop.querySelector('#mkt-popup-x').onclick=()=>{ window.__mktPopupHidden=true; pop.style.display='none'; };
   pop.appendChild(buildMktExchange());
   applyPopupPos(pop, 'mkt');   // re-apply a dragged position (innerHTML rebuilds every price tick)
@@ -174,7 +162,7 @@ function formationSVG(k){
 function stanceBtn(sb, common, ids){
   let btn=document.createElement('div');btn.className='act-btn'+(common===sb.stance?' stance-on':'');
   btn.dataset.tipType='action'; btn.dataset.tipLabel=sb.label; btn.dataset.tipDesc=sb.desc;
-  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-stance-${sb.stance}"></div><div class="btn-label">${sb.label}</div>`;
+  btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('stance-'+sb.stance)}"></div><div class="btn-label">${sb.label}</div>`;
   btn.onclick=()=>{ if(gameOver)return; submitCommand({kind:'set-stance',unitIds:ids,stance:sb.stance}); };
   return btn;
 }
@@ -242,7 +230,7 @@ function appendGarrisonLoadBtn(act, container){
   const boat=isCarrierBoat(container), ferry=isTransportBoat(container), barge=container.utype==='barge';   // (a boat's seat is its crew's; a ferry's, its passengers')
   btn.dataset.tipLabel=ferry?'Board':boat?'Crew':'Garrison';
   btn.dataset.tipDesc=barge?'Tap this, then tap units to board the barge: ten places — a trebuchet or a ram takes four, a cart two.':ferry?'Tap this, then tap units on foot (or sheep) to board the ferry: five fit.':boat?'Tap this, then tap a villager to board the boat: it fishes once someone is aboard.':'Tap this, then tap villagers to send them inside for shelter: each one adds an arrow. Tap one of them in the garrison row to let them out; the town bell sends everyone.';
-  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-${boat?'boat-in':'garrison-in'}"></div><div class="btn-label">${ferry?'Board':boat?'Crew':'Garrison'}</div>`;
+  btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico(boat?'boat-in':'garrison-in')}"></div><div class="btn-label">${ferry?'Board':boat?'Crew':'Garrison'}</div>`;
   btn.onclick=()=>{
     if(gameOver)return;
     window.settingGarrison = container.id; // arm (idempotent); stop via the return arrow
@@ -265,7 +253,7 @@ function appendTrapBtn(act, boat){
   btn.className = 'act-btn' + (armed ? ' stance-on' : '') + (can ? '' : ' disabled');
   btn.dataset.tipType = 'action'; btn.dataset.tipLabel = 'Fish Trap';
   btn.dataset.tipDesc = 'Tap this, then tap open sea: the boat lays a net there holding ' + TRAP_FOOD + ' food, and fishes it. Only your boats can use it. Slower than a school of fish.';
-  btn.innerHTML = `<div class="btn-emoji sprite-icon icon-fishtrap"></div><div class="btn-label">Fish Trap</div>${costChips(TRAP_COST)}`;
+  btn.innerHTML = `<div class="btn-emoji sprite-icon ${ico('fishtrap')}"></div><div class="btn-label">Fish Trap</div>${costChips(TRAP_COST)}`;
   btn.onclick = () => {
     if (gameOver) return;
     if (!canAfford(myTeam, TRAP_COST)) { showMsg('A Fish Trap costs 100 wood'); return; }
@@ -285,7 +273,7 @@ function appendGarrisonEjectBtn(act, container){
   const boat=isCarrierBoat(container), ferry=isTransportBoat(container);
   btn.dataset.tipLabel=boat?'Ashore':'Ungarrison';
   btn.dataset.tipDesc=ferry?'Put everyone aboard ashore, onto the land or a Dock\'s deck close by. Or tap the shore to sail there and land them.':boat?'Put the crew ashore, onto the land or a Dock\'s deck close by. The boat waits there for another.':'Send everyone inside back out.';
-  btn.innerHTML=`<div class="btn-emoji sprite-icon icon-${boat?'boat-out':'garrison-out'}"></div><div class="btn-label">${boat?'Ashore':'Ungarrison'}</div>`;
+  btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico(boat?'boat-out':'garrison-out')}"></div><div class="btn-label">${boat?'Ashore':'Ungarrison'}</div>`;
   btn.onclick=()=>{
     if(gameOver)return;
     submitCommand({kind:'eject-garrison', bldgId:container.id, all:true});
@@ -335,19 +323,12 @@ function buildingArrowStats(btype, team = myTeam){
   return { atk: BLDGS[btype].atk, range: BLDGS[btype].range };
 }
 
-// Units whose LOOK changes with age get age-specific icon cells. Falls
-// back to the base key for missing ages. Militia's BASE cell (row 0,
-// col 1: plain peasant swordsman, no shield) is the Dark look — matching
-// the in-game render, where the shield/helm only appear from Feudal on
-// (js/render-units.js) — and the round-shield cell is the Feudal look.
+// Buildings whose look changes with age: a picture per age (an age with none of its own looks as the one before). A
+// soldier has one, dressed by their team's age and research (iconLook, js/icons.js).
 const AGE_ICON_VARIANTS = {
-  militia:  {1:'militia-feudal', 2:'militia-castle'},
-  spearman: {2:'spearman-castle'},
-  archer:   {2:'archer-castle'},
-  scout:    {2:'scout-castle'},
   // Town Center portrait by age: Dark = wooden, Feudal = stone, Castle = the
   // fortified blue-tent keep. Every age is mapped to an age-suffixed cell —
-  // there is no bare "TC" icon cell (see SPRITE_CELLS in page-shell.js).
+  // there is no picture named plain "TC".
   TC:       {0:'TC-dark', 1:'TC-feudal', 2:'TC-castle'},
   // Watch Tower by age (Feudal+; Dark has none — that's PTOWER). WT- cells.
   TOWER:    {1:'WT-feudal', 2:'WT-castle'},
@@ -371,7 +352,7 @@ const AGE_ICON_VARIANTS = {
 function costChips(cost, extraCls){
   const CLS = { f:'food', w:'wood', g:'gold', s:'stone' };
   return '<span class="cost cost-chips' + (extraCls ? ' ' + extraCls : '') + '">' + Object.entries(cost||{})
-    .map(([k,v])=>`<span class="cost-chip"><span class="res-mini-icon icon-${CLS[k]||k}"></span>${v}</span>`)
+    .map(([k,v])=>`<span class="cost-chip"><span class="res-mini-icon ${ico(CLS[k]||k)}"></span>${v}</span>`)
     .join('') + '</span>';
 }
 
@@ -429,9 +410,9 @@ function refreshViewBtn(){
   btn.dataset.tipLabel = 'Switch to ' + to;
   btn.dataset.tipDesc = to === '3D' ? 'See the world in 3D.' : 'Return to the 2D map.';
 }
-function setPortraitIcon(port, key, fallbackEmoji){
+function setPortraitIcon(port, key, fallbackEmoji, who = myTeam){   // (who: whose, or the very one shown — ico)
   [...port.classList].filter(c=>c==='sprite-icon'||c.startsWith('icon-')).forEach(c=>port.classList.remove(c));
-  if (SPRITE_ICON_KEYS.has(key)) {
+  if (ICON_KEYS.has(key)) {
     // The sprite renders on an INNER layer (clipper > img) instead of the
     // tile's own background: skins can then ZOOM the img past the sheet
     // cell's baked-in empty margins (the clipper crops the spill) without
@@ -439,7 +420,7 @@ function setPortraitIcon(port, key, fallbackEmoji){
     port.textContent='';
     let s=document.createElement('div');
     s.className='tile-sprite';
-    s.innerHTML='<div class="tile-sprite-img sprite-icon icon-'+key+'"></div>';
+    s.innerHTML='<div class="tile-sprite-img sprite-icon '+ico(key,who)+'"></div>';
     port.appendChild(s);
   } else {
     port.textContent = fallbackEmoji || '';
@@ -564,8 +545,8 @@ function updateUI(){
   // Cheap: only rewrite the class when the age variant actually changes.
   let homeIconEl = document.querySelector('#home-btn .sprite-icon');
   if (homeIconEl) {
-    let hk = 'icon-' + iconKey('home');
-    if (!homeIconEl.classList.contains(hk)) homeIconEl.className = 'btn-emoji sprite-icon ' + hk;
+    let hk = 'btn-emoji sprite-icon ' + ico(iconKey('home'));
+    if (homeIconEl.className !== hk) homeIconEl.className = hk;
   }
 
   // Calculate idle villagers count
@@ -701,7 +682,8 @@ function updateUI(){
   let myAgeUpBldg = (teamAge && isPlayerTeam(myTeam))
     ? entities.find(en => en.team === myTeam && en.btype === 'TC' && en.research && typeof en.research.target === 'number') : null;
   let ageKey = (teamAge && isPlayerTeam(myTeam))
-    ? teamAge[myTeam] + ':' + (myAgeUpBldg ? myAgeUpBldg.research.target : '-') : '';
+    ? teamAge[myTeam] + ':' + (myAgeUpBldg ? myAgeUpBldg.research.target : '-') + iconSig(myTeam) : '';
+  if (selected[0]) ageKey += iconSig(selected[0].team);   // (theirs too: an enemy's picture follows their age and research)
 
   let lu = window.lastUIState;
   let undoNow = typeof window.undoAvailable==='function' && window.undoAvailable();
@@ -783,6 +765,7 @@ function updateUI(){
   lu.ageKey = ageKey;
 
   // Perform actual DOM updates
+  dressIcons();
   byId('r-food').textContent=currentFood;
   byId('r-wood').textContent=currentWood;
   byId('r-gold').textContent=currentGold;
@@ -801,7 +784,7 @@ function updateUI(){
   let ageEl = byId('r-age');
   if (ageEl && teamAge) {
     let crest = ageEl.parentElement.querySelector('.res-icon');
-    if (crest) crest.className = 'res-icon sprite-icon icon-age-' + AGES[teamAge[myTeam]].key;
+    if (crest) crest.className = 'res-icon sprite-icon ' + ico('age-' + AGES[teamAge[myTeam]].key);
     ageEl.textContent = myAgeUpBldg
       ? `→ ${AGES[myAgeUpBldg.research.target].name.replace(' Age','')}…`
       : AGES[teamAge[myTeam]].name.replace(' Age','');
@@ -814,7 +797,7 @@ function updateUI(){
   if(bellBtn) {
     if(gameStarted && !gameOver) {
       bellBtn.style.display = 'flex';
-      bellBtn.innerHTML = '<span class="btn-emoji sprite-icon icon-bell"></span>';
+      bellBtn.innerHTML = `<span class="btn-emoji sprite-icon ${ico('bell')}"></span>`;
       bellBtn.classList.toggle('bell-active', myBellActive());
       bellBtn.dataset.tipLabel = 'Town Bell';
       bellBtn.dataset.tipDesc = myBellActive()
@@ -845,7 +828,7 @@ function updateUI(){
   if(idleBtn) {
     if(currentIdleCount > 0) {
       idleBtn.style.display = 'flex';
-      idleBtn.innerHTML = `<span class="btn-emoji sprite-icon icon-idle"></span><div class="idle-badge">${currentIdleCount}</div>`;
+      idleBtn.innerHTML = `<span class="btn-emoji sprite-icon ${ico('idle')}"></span><div class="idle-badge">${currentIdleCount}</div>`;
       idleBtn.classList.add('idle-active');
       idleBtn.dataset.tipLabel = 'Idle Villager';
       idleBtn.dataset.tipDesc = `${currentIdleCount} villager${currentIdleCount>1?'s or boats are':' or boat is'} idle. Click to select and cycle through them; double-click for all of them.`;
@@ -946,7 +929,7 @@ function updateUI(){
     backBtn.dataset.tipDesc=undoReady
       ? 'Undo the last action: restore the previous selection, send units back where they were, or cancel the foundation just placed.'
       : 'Go back one step: cancel placement or targeting, leave a submenu, or deselect.';
-    backBtn.innerHTML=`<div class="btn-emoji sprite-icon icon-back"></div>`+(undoReady?`<div class="btn-label">Undo</div>`:``);
+    backBtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('back')}"></div>`+(undoReady?`<div class="btn-label">Undo</div>`:``);
     backBtn.onclick=()=>{
       if(undoReady && window.undoLastAction) window.undoLastAction();
       else if(window.deselectAll) window.deselectAll();
@@ -964,7 +947,7 @@ function updateUI(){
       bulkBtn.dataset.tipType='action';
       bulkBtn.dataset.tipLabel='Cancel Construction';
       bulkBtn.dataset.tipDesc='Stop building all '+ids.length+' selected foundations and refund their full cost.';
-      bulkBtn.innerHTML=`<div class="btn-emoji sprite-icon icon-cancel"></div><div class="btn-label">Cancel ×${ids.length}</div><span class="cost">full refund</span>`;
+      bulkBtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('cancel')}"></div><div class="btn-label">Cancel ×${ids.length}</div><span class="cost">full refund</span>`;
       bulkBtn.onclick=()=>{
         requestDeleteOwned(ids);
         if(netRole==='guest'&&typeof showMsg==='function')showMsg(ids.length+' foundations cancelled (refunded)');
@@ -1007,7 +990,7 @@ function updateUI(){
       upBtn.dataset.tipLabel=tipLabel;
       upBtn.dataset.tipDesc=tipDesc;
       upBtn.dataset.cost=JSON.stringify(cost);
-      upBtn.innerHTML=`<div class="btn-emoji sprite-icon icon-${upIcon}"></div><div class="btn-label">${allTowers?'To Tower':'To Stone'}${ids.length>1?' ×'+ids.length:''}</div>${costChips(cost)}`;
+      upBtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico(upIcon)}"></div><div class="btn-label">${allTowers?'To Tower':'To Stone'}${ids.length>1?' ×'+ids.length:''}</div>${costChips(cost)}`;
       upBtn.onclick=()=>{
         submitCommand({kind:'upgrade-walls',unitIds:ids});
       };
@@ -1034,7 +1017,7 @@ function updateUI(){
       // gate is unlocked, a CLOSED padlock while it's locked. The label still
       // names the action (Lock/Unlock). wantLock is true when a gate is
       // currently OPEN, so the icon is the opposite of the action.
-      lockBtn.innerHTML=`<div class="btn-emoji sprite-icon icon-gate-${wantLock?'unlock':'lock'}"></div><div class="btn-label">${wantLock?'Lock':'Unlock'}${gateIds.length>1?' ×'+gateIds.length:''}</div>`;
+      lockBtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('gate-'+(wantLock?'unlock':'lock'))}"></div><div class="btn-label">${wantLock?'Lock':'Unlock'}${gateIds.length>1?' ×'+gateIds.length:''}</div>`;
       lockBtn.onclick=()=>{
         submitCommand({kind:'gate-lock',bldgIds:gateIds,locked:wantLock});
       };
@@ -1079,7 +1062,7 @@ function updateUI(){
     byId('sel-name').textContent = trap ? 'Fish Trap' : R.name;
     const bar = `<div class="hp-bar-bg"><div class="hp-bar-fill" style="width: ${pct}%; background-color: ${R.bar};"></div></div>`;
     setSelHp(isClassicUI ? bar + `<div class="hp-num">${selRes.res}/${max}</div>` : '');
-    byId('sel-details').innerHTML = isClassicUI ? '' : `<span class="res-mini-icon icon-${R.res}"></span> ${selRes.res}/${max}` + bar;
+    byId('sel-details').innerHTML = isClassicUI ? '' : `<span class="res-mini-icon ${ico(R.res)}"></span> ${selRes.res}/${max}` + bar;
     return;
   }
   if(selected.length===0){
@@ -1109,7 +1092,7 @@ function updateUI(){
   let e=selected[0];
   if(e.type==='building'){
     let b=BLDGS[e.btype];
-    if (port) { setPortraitIcon(port, iconKey(e.btype, e.team), b.icon); port.classList.remove('cam-locked'); }
+    if (port) { setPortraitIcon(port, iconKey(e.btype, e.team), b.icon, e.team); port.classList.remove('cam-locked'); }
     byId('sel-name').textContent=b.name;
     let hpPct = Math.max(0, Math.min(100, Math.floor(e.hp / e.maxHp * 100)));
     // Cyan while under construction — the same one-bar consolidation as the
@@ -1179,7 +1162,7 @@ function updateUI(){
       btn.dataset.tipDesc=`Spends ${FARM_RESEED_COST.w} Wood to restore this exhausted farm to full capacity (${BLDGS.FARM.food} Food).`;
       btn.dataset.tipCost=JSON.stringify(FARM_RESEED_COST);
       btn.dataset.cost=JSON.stringify(FARM_RESEED_COST);
-      btn.innerHTML=`<div class="btn-emoji sprite-icon icon-reseed"></div><div class="btn-label">Reactivate</div>${costChips(FARM_RESEED_COST)}`;
+      btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('reseed')}"></div><div class="btn-label">Reactivate</div>${costChips(FARM_RESEED_COST)}`;
       btn.onclick=()=>reactivateFarm(e);
       act.appendChild(btn);
     }
@@ -1198,7 +1181,7 @@ function updateUI(){
         cancelBuildBtn.dataset.tipDesc='Stop building this and refund its full cost.';
         // Same anatomy as every other action button: sprite icon (the
         // icon-cancel red X) + label + cost line.
-        cancelBuildBtn.innerHTML=`<div class="btn-emoji sprite-icon icon-cancel"></div><div class="btn-label">Cancel Build</div><span class="cost">full refund</span>`;
+        cancelBuildBtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('cancel')}"></div><div class="btn-label">Cancel Build</div><span class="cost">full refund</span>`;
         cancelBuildBtn.onclick=()=>{
           requestDeleteOwned([e.id]);
           // The guest's copy vanishes on the next sync (~65ms); give the
@@ -1239,10 +1222,10 @@ function updateUI(){
           let isFree = ut==='villager' && !Object.keys(effCost).length;
           btn.dataset.cost=JSON.stringify(effCost);
           if(isFree) btn.dataset.free='1';
-          // Units without a sprites.png cell (ram) fall back to their emoji
+          // Units without a picture (ram) fall back to their emoji
           // glyph, same rule as setPortraitIcon.
-          let trainIcon=SPRITE_ICON_KEYS.has(iconKey(ut))
-            ?`<div class="btn-emoji sprite-icon icon-${iconKey(ut)}"></div>`
+          let trainIcon=ICON_KEYS.has(iconKey(ut))
+            ?`<div class="btn-emoji sprite-icon ${ico(iconKey(ut))}"></div>`
             :`<div class="btn-emoji">${u.icon||''}</div>`;
           // "Free" reuses the SAME cost-chip box (border/background) as a normal
           // cost, just with text instead of a resource icon+number.
@@ -1271,7 +1254,7 @@ function updateUI(){
             cancelBtn.dataset.tipType='action';
             cancelBtn.dataset.tipLabel='Cancel Rally';
             cancelBtn.dataset.tipDesc='Click to stop setting the rally point.';
-            cancelBtn.innerHTML=`<div class="btn-emoji sprite-icon icon-rally"></div><div class="btn-label">Tap map to<br>set rally</div>`;
+            cancelBtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('rally')}"></div><div class="btn-label">Tap map to<br>set rally</div>`;
             cancelBtn.onclick=()=>{ window.settingRally=false; showMsg('Rally cancelled'); updateUI(); };
             act.appendChild(cancelBtn);
           } else {
@@ -1281,7 +1264,7 @@ function updateUI(){
             rallyBtn.dataset.tipType='action';
             rallyBtn.dataset.tipLabel='Set Rally Point';
             rallyBtn.dataset.tipDesc='New units walk to the rally point after training.';
-            rallyBtn.innerHTML=`<div class="btn-emoji sprite-icon icon-rally"></div><div class="btn-label">Set Rally</div>`;
+            rallyBtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('rally')}"></div><div class="btn-label">Set Rally</div>`;
             rallyBtn.onclick=()=>{
               if(gameOver)return;
               window.settingRally=true;
@@ -1309,8 +1292,8 @@ function updateUI(){
             slot.dataset.tipType = 'action';
             slot.dataset.tipLabel = 'Queued: ' + (u ? u.name : ut);
             slot.dataset.tipDesc = 'Click to cancel and refund.';
-            let icon = SPRITE_ICON_KEYS.has(iconKey(ut))
-              ? `<div class="btn-emoji sprite-icon icon-${iconKey(ut)}"></div>`
+            let icon = ICON_KEYS.has(iconKey(ut))
+              ? `<div class="btn-emoji sprite-icon ${ico(iconKey(ut))}"></div>`
               : `<div class="btn-emoji">${u && u.icon || ''}</div>`;
             // AoE2's training read: the un-trained fraction of the FRONT
             // slot is veiled in darkness that drains upward as the unit
@@ -1385,12 +1368,12 @@ function updateUI(){
             let next=AGES[teamAge[myTeam]+1];
             if(r&&typeof r.target==='number'){
               addItem({ id:'advance-progress-btn', state:'progress', cost:AGES[r.target].cost,
-                icon:`<div class="btn-emoji sprite-icon icon-age-${AGES[r.target].key}"></div>`,
+                icon:`<div class="btn-emoji sprite-icon ${ico('age-'+AGES[r.target].key)}"></div>`,
                 tipLabel:'Researching '+AGES[r.target].name,
                 tipDesc:'Advancing to the next Age — villager training paused.'+(isClassicUI?' Click to cancel and refund.':'') });
             } else {
               addItem({ state:r?'busy':'ready', target:'age', cost:next.cost,
-                icon:`<div class="btn-emoji sprite-icon icon-age-${next.key}"></div>`,
+                icon:`<div class="btn-emoji sprite-icon ${ico('age-'+next.key)}"></div>`,
                 tipLabel:'Advance to '+next.name,
                 tipDesc:(teamAge[myTeam]===0
                   ? 'Unlocks spearmen, archers, scouts, watch towers, and stone walls.'
@@ -1402,7 +1385,7 @@ function updateUI(){
             let c=UPGRADES[k];
             addItem({
               state: (r&&r.target===k)?'progress':(r?'busy':'ready'), target:k, cost:c.cost,
-              icon: SPRITE_UP_KEYS.has(k)?`<div class="btn-emoji sprite-icon icon-up-${k}"></div>`:`<div class="btn-emoji">🔬</div>`,
+              icon: ICON_KEYS.has('up-'+k)?`<div class="btn-emoji sprite-icon ${ico('up-'+k)}"></div>`:`<div class="btn-emoji">🔬</div>`,
               tipLabel:c.name, tipDesc:c.desc });
           });
           act.appendChild(box);
@@ -1419,7 +1402,7 @@ function updateUI(){
         btn.dataset.tipDesc=`Pre-pays ${FARM_RESEED_COST.w} Wood to auto-reseed an exhausted farm. Queued reseeds are used first.`;
         btn.dataset.tipCost=JSON.stringify(FARM_RESEED_COST);
         btn.dataset.cost=JSON.stringify(FARM_RESEED_COST);
-        btn.innerHTML=`<div class="btn-emoji sprite-icon icon-reseed"></div><div class="btn-label">Prepay Reseed</div>${costChips(FARM_RESEED_COST)}`;
+        btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('reseed')}"></div><div class="btn-label">Prepay Reseed</div>${costChips(FARM_RESEED_COST)}`;
         // Banked reseeds use the SAME queue language as unit training: index
         // shows a count badge on the button; classic shows one cancellable
         // slot per reseed in the #sel-queue lane (click to refund its wood),
@@ -1436,7 +1419,7 @@ function updateUI(){
             slot.dataset.tipType='action';
             slot.dataset.tipLabel='Prepaid reseed';
             slot.dataset.tipDesc=`Click to cancel and refund ${FARM_RESEED_COST.w} Wood.`;
-            slot.innerHTML=`<div class="btn-emoji sprite-icon icon-reseed"></div><div class="queue-x">✕</div>`;
+            slot.innerHTML=`<div class="btn-emoji sprite-icon ${ico('reseed')}"></div><div class="queue-x">✕</div>`;
             slot.onclick=()=>cancelReseed();
             strip.appendChild(slot);
           }
@@ -1463,7 +1446,7 @@ function updateUI(){
           pbtn.dataset.tipType='action';
           pbtn.dataset.tipLabel='Trade';
           pbtn.dataset.tipDesc='Open the Market exchange to buy and sell resources for gold.';
-          pbtn.innerHTML=`<div class="btn-emoji sprite-icon icon-gold"></div><div class="btn-label">Trade</div>`;
+          pbtn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('gold')}"></div><div class="btn-label">Trade</div>`;
           pbtn.onclick=()=>{ window.__mktPopupHidden=!window.__mktPopupHidden; refreshMktPopup(e); };
           act.insertBefore(pbtn, act.querySelector('.rally-btn'));
           refreshMktPopup(e);
@@ -1472,7 +1455,7 @@ function updateUI(){
     }
   } else {
     if (port) {
-      setPortraitIcon(port, iconKey(e.utype, e.team), UNITS[e.utype].icon);
+      setPortraitIcon(port, iconKey(e.utype, e.team), UNITS[e.utype].icon, e);
       port.classList.toggle('cam-locked', window.cameraFollowId===e.id);
     }
     // Use the unit's real name (Scout Cavalry, Militia, …) instead of a
@@ -1531,7 +1514,7 @@ function updateUI(){
       // the word labels are classic-only).
       if(resType){
         const cap = isNavalUnit(e) ? '/' + (e.carryMax || uData.carryMax) : '';   // (a boat's hold: how full)
-        stats.push(`<span class="stat-chip" title="${resType}: carrying ${e.carrying}${cap}"><span class="res-mini-icon icon-${resType}"></span>${isClassicUI?'Carrying ':''}${e.carrying}${cap}</span>`);
+        stats.push(`<span class="stat-chip" title="${resType}: carrying ${e.carrying}${cap}"><span class="res-mini-icon ${ico(resType)}"></span>${isClassicUI?'Carrying ':''}${e.carrying}${cap}</span>`);
       } else if(e.task==='build') stats.push(`<span class="stat-chip" title="Building">🔨${isClassicUI?' Building':''}</span>`);
       else if(e.task==='garrison') stats.push(`<span class="stat-chip" title="Running to shelter">🏰${isClassicUI?' Sheltering':''}</span>`);
       else if(e.utype==='villager' && !e.task && !e.target && e.path.length===0) stats.push(`<span class="stat-chip" title="Idle">💤${isClassicUI?' Idle':''}</span>`);
@@ -1540,7 +1523,7 @@ function updateUI(){
         :`<span class="stat-chip" title="Ready to convert an enemy unit">🔮${isClassicUI?' Ready':''}</span>`);
       // A boat's card is its crew's too: who is aboard and their health (they go down with it)
       if(isNavalUnit(e)) for(const id of (e.garrison||[])){ const u=entitiesById.get(id); if(!u)continue;
-        stats.push(`<span class="stat-chip" title="Aboard: ${unitName(u.utype,u.team)}, ${Math.ceil(u.hp)}/${u.maxHp} HP"><span class="res-mini-icon icon-${iconKey(u.utype,u.team)}"></span>${isClassicUI?unitName(u.utype,u.team)+' ':''}${Math.ceil(u.hp)}/${u.maxHp}</span>`); }
+        stats.push(`<span class="stat-chip" title="Aboard: ${unitName(u.utype,u.team)}, ${Math.ceil(u.hp)}/${u.maxHp} HP"><span class="res-mini-icon ${ico(iconKey(u.utype,u.team),u)}"></span>${isClassicUI?unitName(u.utype,u.team)+' ':''}${Math.ceil(u.hp)}/${u.maxHp}</span>`); }
       det += `<div class="det-stats">${stats.join('')}</div>`;
     }
 
@@ -1626,7 +1609,7 @@ function updateUI(){
           btn.dataset.tipType='action';
           btn.dataset.tipLabel='Cancel Guard';
           btn.dataset.tipDesc='Click to stop setting the guard position.';
-          btn.innerHTML=`<div class="btn-emoji sprite-icon icon-rally"></div><div class="btn-label">Tap map to<br>guard</div>`;
+          btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('rally')}"></div><div class="btn-label">Tap map to<br>guard</div>`;
           btn.onclick=()=>{ window.settingGuard=false; showMsg('Guard cancelled'); updateUI(); };
           act.appendChild(btn);
         } else {
@@ -1634,7 +1617,7 @@ function updateUI(){
           btn.dataset.tipType='action';
           btn.dataset.tipLabel='Guard';
           btn.dataset.tipDesc='Tap ground, a building, or a unit to guard it. Guards chase briefly, then return. Move relocates the post; another stance ends it.';
-          btn.innerHTML=`<div class="btn-emoji sprite-icon icon-rally"></div><div class="btn-label">Guard</div>`;
+          btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('rally')}"></div><div class="btn-label">Guard</div>`;
           btn.onclick=()=>{ if(gameOver)return; window.settingGuard=true; showMsg('Tap the map to set guard position'); updateUI(); };
           act.appendChild(btn);
         }
@@ -1648,7 +1631,7 @@ function updateUI(){
         btn.dataset.tipType='action';
         btn.dataset.tipLabel='Auto Scout';
         btn.dataset.tipDesc='The scout explores unmapped areas and avoids fights. Pick another stance or give an order to stop.';
-        btn.innerHTML=`<div class="btn-emoji sprite-icon icon-compass"></div><div class="btn-label">Auto Scout</div>`;
+        btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('compass')}"></div><div class="btn-label">Auto Scout</div>`;
         // Auto Scout is a dispatch task, not an adjust-in-place toggle: like a
         // build/gather order it DESELECTS the scout so the player can get on
         // with other things (the highlight is for when you re-select it).
@@ -1663,9 +1646,9 @@ function updateUI(){
       if (window.currentVillagerMenu === 'main') {
         // Main Building Menus
         const menuButtonDefs = [
-          { name: 'Build Economic', key: 'Q', iconClass: 'icon-econ', action: 'eco',
+          { name: 'Build Economic', key: 'Q', icon: 'econ', action: 'eco',
             tipLabel: 'Economic Buildings', tipDesc: 'Build resource drop sites, mills, houses, and farms.' },
-          { name: 'Build Military', key: 'W', iconClass: 'icon-mil', action: 'mil',
+          { name: 'Build Military', key: 'W', icon: 'mil', action: 'mil',
             tipLabel: 'Military Buildings', tipDesc: 'Build barracks to train soldiers and towers to defend your base.' }
         ];
         menuButtonDefs.forEach(bi => {
@@ -1674,7 +1657,7 @@ function updateUI(){
           btn.dataset.tipType='action';
           btn.dataset.tipLabel=bi.tipLabel;
           btn.dataset.tipDesc=bi.tipDesc;
-          btn.innerHTML=`<div class="btn-emoji sprite-icon ${bi.iconClass}"></div><div class="btn-label">${bi.name}</div><span class="cost">[${bi.key}]</span>`;
+          btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico(bi.icon)}"></div><div class="btn-label">${bi.name}</div><span class="cost">[${bi.key}]</span>`;
           btn.onclick=()=>{
             if(gameOver)return;
             window.currentVillagerMenu = bi.action;
@@ -1708,10 +1691,10 @@ function updateUI(){
           btn.dataset.tipKey=bi.type;
           let bData=BLDGS[bi.type];
           btn.dataset.cost=JSON.stringify(bData.cost);
-          // Buildings without a sprites.png cell (MARKET) fall back to their
+          // Buildings without a picture (MARKET) fall back to their
           // emoji glyph — same rule as the train buttons above.
-          let bIcon=SPRITE_ICON_KEYS.has(iconKey(bi.type))
-            ?`<div class="btn-emoji sprite-icon icon-${iconKey(bi.type)}"></div>`
+          let bIcon=ICON_KEYS.has(iconKey(bi.type))
+            ?`<div class="btn-emoji sprite-icon ${ico(iconKey(bi.type))}"></div>`
             :`<div class="btn-emoji">${bData.icon||''}</div>`;
           btn.innerHTML=`${bIcon}<div class="btn-label">${bi.label}</div>${costChips(bData.cost)}`;
           btn.onclick=()=>{
@@ -1762,7 +1745,7 @@ function updateUI(){
           btn.dataset.tipKey=bi.type;
           let bData=BLDGS[bi.type];
           btn.dataset.cost=JSON.stringify(bData.cost);
-          btn.innerHTML=`<div class="btn-emoji sprite-icon icon-${iconKey(bi.type)}"></div><div class="btn-label">${bi.label}</div>${costChips(bData.cost)}`;
+          btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico(iconKey(bi.type))}"></div><div class="btn-label">${bi.label}</div>${costChips(bData.cost)}`;
           btn.onclick=()=>{
             if(gameOver)return;
             placing=bi.type;
@@ -1843,7 +1826,7 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
     // age). The selection membership + hp don't change on an age advance, so
     // without folding the age in, a building kept selected through Advance
     // rendered its stale (previous-age) tile until the selection changed.
-    + ':gage' + (teamAge && isPlayerTeam(myTeam) ? teamAge[myTeam] : '');
+    + ':gage' + iconSig(selected[0] ? selected[0].team : myTeam);
   if (idleCrest) {
     // myAgeUpBldg was already computed for the age dirty-key at the top of
     // this function — no second full-entities scan.
@@ -1876,7 +1859,7 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
     let renderGroup=(g, {title, onClick, onRemove})=>{
       let icon=document.createElement('div');
       icon.className='sel-unit-icon';
-      setPortraitIcon(icon, iconKey(g.key, g.members[0].team), g.data&&g.data.icon);
+      setPortraitIcon(icon, iconKey(g.key, g.members[0].team), g.data&&g.data.icon, g.members.length>1||g.members[0].type!=='unit'?g.members[0].team:g.members[0]);
       // Rich hover tooltip (desktop): the classic skin's full readout —
       // live HP, combat stats, a villager's job — resolved from these ids
       // at hover time (descriptorForSelTile). dataset, not title: a native
@@ -2283,7 +2266,7 @@ window.cancelReseed = cancelReseed;
           // Map to sprite icon class
           const iconClass = {f:'food',w:'wood',g:'gold',s:'stone'}[shortKey] || shortKey;
           html += `<div class="tip-cost-row">` +
-            `<span class="tip-cost-icon icon-${iconClass}"></span>` +
+            `<span class="tip-cost-icon ${ico(iconClass)}"></span>` +
             `<span class="tip-cost-label">${resName}: <b>${v}</b></span>` +
             `</div>`;
         });
@@ -2389,7 +2372,7 @@ window.cancelReseed = cancelReseed;
         // Same icon+count chip the classic card uses ([wood] 7), not prose —
         // buildTipHTML injects stats as HTML, so the sprite chip just works.
         let rt = e.carrying > 0 ? e.carryType : TASK_RES[e.task];
-        if (rt) d.stats.push(`<span class="res-mini-icon icon-${rt}"></span> ${e.carrying || 0}`);
+        if (rt) d.stats.push(`<span class="res-mini-icon ${ico(rt)}"></span> ${e.carrying || 0}`);
         else if (e.task === 'build') d.stats.push('🔨 building');
         else if (!e.task && !e.target && e.path.length === 0) d.stats.push('💤 idle');
       }

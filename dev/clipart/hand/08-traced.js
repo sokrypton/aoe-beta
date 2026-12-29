@@ -1,10 +1,7 @@
 // Buttons traced point by point from the originals: ships with their insides, the castle, the ram, the ox cart, the sea dragon
 const { ring, tube, drum, cone, parapet, block, hull, loop, verge } = require('../solid'), X = {}; module.exports = X;
 const BL = '#5b8fd4/#2f5da3', CREAM = '#fff3d4/#dcc7a0', IR = '#d5d7dc/#7f828d', WL = '#dc9a5c/#bd7741', WM = '#b8713e/#8f5029', WD = '#7d4527/#5c2f1a', DK = '#4a2413';
-const mir = s => s.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x, y) => `${254 - x} ${y}`);   // left to right, for paths of plain x y pairs
 const disc = ({ P, L, H, S, G, el }, x, y, a, b, f) => G(P(el(0, 0, a, b), '#d9dce2/#9a9da8', '', 5) + P(el(.8, 0, a - 3.6, b - 4), f, H(`M${-a} ${-b}H${a * .5}L${-a * .6} ${b}H${-a}z`, .14) + S(`M${-a} ${b}Q${a * .7} ${b * .6} ${a * .8} ${-b * .5}L${a} ${b}z`, .16), 1.6) + P(el(1.6, 0, 4.6, 5.8), IR, '', 3.4), `translate(${x} ${y})rotate(12)`);
-const post = ({ L }, x, y, h, c = '#a5683f') => L(`M${x} ${y}v${h}`, 12) + L(`M${x} ${y}v${h}`, 7, c) + L(`M${x - 1.6} ${y}v${h}`, 1.8, '#d9a070', .7);
-
 // the longship: far side, floor and benches, what stands in it (mid), then the near side
 const longship = (k, mid = '') => { const { P, A, S, H, L } = k, bench = (t, s) => P(s, '#8f5029', '', 4) + P(t, WL, '', 4);
   return disc(k, 62, 127, 16, 16, BL)
@@ -62,12 +59,6 @@ X['fishingship-sails'] = k => { const { P, A, S, L, G } = k, edge = t => [[76 + 
     + P('M76 60Q97 63 106 46Q128 53 144 31Q162 36 172 18C190 50 196 84 184 106C168 134 120 152 74 150C90 118 90 90 76 60z', '#fff3d6/#f5dfb4', stripes + S('M180 36C186 90 160 122 90 104L70 154L200 130V40z', .15), 5.4); };
 
 // one head of a castle tower, its back corner at x, y: a pit in a ring of wall, a corner stone standing on each corner
-const head = ({ P, A, L }, x, y, mid = '') => { const W = 29.5, Q = 14.8, e = 8, h = 24, C = { l: '#d3d1d6/#bdbbc3', r: '#9a97a4/#868391', t: '#f3f1ef/#dcd9d9' }, p = (u, v, z = 0) => [x + (u - v) * W, y + (u + v) * Q + z], D = q => 'M' + q.map(i => i.map(n => n.toFixed(1)).join(' ')).join('L') + 'z', a = .37, w = .19;
-  const face = (d, c) => A(d, c) + L(d, 1.5, '#6f6c79', .55);
-  const stone = (cu, cv) => { const s = cu ? -1 : 1, t = cv ? -1 : 1, q = [[a, 0], [0, 0], [0, a], [w, a], [w, w], [a, w]].map(([i, j]) => [cu + s * i, cv + t * j]), area = q.reduce((n, [i, j], m) => { const [c, d] = q[(m + 1) % 6]; return n + i * d - c * j; }, 0);
-    return q.map(([i, j], m) => { const [c, d] = q[(m + 1) % 6], du = c - i, dv = d - j, nu = area > 0 ? dv : -dv, nv = area > 0 ? -du : du; return nv > .01 ? [j, face(D([p(i, j), p(c, d), p(c, d, e), p(i, j, e)]), C.l)] : nu > .01 ? [i, face(D([p(i, j), p(c, d), p(c, d, e), p(i, j, e)]), C.r)] : null; }).filter(Boolean).sort((m, n) => m[0] - n[0]).map(m => m[1]).join('') + face(D(q.map(([i, j]) => p(i, j))), C.t); };
-  return P(D([p(0, 0), p(a, 0), p(a, 0, e), p(1 - a, 0, e), p(1 - a, 0), p(1, 0), p(1, 0, e + h), p(1, 1, e + h), p(0, 1, e + h), p(0, 1), p(0, 1 - a), p(0, 1 - a, e), p(0, a, e), p(0, a)]), '#8d8a97', '', 7) + face(D([p(0, 0, e), p(1, 0, e), p(1, 1, e), p(0, 1, e)]), '#dcd9d9') + face(D([p(w, w, e), p(1 - w, w, e), p(1 - w, 1 - w, e), p(w, 1 - w, e)]), '#85828f/#6d6a77')
-    + stone(0, 0) + mid + stone(0, 1) + stone(1, 0) + A(D([p(0, 1, e), p(1, 1, e), p(1, 1, e + h), p(0, 1, e + h)]), C.l) + A(D([p(1, 1, e), p(1, 0, e), p(1, 0, e + h), p(1, 1, e + h)]), C.r) + stone(1, 1); };
 X.CASTLE = k => { const { P, A, S, H, L, poly } = k, N = [128, 114], W = [36, 160], E = [220, 160], F = [128, 206], h = 40, t = .25;
   // a stretch of wall from a, D along, I across it to the yard: the wall, its walk, merlons on its outer edge
   const wall = (a, D, I) => { const sc = (v, f) => [v[0] * f, v[1] * f], pt = (u, v, z) => [a[0] + D[0] * u + I[0] * v, a[1] + D[1] * u + I[1] * v - z], n = 3, inner = I[1] - I[0] * D[1] / D[0] > 0 ? 1 : 0, row = z => `M${pt(0, inner, z).join(' ')}L${pt(1, inner, z).join(' ')}`;

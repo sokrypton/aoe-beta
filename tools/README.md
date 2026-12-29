@@ -14,8 +14,7 @@
 | `render-parity.js` | hashes rendered pixels and diffs against a git ref (throwaway worktree, exits non-zero on any change) — the check that a viewer-side refactor moved no pixels. `save=<f.json>` renders a real match at several zooms; **`gallery=1`** drives style.html over every unit type × 8 facings × idle/walk/attack/death (56 probes) via `window.GALLERY` — use that one for unit-art refactors, since no single save contains every unit type | before/after any render refactor |
 | `free-vars.js` | for a line range, lists identifiers it reads but doesn't declare, split into globals vs **enclosing-scope locals** — the ones that turn an extract-a-function refactor into a runtime `ReferenceError`. Heuristic (no parser), so eyeball it; validated against the two known traps in git history | before cutting a block out of a long function |
 | `screenshot.js` / `screenshot-hud.js` | visual acceptance snapshots | UI/art changes |
-| `resheet-sprites.py` | sprite-sheet rebuild | art pipeline |
-| `build-icons.js` | draws every HUD button (`dev/clipart/hand`, one function a button) into its `SPRITE_CELLS` cell and writes `sprites.png` (the master) and `sprites.webp`, the copy the game loads | after changing a button's drawing or a cell |
+| `build-icons.js` | bundles the HUD buttons' drawings (`dev/clipart`: `hand/` holds one function a button) into `js/icon-art.js`, which the game draws from; `check` (in `run-tests.sh`) fails when the bundle is older than its drawings | after changing a button's drawing |
 
 All Playwright drivers share `lib/harness.js` (static server over the repo +
 system-Chrome launch; first run does a one-time `cd tools && npm install`).

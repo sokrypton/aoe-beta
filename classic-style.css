@@ -207,8 +207,8 @@ canvas {
   cursor: pointer;
 }
 #sel-portrait.sprite-icon{
-  background-image: url('sprites.webp');
-  background-size:var(--sprite-bg-size);
+  background-image:var(--ico);
+  background-size:100% 100%;
   background-repeat: no-repeat;
 }
 /* Base-copy twins of the styles.css tile-sprite rules (setPortraitIcon). */
@@ -485,17 +485,12 @@ canvas {
 }
 .btn-emoji.ai-emoji{ font-size:36px; line-height:1; margin:0; } /* fills the tile like the sprite icons */
 
-/* ---- SPRITE ICONS (sprites.webp, made from sprites.png: tools/build-icons.js) ----
-   --sprite-bg-size (from SHEET_COLS/SHEET_ROWS, js/page-shell.js) makes each
-   cell exactly fill the element regardless of its box size; the .icon-* cell
-   positions are generated from the same registry, so both skins stay in sync
-   and the sheet dimensions are never spelled here.
-*/
+/* ---- ICONS: --ico is the picture's url, from the class ico() gives it (js/icons.js); it fills the element at any size ---- */
 .sprite-icon{
   display:inline-block;
-  background-image:url('sprites.webp');
+  background-image:var(--ico);
   background-repeat:no-repeat;
-  background-size:var(--sprite-bg-size);
+  background-size:100% 100%;
 }
 /* ---- MARKET exchange (js/ui.js appendMktGridRows): AoE2-style rows of
    REAL 52px command buttons — [Buy][food][wood][stone] / [Sell][...] —
@@ -1697,17 +1692,17 @@ canvas {
   width: 13px;
   height: 13px;
   vertical-align: -2px;
-  background-image: url('sprites.webp');
+  background-image:var(--ico);
   background-repeat: no-repeat;
-  background-size:var(--sprite-bg-size);
+  background-size:100% 100%;
 }
 #tooltip .tip-cost-icon {
   display: inline-block;
   width: 14px;
   height: 14px;
-  background-image: url('sprites.webp');
+  background-image:var(--ico);
   background-repeat: no-repeat;
-  background-size:var(--sprite-bg-size);
+  background-size:100% 100%;
   flex-shrink: 0;
 }
 #tooltip .tip-cost-label {
@@ -1905,8 +1900,8 @@ canvas {
    the placeholder (same specificity, later in the cascade) was blanking
    out every multi-select/garrison icon. */
 #sel-portrait.sprite-icon, .sel-unit-icon.sprite-icon{
-  background-image: url('sprites.webp');
-  background-size:var(--sprite-bg-size);
+  background-image:var(--ico);
+  background-size:100% 100%;
   background-repeat: no-repeat;
 }
 #sel-name{

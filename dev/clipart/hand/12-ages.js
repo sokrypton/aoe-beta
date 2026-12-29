@@ -1,5 +1,5 @@
 // What the later ages build, each as it stands in the game: Feudal plaster and timber under blue tiles, Castle stone below.
-const { hut, drum, tube, cone, parapet, loop, RST } = require('../solid');
+const { hut, drum, cone, parapet, loop } = require('../solid');
 const { MILL, wood: WOOD } = require('./07-reworked'), { BARRACKS, SWALL, MCAMP } = require('./03-things'), { DOCK } = require('./05-rest');
 const X = {}; module.exports = X;
 const PL = '#f7ead0/#e2cfa9', PR = '#d3bd94/#b9a077', BEAM = '#6d4a30', BEAMR = '#573923', TRIM = ['#33609f', '#5b86c4', '#24447f'], tiled = { tile: true, trim: TRIM, wall: PL, wallR: PR, pw: 0 };

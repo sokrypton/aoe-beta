@@ -386,7 +386,9 @@ function drawDragonBody(e){
   }
   X.save(); if (e.facing === -1) X.scale(-1, 1);                                                     // (it draws its own heading: undo drawUnit's mirror)
   const hd0 = (e.faceAng !== undefined ? e.faceAng : (e.dir !== undefined ? e.dir : 7) * Math.PI / 4) - (a.P.yaw || 0);   // (its stride's swing with it)
-  artDragon2D({ a, P: a.P, S: a.S, hd0, puffs: dragonFire2D(e, a, hd0) }); X.restore();
+  const puffs = dragonFire2D(e, a, hd0), art = () => artDragon2D({ a, P: a.P, S: a.S, hd0, puffs });
+  if (puffs.length || e.__deathAge != null || dragonAloft(e)) { art(); X.restore(); return; }   // (these reach past its box)
+  const Z = SIL_DRAGON_SIZE; X.scale(1 / UNIT_SCALE, 1 / UNIT_SCALE); movingArt(e, 0, 0, -Z / 2, -SIL_DRAGON_ANCHOR_Y, Z, Z, () => { X.scale(UNIT_SCALE, UNIT_SCALE); art(); }); X.restore();
 }
 // The fire: a stream of puffs blown from the jaws along the head's line — the dragon's own (a.puffs), each in the world. Each
 // flies STRAIGHT and fast, small and white-hot, for its reach (aloft, to where the sim burns — dragonFireAim, js/wildlife.js: the

@@ -137,27 +137,25 @@ function mkBtn(label, title, cls, onClick){
   return b;
 }
 
-// Resolve a unit/building key to the best available sprite-sheet cell key,
+// Resolve a unit/building key to the best available picture (js/icons.js),
 // reusing the game's own iconKey() (age variants: TC→TC-dark, TOWER→WT-feudal,
 // militia→militia at dark). Falls back through age variants, then null if the
-// sheet has no cell for it (caller then shows the emoji).
+// there is none (caller then shows the emoji).
 function spriteKeyFor(key){
-  let SC = window.SPRITE_CELLS || {};
-  let k = (typeof iconKey === 'function') ? iconKey(key, 0) : key;
-  if (SC[k]) return k;
-  if (SC[key]) return key;
-  let v = (typeof AGE_ICON_VARIANTS !== 'undefined') && AGE_ICON_VARIANTS[key];
-  if (v) for (let a of [1, 2, 0]) if (v[a] && SC[v[a]]) return v[a];
+  let k = iconKey(key, 0);
+  if (ICON_KEYS.has(k)) return k;
+  if (ICON_KEYS.has(key)) return key;
+  let v = AGE_ICON_VARIANTS[key];
+  if (v) for (let a of [1, 2, 0]) if (v[a] && ICON_KEYS.has(v[a])) return v[a];
   return null;
 }
 
-// A palette button that shows the in-game sprite icon (from sprites.png via the
-// .icon-<cell> classes page-shell.js injects), or the emoji if no cell exists.
+// A palette button that shows the game's own picture of it, or the emoji if there is none.
 function mkIconBtn(key, emojiFallback, title, onClick){
   let b = document.createElement('button');
   b.className = 'ed-btn'; b.title = title;
   let sk = spriteKeyFor(key);
-  if (sk) b.innerHTML = '<div class="spr sprite-icon icon-' + sk + '"></div>';
+  if (sk) b.innerHTML = '<div class="spr sprite-icon ' + ico(sk, 0) + '"></div>';
   else b.textContent = emojiFallback || '?';
   b.onclick = onClick;
   return b;
@@ -226,7 +224,7 @@ function itemBtn(kind, key, label, visual){
   if (visual) b.appendChild(visual); b.appendChild(el('span', null, label));
   b.onclick = () => { setTool(kind, key); selectToolBtn(b); }; return b;
 }
-function iconOf(key, emoji){ const sk = spriteKeyFor(key); if (sk) { const d = el('div', 'spr sprite-icon icon-' + sk); return d; } return el('span', 'em', emoji || '?'); }
+function iconOf(key, emoji){ const sk = spriteKeyFor(key); if (sk) { const d = el('div', 'spr sprite-icon ' + ico(sk, 0)); return d; } return el('span', 'em', emoji || '?'); }
 function buildPlaceTab(body, teamChips){
   body.appendChild(el('h3', null, 'Place for')); body.appendChild(teamChips());
   const cats = el('div', 'ed-cats'); const cur = tool.kind === 'select' ? 'select' : tool.kind;

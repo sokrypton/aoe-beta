@@ -693,6 +693,7 @@ if ( vShW.w > 0.5 ) {
       // made in the cached poses' placeholder team colour (or its light tint): a clone swaps it for the real team's
       if (color === VIL_TC) tcSwaps.set(m, t => mat(t + col.slice(VIL_TC.length), twoSided));
       else if (color === hemOf(VIL_TC)) tcSwaps.set(m, t => mat(hemOf(t) + col.slice(color.length), twoSided));
+      else if (color === wizDark(VIL_TC)) tcSwaps.set(m, t => mat(wizDark(t) + col.slice(color.length), twoSided));
       else if (color === lightOf(VIL_TC)) tcSwaps.set(m, t => mat(lightOf(t) + col.slice(color.length), twoSided));
     }
     return m;
@@ -6709,7 +6710,7 @@ if ( vShW.w > 0.5 ) {
   const rigPlainMats = new Map();
   const rigPlainMat = side => { let m = rigPlainMats.get(side);
     if (!m) rigPlainMats.set(side, m = new THREE.MeshLambertMaterial({ vertexColors: true, side, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); return m; };
-  // The same with a team's colour: vertices marked tcw (1 team colour, 2 its light tint, 5 its hem) take it from the material, so
+  // The same with a team's colour: vertices marked tcw (1 team colour, 2 its light tint, 5 its hem, 6 a wizard's cape) take it from the material, so
   // one template's geometry serves every team and a unit's cloth, skin and team colour are one draw.
   const rigTeamMats = new Map(), HULL_BACK = 0.05;
   // …and its wearer's own skin and hair (artLook, as the 2D's: tcw 3, 4). A rig's tint: the team's colour, then those two.
@@ -6721,11 +6722,11 @@ if ( vShW.w > 0.5 ) {
       // one draw a person. (Small: a deeper set-back sinks the outline into the ground at the feet.)
       // And its surface patterns and armour, as a building's body (bodyMat): `det` picks the layer.
       const scales = DETAIL_IDS.map(k => 1 / DETAIL[k][0]), ND = DETAIL_IDS.length;
-      const U = { detailArr: { value: detailLayers() }, detailScales: { value: scales }, detailK: { value: DETAIL_K }, tcA: { value: new THREE.Color(tc) }, tcB: { value: new THREE.Color(lightOf(tc)) }, skinC: { value: new THREE.Color(skin) }, hairC: { value: new THREE.Color(hair) }, uHullRes: { value: new THREE.Vector2(1000, 700) }, uHullPx: { value: 2 }, uHullW: { value: HULL } };
+      const U = { detailArr: { value: detailLayers() }, detailScales: { value: scales }, detailK: { value: DETAIL_K }, tcA: { value: new THREE.Color(tc) }, tcB: { value: new THREE.Color(lightOf(tc)) }, tcD: { value: new THREE.Color(wizDark(tc)) }, skinC: { value: new THREE.Color(skin) }, hairC: { value: new THREE.Color(hair) }, uHullRes: { value: new THREE.Vector2(1000, 700) }, uHullPx: { value: 2 }, uHullW: { value: HULL } };
       m.onBeforeRender = r => { r.getDrawingBufferSize(U.uHullRes.value); U.uHullPx.value = 1.5 * r.getPixelRatio(); };
       m.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float tcw; attribute float hullV; attribute float det; uniform vec3 tcA; uniform vec3 tcB; uniform vec3 skinC; uniform vec3 hairC; uniform vec2 uHullRes; uniform float uHullPx, uHullW; varying float vHull; varying float vDet; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vDUv;')
-          .replace('#include <color_vertex>', '#include <color_vertex>\nif (tcw > 0.5) vColor.rgb = tcw > 4.5 ? tcA * 0.55 : tcw > 3.5 ? hairC : tcw > 2.5 ? skinC : tcw > 1.5 ? tcB : tcA;')
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float tcw; attribute float hullV; attribute float det; uniform vec3 tcA; uniform vec3 tcB; uniform vec3 tcD; uniform vec3 skinC; uniform vec3 hairC; uniform vec2 uHullRes; uniform float uHullPx, uHullW; varying float vHull; varying float vDet; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vDUv;')
+          .replace('#include <color_vertex>', '#include <color_vertex>\nif (tcw > 0.5) vColor.rgb = tcw > 5.5 ? tcD : tcw > 4.5 ? tcA * 0.55 : tcw > 3.5 ? hairC : tcw > 2.5 ? skinC : tcw > 1.5 ? tcB : tcA;')
           .replace('#include <project_vertex>', `#include <project_vertex>
             vHull = hullV; vDet = det; vDUv = uv; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNrm = mat3(modelMatrix) * objectNormal;
             if (hullV > 0.5) {
@@ -6811,7 +6812,7 @@ if ( vShW.w > 0.5 ) {
     // (low: steel and gold join them too — their sheen is a pixel or two at that distance, and it saves a draw a unit)
     // (a mat() colour — plain or patterned, the owner's or not — or a soldier's armour: all one body)
     const hexOf = m => '#' + m.color.getHexString(), arm = m => m.userData.armor;
-    const tcw = m => arm(m) ? 0 : hexOf(m) === HUMAN_COL.skin ? 3 : hexOf(m) === HUMAN_COL.hair ? 4 : !tcSwaps.has(m) ? 0 : hexOf(m) === VIL_TC ? 1 : hexOf(m) === lightOf(VIL_TC) ? 2 : hexOf(m) === hemOf(VIL_TC) ? 5 : 0;
+    const tcw = m => arm(m) ? 0 : hexOf(m) === HUMAN_COL.skin ? 3 : hexOf(m) === HUMAN_COL.hair ? 4 : !tcSwaps.has(m) ? 0 : hexOf(m) === VIL_TC ? 1 : hexOf(m) === lightOf(VIL_TC) ? 2 : hexOf(m) === hemOf(VIL_TC) ? 5 : hexOf(m) === wizDark(VIL_TC) ? 6 : 0;
     const detOf = m => arm(m) ? DETAIL_IDS.length + ARMOR_IDS.indexOf(arm(m).kind) : m.userData.detail ? DETAIL_IDS.indexOf(m.userData.detail) : -1;
     const plain = m => arm(m) ? true : (m.isMeshLambertMaterial || (low && m.isMeshPhongMaterial)) && !m.map && !m.transparent && (!tcSwaps.has(m) || tcw(m)) && !HULL_MATS.has(m) && (m.userData.plain || m.userData.detail); // (a mat() colour: fog is patched on at draw, on the merged one too)
     // (one-sided and two-sided parts together, drawn two-sided: a closed part's back faces are hidden behind its front)

@@ -12,7 +12,7 @@ function ghostLayer(draw){
   main.save(); main.setTransform(1, 0, 0, 1, 0, 0); main.globalAlpha = 0.55; main.drawImage(_ghostLayer, 0, 0); main.restore();
 }
 // The wall pieces, gate or tower being placed, where they FIT, as the tiles' occupants (getConnectedBuilding's
-// overlay): set for the whole frame (renderFrame), so the walls already standing are drawn as they will be once it
+// overlay): set for the whole frame (frameParts), so the walls already standing are drawn as they will be once it
 // is built — a join toward it, a post gained or lost, a wall under a new gate gone — and the preview is the finished
 // thing, its new parts see-through. null: nothing wall-like is being placed, or it doesn't fit.
 function ghostOverlay(){
@@ -129,7 +129,10 @@ function drawSelection(){
 // frame was the single biggest per-frame cost on mobile. The tile layer only
 // changes as fog is revealed / terrain mutates, and a ~4Hz refresh is
 // imperceptible on a minimap, so it's painted to an offscreen canvas and
-// blitted. Entities, blink, and the viewport rectangle stay per-frame.
+// blitted. What stands on it (dots, blink) is a second such layer, made MINI_LIVE_MS apart; the view's rectangle is
+// drawn every frame.
+const MINI_LIVE_MS=80;
+let miniLive=null, miniLiveAt=-1e9;
 let miniTerrain=null, miniTerrainAt=-1e9, miniTiles=null, miniTilesImg=null;
 // Minimap tile colours as little-endian RGBA words: [1] explored-not-visible, [2] in view (per terrain; grass the default).
 const MINI_RGBA=(()=>{ const w=h=>{ let v=parseInt(h.slice(1),16); return (0xff000000|((v&0xff)<<16)|(v&0xff00)|(v>>16))>>>0; };
@@ -150,6 +153,7 @@ if (typeof ResizeObserver !== 'undefined' && MC.parentElement) {
 // inside the newly-sized wrap — a visible small→large flicker on click.
 function refreshMinimapSize(){
   miniDimsStale=true;
+  miniLiveAt=-1e9;
   if(MC.parentElement && MC.parentElement.clientWidth>0) drawMinimap();
 }
 const MINI_TERRAIN_REFRESH_MS=250;
@@ -172,13 +176,13 @@ function drawMinimap(){
     let iso=toIso(x,y);
     return{x:mt.ox+iso.ix*mt.scale,y:mt.oy+iso.iy*mt.scale};
   };
-  let fillDiamond=(points,color)=>{
-    MX.fillStyle=color;
-    MX.beginPath();
-    MX.moveTo(points[0].x,points[0].y);
-    for(let i=1;i<points.length;i++)MX.lineTo(points[i].x,points[i].y);
-    MX.closePath();
-    MX.fill();
+  let fillDiamond=(C,points,color)=>{
+    C.fillStyle=color;
+    C.beginPath();
+    C.moveTo(points[0].x,points[0].y);
+    for(let i=1;i<points.length;i++)C.lineTo(points[i].x,points[i].y);
+    C.closePath();
+    C.fill();
   };
 
   if(!miniTerrain||miniTerrain.width!==mw*dpr||miniTerrain.height!==mh*dpr
@@ -206,10 +210,17 @@ function drawMinimap(){
     TX.drawImage(miniTiles,0,0);
     miniTerrainAt=performance.now();
   }
-  MX.clearRect(0,0,mw,mh);
-  MX.setTransform(1,0,0,1,0,0);
-  MX.drawImage(miniTerrain,0,0);
-  MX.setTransform(dpr,0,0,dpr,0,0);
+  const now=performance.now();
+  if(!miniLive||miniLive.width!==MC.width||miniLive.height!==MC.height||now-miniLiveAt>MINI_LIVE_MS){
+  if(!miniLive)miniLive=document.createElement('canvas');
+  if(miniLive.width!==MC.width)miniLive.width=MC.width;
+  if(miniLive.height!==MC.height)miniLive.height=MC.height;
+  miniLiveAt=now;
+  const LX=miniLive.getContext('2d');
+  LX.setTransform(1,0,0,1,0,0);
+  LX.clearRect(0,0,miniLive.width,miniLive.height);
+  LX.drawImage(miniTerrain,0,0);
+  LX.setTransform(dpr,0,0,dpr,0,0);
   // (ornamental frame is drawn last, on top of entities/viewport — see below)
   // Selected objects draw white (AoE2-style) so the current selection is
   // findable on the minimap at a glance.
@@ -236,15 +247,15 @@ function drawMinimap(){
     let color=(isSel||blinkOn)?'#ffffff':teamColorMinimap(e.team);
     if(e.type==='building'){
       let w=e.w||1,h=e.h||1;
-      fillDiamond([miniPoint(e.x,e.y),miniPoint(e.x+w,e.y),miniPoint(e.x+w,e.y+h),miniPoint(e.x,e.y+h)],color);
+      fillDiamond(LX,[miniPoint(e.x,e.y),miniPoint(e.x+w,e.y),miniPoint(e.x+w,e.y+h),miniPoint(e.x,e.y+h)],color);
     } else {
       let p=miniPoint(e.x+0.5,e.y+0.5);
       // Dot scales with the minimap's zoom (≈ half a tile), so units stay
       // visible when the map is expanded instead of staying 2px specks.
       let dot=Math.max(2,HALF_TW*mt.scale);
       if(isSel)dot+=1; // selected dots read slightly bigger, like AoE2
-      MX.fillStyle=color;
-      MX.fillRect(p.x-dot/2,p.y-dot/2,dot,dot);
+      LX.fillStyle=color;
+      LX.fillRect(p.x-dot/2,p.y-dot/2,dot,dot);
     }
   });
   // Scenario objective flags (js/triggers.js markers): a gold ring at each area's center.
@@ -252,10 +263,15 @@ function drawMinimap(){
     scenarioState.markers.forEach(m=>{
       let a=scenarioArea(m); if(!a)return;
       let p=miniPoint(a.x+a.w/2,a.y+a.h/2);
-      MX.strokeStyle='#ffd34d';MX.lineWidth=2;
-      MX.beginPath();MX.arc(p.x,p.y,4+2*Math.sin(performance.now()/260),0,Math.PI*2);MX.stroke();
+      LX.strokeStyle='#ffd34d';LX.lineWidth=2;
+      LX.beginPath();LX.arc(p.x,p.y,4+2*Math.sin(performance.now()/260),0,Math.PI*2);LX.stroke();
     });
   }
+  }
+  MX.setTransform(1,0,0,1,0,0);
+  MX.clearRect(0,0,MC.width,MC.height);
+  MX.drawImage(miniLive,0,0);
+  MX.setTransform(dpr,0,0,dpr,0,0);
   let bottomY=window.innerHeight-bottomH;
   let vp=[
     screenToMap(0,topH),

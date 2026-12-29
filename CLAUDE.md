@@ -33,6 +33,7 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `render-wizard.js`, `render-monastery.js` | the Wizard's shape, colours and poses (both views draw from them) and the Monastery's layout + 2D drawing; its 3D model is `MODELS.MONASTERY` (`pov3d.js`) |
 | `render-camps.js` | the Lumber and Mining Camps' looks (axe / bow saw; gold / stone by the nearest ore, `campLook`): shapes (`campThings`), motion (`campPose`) and the 2D drawing; the 3D builds the same shapes (`camp3`, `pov3d.js`) |
 | `HORSE`, `horseGait`, `horseFall`, `HORSE_BONES` (`render-units.js`) | the cavalry horse for both views: its shape, gaits, fall and bones — `artHorseRig2D` paints them, `pov3d.js`'s `artHorseKit` builds them |
+| `icons.js`, `icon-art.js` | the HUD's buttons: `ico(key, who)` draws one for whoever it shows (player's colour, soldiers' gear from `soldierGear`, a villager's own look) and keeps it; `icon-art.js` is GENERATED from `dev/clipart` (`tools/build-icons.js`) |
 | `lab-shell.js`, `lab2d.js`, `lab3d.js` | the animation lab (`lab.html`): its panel, its 2D and 3D views — see `tools/README.md` |
 | `pov3d.js` | Eye View / character mode: three.js — unit billboards of the 2D art; buildings and resources (trees, ore, berries) as simple 3D models; steering goes through `autopilot`/`possess` commands |
 

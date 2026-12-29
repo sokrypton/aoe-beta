@@ -251,19 +251,77 @@ function drawFoggedUnits(minX, maxX, minY, maxY, hill = null){
     && (hill === null || hillTile(Math.max(0, Math.min(MAP - 1, Math.round(e.x))), Math.max(0, Math.min(MAP - 1, Math.round(e.y)))) === hill)) (list || (list = [])).push(e);
   if (list) { list.sort((a, b) => (a.y + a.x) - (b.y + b.x) || a.id - b.id); for (const e of list) drawUnit(e); }
 }
+// How far off screen a tree still counts (px): its height, lying or standing, and the building rings' RING_PAD
+const TREE_CULL = 200;
+const treeStands = (x, y) => { if (x >= MAP || y >= MAP || !fog[y][x]) return false; const t = seenTile(x, y); return t.t === TERRAIN.FOREST && t.res > 60; };
+let viewMoving = false, _drawnTick = -1, frameTicked = false;   // (the sim ran in this frame: less time left to draw it — what can wait does)
+let _viewAt = { x: 0, y: 0, z: 0, t: -1e9 };   // (where the view is, and since when)
 function render(){
-  stillFrame++; stillBudget = 10;   // (js/render-buildings.js)
-  poseBuildBudget = 12; // (js/render-units.js) — lifted again at the end
-  try { renderFrame(); } finally { poseBuildBudget = stillBudget = Infinity; }
+  const now = performance.now(); if (camDX() !== _viewAt.x || camDY() !== _viewAt.y || ZOOM !== _viewAt.z) _viewAt = { x: camDX(), y: camDY(), z: ZOOM, t: now };
+  viewMoving = now - _viewAt.t < 150; frameTicked = tick !== _drawnTick; _drawnTick = tick;
+  if (slidesScene()) slideScene(now);
+  else { if (_scene) _scene.front = _scene.run = null;
+    startFrame(); try { for (const _ of frameParts(ringsDue('units', frameTicked ? 2 : 1))); } finally { endFrame(); }
+    if (map.length) _drawMs += (performance.now() - now - _drawMs) * 0.1; }
+  if (map.length && !window.world3D) drawSelection();
+  if (map.length) drawMinimap();
 }
-function renderFrame(){
+function startFrame(){
+  stillFrame++; stillBudget = 10; poseCoarse = ZOOM < 0.75 || viewMoving;   // (js/render-buildings.js, js/render-units.js; lifted at the end, as the budgets are)
+  poseBuildBudget = pausedStill() ? Infinity : (poseCoarse ? 1 : POSE_BUDGET) - (ringsDue('units', frameTicked ? 2 : 1) ? 3 : 0) - (frameTicked ? 3 : 0); // (js/render-units.js: paused, all the time it wants)
+}
+function endFrame(){ poseBuildBudget = stillBudget = Infinity; poseCoarse = false; }
+// ---- Scrolling where a frame takes too long to draw ----
+// The scene goes into a picture of its own, SCENE_PAD larger all round, a slice a frame (frameParts, as far as each frame's
+// time goes); meanwhile the last one finished slides with the view. So the view moves every frame, and what lives in
+// it a few times less often. The camera a scene is drawn from is set at its start, a little ahead of the view.
+const SCENE_PAD = 200, SCENE_MORE = 1.25, SCENE_SLOW = isMobile ? 20 : 10, SCENE_FRAME = isMobile ? 26 : 12;   // (px; how much more work the larger picture is; ms: a frame's drawing past which it's worth it, and how far into a frame a slice may run — a phone's frames are twice as long)
+let _drawMs = 0, _scene = null, _sceneGrow = 0;   // (_drawMs: a whole frame's drawing, lately; _sceneGrow: how much larger than the screen the one being drawn is)
+function slidesScene(){
+  return viewMoving && _drawMs > SCENE_SLOW * (_scene && _scene.front ? 0.8 : 1) && map.length > 0 && !window.world3D && !window.__editorMode && !window.cameraFollowId
+    && !placing && !window.settingTrap && !window.settingGuard && !window.settingRally;   // (what follows the pointer is drawn with the scene)
+}
+// One slice of the scene under way, for `ms` (all the rest of it: Infinity) → finished
+function sceneSlice(S, ms){
+  const B = S.run, sv = [X, W, H, camX, camY], t0 = performance.now();
+  X = B.x; W += 2 * SCENE_PAD; H += 2 * SCENE_PAD; camX = B.cx; camY = B.cy; _sceneGrow = 2 * SCENE_PAD;
+  try {
+    if (!B.parts) { startFrame(); B.parts = frameParts(ringsDue('units')); } else { poseBuildBudget = B.pose; stillBudget = B.still; poseCoarse = true; }
+    let end; do end = B.parts.next().done; while (!end && performance.now() - t0 < ms);
+    B.pose = poseBuildBudget; B.still = stillBudget; B.work += performance.now() - t0;
+    if (end) _drawMs += (B.work / SCENE_MORE - _drawMs) * 0.1;   // (what a whole frame would take now: once that's quick enough, back to those)
+    return end;
+  } finally { [X, W, H, camX, camY] = sv; _sceneGrow = 0; endFrame(); }
+}
+function slideScene(now){
+  const cw = Math.round((W + 2 * SCENE_PAD) * dpr), ch = Math.round((window.innerHeight + 2 * SCENE_PAD) * dpr), key = [ZOOM, W, H, topH, dpr].join();
+  let S = _scene;
+  if (!S) { const mk = () => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d', { alpha: false }) }; }; S = _scene = { a: mk(), b: mk(), took: 80, rate: 0.4, v: [0, 0] }; }
+  if (S.key !== key || S.map !== map) { S.key = key; S.map = map; S.front = S.run = null; }
+  // (the view's speed, px a ms, evened out over a few frames: timed by the frames' own clock, js/init.js; a leap is no speed)
+  const dt = lastTime - S.at, moved = [camX - S.x, camY - S.y].map((d, i) => dt > 0 && dt < 250 && Math.abs(d) * ZOOM < SCENE_PAD ? (S.v[i] * d > 0 ? 0.3 : 0.6) * (d / dt - S.v[i]) + S.v[i] : 0); S.v = moved; S.at = lastTime; S.x = camX; S.y = camY;
+  // (took: how long it will be in the making — its work, at the rate frames get through it. Drawn for where the view is by then, and half as far again: it is shown as long)
+  // (whole: shown at once, so as far ahead as it still covers the screen — the next one has the longer to be made)
+  const start = (took, whole) => { const B = S.front === S.a ? S.b : S.a, most = SCENE_PAD * (whole ? 0.85 : 0.6) / ZOOM, to = i => { const d = moved[i] * took, m = Math.max(-most, Math.min(most, whole ? d : d / 2)); return whole ? m : d + m; };
+    if (B.c.width !== cw || B.c.height !== ch) { B.c.width = cw; B.c.height = ch; } else B.x.reset();
+    B.x.setTransform(dpr, 0, 0, dpr, 0, 0); B.cx = Math.round(camX + to(0)); B.cy = Math.round(camY + to(1)); B.at = now; B.work = 0; B.parts = null; B.end = false; S.run = B; };
+  const done = () => { S.took += (S.run.work / S.rate - S.took) * 0.4; S.front = S.run; S.run = null; }, reaches = B => B && Math.max(Math.abs(B.cx - camX), Math.abs(B.cy - camY)) * ZOOM <= SCENE_PAD;
+  if (!reaches(S.front) && !(S.run && S.run.end && reaches(S.run))) { if (!reaches(S.run)) start(S.took, true); sceneSlice(S, Infinity); done(); }   // (none yet, or outrun: whole, now)
+  else { if (!S.run) start(S.took); const B = S.run, w = B.work;
+    if (!B.end) { B.end = sceneSlice(S, Math.max(4, SCENE_FRAME - (performance.now() - lastTime))); if (dt > 0 && dt < 250) S.rate += (Math.min(1, (B.work - w) / dt) - S.rate) * 0.1; }   // (lastTime: when the frame began, js/init.js)
+    if (B.end && reaches(B)) done(); }   // (done early, it waits for the view to come to it)
+  const G = S.front, at = v => Math.round(v * ZOOM * dpr) / dpr;
+  X.drawImage(G.c, at(G.cx - camX) - SCENE_PAD, at(G.cy - camY) - SCENE_PAD, cw / dpr, ch / dpr);
+}
+// A frame of the world, in parts (each `yield`: it may be left there and taken up in the next frame)
+function* frameParts(rings = true){
   // Tree-pool keys encode MAP — a different map size would silently alias
   // old records onto wrong tiles, so reset the pools on any size change.
   if (MAP !== _poolMapSize) { _treePool.clear(); _resPool.clear(); _gateProxyPool.clear(); _marketProxyPool.clear(); _farmProxyPool.clear(); _tcProxyPool.clear(); _poolMapSize = MAP; }
   // Black background so unexplored fog (drawGround() leaves it clear when
   // fog===0) and the area beyond the map edge both read as true black,
   // matching AoE2 rather than showing a dark-green "explored" tint.
-  X.fillStyle='#000000';X.fillRect(0,0,W,window.innerHeight);
+  X.fillStyle='#000000';X.fillRect(0,0,W,window.innerHeight+_sceneGrow);
   window._ghostTiles = ghostOverlay();   // (render-fx.js: the standing walls are drawn as they will be with the piece being placed)
 
   // A guest arriving via a multiplayer join link skips the normal local
@@ -276,14 +334,14 @@ function renderFrame(){
   // Decayed corpses go (here: the 3D view returns below too)
   if (corpses.length && corpseAge(corpses[0]) >= CORPSE_LIFE) corpses = corpses.filter(c => corpseAge(c) < CORPSE_LIFE);
   // The 3D view is the world view (js/pov3d.js): the 2D map isn't drawn under it; the minimap still is.
-  if (window.world3D) { drawMinimap(); return; }
+  if (window.world3D) return;
 
   ensureElevation();   // the hills (js/core.js): generated for this match, terraced under its buildings
   // Viewport culling: calculate visible map tile range
   let p1 = screenToMap(0, 0);
   let p2 = screenToMap(W, 0);
-  let p3 = screenToMap(0, window.innerHeight);
-  let p4 = screenToMap(W, window.innerHeight);
+  let p3 = screenToMap(0, window.innerHeight + _sceneGrow);
+  let p4 = screenToMap(W, window.innerHeight + _sceneGrow);
   
   let minX = Math.max(0, Math.floor(Math.min(p1.x, p2.x, p3.x, p4.x)) - 2);
   let maxX = Math.min(MAP - 1, Math.ceil(Math.max(p1.x, p2.x, p3.x, p4.x)) + 2);
@@ -305,6 +363,7 @@ function renderFrame(){
   drawGround(minX,maxX,minY,maxY);
   drawRangeTiles(minX,maxX,minY,maxY);
   drawProjectileShadows();   // (render-fx: on the ground, under all that stands on it)
+  yield;
 
   
   // Find visible trees with wood resource remaining to depth-sort them
@@ -314,13 +373,17 @@ function renderFrame(){
   // A tree sorts as two records: its trunk at its tile, its crown out to where its canopy reaches (a unit under it is
   // over the trunk, under the crown). Ore and bushes on visible tiles sort too (isSortedRes): a unit behind is behind.
   let trees = _treesScratch; trees.length = 0;
-  for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
+  // (each row only as far as the screen reaches, TREE_CULL past it: the box round its diamond is twice the size)
+  const reachX = (W/2/ZOOM + TREE_CULL)/HALF_TW, reachY = H/2/ZOOM + TREE_CULL + (elevAny ? 200 : 0), midX = camDX()/HALF_TW, top = (camDY() - reachY)/HALF_TH, foot = (camDY() + reachY)/HALF_TH;
+  for(let y=minY;y<=maxY;y++)for(let x=Math.max(minX, Math.floor(Math.max(midX - reachX + y, top - y))), x1=Math.min(maxX, Math.ceil(Math.min(midX + reachX + y, foot - y)));x<=x1;x++){
     const tl = seenTile(x, y);   // (in the fog: as last seen)
     if(tl.t===TERRAIN.FOREST && tl.res>0){
+      const p = mapToScreen(x, y); if(isOffscreen(p.sx, p.sy, TREE_CULL)) continue;   // (the tile box is twice the screen)
       let key = y*MAP + x;
       let rec = _treePool.get(key);
       if(!rec){ rec = [{type:'tree', part:'trunk', x:x, y:y, sortVal:0}, {type:'tree', part:'crown', x:x, y:y, sortVal:0}]; _treePool.set(key, rec); }
-      trees.push(rec[0], rec[1]);
+      if(!(tl.res > 60 && treeStands(x+1,y) && treeStands(x,y+1) && treeStands(x+1,y+1))) trees.push(rec[0]);   // (deep in a wood its trunk is out of sight behind the crowns before it)
+      trees.push(rec[1]);
     } else if(tl.res>0 && isSortedRes(tl.t) && fog[y] && fog[y][x]===2){
       let key = y*MAP + x;
       let rec = _resPool.get(key);
@@ -336,6 +399,7 @@ function renderFrame(){
     }
   }
 
+  yield;
   let allDrawable = _drawableScratch; allDrawable.length = 0;
   entities.forEach(en => {
     // Only draw visible entities (either player's team or visible in fog)
@@ -512,6 +576,7 @@ function renderFrame(){
   allDrawable.sort((a, b) => a.sortVal - b.sortVal);
   wheatWalkersFrame(allDrawable);   // (who stands in the wheat: its stalks part round them, and come over their legs)
 
+  yield;
   // Building ground shadows, all in ONE union fill before any entity
   // paints: overlapping diamonds (adjacent wall segments, gate+wall runs)
   // darken once instead of stacking, and a later building's shadow can
@@ -531,7 +596,8 @@ function renderFrame(){
   if (typeof drawSeaRings === 'function') drawSeaRings();   // (the sea dragon's water landing: js/render-seadragon.js)
   drawSpells(true);
   _silUnitScratch.length = 0; _silOccScratch.length = 0;
-  allDrawable.forEach(e=>{
+  for (const e of allDrawable) {
+    yield;
     // Fog of War checks for entities
     let ex = Math.round(e.x), ey = Math.round(e.y);
     let f;
@@ -542,7 +608,7 @@ function renderFrame(){
     } else {
       f = dragonSeenByAll(e) ? 2 : (fog[ey] && fog[ey][ex] !== undefined) ? fog[ey][ex] : 0;
     }
-    if (f === 0) return; // completely unexplored
+    if (f === 0) continue; // completely unexplored
     // A corpse currently in view is WITNESSED — remember it so it keeps
     // decaying on the map after we leave (AoE2), like buildings via
     // scoutedByMe. Cosmetic/local (fog is per-viewer); corpses are excluded
@@ -559,9 +625,9 @@ function renderFrame(){
       // buildings only if previously scouted. A corpse shows if we WITNESSED it
       // (seen) so it finishes decaying on the map after we leave — but one that
       // died entirely in the fog stays hidden (no fog-death info leak).
-      if (e.type === 'unit') return;
-      if ((e.type === 'corpse' || e.type === 'stuckArrow') && !e.seen) return;
-      if (realEntity && realEntity.type === 'building' && !scoutedByMe.has(realEntity.id)) return;
+      if (e.type === 'unit') continue;
+      if ((e.type === 'corpse' || e.type === 'stuckArrow') && !e.seen) continue;
+      if (realEntity && realEntity.type === 'building' && !scoutedByMe.has(realEntity.id)) continue;
     }
 
     if(e.type==='building'){
@@ -589,17 +655,19 @@ function renderFrame(){
     else if(e.type==='res') drawTileResourceAt(e.x, e.y);
     else if(e.type==='trap') drawTrapAt(e.x, e.y);
     else {
-      if (unitUnderFog(e)) return;   // (drawn under the fog overlay: drawFoggedUnits)
+      if (unitUnderFog(e)) continue;   // (drawn under the fog overlay: drawFoggedUnits)
       drawUnit(e); wheatOverUnit(e);
       if(!e.garrisonedIn && e.utype!=='sheep_carcass') _silUnitScratch.push(e);
     }
-  });
+  }
+  yield;
 
   // Behind-building team-color outlines, before drawOutlines so the selection
   // ring paints on top. Same active-ZOOM-transform requirement.
   // (window.__cleanFrame: no HUD cues — outlines, idle "?" — for a trailer capture)
-  if(!window.__cleanFrame) drawBehindBuildingOutlines(_silUnitScratch, _silOccScratch);
+  if(!window.__cleanFrame) yield* drawBehindBuildingOutlines(_silUnitScratch, _silOccScratch, rings);
 
+  yield;
   // Selection outlines (units + buildings), in their own pass after every
   // entity has painted for the frame — see drawOutlines() for why this
   // must run from inside the same active ZOOM transform as everything else
@@ -616,11 +684,6 @@ function renderFrame(){
   drawOrderOverlays();
 
   X.restore();
-
-  drawSelection();
-
-
-  drawMinimap();
 }
 
 // The reach of the selected shooters, on the ground: every tile one of them can hit, lightly tinted, a line round the

@@ -1,5 +1,5 @@
 // The Castle, looked down on with its gate side to us: a tower at each corner, walls between them round a yard, the keep in the yard.
-const { ring, drum, cone, parapet, RST } = require('../solid');
+const { drum, cone, parapet, RST } = require('../solid');
 const X = {}; module.exports = X;
 X.CASTLE = k => { const { P, S, H, L, A, G } = k, q = .46, course = (x0, x1, ...ys) => L(ys.map(y => `M${x0} ${y}H${x1}`).join(''), 2.6, '#8a847a', .6);
   const tower = (x, y, r, b) => drum(k, x, r, y + 14, b, 4, q) + parapet(k, x, y, r + 8, r - 3, 15, 15, '', 4.4, 8, q, '#ffffff/#e4e0d8');

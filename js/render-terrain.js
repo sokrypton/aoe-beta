@@ -886,6 +886,15 @@ function drawTreeCut(c, darken){
   X.beginPath(); X.moveTo(-w, by - d); X.quadraticCurveTo(0, by - d + 2.6, w, by - d); X.lineTo(w - 1.4 * c, by); X.lineTo(w, by + d); X.quadraticCurveTo(0, by + d + 2.6, -w, by + d); X.lineTo(-w + 1.4 * c, by); X.closePath();
   X.fillStyle = darken ? darkenColor(TREE_CUT) : TREE_CUT; X.fill(); X.strokeStyle = '#000'; X.lineWidth = 0.9; X.lineJoin = 'round'; X.stroke();
 }
+// What a tile's tree always is — each its own (pov3d's): size, crown shape, turn, proportions, shade, a nudge off the grid
+const _treeLooks = new Map();
+function treeLook(x, y){
+  const key = x * 4096 + y; let L = _treeLooks.get(key); if (L) return L;
+  const h = n => tileHash(x, y, n), s = treeSize(x, y);
+  _treeLooks.set(key, L = { s, kw: s * (0.9 + h(4) * 0.2), kh: s * (0.9 + h(5) * 0.22), crown: Math.floor(h(7) * 3), rotStep: Math.floor(h(3) * 4), shade: treeShade(x, y),
+    nx: Math.round(((h(1) - h(2)) * 0.2) * HALF_TW), ny: Math.round(((h(1) + h(2) - 1) * 0.2) * HALF_TH) });
+  return L;
+}
 function drawTreeEntity(x,y,part=null){
   let f = fog[y] && fog[y][x];
   if (f === 0) return; // unexplored (black)
@@ -896,10 +905,9 @@ function drawTreeEntity(x,y,part=null){
   let t=seenTile(x,y);   // (in the fog: as last seen)
   if(!t || t.res<=0) return;
 
-  // 1. Each tree its own (pov3d's): size, crown shape, turn, proportions, shade, a nudge off the grid
-  const h = n => tileHash(x, y, n), s = treeSize(x, y);
-  const kw = s * (0.9 + h(4) * 0.2), kh = s * (0.9 + h(5) * 0.22), crown = Math.floor(h(7) * 3), rotStep = Math.floor(h(3) * 4), shade = treeShade(x, y);
-  sx += Math.round(((h(1) - h(2)) * 0.2) * HALF_TW); cy += Math.round(((h(1) + h(2) - 1) * 0.2) * HALF_TH);
+  // 1. Each tree its own
+  const { s, kw, kh, crown, rotStep, shade, nx, ny } = treeLook(x, y);
+  sx += nx; cy += ny;
   
   // 2. Dynamic Wind Sway — frozen in shroud (static snapshot when out of sight)
   let totalSway = 0;
@@ -909,13 +917,13 @@ function drawTreeEntity(x,y,part=null){
     let gust = Math.max(0, Math.sin(animTick * 0.004 - (x + y) * 0.07) - 0.4) * 0.16;
     totalSway = sway + gust;
     // an axe's blow (treeBlows, render-units): a jolt away from the chopper, settling — the 3D trunk's own shake
-    const ht = treeBlowAge(x + ',' + y);
+    const ht = treeBlows.size ? treeBlowAge(x + ',' + y) : 9;
     if (ht < 1.2) totalSway += treeBlows.get(x + ',' + y).side * 0.13 * Math.exp(-ht * 3.2) * Math.sin(ht * 26);
   }
 
   // Initialize fell tick for falling tree animation — treeFellTicks
   // (js/core.js), not a field on the tile itself; see its comment.
-  let fellKey = x + ',' + y;
+  const fellKey = t.res <= 60 ? x + ',' + y : '';   // (hundreds of trees a frame: no key made for one that stands)
   if(t.res <= 60 && !treeFellTicks.has(fellKey)){
     treeFellTicks.set(fellKey, f === 2 ? tick : tick - FELL_TICKS * 3);   // (first met in the fog already cut: it lies there, it doesn't fall)
   }
@@ -927,18 +935,23 @@ function drawTreeEntity(x,y,part=null){
   const hit = cut && f === 2 ? (tick + simFrac() - treeFellTicks.get(fellKey) - FELL_TICKS * FELL_HIT) / T30(46) : 1;   // (since it struck the ground, 0..1)
   if(hit > 0 && hit < 1 && part !== 'crown') drawFellDust(sx, cy, s, hit);
   if(cut && part !== 'crown') drawStump(sx, cy, kw, kh, darken);
-  if(!cut || !down || t.res > 20 && part !== 'crown'){   // (lying, it is all drawn with its trunk)
-    // The cached body, swayed about its foot; cut, it goes down over its stump (treeFall: the 3D's own fall, the slide along the
+  if(!cut){   // (standing: swayed about its foot)
+    const art = _treeArt(crown, rotStep, shade, darken, Math.max(1, Math.ceil(ZOOM*dpr)), part), co = Math.cos(totalSway), si = Math.sin(totalSway);
+    X.save(); X.transform(co * kw, si * kw, -si * kh, co * kh, sx, cy);
+    X.drawImage(art.canvas, -art.ax, -art.ay, art.wL, art.hL);
+    if(t.res < 100 && part !== 'crown') drawTreeCut(treeCut(t.res), darken);
+    X.restore();
+  } else if(!down || t.res > 20 && part !== 'crown'){   // (lying, it is all drawn with its trunk)
+    // The cached body: it goes down over its stump (treeFall: the 3D's own fall, the slide along the
     // screen's right). Cached at ceil(ZOOM*dpr) (the main ctx scale: core.js) so it stays crisp.
-    const { down: over, turn, back, up } = treeFall(s, u), stump = cut ? TREE_STUMP_H * TREE_HPX * kh : 0;
-    let art = _treeArt(crown, rotStep, shade, darken, Math.max(1, Math.ceil(ZOOM*dpr)), down ? null : part, cut ? 1 + Math.round(turn / TREE_LIE * TREE_LEANS) : 0);
+    const { down: over, turn, back, up } = treeFall(s, u), stump = TREE_STUMP_H * TREE_HPX * kh;
+    let art = _treeArt(crown, rotStep, shade, darken, Math.max(1, Math.ceil(ZOOM*dpr)), down ? null : part, 1 + Math.round(turn / TREE_LIE * TREE_LEANS));
     X.save();
-    X.translate(sx - back * TREE_PX, cy - stump - (cut ? up * TREE_HPX : 0));
+    X.translate(sx - back * TREE_PX, cy - stump - up * TREE_HPX);
     X.rotate(totalSway * (1 - over) + turn - (down && f === 2 ? treeKnock(fellKey) : 0));
     X.translate(0, stump);
     X.scale(kw, kh);
     X.drawImage(art.canvas, -art.ax, -art.ay, art.wL, art.hL);
-    if(!cut && t.res < 100 && part !== 'crown') drawTreeCut(treeCut(t.res), darken);
     X.restore();
   }
   if(hit > 0 && hit < 1 && part !== (down ? 'crown' : 'trunk')) drawFellLeaves(sx, cy, s, shade, hit);

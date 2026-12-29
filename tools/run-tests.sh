@@ -17,6 +17,7 @@ cd "$(dirname "$0")/.."
 
 echo "== syntax =="
 for f in js/*.js; do node --check "$f"; done
+node tools/build-icons.js check
 echo "ok"
 
 echo "== stats-audit (informational — AoC reference diff, never gates) =="

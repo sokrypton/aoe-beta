@@ -1,8 +1,7 @@
-const { SKIN, ST, SD, BR, LEA, WOOD, LINEN, ear, face, crop, fair, straw } = require('../parts');
-const { block, left, right, shed, hut, pair, crown, cap, inAt } = require('../solid');
+const { ear, face, crop, fair } = require('../parts');
+const { block, left, right, hut, pair, cap } = require('../solid');
 const X = {}; module.exports = X;
 const BL = '#4f7ecb/#2b4f97', GREY = '#d2d3d6/#9b9ca3';
-const spoked = ({ P, L, el }, x, y, a, b, n = 8, o = {}) => P(el(x, y, a, b), o.rim || '#a0663f/#66391f', '', 6) + P(el(x, y, a * .72, b * .74), o.gap || '#3a2219', '', 4) + Array.from({ length: n / 2 }, (_, i) => { const t = (i + .4) * 360 / n * Math.PI / 180, c = Math.cos(t) * a * .72, s = Math.sin(t) * b * .74; return L(`M${x - c} ${y - s}L${x + c} ${y + s}`, 7) + L(`M${x - c} ${y - s}L${x + c} ${y + s}`, 3.5, '#a0663f'); }).join('') + P(el(x, y, a * .2, b * .2), '#d3d5da', '', 4);
 const wool = (r = 1) => 'M42 62C44 48 58 44 66 48C70 34 92 32 98 40C108 30 128 34 132 42C146 34 162 44 164 56L190 90L204 130C214 138 210 152 200 154C204 166 192 178 178 172C172 188 152 190 142 180C132 192 112 190 106 180C96 188 80 188 76 176C62 184 46 178 46 164C34 162 28 152 34 142C22 138 20 122 28 116C22 104 26 92 34 90C28 78 34 64 42 62z';
 X.sheep = ({ P, A, S, H, L, G, el, eye }) => { const leg = (x, y, h) => P(`M${x - 9} ${y}H${x + 9}L${x + 10} ${y + h + 6}Q${x + 10} ${y + h + 12} ${x} ${y + h + 12}Q${x - 10} ${y + h + 12} ${x - 10} ${y + h + 6}z`, '#4a444c/#322c36', A(`M${x - 14} ${y + h - 7}Q${x} ${y + h - 3} ${x + 14} ${y + h - 7}V${y + h + 20}H${x - 14}z`, '#1f1a24') + L(`M${x - 14} ${y + h - 7}Q${x} ${y + h - 3} ${x + 14} ${y + h - 7}`, 3.4), 5.5); const puff = d => L(d, 4, '#c4b9ac');
   return leg(98, 176, 16) + leg(182, 172, 28) + P('M34 84C20 78 12 94 16 106C18 112 28 112 30 108z', '#ffffff/#dcd5cb', '', 5.5) + leg(66, 176, 24) + leg(150, 184, 28) + P(wool(), '#ffffff/#ebe5dc', A('M28 128C44 138 44 146 60 150C70 162 86 158 94 150C104 164 128 166 138 156C150 168 170 164 172 146C176 130 164 118 170 110L214 130L210 196L30 196z', '#c9bfb4', .75))
@@ -12,7 +11,6 @@ X.sheep = ({ P, A, S, H, L, G, el, eye }) => { const leg = (x, y, h) => P(`M${x 
 X.pop = ({ P, A, S, H, L, G }) => G(G(fair.b(), 'translate(-15 39)scale(1.07)') + P('M30 204C36 188 52 180 66 178L112 178C126 184 132 194 136 204Q80 216 30 204z', BL, S('M26 196Q80 210 140 194V216H26z', .13)) + P('M74 170H112L110 184L96 200Q78 194 70 182z', '#f3a880', S('M70 168H114V182Q90 188 70 178z', .13), 5) + G(fair.f(), 'translate(-15 39)scale(1.07)')
  
   + P('M136 204C140 190 154 180 170 176L206 176C224 182 234 194 238 204Q186 216 136 204z', BL, S('M130 196Q186 210 240 194V216H130z', .13)) + P('M158 174H196L184 188L170 206L162 190z', '#f3a880', '', 5) + G(ear(72, 88) + face('smile') + crop(), 'translate(304.6 42)scale(-1.08 1.1)'), 'translate(0 0)');
-const slit = ({ P }, x, y, s) => P(`M${x - 5} ${y + 4 * s}Q${x} ${y - 6} ${x + 5} ${y - 4 * s}L${x + 5} ${y + 18 - 4 * s}L${x - 5} ${y + 18 + 4 * s}z`, '#3a2a2a', '', 4);
 // the Town Center as in the game: a square tower, long striped awnings sagging from its two near sides to tall posts. On a side, x runs back from the near corner (0) and y down
 const awning = (k, m) => { const { P, A, S, H, L } = k, X = x => (m > 0 ? x : 252 - x).toFixed(1), la = (a, b, u) => a.map((v, i) => v + (b[i] - v) * u), a = [[126, 152], [101, 182], [64, 188]], b = [[62, 119], [40, 151], [5, 154]], at = (i, u) => la(a[i], b[i], u), f = p => `${X(p[0])} ${p[1].toFixed(1)}`, N = 5;
   const edge = (u, up) => up ? `Q${f(at(1, u))} ${f(at(0, u))}` : `Q${f(at(1, u))} ${f(at(2, u))}`, dip = (u, v) => { const p = at(2, (u + v) / 2); return `Q${f([p[0] - 1, p[1] + 21])} ${f(at(2, v))}`; }, gore = i => `M${f(at(0, i / N))}${edge(i / N)}${dip(i / N, (i + 1) / N)}${edge((i + 1) / N, 1)}z`;
@@ -48,7 +46,6 @@ const home = c => k => { const { P, S, H, G, rod } = k; return G(c.top(k)
 for (const a in STYLE) { X['TC-' + a] = k => tc(STYLE[a](k))(k); X['home-' + a] = k => home(STYLE[a](k))(k); }
 X.HOUSE = k => { const { A, L } = k;   // a plain thatched hut: boards and a timber at its near corner, all under the eaves
   return hut(k, { x: 116, Y: 236, a: 92, b: 116, h: 62, r: 56, t: .5, n: 7, pw: 0, wall: '#e8c290/#cfa06a', wallR: '#b98a58/#96683c', gable: L('M-100 -20H0M-100 -40H0M-100 -60H0M-100 -80H0', 2.4, '#a8794c') + A('M-7 4V-70H1V4z', '#9c7044') + L('M-7 4V-70', 2.4, '#5f4022'), side: L('M0 -20H120M0 -40H120', 2.4, '#74502e') + A('M-1 4V-70H7V4z', '#7d5630') + L('M7 4V-70', 2.4, '#4f3418') }); };
-const sail = ({ P, S, H }, g) => g;
 const wheat = ({ P, L, G }) => (x, y, s = 1) => { const I = '#8f4d10', g = [36, 24, 12].map(q => `M0 ${q + 12}C-16 ${q + 8} -15 ${q - 6} -10 ${q - 10}C-2 ${q - 4} 0 ${q} 0 ${q + 12}C16 ${q + 8} 15 ${q - 6} 10 ${q - 10}C2 ${q - 4} 0 ${q} 0 ${q + 12}z`), t = 'M0 14C-10 6 -8 -8 0 -16C8 -8 10 6 0 14z', st = 'M0 36L0 72M0 60L-11 49M0 60L11 49';
   return G(L(st, 11) + [...g, t].map(d => L(d, 8)).join('') + L(st, 5, '#e8a02e') + [...g, t].map(d => P(d, '#ffdb66/#f0a22a', '', 0) + L(d, 2.2, I)).join(''), `translate(${x} ${y})scale(${s})`); };
 X.FARM = k => { const { P, L } = k, w = wheat(k), at = (u, v) => [128 + (u - v) * 58, 164 + (u + v) * 31], row = v => [at(-.98, v), at(.98, v)];

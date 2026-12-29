@@ -304,12 +304,13 @@ function campWreck(look, stage, f = 1){
 }
 
 // ---- The 2D drawing
-const CAMP_H = 54;
+const CAMP_H = 54, campBakes = new Map(), campRest = new WeakMap();   // (campRest: its pose last frame)
 // (a shed: one picture, painted again only as a piece of it comes to rest — nothing in it moves by itself)
 function drawCamp2D(e, sx, sy, tc, darken, live){
   const look = campLook(e), st = isShed(look) && !shapeOnly() && !window._maskDraw && !window._ghostDraw && e.id != null ? siteStage(e) : undefined;
   if (st === undefined && !isShed(look) && e.complete && !siteStage(e)) {   // (a working one: kept while it rests)
-    stillArt(e, look + tc + (darken ? 'd' : '') + (live ? JSON.stringify(campPoseOf(e, look)) : ''), sx, sy, -52, -80, 104, 124, () => paintCamp2D(e, sx, sy, tc, darken, live)); return CAMP_H; }
+    const art = () => paintCamp2D(e, sx, sy, tc, darken, live), pose = live ? JSON.stringify(campPoseOf(e, look)) : '', rests = pose === campRest.get(e); campRest.set(e, pose);
+    if (rests) stillArt(e, look + tc + (darken ? 'd' : '') + pose, sx, sy, -52, -80, 104, 124, art); else movingArt(e, sx, sy, -52, -80, 104, 124, art); return CAMP_H; }
   if (st === undefined || st && st.ruin) return paintCamp2D(e, sx, sy, tc, darken, live);
   let on = 0; if (st) for (const q of campThings(look).still) for (const b of q.boards || [q]) { const up = st.up(b.when, !!q.grow && 'grow'); if (up) return paintCamp2D(e, sx, sy, tc, darken, live); if (up === 0) on++; }
   drawBaked(e, look + (st ? on : '') + tc + (darken ? 'd' : ''), sx, sy, -48, -64, 96, 104, (x, y) => paintCamp2D(e, x, y, tc, darken, live));
@@ -386,7 +387,13 @@ function paintCamp2D(e, sx, sy, tc, darken, live){
   const fade = e.fell && ruin ? Math.min(1, ruin.S.shown / 0.3) : 1; if (fade < 1) { X.save(); X.globalAlpha *= fade; }   // (razed: the last of it goes in the dust)
   // (a wall of boards: those on it as one, the next coming down onto them)
   const wall = q => { let k = 0, next = null; for (const b of q.boards) { const up = st.up(b.when); if (up === 0) k++; else if (up != null && !next) next = b; } for (const s of q.upto[k]) shape(s, id, {}); if (next) sitePiece(st, next.when, () => next.s.forEach(s => shape(s, id, {}))); };
-  for (const t of things) {
+  // (what stands still between two moving things: one picture, every such camp's)
+  const keep = !st && !broke && fade === 1 && !shapeOnly() && !window._ghostDraw && !window._povDraw;
+  if (keep) for (let i = 0; i < things.length; i++) { if (!things[i].still) { paint(things[i]); continue; }
+    const a = i; let k = look + tc + (darken ? 'd' : ''); while (i < things.length && things[i].still) k += '|' + T.still.indexOf(things[i++].still); const b = i--;
+    let o = campBakes.get(k); if (!o) campBakes.set(k, o = {});
+    drawBaked(o, k, sx, sy, -52, -80, 104, 124, (x, y) => { X.save(); X.translate(x - sx, y - sy); for (let j = a; j < b; j++) paint(things[j]); X.restore(); }); }
+  else for (const t of things) {
     if (!st) paint(t); else if (t.still && t.still.boards) wall(t.still); else if (t.still && t.still.over) { if (st.up(t.still.when) === 0) paint(t); } else if (t.still) t.still.grow ? legs(t) : sitePiece(st, t.still.when, () => paint(t), !isShed(look));
     else if ((!good(t) || t.name === 'g0') && !t.clip) sitePiece(st, good(t) ? CAMP_WHEN.goods : CAMP_WHEN.tool, () => paint(t), true);   // (a new one: the first piece of its stack alone)
   }

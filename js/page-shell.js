@@ -16,112 +16,6 @@ function show(idOrEl, visible, mode){
 // The only variant difference left is the UI-switch link text (points at
 // the OTHER skin) — the button strip, including the idle-villager button
 // next to the bell, is identical in both skins.
-// ---- Sprite-sheet cell registry: THE one place an icon gets a cell. ----
-// sprites.png is a uniform 8x8 grid; every `.icon-<key>` rule is GENERATED
-// from this table at boot and injected as a <style> shared by both skins.
-// The background-position lists used to be hand-maintained in styles.css
-// AND classic-style.css, plus more copies for the mini/tooltip variants —
-// adding one unit meant four coordinated CSS edits. Now: draw into a spare
-// cell, rename it here, done. (js/ui.js derives SPRITE_ICON_KEYS from this.)
-window.SPRITE_CELLS = {
-  // Sheet is grouped BY TYPE, with age progressions placed on adjacent cells
-  // (e.g. militia→feudal→castle, TC wood→stone→castle, tower PTOWER→WT-feudal
-  // →WT-castle, age crests dark→feudal→castle) so upgrades read left-to-right.
-  // Icons are content-centered in their cells (see tools/resheet-sprites.py,
-  // the one-shot that produced this layout). Age-variant buildings/units have
-  // NO bare icon-<btype> cell — always age-suffixed, resolved via iconKey().
-  // ---- rows 0-1: units. Row 0 infantry/archer lines (age variants adjacent).
-  villager:[0,0], militia:[1,0], 'militia-feudal':[2,0], 'militia-castle':[3,0],
-  spearman:[4,0], 'spearman-castle':[5,0], archer:[6,0], 'archer-castle':[7,0],
-  // Row 1: cavalry / siege / trade / gaia.
-  scout:[0,1], 'scout-castle':[1,1], knight:[2,1], ram:[3,1], tradecart:[4,1],
-  sheep:[5,1], bear:[6,1], pop:[7,1],
-  // A sheep carcass is a pile of food, so its HUD icon reuses the food (raw
-  // meat) resource cell [3,4] rather than getting its own drawn cell.
-  sheep_carcass:[3,4],
-  // ---- row 2: town / economy buildings (TC age progression first).
-  'TC-dark':[0,2], 'TC-feudal':[1,2], 'TC-castle':[2,2], HOUSE:[3,2], MILL:[4,2],
-  FARM:[5,2], LCAMP:[6,2], MCAMP:[7,2],
-  // ---- row 3: military + defenses (Watch Tower progression + walls adjacent).
-  BARRACKS:[0,3], MARKET:[1,3], PTOWER:[2,3], 'WT-feudal':[3,3], 'WT-castle':[4,3],
-  WALL:[5,3], SWALL:[6,3], GATE:[7,3],
-  // ---- row 4: gates (cont.) + resources.
-  SGATE:[0,4], 'gate-lock':[1,4], 'gate-unlock':[2,4], food:[3,4], wood:[4,4],
-  gold:[5,4], stone:[6,4],
-  // ---- row 5: action glyphs.
-  back:[0,5], cancel:[1,5], rally:[2,5], idle:[3,5], bell:[4,5], home:[5,5],
-  map:[6,5], compass:[7,5],
-  // ---- row 6: menu / tech glyphs + age crests (Dark→Feudal→Castle).
-  econ:[0,6], mil:[1,6], research:[2,6], reseed:[3,6], logo:[4,6],
-  'age-dark':[5,6], 'age-feudal':[6,6], 'age-castle':[7,6],
-  // Home button by age = the TOP of each age's Town Center (keep + flag, base
-  // cropped) so it reads clearly at button size. Base `home:[5,5]` is the
-  // pre-match/no-age fallback. Resolved via iconKey('home') (ui.js).
-  'home-dark':[0,7], 'home-feudal':[1,7], 'home-castle':[2,7],
-  // ---- unit stance glyphs (HUD stance buttons, js/ui.js): the four cells
-  // right after the home buttons, in AoE2 order. The generated .icon-stance-*
-  // CSS + shared sprite-icon class cover both skins.
-  'stance-aggressive':[3,7], 'stance-defensive':[4,7],
-  'stance-standground':[5,7], 'stance-passive':[6,7],
-  // ---- garrison in/out glyphs (gate + directional arrow): load into / release
-  // from a container (ram Garrison / Ungarrison buttons, js/ui.js).
-  'garrison-in':[7,4], 'garrison-out':[7,7],
-  // ---- rows 8-10 (sheet grown 8x8 -> 8x10 -> 8x11): the research/tech icons as
-  // FULL cells (`up-<techkey>`), grouped by host building (keep in sync with
-  // expand-sprites.py + BLDGS.researches). Shown as .research-tile icons — on the
-  // parchment scroll (mobile) or plain command buttons (classic). Row 9 cols 6-7
-  // hold the scroll roll caps (scroll-roll, scroll-roll-h); rows 8-9 filled up, so
-  // Bodkin Arrow opens row 10 (now full: the next icon grows the sheet).
-  'up-forging':[0,8], 'up-iron_casting':[1,8], 'up-scale_armor':[2,8], 'up-chain_mail':[3,8],
-  'up-fletching':[4,8], 'up-masonry':[5,8], 'up-fortified_wall':[6,8], 'up-horse_collar':[7,8],
-  'up-heavy_plow':[0,9], 'up-double_bit_axe':[1,9], 'up-bow_saw':[2,9], 'up-gold_mining':[3,9],
-  'up-guilds':[4,9], 'up-wheelbarrow':[5,9], 'up-bodkin_arrow':[0,10], 'up-ballistics':[1,10],
-  // the map's dragon (gaia): its 2D art rendered into the cell (drawDragonBody)
-  dragon:[2,10],
-  CASTLE:[3,10], trebuchet:[4,10],
-  fishingship:[5,10], DOCK:[6,10], 'up-net_mending':[7,10],
- 
-  // ---- row 11: the Dock's Sails (the sail alone); the ferry rowed and under sail; the Barge; the Fish Trap; a school of
-  // fish; the Sailboat (the Fishing Ship after Sails: the boat under sail, no net — it carries soldiers too); a Forage Bush
-  'up-sails':[0,11], ferry:[1,11], 'ferry-sails':[2,11], barge:[3,11], fishtrap:[4,11], fish:[5,11], 'fishingship-sails':[6,11], berries:[7,11],
-  // ---- row 12: the map's resources as themselves (a tile's selection card); a boat's Board / Ashore; the Monastery and its Wizard
-  tree:[0,12], goldmine:[1,12], stonemine:[2,12], 'boat-in':[3,12], 'boat-out':[4,12], seadragon:[5,12], MONASTERY:[6,12], wizard:[7,12],
-  // ---- row 13: the Monastery's research, then the later ages' buildings (row 14 too)
-  'up-enchanted_robe':[0,13], 'up-swift_boots':[1,13], 'up-spellbook':[2,13], 'up-crystal_orb':[3,13],
-  // …and what the later ages build (AGE_ICON_VARIANTS, js/ui.js; an age with no cell of its own looks as the one before)
-  'HOUSE-feudal':[4,13], 'HOUSE-castle':[5,13], 'MILL-feudal':[6,13], 'MILL-castle':[7,13],
-  'BARRACKS-feudal':[0,14], 'BARRACKS-castle':[1,14], 'DOCK-feudal':[2,14], 'DOCK-castle':[3,14],
-  'LCAMP-feudal':[4,14], 'MCAMP-feudal':[5,14], 'SWALL-castle':[6,14], 'SGATE-castle':[7,14],
-  // research SCROLL roll caps (baked from scroll-ui.png): a vertical-cylinder roll
-  // for the horizontal bottom-bar band (L/R caps, right one mirrored), and the
-  // same roll rotated 90° for the vertical rail band (top/bottom caps). The paper
-  // between them is a plain CSS gradient (matches the sprite's rgb 240,223,197),
-  // so no paper cell is needed. Replaces the standalone scroll PNGs.
-  'scroll-roll':[6,9], 'scroll-roll-h':[7,9],
-};
-// Sheet grid: 8 columns x 15 rows of 256px cells. background-size scales the
-// sheet so one cell fills the element, so position is a fraction col/(COLS-1),
-// row/(ROWS-1) — i.e. EVERY cell's position shifts when a row is added.
-// Growing the sheet must therefore change nothing but these two numbers, so the
-// derived values are published as custom properties: --sprite-bg-size plus one
-// --cell-<key> per cell. CSS that can't carry an .icon-<key> class (::before /
-// ::after, e.g. the research scroll's roll caps) uses var(--cell-<key>) and
-// never a literal percentage.
-const SHEET_COLS = 8, SHEET_ROWS = 15;
-(function(){
-  let vars = `--sprite-bg-size:${SHEET_COLS * 100}% ${SHEET_ROWS * 100}%;`, rules = '';
-  for (const k in SPRITE_CELLS) {
-    const cell = SPRITE_CELLS[k];
-    const pos = `${(cell[0]/(SHEET_COLS-1)*100).toFixed(4)}% ${(cell[1]/(SHEET_ROWS-1)*100).toFixed(4)}%`;
-    vars += `--cell-${k}:${pos};`;
-    rules += `.icon-${k}{background-position:${pos};}\n`;
-  }
-  const st = document.createElement('style');
-  st.id = 'sprite-cells';
-  st.textContent = `:root{${vars}}\n${rules}`;
-  document.head.appendChild(st);
-})();
-
 (function(){
 const variant = window.UI_VARIANT || 'mobile';
 
@@ -152,7 +46,7 @@ function menuIcon(name){
 }
 window.menuIcon = menuIcon;   // (lobby.js draws its buttons with it too: this file's body is a closure)
 
-// A game sprite inline in the help text (the sheet's own icons: js/page-shell.js SPRITE_CELLS)
+// One of the game's buttons inline in the help text (dressed with the rest: dressIcons, js/icons.js)
 function hi(key){ return '<span class="help-ico sprite-icon icon-' + key + '" aria-hidden="true"></span>'; }
 
 // The Map picker's three cards (the match's Water option: off / on / islands), each a small picture of such a map —

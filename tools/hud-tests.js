@@ -1021,13 +1021,12 @@ function pageSuite() {
     teamAge[0] = 0;
   });
 
-  // A tech/unit/building with no sheet cell silently degrades to an emoji tile
+  // A tech/unit/building with no picture silently degrades to an emoji tile
   // (Bodkin Arrow shipped that way for a while) — assert the registry covers
   // every key the HUD can ask for, so the gap fails here instead of on screen.
-  T('sprites: every unit, building, age variant and tech has a sheet cell', () => {
-    const cells = window.SPRITE_CELLS;
+  T('sprites: every unit, building, age variant and tech has a picture', () => {
     const gaps = [];
-    const check = (key, what) => { if (!cells[key]) gaps.push(what + ' -> ' + key); };
+    const check = (key, what) => { if (!ICON_KEYS.has(key)) gaps.push(what + ' -> ' + key); };
     for (const u in UNITS) {
       const v = AGE_ICON_VARIANTS[u];
       if (!v) check(u, 'unit ' + u);
@@ -1040,8 +1039,21 @@ function pageSuite() {
       else for (const a of (b === 'TOWER' ? [1, 2] : [0, 1, 2])) check(v[a] || b, 'building ' + b + ' @age' + a);
     }
     for (const t in UPGRADES) check('up-' + t, 'tech ' + t);
-    assert(!gaps.length, 'missing sprite cells: ' + gaps.join(', '));
-    return { cells: Object.keys(cells).length, techs: Object.keys(UPGRADES).length };
+    assert(!gaps.length, 'no picture: ' + gaps.join(', '));
+    return { pictures: ICON_KEYS.size, techs: Object.keys(UPGRADES).length };
+  });
+
+  // A picture is the shown one's own: their player's colour, the gear their soldiers have on the map, a villager's sex
+  T('icons: colour by owner, clothes by age and research, a villager as themselves', () => {
+    stage(); const pic = (key, who) => ico(key, who).split(' ')[1], old = [teamAge[1], teamTechs[1]];
+    assert(pic('militia', 0) !== pic('militia', 1), 'two players, two colours');
+    assert(pic('gold', 0) === pic('gold', 1), 'gold is nobody\'s: one picture');
+    const seen = new Set(); const step = f => { f(); const c = pic('militia', 1); assert(!seen.has(c), 'the step changed nothing'); seen.add(c); };
+    step(() => { teamAge[1] = 0; teamTechs[1] = 0; }); step(() => { teamAge[1] = 1; }); step(() => { teamTechs[1] |= 1 << UPGRADE_BITS.forging; });
+    step(() => { teamTechs[1] |= 1 << UPGRADE_BITS.scale_armor; }); step(() => { teamAge[1] = 2; }); step(() => { teamTechs[1] |= 1 << UPGRADE_BITS.iron_casting; }); step(() => { teamTechs[1] |= 1 << UPGRADE_BITS.chain_mail; });
+    const v = createUnit('villager', 30, 30, 1); v.female = true; const she = pic('villager', v); v.female = false; assert(pic('villager', v) !== she, 'a man and a woman look alike');
+    selected = [v]; updateUI(); assert(document.querySelector('#sel-portrait .' + pic('villager', v)), 'the portrait is not of the one selected');
+    [teamAge[1], teamTechs[1]] = old; selected = [];
   });
 
   // Starting a research must not move the other tiles: the price chips set an
@@ -2098,6 +2110,23 @@ function pageSuite() {
       if (!r.cancel) throw new Error('clicking a reseed slot must issue cancel-reseed');
       if (r.prepayFramed !== false) throw new Error('Prepay Reseed button must NOT be .framed (needs its own border): ' + r.prepayFramed);
       await cpage.close();
+    });
+
+    // Where a frame takes too long to draw, a scroll slides a picture of the scene (js/render.js slideScene): the same
+    // picture a whole frame draws, the view's own state left as it was; not while something is being placed.
+    await tapT('slid scene: a scroll shows what a whole frame would', async () => {
+      const r = await page.evaluate(`(()=>{
+        window.__pts=()=>0; ${tapStage(`createUnit('villager',30,30,0);createBuilding('HOUSE',26,28,0);`)};
+        placing=null; ZOOM=1; window.cameraFollowId=null; const w=W,h=H,x0=Math.round(camX); let slid=0;
+        const grab=()=>{const c=document.createElement('canvas');c.width=240;c.height=140;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(C,0,0,C.width,C.height,0,0,240,140);return g.getImageData(0,0,240,140).data;};
+        for(let i=8;i>=0;i--){camX=x0+i*4;_drawMs=99;lastTime=performance.now();if(i<8&&slidesScene())slid++;render();}
+        for(let i=0;i<40&&_scene.front.cx!==camX;i++){_viewAt.t=performance.now();lastTime=performance.now();render();}
+        const a=grab(); _drawMs=0; render(); const b=grab(); let diff=0; for(let i=0;i<a.length;i++) if(Math.abs(a[i]-b[i])>40) diff++;
+        _viewAt.t=performance.now(); _drawMs=99; placing='HOUSE'; const whilePlacing=slidesScene(); placing=null; _drawMs=0;
+        return { slid, diff, same: W===w&&H===h&&camX===x0&&_sceneGrow===0, whilePlacing };
+      })()`);
+      if (r.slid < 6) throw new Error('the scene never slid: ' + JSON.stringify(r));
+      if (!r.same || r.whilePlacing || r.diff > 60) throw new Error(JSON.stringify(r));
     });
 
     // Un-stub for anything that runs after this section.

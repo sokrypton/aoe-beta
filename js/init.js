@@ -1611,9 +1611,10 @@ for (const t of ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touch
   window.addEventListener(t, () => { lastInputAt = performance.now(); }, { capture: true, passive: true });
 function pausedStill(){ return gameStarted && gamePaused && !window.__editorMode && performance.now() - lastInputAt > PAUSED_AWAKE_MS; }
 
-function gameLoop(){
-  let now = performance.now();
-  let elapsed = now - lastTime;
+function gameLoop(vsync){
+  // (the frame's own time: when it is called wavers, and a scroll timed by that moves in uneven steps)
+  let now = typeof vsync === 'number' ? vsync : performance.now();
+  let elapsed = Math.max(0, now - lastTime);   // (a hidden tab's timer keeps lastTime on the other clock)
   lastTime = now;
 
   if (elapsed > 250) elapsed = 250; // prevent spiral of death

@@ -57,7 +57,7 @@ let _silSS=0,_silAllocW=0,_silAllocH=0; // tracks what the buffers were last bui
 function _silSuperSample(){
   // dpr capped at 2: the ring is a soft 2px glow, so dpr-3 phones gain no
   // visible sharpness from the extra pixels — only 2.25x the fill cost.
-  return Math.min(dpr,2) * Math.max(1, Math.ceil(ZOOM*4)/4);
+  return Math.max(0.5, Math.ceil(Math.min(dpr,2)*ZOOM*4)/4);
 }
 
 function _silEnsure(cssW,cssH){
@@ -366,7 +366,7 @@ function _bsilAtlasFor(slot,w,h){
   const mask=mk(), clip=mk(), ring=mk();
   return _bsilAtlases[slot]={ w:W2, h:H2, mask, clip, ring, maskX:mask.getContext('2d'), clipX:clip.getContext('2d'), ringX:ring.getContext('2d') };
 }
-function _renderBehindRings(jobs, slot='units'){
+function* _renderBehindRings(jobs, slot='units'){
   if(!jobs.length) return;
   const ss=_silSuperSample(), R=2*ss, PAD=Math.ceil(R)+2;
   // shelf-pack the cells (PAD apart: the dilation never reaches a neighbour)
@@ -381,6 +381,7 @@ function _renderBehindRings(jobs, slot='units'){
   mx.setTransform(1,0,0,1,0,0); mx.clearRect(0,0,aw,ah);
   cx.setTransform(1,0,0,1,0,0); cx.clearRect(0,0,aw,ah);
   for(const j of jobs){
+    yield;
     // each group's shape, and the occluders in front of it, clipped to its own cell: art spilling past it lands in a
     // neighbour's ring (a stray outline) or outside the cleared area (a stale one, frames later)
     mx.save(); mx.beginPath(); mx.rect(j.cx,j.cy,j.pw,j.ph); mx.clip();
@@ -392,6 +393,7 @@ function _renderBehindRings(jobs, slot='units'){
     if(j.trees) _drawTreeClip(cx, j.occs, R/ss); else _drawOccluders(cx, j.occs);
     cx.restore();
   }
+  yield;
   // dilate by ~2 logical px (4 shifted copies), cut the shape itself out, keep what's behind an occluder
   rx.setTransform(1,0,0,1,0,0); rx.clearRect(0,0,aw,ah);
   rx.globalCompositeOperation='source-over';
@@ -406,17 +408,22 @@ function _renderBehindRings(jobs, slot='units'){
 }
 // onto the screen at each group's logical size, through the caller's active ZOOM transform
 function _blitBehindRings(jobs, slot){ const A=_bsilAtlases[slot]; for(const j of jobs) X.drawImage(A.ring, j.cx,j.cy,j.pw,j.ph, j.l,j.t,j.w,j.h); }
-// The buildings' rings on the trees in front of them span the screen, and only the wind moves them: while the camera and
-// the buildings ringed stay the same, the last ones are shown again for BLD_RING_MS (the sway goes < 0.5 px in it).
-const BLD_RING_MS=100;
-let _bldRings={ key:'', at:0, jobs:[] };
-function _renderBuildingRings(jobs){
-  if(!jobs.length){ _bldRings.key=''; return; }
-  const now=performance.now();
-  const key=[camDX(),camDY(),ZOOM,dpr,W,H,topH].join()+jobs.map(j=>'|'+j.color+','+j.occs.length+','+j.infos.map(i=>i.e.id).join()).join('');
-  if(key===_bldRings.key && now-_bldRings.at<BLD_RING_MS){ _blitBehindRings(_bldRings.jobs,'blds'); return; }
-  _renderBehindRings(jobs,'blds');
-  _bldRings={ key, at:now, jobs };
+// The rings are kept and shown again for a while (`every` ms), slid with what they are round: a unit's with its unit, the
+// buildings' (whose trees only the wind moves, < 0.5 px in that time) with the view. Both reach RING_PAD past the screen
+// for that. A frame makes one set or the other, and few new poses with the units' (render): never all at once.
+const RING_PAD=96;
+const _ringSets={ units:{ every:45, view:'', at:0, x:0, y:0, jobs:[] }, blds:{ every:300, view:'', at:0, x:0, y:0, jobs:[] } };
+const _ringView=()=>[ZOOM,dpr,W,H,topH,selected.length,selected.length?selected[0].id+','+selected[selected.length-1].id:''].join();
+// (late: how many times over its time a set may run; longer too while poses are coarse. A view on the move may outrun the
+// ready margin as far again: what's new shows its ring a tenth of a second in from the edge, and makes half as many)
+function ringsDue(slot, late=1){ const L=_ringSets[slot]; return performance.now()-L.at>=L.every*late*(viewMoving?3:poseCoarse?1.6:1) || Math.max(Math.abs(camDX()-L.x),Math.abs(camDY()-L.y))>=RING_PAD*(viewMoving?2:1) || L.view!==_ringView(); }
+function* _makeRings(slot, jobs){ _ringSets[slot].view=''; yield* _renderBehindRings(jobs, slot);   // (left half made: none of it is shown again)
+  Object.assign(_ringSets[slot], { view:_ringView(), at:performance.now(), x:camDX(), y:camDY(), jobs }); }
+function _slideRings(slot){
+  const L=_ringSets[slot], A=_bsilAtlases[slot], cx=L.x-camDX(), cy=L.y-camDY();
+  for(const j of L.jobs){ let dx=cx, dy=cy;
+    if(slot==='units'){ const i=j.infos[0], e=i.e; if(e.hp<=0||e.garrisonedIn) continue; const a=unitAnchorLogical(e); dx=a.x-i.sx; dy=a.y-i.sy; }
+    X.drawImage(A.ring, j.cx,j.cy,j.pw,j.ph, j.l+dx,j.t+dy,j.w,j.h); }
 }
 
 // AoE2-style white silhouette ring for selected units and buildings. Call
@@ -478,18 +485,18 @@ const _bsilOccBoxes = [];      // pooled occluder bbox records, refilled each fr
 const _bsilGroups = new Map(); // key (team|occluder-set) -> pooled group record
 const _bsilGroupPool = [];     // reused {team,occIdx[],infos[]} records across frames
 const _occIdxScratch = [];     // indices of occluders in front of the current unit
-// A unit's painted extent about its anchor [left, right, top, bottom] (logical px; measured over every facing and pose,
-// padded for raised tools and the ring) — the occluder-overlap test's box. Others use the full draw buffer.
-const BSIL_FOOT=[-30,30,-64,14], BSIL_RIDER=[-36,36,-72,16], BSIL_CART=[-48,48,-52,18];
+// A unit's painted extent about its anchor [left, right, top, bottom] (logical px; measured over every facing and pose;
+// on foot, the body alone: a raised tool's tip behind a leaf brings no ring on) — the occluder-overlap test's box. Others use the full draw buffer.
+const BSIL_FOOT=[-20,20,-56,10], BSIL_RIDER=[-36,36,-72,16], BSIL_CART=[-48,48,-52,18];
 const BSIL_BODY={ villager:BSIL_FOOT, militia:BSIL_FOOT, spearman:BSIL_FOOT, archer:BSIL_FOOT, scout:BSIL_RIDER, knight:BSIL_RIDER, ram:BSIL_CART, tradecart:BSIL_CART };
 
 // Screen bbox of an occluder drawable (building/gate/market part proxy, or a
 // tree) — generous: sortVal decides "in front", pixels decide overlap (the clip
 // mask trims the ring to real occluder pixels). A false positive draws a ring
 // nobody sees, so a building with a baked silhouette (rec.sil, its corner at
-// silX, silY) is asked for its true shape too.
+// silX, silY) or a crown (rx, ry about ox, oy) is asked for its true shape too.
 function _bsilFillOccBox(rec, d){
-  rec.sortVal = d.sortVal; rec.sil = null;
+  rec.sortVal = d.sortVal; rec.sil = null; rec.rx = 0;
   if(d.type==='tree'){
     // 1-tile canopy; box from the tile's screen anchor (mapToScreen, same as
     // drawTreeEntity), padded up for the canopy and down to the trunk base.
@@ -498,7 +505,8 @@ function _bsilFillOccBox(rec, d){
     // (each part its own box, padded for its nudge and sway: the narrow trunk; the canopy, by the tree's own size)
     const k = treeSize(d.x, d.y);
     if (d.part === 'trunk') { rec.left = ax-14; rec.right = ax+14; rec.top = cy-62; rec.bottom = cy+10; }
-    else if (d.part === 'crown') { const hw = 40*k + 9; rec.left = ax-hw; rec.right = ax+hw; rec.top = cy-88*k-6; rec.bottom = cy-14; }
+    else if (d.part === 'crown') { const hw = 40*k + 9; rec.left = ax-hw; rec.right = ax+hw; rec.top = cy-88*k-6; rec.bottom = cy-14;
+      rec.ox = ax; rec.oy = cy-50*k; rec.rx = 32*k+14; rec.ry = 36*k+4; }   // (a crown is round: the oval every shape of it fits, swaying too)
     else { rec.left = ax-(HALF_TW+18); rec.right = ax+(HALF_TW+18); rec.top = cy-125; rec.bottom = cy+10; }
     return;
   }
@@ -524,8 +532,14 @@ function _bsilFillOccBox(rec, d){
 // The per-group (not global) clip is load-bearing: an occluder a unit sorts IN
 // FRONT of must not contribute pixels to that unit's ring, or its art leaks a
 // stray outline onto a unit standing at its edge (the front-corner artifact).
-function drawBehindBuildingOutlines(units, occs){
-  if(!occs.length) return;
+// due: the units' rings are made anew this frame
+// (in parts, as frameParts: js/render.js)
+function* drawBehindBuildingOutlines(units, occs, due=true){
+  const bdue=ringsDue('blds', due||frameTicked?2:1);   // (they wait for a frame that isn't making the units', nor just ran the sim — not for long)
+  if(!due) _slideRings('units');
+  if(!bdue) _slideRings('blds');
+  if(!due && !bdue) return;
+  yield;
   for(let i=0;i<occs.length;i++){
     if(!_bsilOccBoxes[i]) _bsilOccBoxes[i]={sortVal:0,left:0,right:0,top:0,bottom:0};
     _bsilFillOccBox(_bsilOccBoxes[i], occs[i]);
@@ -537,7 +551,7 @@ function drawBehindBuildingOutlines(units, occs){
   const sel = selected.length ? new Set(selected) : null;
   _bsilGroups.clear();
   let nGroup=0;
-  for(const e of units){
+  if(due) for(const e of units){
     if(sel && sel.has(e)) continue;
     const ext=_outlineExtent(e); if(!ext) continue;
     // overlap is tested against the unit's body box (BSIL_BODY), not its 112px draw buffer (which caught ~30 forest
@@ -548,6 +562,7 @@ function drawBehindBuildingOutlines(units, occs){
       const o=_bsilOccBoxes[j];
       if(o.sortVal<=e.sortVal) continue;
       if(o.right<bl||o.left>br||o.bottom<bt||o.top>bbt) continue;
+      if(o.rx){ const u=(Math.max(bl,Math.min(br,o.ox))-o.ox)/o.rx, v=(Math.max(bt,Math.min(bbt,o.oy))-o.oy)/o.ry; if(u*u+v*v>1) continue; }
       if(o.sil && !_silTouches(o.sil, o.silX, o.silY, bl, bt, br, bbt)) continue;
       _occIdxScratch.push(j); // ascending j → key is order-stable without sorting
     }
@@ -570,8 +585,8 @@ function drawBehindBuildingOutlines(units, occs){
       if(inf.left<minL)minL=inf.left; if(inf.top<minT)minT=inf.top;
       if(inf.right>maxR)maxR=inf.right; if(inf.bottom>maxB)maxB=inf.bottom;
     }
-    minL=Math.max(minL,W/2-hw-M); maxR=Math.min(maxR,W/2+hw+M);
-    minT=Math.max(minT,cyv-hh-M); maxB=Math.min(maxB,cyv+hh+M);
+    minL=Math.max(minL,W/2-hw-RING_PAD); maxR=Math.min(maxR,W/2+hw+RING_PAD);
+    minT=Math.max(minT,cyv-hh-RING_PAD); maxB=Math.min(maxB,cyv+hh+RING_PAD);
     const spanW=maxR-minL, spanH=maxB-minT;
     if(spanW<=0 || spanH<=0) return;
     const occList=[]; for(let k=0;k<g.occIdx.length;k++) occList.push(occs[g.occIdx[k]]); // ONLY this group's occluders
@@ -581,7 +596,7 @@ function drawBehindBuildingOutlines(units, occs){
   // front of them (_drawTreeClip). Only trees bring it on — a building behind a building shows none.
   const bldJobs=[];
   let anyTree=false; for(let j=0;j<nOcc&&!anyTree;j++) anyTree=occs[j].type==='tree';
-  if(anyTree){
+  if(anyTree&&bdue){
     const byTeam=new Map(), done=new Set();
     for(let i=0;i<nOcc;i++){
       const d=occs[i]; if(d.type==='tree') continue;
@@ -596,13 +611,14 @@ function drawBehindBuildingOutlines(units, occs){
       if(b.left<g.l)g.l=b.left; if(b.top<g.t)g.t=b.top; if(b.right>g.r)g.r=b.right; if(b.bottom>g.b)g.b=b.bottom;
     }
     byTeam.forEach((g,team)=>{
-      const l=Math.max(g.l-M,W/2-hw-M), r=Math.min(g.r+M,W/2+hw+M), t=Math.max(g.t-M,cyv-hh-M), bt=Math.min(g.b+M,cyv+hh+M);
+      const Q=RING_PAD, l=Math.max(g.l-M,W/2-hw-Q), r=Math.min(g.r+M,W/2+hw+Q), t=Math.max(g.t-M,cyv-hh-Q), bt=Math.min(g.b+M,cyv+hh+Q);
       if(r-l<=0||bt-t<=0) return;
       // (everything from the group's rearmost piece forward that touches its rect, in draw order)
       const list=[]; for(let j=0;j<nOcc;j++){ const o=_bsilOccBoxes[j]; if(o.sortVal>=g.sort&&!(o.right<l||o.left>r||o.bottom<t||o.top>bt)) list.push(occs[j]); }
       bldJobs.push({infos:g.infos, l, t, w:r-l, h:bt-t, color:teamColorMinimap(team), occs:list, trees:true});
     });
   }
-  _renderBehindRings(jobs);
-  _renderBuildingRings(bldJobs);
+  yield;
+  if(due) yield* _makeRings('units', jobs);
+  if(bdue) yield* _makeRings('blds', bldJobs);
 }

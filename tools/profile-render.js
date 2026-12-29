@@ -59,7 +59,7 @@ const SCENE = (frames) => `(() => {
   const stubDiff=(name)=>{
     if(typeof window[name]!=='function' && typeof eval(name)!=='function') return null;
     let orig=eval(name); let ms; let base=time(render);
-    try { eval(name+'=function(){}'); ms=time(render); } finally { eval(name+'=orig'); }
+    try { eval(name+(orig.constructor.name==='GeneratorFunction'?'=function*(){}':'=function(){}')); ms=time(render); } finally { eval(name+'=orig'); }
     return +(base-ms).toFixed(3);
   };
 
