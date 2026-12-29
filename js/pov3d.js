@@ -11,7 +11,7 @@
   const RANGE = 28;                  // tiles drawn around the eye
   const PX = HALF_TW * Math.SQRT2;   // iso art px per world tile across the view (~45)
   const SS = 1.5;                    // canvas texture supersample
-  const MAX_UNITS = 60, MAX_UNITS_WORLD = 150;   // the corner window / the 3D world view (rigs are cheap; nearest the camera first)
+  const MAX_UNITS = 60, MAX_UNITS_WORLD = 150, MAX_UNITS_SEEN = 400;   // the corner window / the 3D world view (rigs are cheap; nearest the camera first)
   const STATIC_MS = 500;             // terrain/trees/building-set refresh cadence
   const BLDG_TOP = 230, BLDG_BASE = 10; // px of headroom above / margin below a footprint
 
@@ -27,6 +27,10 @@
   let unitBox = null, unitRod = null;
   let pip, titleEl, followId = null, raf = 0, lastStatic = 0, staticAt = null, frame = 0;
   let eye = null, yaw = 0;           // smoothed unit position / heading
+  // The land drawn: in the map view all the picture covers — a wide screen's far corners lie near 50 tiles off — else RANGE
+  // round the camera, where the haze closes. One box for everything on the ground (viewReach: once a frame), or things
+  // still in the picture come and go as it scrolls.
+  const LAND = { x0: 0, x1: 0, y0: 0, y1: 0, map: false }, LAND_MAX = 60, inLand = (x, y, pad = 0) => x > LAND.x0 - pad && x < LAND.x1 + pad && y > LAND.y0 - pad && y < LAND.y1 + pad;
   let camAt = { x: 0, y: 0 };        // where the camera stands (world tiles)
   let mode = 'chase', world = false;   // 'orbit' (the world view's RTS camera), 'chase' = behind the unit, 'eye' = first person; world: the 3D world view
   let btnFull, btnClose, hintEl, joyEl, actEl;
@@ -125,7 +129,7 @@
     sun.position.set(0, 0.36, 0.31);
     scene.add(sun);
     // (lit for the shadow pass's camera too: a pass with other lights has three prepare every material again, twice a frame)
-    for (const l of [amb, sun]) l.layers.enable(1);
+    for (const l of [amb, sun]) { l.layers.enable(SH_LAYER); l.layers.enable(SH_MOVE); }
 
     initShared();
     initFeatures();
@@ -150,6 +154,10 @@
     hillData = new Uint8Array(256 * 256 * 4);
     hillTex = new THREE.DataTexture(hillData, 256, 256); hillTex.magFilter = hillTex.minFilter = THREE.LinearFilter; hillTex.needsUpdate = true;
     for (const k in THREE.ShaderLib) THREE.ShaderLib[k].uniforms.hillMap = { value: hillTex };   // (cloned by reference: one texture for all)
+    // (every rig is stiff parts: a corner follows ONE bone, bound at the origin — three blends four, sixteen texture reads a corner)
+    THREE.ShaderChunk.skinbase_vertex = '#ifdef USE_SKINNING\nmat4 boneMatX = getBoneMatrix( skinIndex.x );\n#endif';
+    THREE.ShaderChunk.skinnormal_vertex = '#ifdef USE_SKINNING\nobjectNormal = mat3( boneMatX ) * objectNormal;\n#endif';
+    THREE.ShaderChunk.skinning_vertex = '#ifdef USE_SKINNING\ntransformed = ( boneMatX * vec4( transformed, 1.0 ) ).xyz;\n#endif';
     THREE.ShaderChunk.common += '\nuniform sampler2D hillMap;\n#ifdef HILL_AT_U\nuniform vec2 hillAtU;\n#endif\n';
     // (a vertex-only chunk every built-in material includes; a geometry without the attribute reads zero: by its vertices)
     THREE.ShaderChunk.clipping_planes_pars_vertex += '\n#define HILL_ATTR\nattribute vec3 hillAt;\n';
@@ -173,8 +181,13 @@
 	if ( hillAt.z > 1.5 ) hillXZ = ( modelMatrix * vec4( hillAt.x, 0.0, hillAt.y, 1.0 ) ).xz;
 	else if ( hillAt.z > 0.5 ) hillXZ = hillAt.xy;
 #endif
+#ifdef SHADOW_BODY
+	float shY = mvPosition.y; ${lift('mvPosition', 'hillXZ')}
+	vShP = mvPosition.xyz; vShW = shadowMat[ 0 ] * vec4( modelMatrix[ 3 ].x, modelMatrix[ 3 ].y + 0.35 + mvPosition.y - shY, modelMatrix[ 3 ].z, 1.0 );
+#else
 	${lift('mvPosition', 'hillXZ')}
 	vShP = mvPosition.xyz; vShW = shadowMat[ 0 ] * mvPosition;
+#endif
 	mvPosition = viewMatrix * mvPosition;
 #endif
 gl_Position = projectionMatrix * mvPosition;`;
@@ -189,26 +202,43 @@ gl_Position = projectionMatrix * mvPosition;`;
   // drawn while this is on. Only what faces the light takes a shadow: a wall turned from it is shaded by its own colour.
   // Off (window.shadows3D = false, ?shadows=0): the flat shadows, and the lookup skipped (a zero matrix).
   const SH_N = typeof isMobile !== 'undefined' && isMobile ? 2048 : 4096, SH_FAR = 140, SH_BACK = 60, SH_REACH = 38, SH_L = (() => { const l = Math.hypot(SHADOW_CAST[0], 1, SHADOW_CAST[1]); return [-SHADOW_CAST[0] / l, 1 / l, -SHADOW_CAST[1] / l]; })();
-  const shTwins = new Map(); let shRT = null, shCam = null, shBlank = null, shMat = null, shLive = null, shPt = null; const shTex = [null];
+  let shRT = null, shCam = null, shBlank = null, shMat = null, shLive = null, shPt = null; const shTex = [];
   if (window.shadows3D === undefined) window.shadows3D = !/[?&]shadows=0/.test(location.search);
+  // A body's material: its own, shaded whole (one for each it is made from).
+  const shTwins = new WeakMap();
+  function shadedWhole(m){
+    if (!m || !(m.isMeshLambertMaterial || m.isMeshPhongMaterial) || (m.defines && ('SHADOW_BODY' in m.defines || 'NO_SHADOW' in m.defines))) return m;
+    let c = shTwins.get(m); if (!c) { c = m.clone(); for (const k of ['onBeforeCompile', 'customProgramCacheKey', 'onBeforeRender', 'userData']) c[k] = m[k];
+      c.defines = { ...(m.defines || {}), SHADOW_BODY: '' }; shTwins.set(m, c); }
+    return c;
+  }
   // A target drawn with the screen's own programs: three builds another program a material for a target in other colours.
   const asScreen = rt => { rt.isXRRenderTarget = true; rt.texture.colorSpace = THREE.SRGBColorSpace; return rt; };
   function initShadows(){
     if (shRT) return;
     shMat = new THREE.Matrix4(); shMat.elements.fill(0); shLive = new THREE.Matrix4(); shPt = new THREE.Vector3();
-    shRT = new THREE.WebGLRenderTarget(SH_N, SH_N, { depthTexture: new THREE.DepthTexture(SH_N, SH_N), stencilBuffer: false });
-    asScreen(shRT);
+    // (two pictures by one light: what stands — it can be kept a few frames — and what moves, drawn every frame, or the
+    // shadows trail the people who cast them)
+    shRT = [0, 1].map(() => asScreen(new THREE.WebGLRenderTarget(SH_N, SH_N, { depthTexture: new THREE.DepthTexture(SH_N, SH_N), stencilBuffer: false })));
     // (what the shaders hold is a stand-in whose GL texture is swapped: the depth for the picture, a blank for the pass)
-    shTex[0] = new THREE.Texture();
-    shCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, SH_FAR); shCam.layers.set(1); shCam.up.set(0, 0, -1); shCam.position.set(SH_L[0], SH_L[1], SH_L[2]); shCam.lookAt(0, 0, 0); shCam.updateMatrixWorld();
+    for (const i in shRT) shTex[i] = new THREE.Texture();
+    shCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, SH_FAR); shCam.layers.set(SH_LAYER); shCam.up.set(0, 0, -1); shCam.position.set(SH_L[0], SH_L[1], SH_L[2]); shCam.lookAt(0, 0, 0); shCam.updateMatrixWorld();
     shBlank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); shBlank.needsUpdate = true;
     // (arrays: a material's copy of its uniforms keeps what is in one by reference — one texture, one matrix for all)
     for (const k in THREE.ShaderLib) { THREE.ShaderLib[k].uniforms.shadowTex = { value: shTex }; THREE.ShaderLib[k].uniforms.shadowMat = { value: [shMat] }; }
-    THREE.ShaderChunk.common += '\nuniform highp sampler2D shadowTex[ 1 ];\nuniform mat4 shadowMat[ 1 ];\n';
+    THREE.ShaderChunk.common += '\nuniform highp sampler2D shadowTex[ 2 ];\nuniform mat4 shadowMat[ 1 ];\n';
     THREE.ShaderChunk.clipping_planes_pars_vertex += '\nvarying vec3 vShP;\nvarying vec4 vShW;\n';
     THREE.ShaderChunk.clipping_planes_pars_fragment += '\nvarying vec3 vShP;\nvarying vec4 vShW;\n';
-    const f = x => x.toFixed(5), tap = (dx, dy) => `step( texture2D( shadowTex[ 0 ], shT + vec2( ${dx}.0, ${dy}.0 ) / ${SH_N}.0 ).r, shZ )`;
-    THREE.ShaderChunk.fog_fragment = `#ifndef NO_SHADOW
+    const f = x => x.toFixed(5), at = (i, dx, dy) => `texture2D( shadowTex[ ${i} ], shT + vec2( ${dx}.0, ${dy}.0 ) / ${SH_N}.0 ).r`, tap = (dx, dy) => `step( min( ${at(0, dx, dy)}, ${at(1, dx, dy)} ), shZ )`;
+    // (what moves is shaded whole, by the spot it stands on and by what STANDS there alone: shaded a point at a time, bits of a
+    // body went dark and light again as it walked — its hat, its load, a neighbour — and far off, a pixel at a time)
+    const blur = [[-1, -0.4], [0.4, -1], [1, 0.4], [-0.4, 1]].map(([a, b]) => `step( texture2D( shadowTex[ 0 ], vShW.xy + vec2( ${a.toFixed(1)}, ${b.toFixed(1)} ) * shK ).r, shZ )`).join(' + ');
+    THREE.ShaderChunk.fog_fragment = `#ifdef SHADOW_BODY
+if ( vShW.w > 0.5 && all( greaterThan( vShW.xy, vec2( 0.0 ) ) ) && all( lessThan( vShW.xyz, vec3( 1.0 ) ) ) ) {
+	float shK = 0.12 * length( vec3( shadowMat[ 0 ][ 0 ].x, shadowMat[ 0 ][ 1 ].x, shadowMat[ 0 ][ 2 ].x ) ), shZ = vShW.z - 0.25 / ${(SH_FAR - 1).toFixed(1)};
+	gl_FragColor.rgb *= 1.0 - ${SHADOW.toFixed(3)} * ( ${blur} ) / 4.0;
+}
+#elif !defined( NO_SHADOW )
 if ( vShW.w > 0.5 ) {
 	vec3 shN = normalize( cross( dFdx( vShP ), dFdy( vShP ) ) );
 	if ( dot( shN, cameraPosition - vShP ) < 0.0 ) shN = - shN;
@@ -226,46 +256,67 @@ if ( vShW.w > 0.5 ) {
 #endif
 ` + THREE.ShaderChunk.fog_fragment;
   }
+  // Where everything stands, worked out once a frame for both passes: what shows, and of that only what has moved (or its
+  // parent has) — three works out all there is, every hidden town too. And into which of the shadows' pictures it goes: a
+  // model says so itself — userData.body: someone or something that moves about (shaded whole: SHADOW_BODY); .moves: a
+  // part that turns or falls (a mill's sails, a felled tree); neither: it stands.
+  let placeNo = 0; const SH_LAYER = 2, SH_MOVE = 3, movers = [];
+  function placeAll(o, pv = 0, cast = true, moves = false, body = false){
+    if (!o.visible) return;
+    let P = o._placed, moved = false; if (!P) { P = o._placed = { v: 0, pv: -1, par: null, t: new Float64Array(10) }; moved = true; }
+    if (o.matrixAutoUpdate) { const T = P.t, p = o.position, q = o.quaternion, s = o.scale;
+      if (moved || T[0] !== p.x || T[1] !== p.y || T[2] !== p.z || T[3] !== q._x || T[4] !== q._y || T[5] !== q._z || T[6] !== q._w || T[7] !== s.x || T[8] !== s.y || T[9] !== s.z) {
+        T[0] = p.x; T[1] = p.y; T[2] = p.z; T[3] = q._x; T[4] = q._y; T[5] = q._z; T[6] = q._w; T[7] = s.x; T[8] = s.y; T[9] = s.z; o.updateMatrix(); moved = true; } }
+    else if (o.matrixWorldNeedsUpdate) moved = true;
+    if (moved || P.pv !== pv || P.par !== o.parent) { P.pv = pv; P.par = o.parent; P.v = ++placeNo; o.matrixWorldNeedsUpdate = false;
+      if (o.parent) o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix); else o.matrixWorld.copy(o.matrix); }
+    const U = o.userData; if (U.vm) cast = body = false; else if (U.body) body = true;
+    if (cast && !moves && (body || U.moves)) { moves = true; movers.push(o); }
+    if (o.isMesh) {
+      if (body && o.material !== o._shaded) o._shaded = o.material = Array.isArray(o.material) ? o.material.map(shadedWhole) : shadedWhole(o.material);
+      if (cast && U.shc === undefined) { const m = Array.isArray(o.material) ? o.material[0] : o.material;
+        U.shc = !!(m && (m.isMeshLambertMaterial || m.isMeshPhongMaterial) && !m.transparent && m.depthWrite); if (U.shc && !U.run) o.layers.enable(moves ? SH_MOVE : SH_LAYER); } }   // (not a piece joined into its run: that casts for it)
+    for (const c of o.children) if (c.matrixWorldAutoUpdate) placeAll(c, P.v, cast, moves, body);
+  }
+  // ---- How often: the same on every machine, busy or not ----
+  // The view, where each thing is and the shadows of what moves: every frame. The shadows of what stands (its sway, a wall
+  // going up): every SH_EVERY'th, or as the view leaves their picture. A pose: by how large it is in the picture (poseEvery).
+  // What can wait (a model or a sample to make, the ground looked over): in the frames the sim leaves free.
+  const SH_EVERY = 4, POSE_FAR = 20, myTurn = (id, n) => (frame + id) % n === 0; let shHeld = null;
+  const poseEvery = (at, off) => off ? 4 : (at[0] - camera.position.x) ** 2 + (at[1] - camera.position.z) ** 2 > POSE_FAR * POSE_FAR ? 2 : 1;   // (off: out of the picture, where only its shadow could show)
   // (once a frame, before the picture: the light's box fitted round the ground in view — its size in steps and its place
   // by whole texels, or the shadows' edges crawl as the view moves)
   function castShadows(){
     const on = !!window.shadows3D && !!shRT;
     if (feat.shadow) feat.shadow.mesh.material.visible = !on; if (bshadow) bshadow.material.visible = !on; if (seadragonShadowMat) seadragonShadowMat.visible = !on;
     if (!on) return;
-    const tag = o => { if (!o.visible || o === camera || o.userData.vm) return;
-      if (o.isMesh && o.userData.shc === undefined) { const m = Array.isArray(o.material) ? o.material[0] : o.material;
-        o.userData.shc = !!(m && (m.isMeshLambertMaterial || m.isMeshPhongMaterial) && !m.transparent && m.depthWrite); if (o.userData.shc) o.layers.enable(1); }
-      for (const c of o.children) tag(c); };
-    tag(scene);
-    // (a unit's materials swapped for twins with the slack; looked at again each frame, a pose may change a material)
-    const twin = m => { if (!m || !(m.isMeshLambertMaterial || m.isMeshPhongMaterial) || (m.defines && (m.defines.SHADOW_SLACK || 'NO_SHADOW' in m.defines))) return m;
-      let c = shTwins.get(m); if (!c) { c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.onBeforeRender = m.onBeforeRender; c.userData = m.userData;
-        c.defines = { ...(m.defines || {}), SHADOW_SLACK: '0.70' }; shTwins.set(m, c); } return c; };
-    // (every person's rig wherever they stand — on the map, in a yard, on a roof, aboard — and the models of the rest)
-    const bodies = new Set(scene.children.filter(o => o.userData.person)); for (const M of [villagers, animals, corpseModels]) for (const r of M.values()) if (r.obj) bodies.add(r.obj);
-    for (const r of solids.values()) if (r.horses) for (const h of r.horses) bodies.add(h.neck.parent);   // (a barracks' yard horse)
-    for (const b of bodies) b.traverse(o => { if (!o.isMesh || o.userData.vm) return;
-      if (Array.isArray(o.material)) { for (let i = 0; i < o.material.length; i++) o.material[i] = twin(o.material[i]); } else o.material = twin(o.material); });
     const E = shCam.matrixWorld.elements, R = [E[0], E[1], E[2]], U = [E[4], E[5], E[6]], D = [-E[8], -E[9], -E[10]], dt = (a, x, y, z) => a[0] * x + a[1] * y + a[2] * z;
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, dm = 0; const cp = camera.position;
     for (const [nx, ny] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1]]) { shPt.set(nx, ny, 0.5).unproject(camera).sub(cp);
-      let t = shPt.y < -1e-4 ? -cp.y / shPt.y : 1e6; const h = Math.hypot(shPt.x, shPt.z) || 1e-6; if (t * h > SH_REACH) t = SH_REACH / h;
+      let t = shPt.y < -1e-4 ? -cp.y / shPt.y : 1e6; const h = Math.hypot(shPt.x, shPt.z) || 1e-6, far = LAND.map ? 80 : SH_REACH; if (t * h > far) t = far / h;
       const px = cp.x + shPt.x * t, pz = cp.z + shPt.z * t, a = dt(R, px, 0, pz), b = dt(U, px, 0, pz); x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); dm += dt(D, px, 0, pz) / 5; }
     const half = Math.ceil((Math.max(x1 - x0, y1 - y0) / 2 + 5) / 4) * 4, tx = 2 * half / SH_N, cx = Math.round((x0 + x1) / 2 / tx) * tx, cy = Math.round((y0 + y1) / 2 / tx) * tx, cd = dm - SH_BACK;
-    shCam.left = -half; shCam.right = half; shCam.top = half; shCam.bottom = -half; shCam.updateProjectionMatrix();
-    shCam.position.set(R[0] * cx + U[0] * cy + D[0] * cd, R[1] * cx + U[1] * cy + D[1] * cd, R[2] * cx + U[2] * cy + D[2] * cd); shCam.updateMatrixWorld();
+    const K = shHeld, keep = K && K.scene === scene && frame - K.at < SH_EVERY && x0 > K.x - K.half && x1 < K.x + K.half && y0 > K.y - K.half && y1 < K.y + K.half;
+    if (!keep) { shHeld = { scene, at: frame, x: cx, y: cy, half };
+      shCam.left = -half; shCam.right = half; shCam.top = half; shCam.bottom = -half; shCam.updateProjectionMatrix();
+      shCam.position.set(R[0] * cx + U[0] * cy + D[0] * cd, R[1] * cx + U[1] * cy + D[1] * cd, R[2] * cx + U[2] * cy + D[2] * cd); shCam.updateMatrixWorld(); }
     // (each caster by its OWN material — its sway, its site's cut, its place on a hill are its shadow's too; the lookup
     // reads a blank meanwhile: a texture can't be read while it is drawn into)
-    const bg = scene.background, held = renderer.properties.get(shTex[0]); scene.background = null;
-    renderer.initTexture(shBlank); held.__webglTexture = renderer.properties.get(shBlank).__webglTexture;
-    try { renderer.setRenderTarget(shRT); renderer.clear(); renderer.render(scene, shCam); } finally { renderer.setRenderTarget(null); scene.background = bg; }
-    held.__webglTexture = renderer.properties.get(shRT.depthTexture).__webglTexture; renderer.resetState();
+    const bg = scene.background, all = scene.children, held = shTex.map(t => renderer.properties.get(t)); scene.background = null;
+    renderer.initTexture(shBlank); for (const h of held) h.__webglTexture = renderer.properties.get(shBlank).__webglTexture;
+    const pass = (rt, layer) => { shCam.layers.set(layer); renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, shCam); };
+    try { if (!keep) pass(shRT[0], SH_LAYER);
+      scene.children = [...all.filter(o => o.isLight), ...movers]; pass(shRT[1], SH_MOVE); }   // (only these: the whole scene looked through again for them cost more than they do)
+    finally { scene.children = all; renderer.setRenderTarget(null); scene.background = bg; }
+    held.forEach((h, i) => { h.__webglTexture = renderer.properties.get(shRT[i].depthTexture).__webglTexture; }); renderer.resetState();
     shLive.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(shCam.projectionMatrix).multiply(shCam.matrixWorldInverse);
   }
+  // A person's ink shell goes all round the body: into the shadows' picture it goes alone — the same shape for half the drawing.
+  function shellShadow(r, s, cam, geo, m){ THREE.Mesh.prototype.onBeforeRender.call(this, r, s, cam, geo, m); if (cam === shCam) geo.setDrawRange(0, geo.userData.views.hull.drawRange.count); }
+  function wholeAgain(r, s, cam, geo){ if (cam === shCam) geo.setDrawRange(0, Infinity); }
   // (a HUD cue — a mark over a head, an outline seen through a wall — takes no shadow)
   const noShadow = m => { m.defines = Object.assign(m.defines || {}, { NO_SHADOW: '' }); return m; };
-  // (a tree's crown and a unit's body take none from what is within `slack` tiles of them toward the light — themselves,
-  // the crown beside — only from what stands well over them)
+  // (a tree's crown takes none from what is within `slack` tiles of it toward the light — itself, the crown beside — only from what stands well over it)
   const shadowSlack = (m, slack) => { m.defines = Object.assign(m.defines || {}, { SHADOW_SLACK: slack.toFixed(2) }); return m; };
   const noHill = m => { m.defines = Object.assign(m.defines || {}, { NO_HILL: '' }); return m; };
   function levelMat(c, at){   // c: a material of its own (a clone); at: { value: Vector2 } — the building's centre
@@ -293,6 +344,7 @@ if ( vShW.w > 0.5 ) {
   let _shear = null;
   function standUpright(o){
     if (!o || o.userData.vm) return;                                 // (the first-person viewmodel is placed in camera space)
+    o.userData.body = true;
     if (!elevAny) { o.matrixAutoUpdate = true; return; }
     const x = o.position.x, z = o.position.z, d = 0.35;
     const gx = (groundH(x + d, z) - groundH(x - d, z)) / (2 * d), gz = (groundH(x, z + d) - groundH(x, z - d)) / (2 * d);
@@ -1346,7 +1398,7 @@ if ( vShW.w > 0.5 ) {
       round(pc, shadeHex(col, 0.62), c.x, c.y, R - 0.01, R, H - 0.04, H + 0.001, 28, 'hull'); ball(pc, a === 1 ? '#7a5634' : '#d9b23c', c.x, H + h + 0.02, c.y, 0.035); }
     if (!e.complete) return;
     const D = r1 + 0.2, hy = H + 0.02, s45 = Math.SQRT1_2, sh = pole(g, WOOD.beam, [c.x, hy, c.y], [c.x + D * s45, hy, c.y + D * s45], 0.035); sh.name = 'millShaft';
-    const hub = new THREE.Group(), spin = new THREE.Group(), LS = 0.98, R0 = LS * 0.27; hub.position.set(c.x + D * s45, hy, c.y + D * s45); hub.rotation.set(0, Math.PI / 4, 0); spin.name = 'sails';
+    const hub = new THREE.Group(), spin = new THREE.Group(), LS = 0.98, R0 = LS * 0.27; hub.position.set(c.x + D * s45, hy, c.y + D * s45); hub.rotation.set(0, Math.PI / 4, 0); spin.name = 'sails'; spin.userData.moves = true;
     // a sail: a cloth widening to its tip, its bands one stuff with it, bound to the stock along one edge
     const wAt = q => LS * (0.19 + 0.11 * (q - R0) / (LS - R0)), cloth = (q0, q1) => { const s = new THREE.Shape([[0, q0], [wAt(q0), q0], [wAt(q1), q1], [0, q1]].map(p => new THREE.Vector2(...p))); return own(new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: false })); };
     for (let i = 0; i < 4; i++) { const arm = new THREE.Group(); arm.rotation.z = i * Math.PI / 2 + 0.6; const T = [0, 0.27, 0.52, 0.77, 1].map(k => R0 + (LS - R0) * k);
@@ -2403,7 +2455,7 @@ if ( vShW.w > 0.5 ) {
   // wind: a per-tree sway plus rolling gusts, bent in the vertex shader),
   // fall when cut, and gold glints twinkle — viewer-only, on aTick.
   // FEAT_CAP: the most a part ever holds (every tile in reach); FEAT_START: what it holds at first — grown by doubling (room)
-  const FEAT_CAP = (2 * (RANGE + 4)) ** 2, FEAT_START = 256, SCREEN_X = [Math.SQRT1_2, -Math.SQRT1_2]; // iso screen-x in world
+  const FEAT_CAP = 8192, FEAT_START = 256, SCREEN_X = [Math.SQRT1_2, -Math.SQRT1_2]; // iso screen-x in world
   // The art's tree (24px trunk, 12px crown) stands only villager-high in true 3D;
   // the trunk is lengthened so the canopy clears a head, the crown grown to match.
   const ART_TREE_H = 24 / HPX, TRUNK_K = 1.8, CROWN_K = 1.5;
@@ -2537,6 +2589,7 @@ if ( vShW.w > 0.5 ) {
     // felled: no sway, and only what is over the break (treeFall), from there up, its cut end pale
     part('trunkF', new THREE.CylinderGeometry(TRUNK_R * 0.88, BREAK_R, TREE_H - STUMP_H, 10).translate(0, (TREE_H - STUMP_H) / 2, 0), [mat(TREE_BARK), mat(TREE_BARK), mat(TREE_CUT)], one, HULL);
     crowns.forEach((c, i) => part('crownF' + i, c.clone().translate(0, -STUMP_H, 0), leafF, one, HULL, hullFell));
+    for (const k of ['trunkF', 'crownF0', 'crownF1', 'crownF2']) feat[k].mesh.userData.moves = true;
     // (the stump: the same trunk under the break, a pale cut top)
     const low = spun([...TRUNK_FOOT, [BREAK_R, STUMP_H]], 10), top = new THREE.CircleGeometry(BREAK_R, 10).rotateX(-Math.PI / 2).translate(0, STUMP_H, 0), stump = merged([low, top]), nLow = low.index.count;
     stump.addGroup(0, nLow, 0); stump.addGroup(nLow, top.index.count, 1);
@@ -2590,6 +2643,9 @@ if ( vShW.w > 0.5 ) {
     part('vane', vane, new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide }), null);
     // the air an arrow parts: a faint streak back from its nock (its matrix: the arrow's)
     part('streak', new THREE.CylinderGeometry(0.006, 0.014, 0.42, 5).translate(0, -L - 0.21, 0), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.32, depthWrite: false }), null);
+    // (their equal corners shared, the crowns' most of all — each triangle brought its own: a forest and its outlines were
+    // most of the corners in the picture)
+    for (const g of new Set(Object.values(feat).flatMap(f => f.hull ? [f.mesh.geometry, f.hull.geometry] : [f.mesh.geometry]))) shareVerts(g);
   }
   let putTile = -1; // the map tile (y·MAP + x) the next put() belongs to: a click on the instance picks that tile
   let _m, _q, _q2, _p, _s, _c, _c2, _e, _e2, FALL_AXIS; // scratch, made once THREE has loaded (initFeatures)
@@ -2610,11 +2666,10 @@ if ( vShW.w > 0.5 ) {
   function refreshFeatures(all = false){
     for (const k in feat) feat[k].n = 0;
     fallers = []; glints = [];
-    const R = RANGE + 4, cx = Math.floor(eye.x), cy = Math.floor(eye.y);
     if (!_fFr.fr) { _fFr.fr = new THREE.Frustum(); _fFr.m = new THREE.Matrix4(); _fFr.s = new THREE.Sphere(new THREE.Vector3(), 2.5); }
     camera.updateMatrixWorld(); _fFr.fr.setFromProjectionMatrix(_fFr.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     featView.pos = camera.position.clone(); featView.dir = camera.getWorldDirection(new THREE.Vector3()); featView.fov = camera.fov;
-    for (let y = Math.max(0, cy - R); y < Math.min(MAP, cy + R); y++) for (let x = Math.max(0, cx - R); x < Math.min(MAP, cx + R); x++) {
+    for (let y = Math.max(0, Math.floor(LAND.y0) - 4); y < Math.min(MAP, LAND.y1 + 4); y++) for (let x = Math.max(0, Math.floor(LAND.x0) - 4); x < Math.min(MAP, LAND.x1 + 4); x++) {
       const t = seenTile(x, y);   // (in the fog: as last seen)
       if (!t.res || t.res <= 0 || !(fog[y] && fog[y][x])) continue;
       _fFr.s.center.set(x + 0.5, elevAny ? 0.8 + groundH(x + 0.5, y + 0.5) - camLift : 0.8, y + 0.5); if (!all && !_fFr.fr.intersectsSphere(_fFr.s)) continue; // (radius 2.5: a crown's reach, plus the margin a turn eats before the re-list)
@@ -2630,13 +2685,12 @@ if ( vShW.w > 0.5 ) {
           put('crown' + Math.floor(h(7) * 3), tx, 0, tz, kw, kh, kw, rot, treeGreen(treeShade(x, y)));
           continue;
         }
-        // drawTreeEntity: at 60 the tree is cut (its fall clock lives in
-        // treeFellTicks, a render-side map) — a stump, the tree falling or lying
+        // drawTreeEntity: at 60 the tree is cut (its fall clock: treeFellAt)
+        // — a stump, the tree falling or lying
         // beside it while wood remains above 20, then just the stump.
         const key = x + ',' + y;
-        if (!treeFellTicks.has(key)) treeFellTicks.set(key, fog[y][x] === 2 ? tick : tick - FELL_TICKS * 3);   // (first met in the fog already cut: it lies there)
         put('stump', tx, 0, tz, kw, kh, kw, rot); shade(0.14 * k, tx, tz);
-        const falling = tick - treeFellTicks.get(key) < FELL_TICKS;
+        const falling = tick - treeFellAt(key) < FELL_TICKS;
         if (falling || t.res > 20) fallers.push({ ti: putTile, wx: tx, wz: tz, k, kw, kh, rot, key, crown: Math.floor(h(7) * 3), col: treeGreen(treeShade(x, y)) });
       } else if (t.t === TERRAIN.GOLD || t.t === TERRAIN.STONE) {
         // A main boulder with two smaller ones tucked in behind it (the art's
@@ -2824,7 +2878,7 @@ if ( vShW.w > 0.5 ) {
     const dir = _e2 = _e2 || new THREE.Vector3(0, 1, 0).applyAxisAngle(FALL_AXIS, -Math.PI / 2); // the way it falls, on the ground
     T.n = 0; for (const C of CF) C.n = 0;
     for (const f of fallers) { const C = CF[f.crown]; if (!room(T, C)) break;
-      const t = fallNow - treeFellTicks.get(f.key), u = Math.max(0, Math.min(1, t / FELL_TICKS)), { down, turn, back, up } = treeFall(f.k, u), knock = u >= 1 ? treeKnock(f.key) : 0; if (!(u >= 1) || knock) moving = true;
+      const t = fallNow - treeFellAt(f.key), u = Math.max(0, Math.min(1, t / FELL_TICKS)), { down, turn, back, up } = treeFall(f.k, u), knock = u >= 1 ? treeKnock(f.key) : 0; if (!(u >= 1) || knock) moving = true;
       if (t >= FELL_TICKS * FELL_HIT && t - step < FELL_TICKS * FELL_HIT) fellBurst(f.wx + dir.x * 0.72 * f.k, f.wz + dir.z * 0.72 * f.k, f.k);
       _m.compose(_p.set(f.wx - dir.x * back, STUMP_H * f.kh + up, f.wz - dir.z * back), _q.setFromAxisAngle(FALL_AXIS, knock - turn).multiply(_q2.setFromAxisAngle(_s.set(0, 1, 0), f.rot)), _s.set(f.kw, f.kh, f.kw));
       T.tiles[T.n] = C.tiles[C.n] = f.ti; T.mesh.setMatrixAt(T.n++, _m); C.mesh.setColorAt(C.n, _c.set(f.col)); C.mesh.setMatrixAt(C.n++, _m);
@@ -4587,10 +4641,10 @@ if ( vShW.w > 0.5 ) {
         const seen = new Set();
         for (const e of entities) { if (e.type !== 'building' || e.hp <= 0) continue; seen.add(e.id); if (isWallBtype(e.btype) || isGateBtype(e.btype)) refreshWall(e); else refreshModel(e); if (isTowerBtype(e.btype)) towerLink(e); }
         for (const M of [solids, towerLinks]) for (const [id, r] of M) if (!seen.has(id)) { dropSolid(r); M.delete(id); }
-        wallRuns(); animateModels(dt);
+        wallRuns(); animateModels(dt, true);
         for (const e of entities) if (isNavalUnit(e)) updateVillager3D(e, dt);
         for (const [id, v] of villagers) if (!entitiesById.has(id)) { dropVillager(v); villagers.delete(id); }
-        if (at || feat.stump.n || feat.crown0.n || feat.crown1.n || feat.crown2.n) { eye = { x: at ? at.x : 0, y: at ? at.y : 0 }; refreshFeatures(true); animateFeatures(dt); }
+        if (at || feat.stump.n || feat.crown0.n || feat.crown1.n || feat.crown2.n) { camAt = eye = { x: at ? at.x : 0, y: at ? at.y : 0 }; viewReach(false); refreshFeatures(true); animateFeatures(dt); }
         else { updateChips(dt); updateFlyers(dt); foamDraw(); }
         updateSeaRings();
       },
@@ -4834,7 +4888,7 @@ if ( vShW.w > 0.5 ) {
       if (c.utype !== 'bear' && c.utype !== 'dragon' && c.utype !== 'villager' && !MIL3D.has(c.utype)) continue;
       const gx = Math.round(c.x), gy = Math.round(c.y), f = fog[gy] ? fog[gy][gx] : 0;
       if (f === 2) c.seen = true;                                                  // witnessed: it stays on the map in the fog (as 2D, render.js)
-      if (!f || (f === 1 && !sameSide(c.team, myTeam) && !c.seen) || (c.x - camAt.x) ** 2 + (c.y - camAt.y) ** 2 > RANGE * RANGE) continue;
+      if (!f || (f === 1 && !sameSide(c.team, myTeam) && !c.seen) || !inLand(c.x, c.y)) continue;
       const age = corpseAge(c);
       if (age >= CORPSE_LIFE) continue;
       if (world && _uFr.fr) { _uFr.s.center.set(c.x + 0.5, 0.3, c.y + 0.5); if (!_uFr.fr.intersectsSphere(_uFr.s)) continue; } // (off screen: no model — a battlefield's dead outnumber the living in view)
@@ -4904,18 +4958,22 @@ if ( vShW.w > 0.5 ) {
   // A villager's corpse: the lab's staged death (buckle, fall, lie) played on the
   // corpse's age, its own blood pool, then the bones — faded out by CORPSE_LIFE.
   const vilCorpses = new Map();
+  // the lab's death on the corpse's age: the fall (≤1.8s, 50ms steps, blended), then the bones (or the weathered wreck)
+  function corpsePose(c, age){
+    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' || ut === 'wizard' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
+    if (ut === 'tradecart') opt.load = (c.carrying || 0) > 0;                  // the corpse keeps the load it died with
+    const bones = age >= CORPSE_SKEL, lab = bones ? DIE_LAB.skel + 10 : Math.min(age, 1800); return { bones, lab, step: bones ? -1 : Math.floor(lab / 50), opt };
+  }
+  const corpseRig = (r, c, lab, opt) => rigPose(r, 'die', lab / DIE_LAB.life, c.female, opt, teamColor(c.team), DIE_LAB.life / 50, false, null, true);
   function villagerCorpse(c, age){
     let r = vilCorpses.get(c.id);
     if (!r) {
       const blood = new THREE.Mesh(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#6b0f0f' })); scene.add(blood);
       const v = RIG_DIRV[c.dir] || [1, 0]; vilCorpses.set(c.id, r = { lookId: c.id, obj: null, key: '', blood, yaw: -Math.atan2(v[1], v[0]) });
     }
-    // the lab's death on the corpse's age: the fall (≤1.8s, 50ms steps), then the bones (or the weathered wreck)
-    const ut = c.utype, mil = MIL3D.has(ut), opt = mil ? { unit: ut, eq: ut === 'ram' || ut === 'tradecart' || ut === 'trebuchet' || ut === 'wizard' ? null : soldierGear(c), noBlood: true } : { noBlood: true };
-    if (ut === 'tradecart') opt.load = (c.carrying || 0) > 0;                  // the corpse keeps the load it died with
-    const bones = age >= CORPSE_SKEL, lab = bones ? DIE_LAB.skel + 10 : Math.min(age, 1800), step = bones ? -1 : Math.floor(lab / 50);
+    const { bones, lab, step, opt } = corpsePose(c, age), ut = c.utype;
     r.x = c.x + 0.5; r.z = c.y + 0.5;                                              // (where it lies: the rig's detail follows the distance, as a living unit's)
-    if (RIG_UNITS(ut)) rigPose(r, 'die', lab / DIE_LAB.life, c.female, opt, teamColor(c.team), DIE_LAB.life / 50, false, null, true); // 50ms steps, blended
+    if (RIG_UNITS(ut)) corpseRig(r, c, lab, opt);
     else { const key = vilKey('die', step, c.female, opt), fr = vilFrame(key, 'die', (bones ? lab : step * 50) / DIE_LAB.life, c.female, opt, r);
       if (fr) useVilFrame(r, key, fr, teamColor(c.team)); }
     const cx = c.x + 0.5, cz = c.y + 0.5, fw = [Math.cos(-r.yaw), Math.sin(-r.yaw)];
@@ -5255,7 +5313,7 @@ if ( vShW.w > 0.5 ) {
       scene.add(g);
       const horses = [];
       g.traverse(o => {
-        if (o.name === 'horseNeck') horses.push({ neck: o, head: o.getObjectByName('horseHead'), tail: o.parent.getObjectByName('horseTail'), seed: o.parent.userData.horseSeed });
+        if (o.name === 'horseNeck') o.parent.userData.body = true, horses.push({ neck: o, head: o.getObjectByName('horseHead'), tail: o.parent.getObjectByName('horseTail'), seed: o.parent.userData.horseSeed });
       });
       const pennants = [], cloths = [], anims = []; g.traverse(o => { if (o.name === 'anim') anims.push(o); if (o.name === 'pennant') pennants.push(o); if (o.name === 'cloth') cloths.push(o); });
       rec = { obj: g, key, cloths, crop: e.btype === 'FARM' ? g.getObjectByName('crop') : null, earth: e.btype === 'FARM' ? g.getObjectByName('ownEarth') : null, sails: g.getObjectByName('sails'), horses, pennants, anims, smoke: g.userData.smoke, barracks: e.btype === 'BARRACKS', roof: e.complete && g.userData.roof ? g.userData.roof.map(p => ({ ...p, obj: null, key: '' })) : null, yard: g.userData.yard ? g.userData.yard.map(p => ({ ...p, obj: null, key: '' })) : null, team: e.team, age: ageOf(e) };
@@ -5848,7 +5906,7 @@ if ( vShW.w > 0.5 ) {
     if (!scene || !raf) { buildingFell2D(e); return; }                              // (the 3D view isn't running)
     if (buildingFogLevel(e) !== 2) return;                                          // (fell unseen: nothing to show)
     const c = centerOf(e), b = BLDGS[e.btype];
-    if (Math.abs(c.x - camAt.x) > RANGE || Math.abs(c.y - camAt.y) > RANGE) return;
+    if (!inLand(c.x, c.y)) return;
     if (bringDown(e)) shakeFrom(c.x, c.y, Math.min(0.06, 0.012 * Math.sqrt((e.w || b.w) * (e.h || b.h))));
   };
   function bringDown(e){
@@ -5879,8 +5937,8 @@ if ( vShW.w > 0.5 ) {
     yardCrewsStep(); const live = new Set();
     for (const c of yardCrews.values()) { const opt = { unit: 'spearman', eq: soldierEquip('spearman', c.age, 0, 0, false) }, tc = teamColor(c.team);
       for (const f of c.figs) { if (f.out) continue; live.add(f); let r = crewRigs.get(f); if (!r) crewRigs.set(f, r = { lookId: -3e7 - c.e.id * 4 - f.i, obj: null, key: '' });
-        if (f.kind === 'die') rigPose(r, 'die', Math.min(f.t, 1800) / DIE_LAB.life, false, { ...opt, noBlood: true }, tc, DIE_LAB.life / 50, false, null, true);
-        else rigPose(r, f.kind, f.t, false, opt, tc);
+        r.x = f.x; r.z = f.z; if (f.kind === 'die') rigPose(r, 'die', Math.min(f.t, 1800) / DIE_LAB.life, false, { ...opt, noBlood: true }, tc, DIE_LAB.life / 50, false, null, true);
+        else rigPose(r, f.kind, f.t, false, opt, tc, VIL_STEPS, false, null, true);
         if (r.obj) { const fy = fog[Math.floor(f.z)]; r.obj.position.set(f.x, 0, f.z); r.obj.rotation.y = -f.hd; r.obj.visible = !!window.fogDisabled || !!(fy && fy[Math.floor(f.x)] === 2); } } }
     for (const [f, r] of crewRigs) if (!live.has(f)) { dropVillager(r); crewRigs.delete(f); }
   }
@@ -5895,7 +5953,7 @@ if ( vShW.w > 0.5 ) {
       if (!f) { if (r.rig || r.obj) { dropVillager(r); r.rig = null; r.obj = null; r.key = ''; } return; }
       const v = entitiesById.get(e.garrison[i]), kind = f.moving ? 'walk' : R.firing ? 'attack' : 'idle';
       const t = f.moving ? (f.walk / 0.6) % 1 : R.firing ? (ph + i * 0.04) % 1 : (aTick * 0.004 + i * 0.37) % 1;
-      r.lookId = v ? v.id : i; rigPose(r, kind, t, !!(v && v.female), opt, tc);
+      r.lookId = v ? v.id : i; r.x = f.x + 0.5; r.z = f.y + 0.5; rigPose(r, kind, t, !!(v && v.female), opt, tc, VIL_STEPS, false, null, true);
       if (r.obj) { r.obj.position.set(f.x + 0.5, R.down ? 0 : r.y, f.y + 0.5);   // (down: on the ground inside the broken keep)
         r.obj.rotation.y = -f.hd; r.obj.visible = rec.obj.visible && !(R.down && isTowerBtype(e.btype)); }
     });
@@ -5909,21 +5967,23 @@ if ( vShW.w > 0.5 ) {
     rec.yard.forEach((r, i) => {
       const f = Y.list[i];
       if (!f) { if (r.rig || r.obj) { dropVillager(r); r.rig = null; r.obj = null; r.key = ''; } return; }
-      r.lookId = f.id;
-      if (f.top) rigPose(r, Y.firing ? 'attack' : 'idle', Y.firing ? (ph + i * 0.04) % 1 : (aTick * 0.004 + i * 0.37) % 1, f.female, bow, tc);
-      else rigPose(r, f.moving ? 'walk' : 'idle', f.moving ? (f.walk / WALK_TILES.walk) % 1 : (aTick * 0.004 + i * 0.37) % 1, f.female, plain, tc);
+      r.lookId = f.id; r.x = Y.ox + f.u + 0.5; r.z = Y.oy + f.v + 0.5;
+      if (f.top) rigPose(r, Y.firing ? 'attack' : 'idle', Y.firing ? (ph + i * 0.04) % 1 : (aTick * 0.004 + i * 0.37) % 1, f.female, bow, tc, VIL_STEPS, false, null, true);
+      else rigPose(r, f.moving ? 'walk' : 'idle', f.moving ? (f.walk / WALK_TILES.walk) % 1 : (aTick * 0.004 + i * 0.37) % 1, f.female, plain, tc, VIL_STEPS, false, null, true);
       if (r.obj) { r.obj.position.set(Y.ox + f.u + 0.5, f.top ? CASTLE_TOP / HPX : 0, Y.oy + f.v + 0.5); r.obj.rotation.y = -f.hd; r.obj.visible = rec.obj.visible; }
     });
   }
-  function animateModels(dt){
+  function animateModels(dt, all = mode === 'eye' || !!window.__cleanFrame){   // (all: in the picture or not — the lab's has a camera of its own)
     animateFalls(dt); yardCrews3D();
     const t = aTick * 0.13;
-    let stepped = false;
+    let stepped = false; if (!all) viewFrustum();
     for (const rec of solids.values()) {
+      // (what moves in it: only where it's in the picture)
+      const still = !all && (!((rec.anims && rec.anims.length) || (rec.horses && rec.horses.length) || rec.roof || rec.yard) || !rec.obj || !inViewBox(rec));
       if (rec.sails) rec.sails.rotation.z += dt * 0.9;
       if (rec.smoke && !rec.site && !rec.dmg && rec.obj.visible && (rec.smokeT = (rec.smokeT || Math.random()) - dt) <= 0) { // chimney smoke (the 2D's drawChimneySmoke)
         rec.smokeT = 0.55 + Math.random() * 0.3; for (const [x, y, z] of rec.smoke) chimneyPuff(x, y, z); }
-      if (rec.anims && rec.anims.length && rec.obj.visible && !rec.site && !rec.dmg) for (const o of rec.anims) o.userData.anim(o, aTick);   // (a camp at work, the Monastery's bell)
+      if (!still && rec.anims && rec.anims.length && rec.obj.visible && !rec.site && !rec.dmg) for (const o of rec.anims) o.userData.anim(o, aTick);   // (a camp at work, the Monastery's bell)
       if (rec.pennants) for (const p of rec.pennants) p.rotation.y = 0.35 * Math.sin(t * 0.9 + p.userData.phase) + 0.12 * Math.sin(t * 2.3 + p.userData.phase * 2); // (swinging in the wind)
       if (rec.earth) { const fe = entitiesById.get(rec.obj.userData.bid); rec.earth.visible = !!fe && !groundShowsField(fe); }
       // (a field being sown: its sheaf grows each frame, not at the static refresh)
@@ -5936,6 +5996,7 @@ if ( vShW.w > 0.5 ) {
         if (!ge || buildingFogLevel(ge) === 2) { const y = ge ? (ge.gateProgress || 0) * gateRise(ge.btype) / HPX : 0; rec.door.position.y += (y - rec.door.position.y) * Math.min(1, dt * GATE_EASE); }   // (eased: the sim swings it in big steps — gateDrawn)
       }
       if (rec.barracks) { const be = entitiesById.get(rec.obj.userData.bid); if (be && be.complete) barracksCrew(be); }   // (its yard's spearmen: yardCrews3D)
+      if (still) continue;
       if (rec.roof) roofArchers(rec);
       if (rec.yard) yardWalkers(rec);
       if (rec.horses) for (const h of rec.horses) {
@@ -5954,13 +6015,14 @@ if ( vShW.w > 0.5 ) {
   // A model takes time to make — a site's or a damaged building's a frame or several (their walls are cut into real
   // slabs) — and its shaders more to compile, so they are never made in a burst: a frame makes models (new, or a
   // standing one's next state: a town under fire turns damaged one building a frame, not all in one) until BLD_MS is
-  // spent, and drawFrame comes back for the rest (bldLeft). With nothing to make in view, one a pass of the buildings
-  // known BEYOND it is made, hidden, its shaders compiled in the background: a view that jumps or flies to another
-  // town finds it built. (A match's first frames make everything at once.)
+  // spent, and drawFrame comes back for the rest (bldLeft). What is known BEYOND the view is made ready in the frames left
+  // free while it stands still (makeAhead): a swipe or a jump to another town finds it built. (A match's first frames
+  // make everything at once.)
   // BLD_MS a frame for building models; LOAD_MS while the view is still filling in (what's in view first, nearest first)
   // lastLoad: the frame the view last had models still to build — the warm-up (warmStep) waits a second past it, not to
   // compete with a view filling in
-  let bldLeft = false, bldSpent = 0, BLD_MS = 3, lastLoad = 0; const BLD_IDLE_MS = 3, LOAD_MS = 10, PREBUILD_MAX = 600;
+  // farLeft: there are buildings beyond the view still to make
+  let bldLeft = false, farLeft = false, bldSpent = 0, BLD_MS = 3, lastLoad = 0; const BLD_IDLE_MS = 3, LOAD_MS = 10, PREBUILD_MAX = 600, AHEAD_MS = 4;
   // A match's start (its first frames, behind the fade): every kind of building is made once as a site and once
   // damaged, and thrown away — the first of a kind is the costly one (its walls' slabs are cut, then kept by shape:
   // thickGeo; its shaders compiled), and it would otherwise be met mid-battle, the frame a building is first hit.
@@ -5989,8 +6051,8 @@ if ( vShW.w > 0.5 ) {
   function warmRender(g){
     warmRT = warmRT || asScreen(new THREE.WebGLRenderTarget(1, 1)); const cull = [];
     g.traverse(o => { if (o.frustumCulled) { cull.push(o); o.frustumCulled = false; } });
-    scene.add(g); const rt = renderer.getRenderTarget(), left = notReady;
-    try { renderer.setRenderTarget(warmRT); renderer.render(scene, camera); return notReady === left; } finally { renderer.setRenderTarget(rt); scene.remove(g); for (const o of cull) o.frustumCulled = true; }
+    scene.add(g); const rt = renderer.getRenderTarget(), left = notReady, hid = scene.children.filter(c => c !== g && c.visible && !c.isLight); for (const c of hid) c.visible = false;   // (it alone)
+    try { renderer.setRenderTarget(warmRT); renderer.render(scene, camera); return notReady === left; } finally { renderer.setRenderTarget(rt); scene.remove(g); for (const c of hid) c.visible = true; for (const o of cull) o.frustumCulled = true; }
   }
   function warmCompile(g){
     fowAll(g);
@@ -6044,27 +6106,42 @@ if ( vShW.w > 0.5 ) {
     }
     scene.add(g); rec = { obj: g, key }; towerLinks.set(e.id, rec); return rec;
   }
+  function makeBuilding(e){
+    if (isWallBtype(e.btype) || isGateBtype(e.btype)) refreshWall(e); else refreshModel(e);
+    if (isTowerBtype(e.btype)) { const l = towerLink(e); if (l) l.obj.visible = true; }
+    return solids.get(e.id);
+  }
+  // What the view hasn't come to yet, made ready, AHEAD_MS a frame: the buildings beyond it (the nearest first), hidden,
+  // their shaders compiled in the background; then the bodies of the kinds of people out there, doing what they do now.
+  let bodyAt = 0;
+  function makeAhead(){
+    const until = performance.now() + AHEAD_MS, far = farLeft && solids.size < PREBUILD_MAX ? entities.filter(e => e.type === 'building' && e.hp > 0 && !solids.has(e.id) && bldgVisible(e)).map(e => { const c = centerOf(e); return [(c.x - eye.x) ** 2 + (c.y - eye.y) ** 2, e]; }).sort((a, b) => a[0] - b[0] || a[1].id - b[1].id) : [];
+    farLeft = far.length > 0;
+    for (const [, e] of far) { bldSpent = 0; const rec = makeBuilding(e); bldLeft = false; if (rec && rec.obj) { rec.obj.visible = false; warmCompile(rec.obj).catch(() => {}); } if (!rec || performance.now() > until) return; }   // (none: its site is made a few ms a frame)
+    for (let n = 40, all = entities.length + corpses.length; n > 0 && performance.now() < until; n--) { const i = bodyAt++ % all, e = entities[i] || corpses[i - entities.length], fallen = i >= entities.length;
+      if (!fallen && e.type !== 'unit' || !RIG_UNITS(e.utype) || !(e.utype === 'villager' || MIL3D.has(e.utype))) continue;
+      if (fallen ? vilCorpses.has(e.id) || corpseAge(e) >= CORPSE_LIFE : drawnUnits.has(e.id) || !unitVisible(e)) continue;
+      const v = { lookId: e.id, x: e.x, z: e.y, stride: 0 };
+      if (fallen) { const c = corpsePose(e, corpseAge(e)); corpseRig(v, e, c.lab, c.opt); }
+      else { const p = e.utype === 'villager' ? villagerPose(e, v) : soldierPose(e, v); rigPose(v, p.kind, p.t, e.female, p.opt, teamColor(e.team), VIL_STEPS, false, p.legs, true); }
+      dropRig(v); }
+  }
   function refreshBuildings(){
-    const seen = new Set(), make = e => { if (isWallBtype(e.btype) || isGateBtype(e.btype)) refreshWall(e); else refreshModel(e);
-      if (isTowerBtype(e.btype)) { const l = towerLink(e); if (l) l.obj.visible = true; }
-      return solids.get(e.id); };
-    let far = null; const loading = bldLeft; BLD_MS = loading ? LOAD_MS : BLD_IDLE_MS; bldLeft = false;
+    const seen = new Set(), loading = bldLeft; BLD_MS = loading ? LOAD_MS : BLD_IDLE_MS; bldLeft = farLeft = false;
     bldSpent = warmFrames > 0 || unrevealed ? -Infinity : 0;   // (unrevealed: the view opening behind the 2D — all in view at once)
     const near = [];
     for (const e of entities) {
       if (e.type !== 'building' || e.hp <= 0 || !bldgVisible(e)) continue;
       const c = centerOf(e);
-      if (Math.abs(c.x - eye.x) > RANGE + 4 || Math.abs(c.y - eye.y) > RANGE + 4) { if (!far && !solids.has(e.id)) far = e; continue; }
+      if (!inLand(c.x, c.y, 6)) { if (!solids.has(e.id)) farLeft = true; continue; }
       near.push(loading ? [(c.x - eye.x) ** 2 + (c.y - eye.y) ** 2, e] : [0, e]);
     }
     if (loading) near.sort((a, b) => a[0] - b[0] || a[1].id - b[1].id);   // (filling in: the nearest first)
     for (const [, e] of near) {
       seen.add(e.id);
-      const rec = make(e);
+      const rec = makeBuilding(e);
       if (rec && rec.obj) { const gh = isWallBtype(e.btype) && ghostAt.get(e.y * MAP + e.x); rec.hid = !!(gh && gh.btype !== e.btype); rec.obj.visible = !rec.hid; }   // (a wall where a gate, a tower or a stone piece is being placed: it will be gone)
     }
-    if (!bldSpent && far && solids.size < PREBUILD_MAX) { const rec = make(far);
-      if (rec && rec.obj) { rec.obj.visible = false; warmCompile(rec.obj).catch(() => {}); } }
     // Out of range: hidden, not dropped — the model is ready when the view comes back. Gone or unseen: dropped.
     for (const [id, w] of solids) if (!seen.has(id)) { const e = entitiesById.get(id);
       if (e && e.type === 'building' && e.hp > 0 && bldgVisible(e)) { if (w.obj) w.obj.visible = false; } else { dropSolid(w); solids.delete(id); } }
@@ -6121,9 +6198,9 @@ if ( vShW.w > 0.5 ) {
   function bakePose(g, mergePlain = false){ const it = bakePoseGen(g, mergePlain); let r; do r = it.next(); while (!r.done); return r.value; }
   // (in steps — it yields after each material's merge: a big site's is made over several frames, constructionSiteGen)
   function* bakePoseGen(g, mergePlain = false){
-    // (mergePlain: a still model in its real team colour — nothing swaps its materials after. Plain and patterned
-    // surfaces alike go into the one body, bodyMat.)
-    const still = m => mergePlain && (m.isMeshLambertMaterial || m.isMeshPhongMaterial) && !m.map && !m.transparent && !HULL_MATS.has(m);
+    // (mergePlain: plain and patterned surfaces alike go into the one body, bodyMat. 'worn': all but the team's colours,
+    // swapped a wearer — else a still model in its real team colour, nothing swaps its materials after)
+    const still = m => mergePlain && !(mergePlain === 'worn' && tcSwaps.has(m)) && (m.isMeshLambertMaterial || m.isMeshPhongMaterial) && !m.map && !m.transparent && !HULL_MATS.has(m);
     const plainOf = m => still(m) && (m.userData.plain || m.flatShading), detOf = m => still(m) && !m.flatShading && m.userData.detail;
     // (a faceted part — an ore pile's rocks — joins the body with its facets as real normals: a corner per triangle)
     const facets = (geo, range) => { const P = geo.attributes.position, I = geo.index, r0 = range ? range.start : 0, n = range ? range.count : I ? I.count : P.count;
@@ -6211,8 +6288,8 @@ if ( vShW.w > 0.5 ) {
     try { const g = animFrame(kind, t, female, opt), live = [], free = o => o.traverse(c => { if (c.geometry && c.geometry.userData.own && !c.geometry.userData.kept) c.geometry.dispose(); });
       // (a moving part — trebModel live — baked on its own, a group (still at the model's origin), or kept as it is, a rod)
       g.traverse(o => { if (o.userData.live) live.push(o); }); for (const o of live) o.parent.remove(o);
-      f = bakePose(g); free(g);
-      for (const o of live) { if (o.isMesh) { f.add(o); continue; } const b = bakePose(o); free(o); b.name = o.name; f.add(b); } } finally { POLY = 1; }
+      f = bakePose(g, 'worn'); free(g);
+      for (const o of live) { if (o.isMesh) { f.add(o); continue; } const b = bakePose(o, 'worn'); free(o); b.name = o.name; f.add(b); } } finally { POLY = 1; }
     f.userData.verts = 0; f.traverse(o => { if (o.geometry && o.geometry.userData.baked) f.userData.verts += o.geometry.attributes.position.count; });
     vilCache.set(key, f); cacheVerts += f.userData.verts;
     // held to a vertex budget (≈50MB), least recently used first; poses still worn are kept
@@ -6239,7 +6316,7 @@ if ( vShW.w > 0.5 ) {
       v.rock = { bob: Q(0.8 * Math.sin(tt * 1.7), 4), roll: 0.07 * Math.sin(tt * 1.3), pitch: mv ? 0.03 + 0.025 * Math.sin(tt * 2.6) : 0.02 * Math.sin(tt * 1.1) };
       const L = boatLook(e);
       return { kind: 'idle', t: 0, opt: { unit: ut, eq: { live: true, oars: L.oars, load: boatHeap(e, tt, L.fishing) } } }; }
-    if (ut === 'tradecart') { const mv = isUnitMoving(e); return { kind: mv ? 'walk' : 'idle', t: mv ? ((v.stride / MIL_STRIDE.cart) % 1 + 1) % 1 : workPhase(e, 'idle'), opt: { unit: ut, eq: null, load: e.carrying > 0 } }; } // the sack while it carries gold
+    if (ut === 'tradecart') { const mv = legsGoing(e); return { kind: mv ? 'walk' : 'idle', t: mv ? ((v.stride / MIL_STRIDE.cart) % 1 + 1) % 1 : workPhase(e, 'idle'), opt: { unit: ut, eq: null, load: e.carrying > 0 } }; } // the sack while it carries gold
     // (a throw by its phase; else its set-up stage's model, its parts moved to how far set up: trebLive)
     if (ut === 'trebuchet') { const p = trebPose(e), opt = { unit: ut, eq: p.p != null ? { p: p.p } : { s: trebStage(p.s), live: true } }; if (p.p == null) opt.art = p.s;
       return isUnitMoving(e) ? { kind: 'walk', t: ((v.stride * TREB_ROLL / (Math.PI / 2)) % 1 + 1) % 1, opt } : { kind: 'idle', t: 0, opt }; }
@@ -6250,12 +6327,17 @@ if ( vShW.w > 0.5 ) {
     const a = soldierAction(e, v.stride, aTick); if (a.kind === 'attack') a.target = true; return a;   // (render-units: one reading for both views)
   }
   const vilKey = (kind, step, female, opt) => (opt.unit ? opt.unit + JSON.stringify(opt.eq) + (opt.load === false ? '|e' : '') + '|' : '') + kind + '|' + step + '|' + (female ? 'f' : 'm') + '|' + (opt.load || '') + '|' + (opt.tool || '') + '|' + (opt.up ? (opt.up.double ? 'd' : '') + (opt.up.bright ? 'b' : '') : '') + (opt.noBlood ? '|nb' : '') + (opt.noFly ? '|nf' : '') + (opt.haul ? '|h' : '') + (opt.eye ? '|eye' : '') + (opt.aft ? '|aft' : '');
+  const STEP_KEEP = 20, dropStep = (K, key) => { disposeFaded(K.get(key).obj); K.delete(key); vilRefs.set(key, (vilRefs.get(key) || 1) - 1); };
   function useVilFrame(rec, key, f, tc){
     if (rec.key === key) return;
-    if (rec.obj) { scene.remove(rec.obj); disposeFaded(rec.obj); vilRefs.set(rec.key, (vilRefs.get(rec.key) || 1) - 1); }
+    // (it keeps the last STEP_KEEP it wore: a cart's or a ram's walk goes round the same steps)
+    const K = rec.steps || (rec.steps = new Map()), was = K.get(key); if (rec.obj) scene.remove(rec.obj);
+    if (was && was.tc === tc) { K.delete(key); K.set(key, was); scene.add(was.obj); rec.obj = was.obj; rec.key = key; return; }
+    if (was) dropStep(K, key);
     const o = f.clone(), sw = m => tcSwaps.has(m) ? tcSwaps.get(m)(tc) : m;
     if (tc !== VIL_TC) o.traverse(m => { if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(sw) : sw(m.material); });
-    scene.add(o); rec.obj = o; rec.key = key; vilRefs.set(key, (vilRefs.get(key) || 0) + 1);
+    scene.add(o); rec.obj = o; rec.key = key; K.set(key, { obj: o, tc }); vilRefs.set(key, (vilRefs.get(key) || 0) + 1);
+    if (K.size > STEP_KEEP) dropStep(K, K.keys().next().value);
   }
   const villagers = new Map();
   window.__povVil = id => { const v = villagers.get(id); return v ? { x: v.x, z: v.z, yaw: v.yaw, key: v.key, rig: !!v.rig, ox: v.rig ? v.rig.root.position.x : v.obj && v.obj.position.x, oz: v.rig ? v.rig.root.position.z : v.obj && v.obj.position.z, oyaw: v.rig ? v.rig.root.rotation.y : v.obj && v.obj.rotation.y } : null; };   // dev: a villager's drawn state (tests)
@@ -6416,7 +6498,7 @@ if ( vShW.w > 0.5 ) {
     }
     v.lastT = p.t; v.t = p.t; v.farm = p.kind === 'farm' ? [e.gatherX, e.gatherY] : null;
     if (p.kind === 'farm') { const pts = window.__pov3dLab.toolHead('farm', Math.floor(p.t * VIL_STEPS) / VIL_STEPS), c = Math.cos(-v.yaw), sn = Math.sin(-v.yaw);
-      for (const i of [2, 4, 6]) { const q = pts[i]; if (q.y < 0.2) bladePush.push([v.x + q.x * c - q.z * sn, v.z + q.x * sn + q.z * c]); } } // the blade skimming the crop
+      for (const i of [2, 4, 6]) { const q = pts[i]; if (q.y < 0.2) (v.blades = v.blades || []).push([v.x + q.x * c - q.z * sn, v.z + q.x * sn + q.z * c]); } } // the blade skimming the crop
     // The sim walks straight legs (smoothPath, js/pathfinding.js): a mover is drawn at its TRUE spot, facing its leg —
     // no smoothing overlay of its own to drift off it and catch up when it stops. Work spots ease in; standing units sit.
     // (the drawn spot runs a tick behind the sim: still gliding into the final spot after the sim has stopped, it is moving)
@@ -6524,8 +6606,8 @@ if ( vShW.w > 0.5 ) {
         if (r.obj) { r.obj.position.set(...W(ax(s.at[0] * K), ar(s.at[1] * K + bob), ar(s.at[2] * K))); r.obj.rotation.y = v.yaw + (ramp && onR.inb ? Math.PI : 0); r.obj.visible = v.obj.visible; }
         continue; }
       const u = s.u, rider = u.utype !== 'villager', h = hop.find(x => x.id === u.id) || null, ferry = isTransportBoat(e), rw = L.rows && (!i || ferry), ra = rider && !h && !rw && !ramp ? boatRiderAct(u, idleT) : null;   // (a soldier aboard: idle, or an archer shooting)
-      r.lookId = u.id;
-      rigPose(r, h || ramp ? 'walk' : rw ? 'row' : ra ? ra.kind : L.laying ? 'build' : L.fishing ? 'haul' : 'idle', h ? (h.k * 2) % 1 : ramp ? (onR.p * 6) % 1 : rw ? boatRowT(e, tt, boatUnderWay(e)) : ra ? ra.t : L.laying ? boatLayT(e) : L.fishing ? boatHaulT(e, tt) : idleT, !!u.female, { ...(rider ? { unit: u.utype, eq: soldierGear(u) } : fp && i === 0 && L.fishing ? { eye: true } : {}), ...(rw && ferry ? { aft: true } : {}) }, teamColor(e.team), VIL_STEPS * 4, fp && i === 0);   // (the haul on the catch's clock: render-units boatHaulT)
+      r.lookId = u.id; r.x = v.x; r.z = v.z;
+      rigPose(r, h || ramp ? 'walk' : rw ? 'row' : ra ? ra.kind : L.laying ? 'build' : L.fishing ? 'haul' : 'idle', h ? (h.k * 2) % 1 : ramp ? (onR.p * 6) % 1 : rw ? boatRowT(e, tt, boatUnderWay(e)) : ra ? ra.t : L.laying ? boatLayT(e) : L.fishing ? boatHaulT(e, tt) : idleT, !!u.female, { ...(rider ? { unit: u.utype, eq: soldierGear(u) } : fp && i === 0 && L.fishing ? { eye: true } : {}), ...(rw && ferry ? { aft: true } : {}) }, teamColor(e.team), VIL_STEPS * 4, fp && i === 0, null, true);   // (the haul on the catch's clock: render-units boatHaulT)
       const o = r.obj; if (!o) continue;
       const p = W(ax(s.at[0] * K), ar(s.at[1] * K + bob), ar(s.at[2] * K)); o.position.set(...p);
       // (an oarsman faces the stern; an archer turns to his mark)
@@ -6648,7 +6730,7 @@ if ( vShW.w > 0.5 ) {
     _vm.r.multiply(_vm.t.makeTranslation(0, -S, 0));                                  // (model → the shoulders' camera frame)
     if (own && v.posedFrame === frame) { // the same swing, about the same pivot, moved into model space: Q = R⁻¹·K·R on just those bones
       _vm.q = (_vm.q || new THREE.Matrix4()).copy(_vm.r).invert().multiply(_vm.k).multiply(_vm.r);
-      const out = v.rig.sk.boneMatrices; _vm.b = _vm.b || new THREE.Matrix4();
+      const out = v.rig.sk.boneMatrices; posed(v.rig.sk); _vm.b = _vm.b || new THREE.Matrix4();
       for (const bi of sw) { _vm.b.fromArray(out, bi * 16).premultiply(_vm.q).toArray(out, bi * 16); } }
     _vm.m.multiply(_vm.r);
     root.matrixAutoUpdate = false; root.userData.vm = true;
@@ -6822,13 +6904,13 @@ if ( vShW.w > 0.5 ) {
       // (the outline shells first: the body's own triangles then paint over them)
       const m = { mat: rigTeamMat(THREE.DoubleSide, VIL_TC), order: 2, pos: [], nrm: [], uv: [], bone: [], idx: [], col: [], tcw: [], hull: [], det: [] };
       for (const [k, b] of [...B.entries()].filter(([, b]) => b.mat === hullUnionMat && !b.lines)) { const base = m.pos.length / 3;
-        m.pos.push(...b.pos); m.nrm.push(...b.nrm); m.uv.push(...b.uv); m.bone.push(...b.bone);
+        m.pos.push(...b.pos); m.nrm.push(...b.nrm); m.uv.push(...b.uv.map(() => 0)); m.bone.push(...b.bone);
         for (let i = 0; i < b.pos.length / 3; i++) { m.col.push(0, 0, 0); m.tcw.push(0); m.hull.push(1); m.det.push(-1); }
         for (const i of b.idx) m.idx.push(i + base); B.delete(k); }
       m.hullIdx = m.idx.length;
       for (const [k, b] of group) { const base = m.pos.length / 3, c = arm(b.mat) ? new THREE.Color(arm(b.mat).kind === 'chain' ? '#dde3ea' : arm(b.mat).metal) : b.mat.color, shine = b.mat.isMeshPhongMaterial ? 0.6 : 0;
         { const w = tcw(b.mat), d = detOf(b.mat); for (let i = 0; i < b.pos.length / 3; i++) { m.tcw.push(w); m.hull.push(0); m.det.push(d); } }
-        m.pos.push(...b.pos); m.nrm.push(...b.nrm); m.uv.push(...b.uv); m.bone.push(...b.bone);
+        m.pos.push(...b.pos); m.nrm.push(...b.nrm); m.uv.push(...(arm(b.mat) ? b.uv : b.uv.map(() => 0))); m.bone.push(...b.bone);   // (only armour reads its uv: elsewhere it would keep equal corners apart)
         // (a merged steel/gold part keeps its sheen as a baked glow on the faces turned up toward the overhead view)
         for (let i = 0; i < b.pos.length / 3; i++) { const up = shine * Math.max(0, b.nrm[i * 3 + 1]);
           m.col.push(c.r + (1 - c.r) * up, c.g + (1 - c.g) * up, c.b + (1 - c.b) * up); }
@@ -6845,7 +6927,7 @@ if ( vShW.w > 0.5 ) {
       for (let i = 0; i < n; i++) { si[i * 4] = b.bone[i]; sw[i * 4] = 1; }
       geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.nrm, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2)); geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
-      geo.setIndex(b.idx); geo.userData.rig = true;
+      geo.setIndex(b.idx); shareVerts(geo); geo.userData.rig = true;
       // (its shell and its body apart, for the rims drawn from them — selection, x-ray: views of the same buffers)
       if (b.hull && b.hullIdx) { const view = (a, c) => { const v = new THREE.BufferGeometry(); for (const k in geo.attributes) v.setAttribute(k, geo.attributes[k]); v.setIndex(geo.index); v.setDrawRange(a, c); return v; };
         geo.userData.views = { hull: view(0, b.hullIdx), body: view(b.hullIdx, b.idx.length - b.hullIdx) }; }
@@ -6876,16 +6958,20 @@ if ( vShW.w > 0.5 ) {
   }
   // A unit's skinned instance of a template (shared geometry/materials, its own bones; team colour swapped).
   // bindMode 'detached': the default 'attached' re-inverts each mesh's own world matrix every frame, which cancels the unit's placement
+  // The poses changed this frame go to the graphics chip together, before anything is drawn: a texture sent in the middle
+  // of a pass makes the chip break it off and take it up again, once a person, in the shadows' pass and in the picture's.
+  const posedNow = new Set(), posed = sk => { sk.dirty = true; posedNow.add(sk); };
+  function sendPoses(){ for (const sk of posedNow) { if (!sk.boneTexture) sk.computeBoneTexture(); sk.update(); renderer.initTexture(sk.boneTexture); } posedNow.clear(); }
   function rigInstance(T, tc){
     // the bones are never moved (rigPose writes the bone matrices directly): every instance of a template shares one
     // set, and its inverses — a unit is then its meshes and a bone texture, not ~60 scene objects of its own
     // (…and every template of as many bones shares the one set too: a set a template was ~45MB of idle bones by a late game)
     let SB = rigBones.get(T.bones); if (!SB) { const bones = Array.from({ length: T.bones }, () => new THREE.Bone()); rigBones.set(T.bones, SB = { bones, inv: bones.map(() => new THREE.Matrix4()) }); }
     const sk = new THREE.Skeleton(SB.bones, SB.inv);
-    sk.update = function(){ if (this.boneTexture) this.boneTexture.needsUpdate = true; }; // the bone array is written directly (rigPose)
+    sk.dirty = true; sk.update = function(){ if (this.dirty) { this.dirty = false; if (this.boneTexture) this.boneTexture.needsUpdate = true; } }; // the bone array is written directly (rigPose); sent before the passes (sendPoses)
     const root = new THREE.Group(), sw = m => tcSwaps.has(m) ? tcSwaps.get(m)(m.userData.worn ? tc : tc.split('~')[0]) : m, id = new THREE.Matrix4();
-    root.userData.person = true;
-    for (const m of T.meshes) { if (m.lines) continue; const sm = new THREE.SkinnedMesh(m.geo, tc !== VIL_TC ? sw(m.mat) : m.mat); sm.bindMode = 'detached'; sm.bind(sk, id); sm.renderOrder = m.order; sm.frustumCulled = false; sm.boundingSphere = rigSphere(); if (m.geo.userData.views) sm.userData.viewKeys = [{}, {}]; root.add(sm); }
+    root.userData.body = true;
+    for (const m of T.meshes) { if (m.lines) continue; const sm = new THREE.SkinnedMesh(m.geo, tc !== VIL_TC ? sw(m.mat) : m.mat); sm.bindMode = 'detached'; sm.bind(sk, id); sm.renderOrder = m.order; sm.frustumCulled = false; sm.boundingSphere = rigSphere(); if (m.geo.userData.views) { sm.onBeforeRender = shellShadow; sm.onAfterRender = wholeAgain; } root.add(sm); }
     return { root, sk, T };
   }
   // Pose a unit record v (its rig lives in v.rig): kind at phase t (0..1), blended between samples.
@@ -6925,7 +7011,7 @@ if ( vShW.w > 0.5 ) {
     // (none yet at all: its first is made past the frame's sampling time, FIRST_SAMPLES a frame — the pose shows at once)
     if (!A && firstSamples > 0) { firstSamples--; rigSampleUntil = Infinity; A = Bs = rigSample(base + '@' + s0, kind, s0 / steps, female, opt); rigSampleUntil = until; }
     if (!A) return !!v.rig;                                                     // keep the last pose until a sample of it is built
-    if (lod && !fp) { const d2 = (v.x - camera.position.x) ** 2 + (v.z - camera.position.z) ** 2;   // (hysteresis: no flicker at the edge)
+    if (lod && !fp) { const d2 = (v.x - camera.position.x) ** 2 + camera.position.y ** 2 + (v.z - camera.position.z) ** 2;   // (hysteresis: no flicker at the edge)
       if (d2 > RIG_LOD_FAR * RIG_LOD_FAR) v.low = true; else if (d2 < RIG_LOD_NEAR * RIG_LOD_NEAR) v.low = false; }
     else v.low = false;
     const T = (v.low && rigTemplateFor(base, A.sig, kind, sa / steps, female, opt, true)) || rigTemplateFor(base, A.sig, kind, sa / steps, female, opt); // (the light one not built yet: the full one)
@@ -6941,7 +7027,7 @@ if ( vShW.w > 0.5 ) {
       else { rigs.delete(T); rigs.set(T, r); }                                              // (most recent last)
       v.rig = r; scene.add(r.root);
     }
-    const out = v.rig.sk.boneMatrices, a = A.m, b = Bs.sig === A.sig ? Bs.m : a;
+    posed(v.rig.sk); const out = v.rig.sk.boneMatrices, a = A.m, b = Bs.sig === A.sig ? Bs.m : a;
     if (out.length >= a.length) for (let i = 0; i < a.length; i++) out[i] = a[i] + (b[i] - a[i]) * f; // (three pads the array to its bone-texture size)
     v.posedFrame = frame;   // (the first-person swing adds onto THIS frame's pose only: kept bones already carry it)
     if (legs) { // the walk's lower body under this pose's upper body (legMap)
@@ -7004,14 +7090,14 @@ if ( vShW.w > 0.5 ) {
     let m = rigPool.get(r.T); if (!m) rigPool.set(r.T, m = new Map()); const own = r.tc.split('~')[0]; let L = m.get(own); if (!L) m.set(own, L = []);
     if (!faded && L.length < RIG_POOL_PER) { L.push(r); return; }
     disposeRig(r); }
-  function disposeRig(r){ disposeFaded(r.root); if (r.sk.boneTexture) r.sk.boneTexture.dispose(); }
+  function disposeRig(r){ posedNow.delete(r.sk); disposeFaded(r.root); if (r.sk.boneTexture) r.sk.boneTexture.dispose(); }
   // (kept by team colour: the next wearer's skin and hair are put on as it's taken)
   function takeRig(T, tc){ const m = rigPool.get(T), L = m && m.get(tc.split('~')[0]), r = L && L.length ? L.pop() : null; if (!r) return null; r.root.visible = true;
-    if (r.tc !== tc) for (const o of r.root.children) if (o.material && o.material.userData.worn) o.material = rigTeamMat(o.material.side, tc);   // (not by tcSwaps: castShadows wears a twin of it)
+    if (r.tc !== tc) for (const o of r.root.children) if (o.material && o.material.userData.worn) o.material = rigTeamMat(o.material.side, tc);   // (not by tcSwaps: it may wear the one shaded whole)
     return r; }
   function dropRig(v){ if (!v.rig) return; if (v.rigs) { for (const r of v.rigs.values()) freeRig(r); v.rigs = null; } else freeRig(v.rig); v.rig = null; v.obj = null; }
   const dropVillager = v => { if (v.crews) { v.crews.forEach(dropVillager); v.crews = null; } if (v.net) { scene.remove(v.net); v.net.traverse(o => { if (o.geometry && o.geometry.userData.own) o.geometry.dispose(); }); v.net = null; }   // (only its own: the fish's shapes are shared)   // (a fishing ship's: boatCrew)
-    if (v.rig) { dropRig(v); return; } if (v.obj) { scene.remove(v.obj); disposeFaded(v.obj); vilRefs.set(v.key, (vilRefs.get(v.key) || 1) - 1); } };
+    if (v.rig) { dropRig(v); return; } if (v.obj) scene.remove(v.obj); if (v.steps) { for (const k of [...v.steps.keys()]) dropStep(v.steps, k); v.steps = null; } };
   // Frame interpolation (viewer-only). The sim ticks inside the frame loop, so
   // ticks land in bursts on frame boundaries (at 40 ticks/s on a 60Hz screen:
   // gaps of 34, 16, 34, 16ms…). A render clock (rTick, in ticks) runs steadily
@@ -7057,19 +7143,25 @@ if ( vShW.w > 0.5 ) {
   // so every one in range was drawn, even behind the camera — about half a crowd behind a unit or in first person.
   // A sphere round each (a rider or a ram with room to spare) against the view, just before drawing; the
   // first-person viewmodel always stays.
-  let _fr = null, _pm = null, _sp = null;
+  let _fr = null, _pm = null, _sp = null, _bsp = null;
   // The view's frustum, this frame's (the rigs' culling, the x-ray's): is a unit standing at (x, z) in it?
   function viewFrustum(){
-    if (!_fr) { _fr = new THREE.Frustum(); _pm = new THREE.Matrix4(); _sp = new THREE.Sphere(new THREE.Vector3(), 1.6); }
+    if (!_fr) { _fr = new THREE.Frustum(); _pm = new THREE.Matrix4(); _sp = new THREE.Sphere(new THREE.Vector3(), 1.6); _bsp = new THREE.Sphere(new THREE.Vector3(), 4.5); }
     camera.updateMatrixWorld(); _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
   }
-  const inView = (x, z) => { _sp.center.set(x, 0.6, z); return _fr.intersectsSphere(_sp); };
+  // (a building's: its middle, and room for the tallest and the widest)
+  const inViewBox = rec => { const e = entitiesById.get(rec.obj.userData.bid); if (!e) return true; const c = centerOf(e); _bsp.center.set(c.x, 1, c.y); return _fr.intersectsSphere(_bsp); };
+  const inView = (x, z, y = 0) => { _sp.center.set(x, y + 0.6, z); return _fr.intersectsSphere(_sp); };
   function cullRigs(){
     viewFrustum();
     for (const v of villagers.values()) { if (!v.rig) continue; const r = v.rig.root;
       if (r.userData.vm) { r.visible = true; continue; }
       r.visible = inView(v.x, v.z); }
+    // (…and the people who stand for no unit — a yard's, a roof's, the fallen: hidden for this picture, their own visibility kept)
+    const own = new Set(); for (const v of villagers.values()) if (v.rig) own.add(v.rig.root);
+    for (const o of scene.children) if (o.userData.body && o.visible && !own.has(o) && !o.userData.vm && !inView(o.position.x, o.position.z, o.position.y)) { o.visible = false; aside.push(o); }
   }
+  const aside = [];
   const _uFr = {}, drawnUnits = new Set();   // (drawnUnits: this frame's modelled units — the overlay's HP bars follow them)
   // An animal's model is costly to make (modelled, outlined, baked: the dragon a frame's worth), and every animal
   // leaving the camera's range and coming back — all through a pan — was made again. So a model let go is KEPT, hidden,
@@ -7196,7 +7288,7 @@ if ( vShW.w > 0.5 ) {
     r.obj.userData.lay(e, SEADRAGON.pose(e, tx - 0.5, tz - 0.5));
   }
   function updateUnits(){
-    const now = artNow(), dt = lastUnitsAt ? Math.min(0.25, Math.max(0, now - lastUnitsAt) / 1000) : 0;   // (the art's clock: units animate with the sim)
+    const now = artNow(), dtF = lastUnitsAt ? Math.min(0.25, Math.max(0, now - lastUnitsAt) / 1000) : 0;   // (the art's clock: units animate with the sim)
     lastUnitsAt = now;
     const near = [];
     for (const e of entities) {
@@ -7207,14 +7299,14 @@ if ( vShW.w > 0.5 ) {
         continue;
       }
       const dx = e.x + 0.5 - camAt.x, dy = e.y + 0.5 - camAt.y, d2 = dx * dx + dy * dy;
-      if (d2 > RANGE * RANGE || !unitVisible(e)) continue; // (nothing near the camera is hidden: a tree or unit in the way blocks the view, as it would)
+      if (!inLand(e.x + 0.5, e.y + 0.5, 2) || !unitVisible(e)) continue; // (nothing near the camera is hidden: a tree or unit in the way blocks the view, as it would)
       near.push({ e, d2, k: world ? (e.x + 0.5 - camera.position.x) ** 2 + (e.y + 0.5 - camera.position.z) ** 2 : d2 }); // the world view keeps those nearest the camera
     }
     // The world view's budget goes to units the camera can SEE: in a big battle the RANGE circle held hundreds beside and
     // behind the view, and those nearest the camera took every slot while units on screen got no model (only their HP bar).
-    if (world) { _uFr.fr = _uFr.fr || new THREE.Frustum(); _uFr.m = _uFr.m || new THREE.Matrix4(); _uFr.s = _uFr.s || new THREE.Sphere(new THREE.Vector3(), 1.2);
+    if (world) { _uFr.fr = _uFr.fr || new THREE.Frustum(); _uFr.m = _uFr.m || new THREE.Matrix4(); _uFr.s = _uFr.s || new THREE.Sphere(new THREE.Vector3(), 2);
       camera.updateMatrixWorld(); _uFr.fr.setFromProjectionMatrix(_uFr.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-      for (const n of near) { _uFr.s.center.set(n.e.x + 0.5, 0.4, n.e.y + 0.5); if (!_uFr.fr.intersectsSphere(_uFr.s)) n.k += 1e6; } }   // (off screen: after every on-screen one)
+      for (const n of near) { _uFr.s.center.set(n.e.x + 0.5, 0.4, n.e.y + 0.5); _uFr.s.radius = n.e.utype === 'dragon' || n.e.utype === 'seadragon' ? 8 : 2; if (!_uFr.fr.intersectsSphere(_uFr.s)) { n.k += 1e6; n.off = true; } } }   // (off screen: after every on-screen one)
     near.sort((a, b) => a.k - b.k || a.e.id - b.e.id);
     const used = drawnUnits; used.clear();
     const SU = feat.shadowU; SU.n = 0;
@@ -7226,18 +7318,27 @@ if ( vShW.w > 0.5 ) {
     for (const c of yardCrews.values()) for (const f of c.figs) { if (f.out || f.kind === 'die') continue; const fy = fog[Math.floor(f.z)];
       if (window.fogDisabled || (fy && fy[Math.floor(f.x)] === 2)) put('shadowU', f.x, 0.007, f.z, 0.4, 1, 0.4); }
     bladePush.length = 0;
-    for (const { e, d2 } of near.slice(0, world ? MAX_UNITS_WORLD : MAX_UNITS)) {
+    const shown = near.findIndex(n => n.off);   // (all in the picture have a model — one left out would blink as the order shifts; those beside it only fill up the rest)
+    for (const { e, d2, off } of near.slice(0, !world ? MAX_UNITS : Math.max(MAX_UNITS_WORLD, Math.min(MAX_UNITS_SEEN, shown < 0 ? near.length : shown)))) {
       used.add(e.id); const su0 = SU.n;
+      // (posed on its turn, moved every frame — by how far its true spot has gone)
+      const was = animals.get(e.id) || villagers.get(e.id), at = posOf(e);
+      const held = was && was.obj && was.obj.visible && was.hx !== undefined && e.id !== followId && !myTurn(e.id, poseEvery(at, off));
+      const dt = held ? 0 : dtF + ((was && was.skipped) || 0);
+      if (held) { was.skipped = (was.skipped || 0) + dtF; was.obj.position.x += at[0] - was.hx; was.obj.position.z += at[1] - was.hz; }
+      else if (was) { was.skipped = 0; was.blades = null; }
+      if (was) { was.hx = at[0]; was.hz = at[1]; }
       if (e.utype === 'seadragon') { updateSeaDragon3D(e); continue; }
       if (e.utype !== 'sheep_carcass') { // a soft contact shadow under every standing unit
         const r = e.utype === 'bear' ? 0.42 : e.utype === 'sheep' ? 0.3 : isMountedUnit(e.utype) || e.utype === 'ram' || e.utype === 'tradecart' || e.utype === 'fishingship' ? 0.4 : e.utype === 'ferry' ? 0.5 : e.utype === 'barge' ? 0.7 : e.utype === 'trebuchet' ? 0.6 * TREB_K / 1.5 : 0.2;
-        const a = animals.get(e.id) || villagers.get(e.id);
+        const a = was, sx = held ? a.obj.position.x : a ? a.x : e.x + 0.5, sz = held ? a.obj.position.z : a ? a.z : e.y + 0.5;
         const bs = e.utype === 'dragon' ? null : bodyShadow(e), cs = unitShadowCast(e);   // (a long body: the 2D's oval, along its heading over the whole of it; a hull's thrown along the light)
         if (bs) { const h = isNavalUnit(e) && a ? -a.yaw : worldFacing(e); put('shadowU',   // (a boat: along its hull as drawn — broadside to its school, fishing)
-           (a ? a.x : e.x + 0.5) + Math.cos(h) * bs.fwd + cs[0], 0.007, (a ? a.z : e.y + 0.5) + Math.sin(h) * bs.fwd + cs[1], 2 * bs.len, 1, 2 * bs.wid, -h); }
-        else if (e.utype === 'dragon') put('shadowU', a ? a.x : e.x + 0.5, 0.007, a ? a.z : e.y + 0.5, 2 * UNIT_SHADOW.dragon.len, 1, 2 * UNIT_SHADOW.dragon.wid, -worldFacing(e)); // (2D's oval, along its heading)
-        else put('shadowU', a ? a.x : e.x + 0.5, 0.007, a ? a.z : e.y + 0.5, 2 * r, 1, 2 * r);
+           sx + Math.cos(h) * bs.fwd + cs[0], 0.007, sz + Math.sin(h) * bs.fwd + cs[1], 2 * bs.len, 1, 2 * bs.wid, -h); }
+        else if (e.utype === 'dragon') put('shadowU', sx, 0.007, sz, 2 * UNIT_SHADOW.dragon.len, 1, 2 * UNIT_SHADOW.dragon.wid, -worldFacing(e)); // (2D's oval, along its heading)
+        else put('shadowU', sx, 0.007, sz, 2 * r, 1, 2 * r);
       }
+      if (held) continue;
       if (ANIMAL_MODELS[e.utype]) { // 3D, posed live from its state
         const dead = e.utype === 'sheep_carcass', kind = dead ? 'sheep' : e.utype; // a carcass keeps its sheep, toppled
         const key = kind, [tx, tz] = posOf(e);
@@ -7254,8 +7355,7 @@ if ( vShW.w > 0.5 ) {
         // a walking bear or sheep faces its smoothed course, turning at an animal's pace: facing its path's look-ahead
         // point (which jumps as the zigzag path shortens or re-plans) swung its head side to side every few steps
         let want = ty;
-        if (isUnitMoving(e)) a.walkT = now;                                             // (held across a chaser's re-plans, unless at its prey)
-        if (!dead && e.utype !== 'dragon' && now - (a.walkT || -1e9) < 400 && !inActionRange(e)) { if (a.moved > 1e-5) { const c = Math.min(1, a.moved / 1.5), ux = mvx / a.moved, uz = mvz / a.moved; a.vx = (a.vx ?? ux) + (ux - (a.vx ?? ux)) * c; a.vz = (a.vz ?? uz) + (uz - (a.vz ?? uz)) * c; } // (over ~1.5 tiles walked: any game speed)
+        if (!dead && e.utype !== 'dragon' && isDrawnMoving(e)) { if (a.moved > 1e-5) { const c = Math.min(1, a.moved / 1.5), ux = mvx / a.moved, uz = mvz / a.moved; a.vx = (a.vx ?? ux) + (ux - (a.vx ?? ux)) * c; a.vz = (a.vz ?? uz) + (uz - (a.vz ?? uz)) * c; } // (over ~1.5 tiles walked: any game speed)
           if (a.vx !== undefined) want = -Math.atan2(a.vz, a.vx); }
         // Steered (character mode): it faces where it's steered and turns with the controls, as a villager does
         const steered = !dead && e.id === followId && (steerActive() && (isUnitMoving(e) || (!e.target && !e.task)) || steeredFacing(e));
@@ -7274,6 +7374,7 @@ if ( vShW.w > 0.5 ) {
       // every unit is a 3D model (a person's rig, a machine's, an animal's): one whose rig isn't built yet shows once it is
       if ((e.utype === 'villager' || MIL3D.has(e.utype)) && updateVillager3D(e, dt) === false) { const v = villagers.get(e.id); if (!v || !v.obj || !v.obj.visible) SU.n = su0; }   // (no body yet: no shadow either)
     }
+    for (const id of used) { const v = villagers.get(id); if (v && v.blades) for (const b of v.blades) bladePush.push(b); }
     SU.mesh.count = SU.n; sendInst(SU.mesh, SU.n);
     for (const [id, a] of animals) if (!used.has(id)) { dropAnimal(a); animals.delete(id); }
     for (const [id, r] of seadragons) if (!used.has(id)) { dropSolid(r); seadragons.delete(id); }
@@ -7557,13 +7658,20 @@ if ( vShW.w > 0.5 ) {
       if (o.mode) mode = o.mode; if (o.fpPitch != null) fpPitch = o.fpPitch; if (o.yawEye != null) yaw = o.yawEye; } };
   // Mouse / drag look arrives as pointer events, at their own uneven rate (not the frame's): each is banked here and
   // paid out over a few frames (LOOK_EASE s), so the view turns evenly instead of in steps.
-  const lookPend = { yaw: 0, pitch: 0 }, LOOK_EASE = 0.03;
+  const lookPend = { yaw: 0, pitch: 0 }, LOOK_EASE = 0.03, PAN_EASE = 0.02;
+  function viewReach(map){
+    const c = map ? eye : camAt, L = LAND; L.map = map; L.x0 = c.x - RANGE; L.x1 = c.x + RANGE; L.y0 = c.y - RANGE; L.y1 = c.y + RANGE; if (!map) return;
+    camera.updateMatrixWorld(); const p = camera.position, v = _vr = _vr || new THREE.Vector3();
+    for (const [x, y] of VIEW_CORNERS) { v.set(x, y, 0.5).unproject(camera).sub(p); const h = Math.hypot(v.x, v.z) || 1e-6, t = Math.min(v.y < -1e-4 ? -p.y / v.y : 1e6, (LAND_MAX + oDist) / h);
+      const gx = p.x + v.x * t, gz = p.z + v.z * t; L.x0 = Math.min(L.x0, gx); L.x1 = Math.max(L.x1, gx); L.y0 = Math.min(L.y0, gz); L.y1 = Math.max(L.y1, gz); }
+  }
+  let _vr = null; const VIEW_CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
   function updateCamera(e){
     if (zoomBy !== 1) applyZoom();
     if (lookPend.yaw || lookPend.pitch) { const f = 1 - Math.exp(-camDt / LOOK_EASE), dy = lookPend.yaw * f, dp = lookPend.pitch * f;
       yaw += dy; fpPitch = Math.max(FP_PITCH_MIN, Math.min(0.6, fpPitch + dp)); lookPend.yaw -= dy; lookPend.pitch -= dp;
       if (Math.abs(lookPend.yaw) < 1e-5 && Math.abs(lookPend.pitch) < 1e-5) lookPend.yaw = lookPend.pitch = 0; }
-    const k = 1 - Math.exp(-camDt / (performance.now() < anchorEase ? 0.25 : e ? 0.05 : 0.08)); // a new anchor eases in; a unit is followed tight; the free map camera a touch softer (pan input arrives in bursts)
+    const k = 1 - Math.exp(-camDt / (performance.now() < anchorEase ? 0.25 : e ? 0.05 : PAN_EASE)); // a new anchor eases in; a unit is followed tight; the map goes with the finger, less than a frame behind: bare, the input's own beat shows as judder
     let tx, ty;
     if (e) { const v = villagers.get(e.id), [px, py] = posOf(e); tx = v ? v.x : px; ty = v ? v.z : py; }
     else { const c = mapCenter(); tx = c.x + 0.5; ty = c.y + 0.5; }
@@ -7582,7 +7690,7 @@ if ( vShW.w > 0.5 ) {
       camera.position.set(px, camH, pz);
       camera.lookAt(eye.x, h, eye.y);
       camAt = { x: eye.x, y: eye.y };                                          // culling and the tree cut-away centre on the anchor
-      far = RANGE + oDist + 6;
+      far = LAND_MAX + oDist + 6;
     } else if (mode === 'chase') {
       chaseNow += (chaseK - chaseNow) * Math.min(1, camDt * 10);
       camAt = { x: eye.x - cx * 4.2 * chaseNow, y: eye.y - cy * 4.2 * chaseNow };                  // above and behind the character, looking down past it
@@ -7611,10 +7719,10 @@ if ( vShW.w > 0.5 ) {
     const orbit = mode === 'orbit' || !e, fov = orbit ? ORBIT_FOV : mode === 'chase' ? 55 : isMountedUnit(e.utype) ? 60 : 70;
     const sky = skyForce != null ? skyForce && !orbit : mode === 'eye' && !!window.fogDisabled, bg = sky ? SKY_H : VOID;   // (the sky behind a unit or through its eyes; the map view keeps black beyond the map, as 2D)
     if (camera.far !== far || camera.fov !== fov) { camera.far = far; camera.fov = fov; camera.updateProjectionMatrix();
-      scene.fog.near = orbit ? far * 0.8 : far * 0.45; scene.fog.far = orbit ? far + 20 : far - 6; } // the world view: only a light haze
+      const hz = RANGE + oDist + 6; scene.fog.near = orbit ? hz * 0.8 : far * 0.45; scene.fog.far = orbit ? hz + 20 : far - 6; } // the world view: only a light haze
     if (scene.background !== bg) { scene.background = bg; scene.fog.color = bg; }
     clouds.visible = skyDome.visible = sky; updateSea(); updateRangeTiles(); updateFish(); thickCache.clear();
-    blendCamera();
+    blendCamera(); viewReach(orbit);
     if (camShake > 1e-3) { const t = performance.now() * 0.001;
       camera.position.x += Math.sin(t * 71) * camShake; camera.position.y += Math.sin(t * 93 + 1) * camShake * 0.7; camera.position.z += Math.sin(t * 57 + 2) * camShake;
       camShake *= Math.exp(-camDt * 7); }
@@ -7646,7 +7754,8 @@ if ( vShW.w > 0.5 ) {
     const dt = lastNow ? Math.min(0.1, (now - lastNow) / 1000) : 0;
     lastNow = now; clockFrame(now);
     // this frame's build budgets (set before anything poses — the yard crews pose in animateModels): a pose-cache build, 1.5ms of rig sampling, one rig template
-    bakesLeft = 1; rigSampleUntil = performance.now() + 1.5; rigTemplateBudget = 1; firstSamples = FIRST_SAMPLES; frameParts.tpl = 0; frameParts.inst = 0; frameParts.samp = 0; frameParts.pose = 0;
+    const wait = waited = frameTicked && !waited;   // (the sim ran in this frame: the next one builds, whether it runs again or not — at a fast game speed it always does)
+    bakesLeft = wait ? 0 : 1; rigSampleUntil = performance.now() + (wait ? 0 : 1.5); rigTemplateBudget = wait ? 0 : 1; firstSamples = FIRST_SAMPLES; frameParts.tpl = 0; frameParts.inst = 0; frameParts.samp = 0; frameParts.pose = 0;
     if (warmFrames > 0) { if (warmFrames === 1) { prewarmDragon(); warmedKinds.clear(); warmQueue.length = 0; prewarmShapes(); } warmFrames--; bakesLeft = rigTemplateBudget = Infinity; rigSampleUntil = Infinity; } // a match's first frames: every unit in its real rig at once (no stand-ins turning into place); the building warm-up only queued (one kind a frame, a second on)
     else if (unrevealed) { bakesLeft = rigTemplateBudget = Infinity; rigSampleUntil = Infinity; }   // a switch from 2D: its first frame whole, drawn while the 2D still shows
     programsLeft = unrevealed ? Infinity : 1; if (frame % 60 === 30) keepPrograms();
@@ -7654,14 +7763,17 @@ if ( vShW.w > 0.5 ) {
     const t0 = performance.now();
     if (groundFor !== map || groundData.length !== MAP * MAP * 4) { buildGround(); lastStatic = 0; }
     camDt = dt || 1 / 60; updateCamera(e);
+    if (!panEye || (eye.x - panEye.x) ** 2 + (eye.y - panEye.y) ** 2 > 1e-4) panEye = { x: eye.x, y: eye.y, t: now }; panning = now - panEye.t < 300;
     { const fp = world && mode === 'eye' && e != null; if (fp !== fpDimmed) { fpDimmed = fp; const mw = document.getElementById('minimap-wrap'); if (mw) mw.classList.toggle('fp-active', fp); } } // first person: the minimap steps back (styles.css)
     // on the cadence, or at once when the view has moved a few tiles (a jump: the new place mustn't wait for it)
     const P = frameParts, mark = k => { const n = performance.now(); P[k] = n - P._t; P._t = n; }; P._t = performance.now(); // (the last frame's time by part: __povFrame)
-    if (now - lastStatic > STATIC_MS || !staticAt || (eye.x - staticAt.x) ** 2 + (eye.y - staticAt.y) ** 2 > 9) {
-      const t1 = performance.now(); refreshGround(); const t2 = performance.now(); refreshFeatures(); const t3 = performance.now(); refreshBuildings(); if (bldLeft) lastLoad = frame; refreshButtons();
+    // (the ground is the whole map's: on the cadence alone)
+    const due = (now - lastStatic > STATIC_MS && !(wait && now - lastStatic < 2 * STATIC_MS)) || !staticAt;
+    if (due || (eye.x - staticAt.x) ** 2 + (eye.y - staticAt.y) ** 2 > 9) {
+      const t1 = performance.now(); if (due) refreshGround(); const t2 = performance.now(); refreshFeatures(); const t3 = performance.now(); refreshBuildings(); if (bldLeft) lastLoad = frame; refreshButtons();
       P.sGround = t2 - t1; P.sFeat = t3 - t2; P.sBld = performance.now() - t3;   // (the static refresh by part: __povFrame)
-      lastStatic = now; staticAt = { x: eye.x, y: eye.y }; }
-    else { P.sGround = P.sFeat = P.sBld = 0; if (viewTurned()) refreshFeatures(); if (bldLeft) { refreshBuildings(); lastLoad = frame; } else if (frame - lastLoad < 60) {} else if (warmQueue.length) warmStep(); else if (frame % 60 === 0) prewarmShapes(); }
+      if (due) lastStatic = now; staticAt = { x: eye.x, y: eye.y }; }
+    else { P.sGround = P.sFeat = P.sBld = 0; if (viewTurned()) refreshFeatures(); if (bldLeft) { refreshBuildings(); lastLoad = frame; } else if (panning) {} else if (!wait && farLeft) makeAhead(); else if (frame - lastLoad < 60 || frame & 3) { if (!wait) makeAhead(); } else if (warmQueue.length) warmStep(); else if (frame % 60 === 0) prewarmShapes(); }
     mark('static');
     animateFeatures(fxDt);
     updateArrows(now);
@@ -7673,21 +7785,23 @@ if ( vShW.w > 0.5 ) {
     const t1 = performance.now();
     cullRigs(); const left = notReady;
     // (drawn from the camera raised over the hills — camLift; back to the flat frame for everything else)
+    sendPoses(); movers.length = 0; placeAll(scene); scene.matrixWorldAutoUpdate = false; mark('place');
     castShadows(); mark('shadow');
     // (the lookup is live for this picture only: a model's portrait, drawn by another renderer, has no shadow texture)
-    // (nothing moves between the two passes: the shadows' has worked out where everything stands)
     if (window.shadows3D) shMat.copy(shLive);
-    camera.position.y += camLift; camera.updateMatrixWorld(); scene.matrixWorldAutoUpdate = !window.shadows3D; renderer.render(scene, camera); scene.matrixWorldAutoUpdate = true; camera.position.y -= camLift; camera.updateMatrixWorld(); shMat.elements.fill(0); mark('render');
+    camera.position.y += camLift; camera.updateMatrixWorld(); renderer.render(scene, camera); scene.matrixWorldAutoUpdate = true; camera.position.y -= camLift; camera.updateMatrixWorld(); shMat.elements.fill(0); for (const o of aside) o.visible = true; aside.length = 0; mark('render');
+    if (unrevealed && fadeIn) renderer.domElement.style.opacity = '0';   // (nothing half there: what's ready first would stand alone on black)
     if (unrevealed && (notReady === left || performance.now() - openedAt > REVEAL_MAX)) { unrevealed = false; pip.style.visibility = ''; window.world3D = world;
       if (fadeIn) { fadeIn = false;                                               // a match opening: its first frame (and the minimap) fade up from black
         for (const el of [renderer.domElement, document.getElementById('minimap-wrap')]) { if (!el) continue;
           el.style.transition = 'none'; el.style.opacity = '0'; void el.offsetWidth; el.style.transition = 'opacity 200ms ease-out'; el.style.opacity = '1'; } } }
-    if (world) drawOverlay(); else if (ov) ovx.clearRect(0, 0, ov.width, ov.height); mark('overlay');
+    if (world && !unrevealed) drawOverlay(); else if (ov) ovx.clearRect(0, 0, ov.width, ov.height); mark('overlay');
     // Running averages (ms/frame): our JS (art repaints, uploads, layout) vs the
     // WebGL submit — for profiling from the console.
     stats.js += ((t1 - t0) - stats.js) * 0.05;
     stats.gl += ((performance.now() - t1) - stats.gl) * 0.05;
   }
+  let panEye = null, panning = false, waited = false;   // (where the view was last seen to move, and when)
   const stats = { js: 0, gl: 0 }, frameParts = { _t: 0 };
   window.__povFrame = () => frameParts; // dev: the last frame's time by part (ms)
 
@@ -7765,7 +7879,7 @@ if ( vShW.w > 0.5 ) {
       if (u.type !== 'unit' || u.garrisonedIn || u.hp <= 0 || !unitVisible(u)) continue;
       if (u.id === followId && mode === 'eye') continue;
       if (dragonInHand(u)) continue;   // (a click goes through the dragon in hand: js/input.js)
-      const [x, z] = drawnAt(u); if ((x - camAt.x) ** 2 + (z - camAt.y) ** 2 > RANGE * RANGE) continue;
+      const [x, z] = drawnAt(u); if (!inLand(x, z)) continue;
       const rect = screenRect(u, x, z); if (!rect) continue;
       const r = test(u, rect, x, z);
       if (r != null) out.push({ u, d: r });
@@ -7932,7 +8046,7 @@ if ( vShW.w > 0.5 ) {
   // mapToScreen projecting through the 3D camera for the call), then the unit and
   // building marks the 2D painters carry (HP bars when damaged, cyan while building;
   // train/research progress; garrison counts; the idle villager's "?"), at the 2D sizes.
-  let ov = null, ovx = null, _hb = null;
+  let ov = null, ovx = null, _hb = null, ovW = 1, ovH = 1;   // (its size, read once a frame: asked for a point at a time, the page may be laid out again)
   function ensureOverlay(){
     if (ov) return;
     ov = document.createElement('canvas'); ov.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
@@ -7941,7 +8055,7 @@ if ( vShW.w > 0.5 ) {
   // "behind" = behind the camera, judged in view space: past the FAR plane (an ally Market across the map) still
   // projects to its true spot — NDC z > 1 lumped the two together, and such a point became a sentinel corner.
   const ovProj = (x, h, z) => { _v3.set(x, elevAny ? h + groundH(x, z) - camLift : h, z).applyMatrix4(camera.matrixWorldInverse); const behind = _v3.z > -camera.near;
-    _v3.applyMatrix4(camera.projectionMatrix); return { sx: (_v3.x + 1) / 2 * ov.clientWidth, sy: (1 - _v3.y) / 2 * ov.clientHeight, behind }; };
+    _v3.applyMatrix4(camera.projectionMatrix); return { sx: (_v3.x + 1) / 2 * ovW, sy: (1 - _v3.y) / 2 * ovH, behind }; };
   // An order line's two ground points as a SEGMENT (render.js worldSegmentScreen): clipped where it crosses the camera's
   // near plane, so an end behind the camera bends nothing — projected alone it was a sentinel, and the line pointed off
   // to the top-left corner whatever the real direction. Both ends behind: nothing to draw.
@@ -7954,7 +8068,7 @@ if ( vShW.w > 0.5 ) {
     if (!inA && !inB) return null;
     if (!inA) _sa.lerp(_sb, (zn - _sa.z) / (_sb.z - _sa.z));               // slide the hidden end along to the plane
     if (!inB) _sb.lerp(_sa, (zn - _sb.z) / (_sa.z - _sb.z));
-    const P = v => { v.applyMatrix4(camera.matrixWorld).project(camera); return { x: (v.x + 1) / 2 * ov.clientWidth, y: (1 - v.y) / 2 * ov.clientHeight }; };
+    const P = v => { v.applyMatrix4(camera.matrixWorld).project(camera); return { x: (v.x + 1) / 2 * ovW, y: (1 - v.y) / 2 * ovH }; };
     return [P(_sa), P(_sb)];
   };
   // The signs over things — an idle villager's "?", a locked gate's padlock — as small models in the world (they grow
@@ -7986,7 +8100,7 @@ if ( vShW.w > 0.5 ) {
   }
   function drawOverlay(){
     ensureOverlay(); _v3 = _v3 || new THREE.Vector3();
-    const w = ov.clientWidth, h = ov.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = ovW = ov.clientWidth, h = ovH = ov.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
     if (ov.width !== Math.round(w * dpr) || ov.height !== Math.round(h * dpr)) { ov.width = Math.round(w * dpr); ov.height = Math.round(h * dpr); }
     ovx.setTransform(dpr, 0, 0, dpr, 0, 0); ovx.clearRect(0, 0, w, h);
     const sv = { X, W, H, topH, ZOOM, m2s: mapToScreen, seg: worldSegmentScreen };
@@ -8016,9 +8130,9 @@ if ( vShW.w > 0.5 ) {
       if (u.type !== 'unit' || u.hp <= 0 || u.garrisonedIn || !unitVisible(u)) continue;
       if (u.id === followId && mode === 'eye') continue;
       if (world && !drawnUnits.has(u.id)) continue;                              // (no bar floating where no model is drawn)
-      const idle = u.team === myTeam && isWorkerUnit(u) && !(isNavalUnit(u) && !boatFishes(u)) && !u.task && !u.target && !layingTrap(u);   // (a crewed fishing ship's too: its villager idle aboard)
+      const idle = showsIdle(u);   // (a crewed fishing ship's too: its villager idle aboard)
       if (u.hp >= u.maxHp && !idle && !(u.castT > 0)) continue;
-      const [x, z] = drawnAt(u); if ((x - camAt.x) ** 2 + (z - camAt.y) ** 2 > RANGE * RANGE) continue;
+      const [x, z] = drawnAt(u); if (!inLand(x, z)) continue;
       const top = ovProj(x, (PICK_H[u.utype] || 0.32) * 2 + 0.06, z); if (top.behind) continue;
       if (u.hp < u.maxHp) { const sx = top.sx, y = top.sy - 8;
         ovx.fillStyle = '#000000'; ovx.fillRect(sx - 9, y, 18, 5); ovx.fillStyle = '#300'; ovx.fillRect(sx - 8, y + 1, 16, 3);
@@ -8057,7 +8171,17 @@ if ( vShW.w > 0.5 ) {
   // scenery 0, x-ray 5, units 10). Twins pass only where something already drawn is NEARER (GreaterDepth): the
   // body's twin marks its hidden pixels in the stencil, then the ink shell's twin paints team colour outside them —
   // a rim. The real unit draws last and covers whatever is actually in view.
-  let xray = null; const xTwins = new Map(), bTwins = new Map(); // source mesh → twin (a building's: [mask, rim])
+  let xray = null;
+  // The x-ray's twins: a stock taken from afresh each frame, whatever they stood in for in the last (kept by source mesh,
+  // every step of a cart's or a boat's model left its own behind). A skinned mesh's are apart: a shader of their own.
+  const twinPool = { still: [], skin: [] }, twinsUsed = { still: 0, skin: 0 };
+  function xTwin(o, geo, mat, order){
+    const k = o.isSkinnedMesh ? 'skin' : 'still', L = twinPool[k], i = twinsUsed[k]++; let t = L[i]; mat = skinnedTwin(mat, o.isSkinnedMesh);
+    if (!t) { if (o.isSkinnedMesh) { t = new THREE.SkinnedMesh(geo, mat); t.boundingSphere = rigSphere(); t.bindMode = 'detached'; t.bind(o.skeleton, o.bindMatrix); } else t = new THREE.Mesh(geo, mat);
+      t.matrixAutoUpdate = false; t.matrixWorldAutoUpdate = false; t.frustumCulled = false; L.push(t); xray.add(t); }
+    if (o.isSkinnedMesh) t.skeleton = o.skeleton;   // (every rig binds at the origin)
+    t.geometry = geo; t.material = mat; t.renderOrder = order; t.matrix.copy(o.matrixWorld); t.matrixWorld.copy(o.matrixWorld); t.visible = true;   // (the group sits at the origin: local = world)
+  }
   // A twin material for a skinned mesh is its own copy: one material drawn on both skinned and plain meshes has its
   // shader program swapped (re-set up) at every change between them.
   const skinnedCopies = new WeakMap();
@@ -8067,6 +8191,22 @@ if ( vShW.w > 0.5 ) {
     return c;
   }
   let _xr = null;
+  // A finished building's still pieces as one shape for the x-ray's mask and one for its rim (two draws, not two a piece),
+  // in the building's own frame; by the pieces' geometries — buildings of a kind share them.
+  const wholeTwins = new Map(), WHOLE_KEEP = 150; let _one = null;
+  function wholeTwin(g){ _one = _one || new THREE.Matrix4();
+    const L = g.children.filter(o => o.isMesh && o.visible && !o.name && !o.children.length && !o.isInstancedMesh && o.geometry.attributes.position); if (L.length < 2) return null;
+    const key = L.map(o => o.geometry.id).join(); let W = wholeTwins.get(key); if (W) { wholeTwins.delete(key); wholeTwins.set(key, W); return W; }
+    if (L.some(o => { if (o.matrixAutoUpdate) o.updateMatrix(); return !o.matrix.equals(_one); })) return null;   // (baked pieces sit in the building's frame)
+    const join = parts => { if (!parts.length) return null; const count = q => q.attributes.position.count; let nv = 0, ni = 0; for (const q of parts) { nv += count(q); ni += q.index ? q.index.count : count(q); }
+      const B = new THREE.BufferGeometry(), idx = new Uint32Array(ni); let ov = 0, oi = 0;
+      for (const k of ['position', 'normal', 'hillAt']) { const a = new Float32Array(nv * 3); let at = 0; for (const q of parts) { const A = q.attributes[k]; if (A) a.set(A.array.subarray(0, count(q) * 3), at); at += count(q) * 3; } B.setAttribute(k, new THREE.BufferAttribute(a, 3)); }
+      for (const q of parts) { const n = q.index ? q.index.count : count(q); for (let i = 0; i < n; i++) idx[oi++] = (q.index ? q.index.array[i] : i) + ov; ov += count(q); }
+      B.setIndex(new THREE.BufferAttribute(idx, 1)); return B; };
+    W = { of: new Set(L.map(o => o.geometry)), mask: join(L.map(o => o.geometry)), rim: join(L.filter(o => !(o.material && o.material.side === THREE.BackSide)).map(o => smoothNormals(o.geometry))) };
+    wholeTwins.set(key, W); if (wholeTwins.size > WHOLE_KEEP) { const k0 = wholeTwins.keys().next().value, w = wholeTwins.get(k0); w.mask.dispose(); if (w.rim) w.rim.dispose(); wholeTwins.delete(k0); }
+    return W;
+  }
   function updateXray(){
     if (!xray) {
       xray = new THREE.Group(); xray.renderOrder = 5; scene.add(xray);
@@ -8082,8 +8222,7 @@ if ( vShW.w > 0.5 ) {
           r.onBeforeCompile.fow = true; } return r; } };
     }
     const on = world && mode !== 'eye' && !window.__cleanFrame;   // (not through the eyes: team rims through every wall and tree would crowd a first-person view)
-    xray.visible = on;
-    const used = new Set();
+    xray.visible = on; twinsUsed.still = twinsUsed.skin = 0;
     if (on) {
       // only a unit something actually stands in front of: a building's box on the line from the lens to it, or a tree
       // crown over that line within a couple of tiles of it
@@ -8102,62 +8241,50 @@ if ( vShW.w > 0.5 ) {
       for (const u of entities) {
         if (u.type !== 'unit' || u.hp <= 0 || u.garrisonedIn || (u.id === followId && mode === 'eye')) continue;
         const v = villagers.get(u.id) || animals.get(u.id); if (!v || !v.obj || !v.obj.visible) continue;
-        if (!inView(v.x, v.z) || !hidden(v)) continue;   // (out of the picture: no twin to draw — they were never culled, a second copy of every hidden unit in range)
+        if (!inView(v.x, v.z)) continue;
+        if (v.hid === undefined || myTurn(u.id, 4)) v.hid = hidden(v); if (!v.hid) continue;   // (out of the picture: no twin to draw — they were never culled, a second copy of every hidden unit in range)
         v.obj.traverse(o => { if (o.isGroup) o.renderOrder = 10; });                              // the unit draws after its x-ray
         v.obj.updateWorldMatrix(true, true);
         v.obj.traverseVisible(o => {
           if (!o.isMesh || o.isInstancedMesh || isGlow(o)) return;
-          const one = (key, geo, hull) => { const mat = skinnedTwin(hull ? xray.userData.rimOf(u.team) : xray.userData.mask, o.isSkinnedMesh);
-            let t = xTwins.get(key);
-            if (!t || t.geometry !== geo) {
-              if (t) xray.remove(t);
-              if (o.isSkinnedMesh) { t = new THREE.SkinnedMesh(geo, mat); t.boundingSphere = rigSphere(); t.bindMode = 'detached'; t.bind(o.skeleton, o.bindMatrix); }
-              else t = new THREE.Mesh(geo, mat);
-              t.matrixAutoUpdate = false; t.matrixWorldAutoUpdate = false; t.frustumCulled = false; t.renderOrder = hull ? 1 : 0;
-              xTwins.set(key, t); xray.add(t);
-            }
-            t.material = mat; t.matrix.copy(o.matrixWorld); t.matrixWorld.copy(o.matrixWorld); t.visible = true; t.userData.idle = 0; used.add(key); }; // (the group sits at the origin: local = world)
+          const one = (geo, hull) => xTwin(o, geo, hull ? xray.userData.rimOf(u.team) : xray.userData.mask, hull ? 1 : 0);
           // (a rig's one mesh holds its shell and its body: a twin of each)
-          const vw = o.geometry.userData.views, vk = o.userData.viewKeys;
-          if (vw && vk) { one(vk[0], vw.hull, true); one(vk[1], vw.body, false); }
-          else one(o, o.geometry, o.material && o.material.side === THREE.BackSide);
+          const vw = o.geometry.userData.views;
+          if (vw) { one(vw.hull, true); one(vw.body, false); }
+          else one(o.geometry, o.material && o.material.side === THREE.BackSide);
         });
       }
     }
     // A building behind tree crowns: the same rim, round its whole shape (its own surfaces pushed out, as the selection
     // outline's). Drawn before the units' twins, on its own stencil value: a unit's rim still shows over it.
-    const usedB = new Set();
     if (on) {
       const M = xray.userData, cam = camera.position;
-      const crowned = (x, z) => { const dx = cam.x - x, dz = cam.z - z, dh = Math.hypot(dx, dz) || 1;
-        for (let s = 0.5; s <= 2.5; s += 0.5) { const px = x + dx / dh * s, pz = z + dz / dh * s, ty = Math.floor(pz), tx = Math.floor(px), t = map[ty] && map[ty][tx];
-          if (t && t.t === TERRAIN.FOREST && t.res > 60 && fog[ty][tx] && 0.3 + (cam.y - 0.3) * s / dh < TREE_H + CROWN_R * 1.2) return true; }
+      // (a crown standing on the lens's side, near enough to reach over it from anywhere in the picture. The rim paints
+      // only on crowns, so one too many shows nothing; judged on the exact line, a piece's rim came and went with the scroll)
+      const orbit = mode === 'orbit', crowned = (x, z) => { let dx = orbit ? Math.cos(oYaw) : cam.x - x, dz = orbit ? Math.sin(oYaw) : cam.z - z; const dh = Math.hypot(dx, dz) || 1; dx /= dh; dz /= dh;
+        for (let s = 0.5; s <= 2.5; s += 0.5) for (let k = orbit ? -0.5 : 0; k <= 0.5; k += 0.5) { const ty = Math.floor(z + (dz + dx * k) * s), tx = Math.floor(x + (dx - dz * k) * s), t = map[ty] && map[ty][tx];
+          if (t && t.t === TERRAIN.FOREST && t.res > 60 && fog[ty][tx]) return true; if (!orbit) break; }
         return false; };
-      const twin = (o, i, mat, geo) => { let pr = bTwins.get(o); if (!pr) bTwins.set(o, pr = []);
-        let t = pr[i];
-        if (!t || t.geometry !== geo) { if (t) xray.remove(t); t = new THREE.Mesh(geo, mat); t.matrixAutoUpdate = false; t.matrixWorldAutoUpdate = false; t.frustumCulled = false; t.renderOrder = i - 2; pr[i] = t; xray.add(t); }
-        t.material = mat; t.matrix.copy(o.matrixWorld); t.matrixWorld.copy(o.matrixWorld); t.visible = true; };
+      const twin = (o, i, mat, geo) => xTwin(o, geo, mat, i - 2);
       for (const rec of solids.values()) {
         const b = rec.obj && rec.obj.visible && rec.obj.userData.bid != null ? entitiesById.get(rec.obj.userData.bid) : null; if (!b) continue;
-        let hid = false; for (let y = 0; y < b.h && !hid; y++) for (let x = 0; x < b.w && !hid; x++) hid = crowned(b.x + x + 0.5, b.y + y + 0.5);
+        let hid = false; if (rec.crowned !== undefined && (frame + b.id) & 7) hid = rec.crowned;
+        else { for (let y = 0; y < b.h && !hid; y++) for (let x = 0; x < b.w && !hid; x++) hid = crowned(b.x + x + 0.5, b.y + y + 0.5); rec.crowned = hid; }
         if (!hid) continue;
         rec.obj.updateWorldMatrix(true, true);
+        const still = rec.site || rec.dmg ? null : wholeTwin(rec.obj); if (still) { twin(rec.obj, 0, M.maskB, still.mask); if (still.rim) twin(rec.obj, 1, M.rimBOf(b.team), still.rim); }
         rec.obj.traverseVisible(o => {
-          if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.geometry.attributes.position) return;
+          if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.geometry.attributes.position || (still && still.of.has(o.geometry) && o.parent === rec.obj)) return;
           twin(o, 0, M.maskB, o.geometry);
           if (!(o.material && o.material.side === THREE.BackSide)) twin(o, 1, M.rimBOf(b.team), smoothNormals(o.geometry));
-          usedB.add(o);
         });
       }
       // …and the piece being placed (a piece that can't go there: red, as its ghost)
       if (ghost && ghost.g.visible) { ghost.g.updateWorldMatrix(true, true);
         ghost.g.traverseVisible(o => { if (!o.isMesh || !o.geometry.attributes.position) return;
-          twin(o, 0, M.maskB, o.geometry); twin(o, 1, M.rimBOf(o.userData.ghostBad ? 'bad' : myTeam), smoothNormals(o.geometry)); usedB.add(o); }); }
+          twin(o, 0, M.maskB, o.geometry); twin(o, 1, M.rimBOf(o.userData.ghostBad ? 'bad' : myTeam), smoothNormals(o.geometry)); }); }
     }
-    for (const [o, pr] of bTwins) if (!usedB.has(o)) { for (const t of pr) if (t) xray.remove(t); bTwins.delete(o); }
-    // unused: hidden, and dropped only after a while (a unit swapping rigs, or passing behind a building now and then,
-    // would otherwise rebuild its twins each time)
-    for (const [o, t] of xTwins) if (!used.has(o)) { t.visible = false; if (++t.userData.idle > 120) { xray.remove(t); xTwins.delete(o); } }
+    for (const k in twinPool) for (let i = twinsUsed[k]; i < twinPool[k].length && twinPool[k][i].visible; i++) twinPool[k][i].visible = false;
   }
   // The 2D selection outline: a white rim just outside the selected shapes' ink, any team, over everything — the
   // x-ray's method with the depth test off. Twins in the selection group (drawn last): the body and its ink shell
@@ -8435,7 +8562,7 @@ if ( vShW.w > 0.5 ) {
 
   function povClose(){
     setSteering(false);
-    if (unrevealed) { unrevealed = false; pip.style.visibility = ''; }
+    if (unrevealed) { unrevealed = false; pip.style.visibility = ''; if (renderer) renderer.domElement.style.opacity = ''; }
     if (fpDimmed) { fpDimmed = false; const mw = document.getElementById('minimap-wrap'); if (mw) mw.classList.remove('fp-active'); }
     if (document.pointerLockElement) document.exitPointerLock();
     cancelAnimationFrame(raf); raf = 0;
@@ -8491,12 +8618,13 @@ if ( vShW.w > 0.5 ) {
   window.toggleView3D = () => { if (world) povClose(); else openWorld(); rememberView(); };
   // A match (or a loaded save) opens in the view the player last switched to — the 3D world view until they pick one.
   // ?view=2d|3d overrides; automated browsers (the test battery drives the 2D map) default to 2D.
-  window.enterDefaultView = () => {
+  // saved: a loaded game — a whole town to build, so the 2D map shows till its first 3D frame is whole, as a switch's does.
+  window.enterDefaultView = saved => {
     endRehearsal();
     warmFrames = 2;                                                             // every match start, the world already open (a rematch) or not
     eye = null; camFrom = null; camLast = null;                                 // a new match CUTS to its base (no glide from the last match's view)
     const v = preferredView();
-    if (!world && (v ? v !== '2d' : !navigator.webdriver)) openWorld(true);
+    if (!world && (v ? v !== '2d' : !navigator.webdriver)) openWorld(!saved);
   };
   window.povWorld = () => world;
   // The map behind the menu, drawn in 3D out of sight, a frame now and then: what a match's first minute draws — its

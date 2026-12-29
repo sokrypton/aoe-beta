@@ -1063,10 +1063,7 @@ const boat2DState = new Map(), boatCache = new Map(), boatMoving = new WeakMap()
 // Its heading as drawn (viewer-only, both views): eased round to the sim's eight-way one — a hull swings about, it
 // doesn't snap (BOAT_TURN rad an authored tick; in π/32 steps: cached poses). A boat first seen, or after a gap: as it is.
 const BOAT_TURN = 0.09, boatTurns = new Map();
-// Under way as drawn (viewer-only, both views): moving, or moved within BOAT_WAY authored ticks — a steered boat stands
-// still a tick between its steps; read as stopped, it flicked to its net (its fisherman, the eye view with him) and back.
-const BOAT_WAY = 24, boatWays = new Map();
-function boatUnderWay(e){ if (isUnitMoving(e)) { boatWays.set(e.id, animTick); return true; } const w = boatWays.get(e.id); return w !== undefined && animTick >= w && animTick - w <= BOAT_WAY; }
+const boatUnderWay = e => !!showing(e, 'sail', isUnitMoving(e));   // (a steered boat stands still a tick between its steps)
 function boatHeading(e, want){
   const s = boatTurns.get(e.id), Q = Math.PI / 32;
   if (!s) { boatTurns.set(e.id, { h: want, at: animTick }); return want; }
@@ -1733,23 +1730,26 @@ function drawUnitShadow(e, sx, sy){
 // Walking THIS frame: a queued path, or the press-to-contact ring re-armed
 // on this exact tick (js/logic.js).
 function isUnitMoving(e){ return e.path.length>0 || e.pressWalk===tick; }
-// For the drawing: a press-slide onto a target already in reach (the sim's cosmetic packing round a carcass) isn't a
-// walk — the drawn work spot walks it in (villagerWorkSpot); counted, the two disagreed and the villager lurched in and
-// out, its heading swinging, as the sheep fell. Viewer-only.
-// Moving as drawn: on a path, pressing into reach this tick, or walked within DRAWN_SETTLE ticks (render.js's
-// _walkedAt) — the sim stands a unit still a tick or three mid-walk (a path's end before its press into contact, a press
-// waiting on a neighbour's body): read as stopped, it flicked into its work pose and back. (Walked: a worker nudged by its
-// neighbours isn't walking.)
-const DRAWN_SETTLE = T30(6);
-function isDrawnMoving(e){
-  // (a fighter in reach: its press steps are its strike's — not a butcher's: its press is the walk into its spot round the
-  // carcass, a tile and more; read as standing, it slid there crouched)
-  if (e.target && !e.task && inActionRange(e)) { const t = entitiesById.get(e.target); if (!t || t.utype !== 'sheep_carcass') return e.path.length > 0; }
-  if (e.path.length > 0 || e.pressWalk === tick) return true;
-  const w = typeof _walkedAt !== 'undefined' ? _walkedAt.get(e.id) : undefined;
-  return w !== undefined && tick - w <= DRAWN_SETTLE;
+// ---- What a unit is SEEN doing (both views; viewer-only) ----
+// Between one step, one foe or one job and the next the sim lets everything go for a tick or two: read raw, a unit flicked
+// out of what it was doing and back. So an act shows at once, and lingers this long (animTicks) after its last tick.
+const LINGER = { walk: 9, strike: 9, haul: 9, sail: 24, work: 15 }, lastShown = {}; for (const k in LINGER) lastShown[k] = new Map();
+// on: is it at it now? → what to show (v), what it last showed while that lingers, or null
+function showing(e, act, on, v = true){
+  if (entitiesById.get(e.id) !== e) return on ? v : null;   // (a lab's figure, a boat's crew: as they are asked)
+  const M = lastShown[act]; if (on) { M.set(e.id, { v, at: animTick }); return v; }
+  const s = M.get(e.id), ago = s ? animTick - s.at : -1; return ago >= 0 && ago <= LINGER[act] ? s.v : null;
 }
-
+// Walking. (A fighter in reach: its press steps are its strike's — not a butcher's: its press is the walk into its spot
+// round the carcass, a tile and more; read as standing, it slid there crouched)
+function isDrawnMoving(e){
+  if (e.target && !e.task && inActionRange(e)) { const t = entitiesById.get(e.target); if (!t || t.utype !== 'sheep_carcass') return e.path.length > 0; }
+  return !!showing(e, 'walk', isUnitMoving(e));
+}
+// A soldier's or a cart's legs: the press steps into a strike walk too.
+const legsGoing = e => !!showing(e, 'walk', isUnitMoving(e));
+// An idle worker of ours, its "?" over it.
+const showsIdle = e => e.team === myTeam && isWorkerUnit(e) && !(isNavalUnit(e) && !boatFishes(e)) && !showing(e, 'work', !!(e.task || e.target || layingTrap(e)));
 // The ground a drawn animal covered since its last frame (a: its render state, px/py the spot last seen) → [mx, my];
 // a jump of a tile or more — out of a garrison, a snap, a gallery treadmill stepping back — isn't walking: [0, 0].
 function walkedSince(a, e){
@@ -2043,8 +2043,7 @@ function drawSheep2D(e){
     const now = artNow(), dt = a.last ? Math.min(0.25, Math.max(0, now - a.last) / 1000) : 1 / 60; a.last = now;
     const [mx, my] = walkedSince(a, e), moved = Math.hypot(mx, my);
     if (moved > 1e-4) { const c = Math.min(1, moved / 1.5), ux = mx / moved, uy = my / moved; a.cx = (a.cx ?? ux) + (ux - (a.cx ?? ux)) * c; a.cy = (a.cy ?? uy) + (uy - (a.cy ?? uy)) * c; }
-    if (isUnitMoving(e)) a.walkT = now;
-    if (now - (a.walkT || -1e9) < 400 && a.cx !== undefined) { const want = Math.atan2(a.cy, a.cx); a.hd += Math.atan2(Math.sin(want - a.hd), Math.cos(want - a.hd)) * Math.min(1, dt * 6); }
+    if (isDrawnMoving(e) && a.cx !== undefined) { const want = Math.atan2(a.cy, a.cx); a.hd += Math.atan2(Math.sin(want - a.hd), Math.cos(want - a.hd)) * Math.min(1, dt * 6); }
     a.P = sheepAnim(e, a, dt, moved, animTick);
   }
   return artSheep2D(e, a, dead);
@@ -2388,12 +2387,11 @@ function villagerAction(e, stride, clk){
     // trip, so a load never jumps between the head and the barrow on the way; a short one rides on the head)
     // (taskless too — a steered villager walked to the drop: on its last step into place the load vanished from its hands
     // and came back for the throw, a throw before the throw)
-    if (e.carrying > 0 && !farmWalk && (e.path.length > 0 || e.task === 'return' || !e.task)) { const end = e.path[e.path.length - 1];
-      const haul = end && e.gatherX >= 0 && Math.hypot(end.x - e.gatherX, end.y - e.gatherY) >= BARROW_HAUL;
-      kind = up('wheelbarrow') && haul ? 'barrow' : 'carry'; opt.load = villagerLoad(e); }
+    const end = e.path[e.path.length - 1], far = end && up('wheelbarrow') && e.gatherX >= 0 && Math.hypot(end.x - e.gatherX, end.y - e.gatherY) >= BARROW_HAUL;
+    const haul = e.carrying > 0 && !farmWalk && (showing(e, 'haul', !!end, far ? 'barrow' : 'carry') || ((e.task === 'return' || !e.task) && 'carry'));
+    if (haul) { kind = haul; opt.load = villagerLoad(e); }
     else if (isRetreatingUnit(e)) kind = 'flee';
     else if (VIL_TOOL[e.task]) opt.tool = VIL_TOOL[e.task];
-    if (kind === 'barrow' && !(e.carrying > 0)) opt.load = null;
     return { kind, t: ((stride / WALK_TILES[kind]) % 1 + 1) % 1, opt };
   }
   let atSite = true, bt = null;
@@ -2590,9 +2588,10 @@ function soldierAction(e, stride, clk){
   const rof = (UNITS[ut] && UNITS[ut].rof) || T30(60), cd = e.atkCooldown || 0;
   // (__animAttack: the gallery / lab preview swings on its own clock, no target)
   const swing = (e.__animAttack || e.target) && MIL_IMPACT[ut] != null && (e.__animAttack || cd > 0 || inActionRange(e)) ? ((1 - cd / rof + MIL_IMPACT[ut]) % 1 + 1) % 1 : null;
-  if (isUnitMoving(e)) { const kind = cav ? 'gallop' : 'walk', lt = ((stride / SOLDIER_STRIDE[kind]) % 1 + 1) % 1;
-    return swing != null && cd > 0 ? { kind: 'attack', t: swing, opt, legs: { kind, t: lt } } : { kind, t: lt, opt }; }
-  if (swing != null) return { kind: 'attack', t: swing, opt };
+  const going = legsGoing(e), arms = showing(e, 'strike', swing != null && (!going || cd > 0), swing);
+  if (going) { const kind = cav ? 'gallop' : 'walk', lt = ((stride / SOLDIER_STRIDE[kind]) % 1 + 1) % 1;
+    return arms != null ? { kind: 'attack', t: arms, opt, legs: { kind, t: lt } } : { kind, t: lt, opt }; }
+  if (arms != null) return { kind: 'attack', t: arms, opt };
   return { kind: 'idle', t: villagerWorkPhase(e, 'idle', clk), opt };
 }
 // Carrying: the load overhead, both hands under its edges either side of the head; LOAD_SIT: how far each load's middle
@@ -3075,7 +3074,7 @@ function drawPerson2D(e){
   const hq = Math.round(hd / (2 * Math.PI) * 64) & 63;   // (the heading in 64 steps, one number a heading: the cache key)
   const key = dying ? null : [e.utype + (e.__ride ? '^' : ''), e.female ? 1 : 0, teamColor(e.team), hq, act.kind, act.t, act.legs ? act.legs.t : '',
     JSON.stringify(act.opt), horse ? [Math.round(horse.gait.bob * 40), Math.round((horse.gait.nod || 0) * 100), isUnitMoving(e) ? 1 : 0, horse.frontHead ? 1 : 0, Math.round(HORSE.slack(horse.gait) * 10)].join(',') : ''].join('|');
-  const kin = [e.utype + (e.__ride ? '^' : '') + (eq && eq.civ ? '~' : ''), e.female ? 1 : 0, teamColor(e.team), act.kind].join('|');
+  const kin = [e.utype + (e.__ride ? '^' : '') + (eq && eq.civ ? '~' : ''), e.female ? 1 : 0, teamColor(e.team), act.kind, act.opt && act.opt.load || '', (hq + 4 >> 3) & 7].join('|');   // (who may lend a pose: one turned the same way, with the same load)
   let parts = still ? still.parts : key && lruGet(personCache, key);
   if (window._maskDraw) { if (S.held || !parts && poseBuildBudget !== Infinity && S.parts) parts = S.parts || parts; }   // (the outline pass: it must match the sprite)
   else { const n = S.held || 0, lent = parts || dying || poseBuildBudget > (poseCoarse ? -n / 2 : -n) ? null : S.parts || !horse && poseLent.get(kin); S.held = 0;
@@ -3777,14 +3776,11 @@ function bearStride(phase, i){
 // a: per-bear state (phase, gait, clock); moved: tiles walked since the last frame.
 function bearAnim(e, a, dt, moved){
   a.ck = (a.ck || 0) + dt; const ck = a.ck, idp = e.id || 0;
-  // walking, held across the tick or two between a chaser's re-plans (else the walk pose — head low — flickered off
-  // and on: the head bobbed) unless it's at its prey
-  const moving = isUnitMoving(e); if (moving) a.walkClk = ck;
-  const walking = moving || (ck - (a.walkClk ?? -9) < 0.4 && !inActionRange(e));
+  const walking = isDrawnMoving(e);
   a.gait = (a.gait || 0) + ((walking ? 1 : 0) - (a.gait || 0)) * Math.min(1, dt * 4);
   a.phase = (a.phase || 0) + moved * Math.PI * BEAR.duty / BEAR.stride;
   const g = a.gait, ph = a.phase;
-  const rof = (UNITS.bear && UNITS.bear.rof) || T30(60), cd = e.atkCooldown || 0, att = inActionRange(e) && !moving;
+  const rof = (UNITS.bear && UNITS.bear.rof) || T30(60), cd = e.atkCooldown || 0, att = inActionRange(e) && !walking;
   const bp = att ? 1 - cd / rof : 0, snap = att ? Math.max(0, (cd - rof * 0.85) / (rof * 0.15)) : 0;   // bp: 0 just bitten → 1 the next bite
   const sm = x => x * x * (3 - 2 * x);
   // The maul, in beats on the bite clock: settle back after the bite → crouch low, weight back, head down → rear up on
@@ -3853,10 +3849,7 @@ function drawBearBody(e){
     if (moved > 1e-4) { const c = Math.min(1, moved / 1.5), ux = mx / moved, uy = my / moved; a.cx = (a.cx ?? ux) + (ux - (a.cx ?? ux)) * c; a.cy = (a.cy ?? uy) + (uy - (a.cy ?? uy)) * c; }
     // (walking by the sim's state: the sim ticks slower than frames, so most frames it moved nothing — reading that
     // as standing pulled the heading back toward its 8-way facing and forth again, every tick: the face shook)
-    // (and across the tick or two between a chaser's re-plans, unless it's at its prey: else it snapped to face the
-    // prey and back, every re-plan)
-    if (isUnitMoving(e)) a.walkT = now; const walking = now - (a.walkT || -1e9) < 400 && !inActionRange(e);
-    const want = walking && a.cx !== undefined ? Math.atan2(a.cy, a.cx) : target;
+    const want = isDrawnMoving(e) && a.cx !== undefined ? Math.atan2(a.cy, a.cx) : target;
     if (a.hd === undefined) a.hd = want;
     a.hd += Math.atan2(Math.sin(want - a.hd), Math.cos(want - a.hd)) * Math.min(1, dt * 4);
     a.P = bearAnim(e, a, dt, moved);
@@ -4024,7 +4017,7 @@ function drawUnit(e){
   // walking, as long as no task/target is actually assigned (a bare move order
   // isn't "working"); a crewed fishing ship's too (its villager idle aboard; an empty boat: none). Absolute coords — not under UNIT_SCALE. A HUD cue, so
   // the 3D eye view (window._povDraw, js/pov3d.js) leaves it out.
-  if(e.team===myTeam&&isWorkerUnit(e)&&!(isNavalUnit(e)&&!boatFishes(e))&&!e.task&&!e.target&&!layingTrap(e)&&e.__deathAge==null&&!window._povDraw&&!window.__cleanFrame){
+  if(e.__deathAge==null&&showsIdle(e)&&!window._povDraw&&!window.__cleanFrame){
     X.fillStyle='#ffd700';X.strokeStyle='#000';X.lineWidth=2;
     X.font='bold 16px sans-serif';X.textAlign='center';
     const qy=sy-(isNavalUnit(e)?(boatLook(e).oars?33:BOAT_MAST[1]*BOAT_K+9):24)*UNIT_SCALE;   // (clear of his hat; a boat: over its fisherman, or clear of its masthead — riding the swell — once it has one)
@@ -4074,7 +4067,7 @@ function drawUnit(e){
 // What each unit was last drawn doing, by its id: let go once it's gone and its body with it (updateCosmetics' sweep) — a
 // villager's holds its last pose, ~44 KB. A stand-in's (a boat's crew, a yard's guard: ids below 0) stays.
 function sweepDrawStates(gone){
-  for (const M of [artTurns, artFaces, vil2DState, horse2DState, sheep2DState, bear2D, cart2DState, treb2DState, dragon2D, seadragon2D, boatTurns, boatWays, boatCatches, bargeRamps, bargeLies,
+  for (const M of [artTurns, artFaces, vil2DState, horse2DState, sheep2DState, bear2D, cart2DState, treb2DState, dragon2D, seadragon2D, boatTurns, ...Object.values(lastShown), boatCatches, bargeRamps, bargeLies,
     boardSeen, boardHops, ashoreHops, lastStood, hopper2D, _blowPh2D, wizCasts]) for (const id of M.keys()) if (id >= 0 && gone(id)) M.delete(id);
   for (const M of [cargo2D, fisher2D]) for (const k of M.keys()) if (gone(Math.floor(k / 16))) M.delete(k);   // (by boat and seat: id × 16 + i)
 }

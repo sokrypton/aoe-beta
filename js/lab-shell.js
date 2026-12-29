@@ -71,6 +71,7 @@ function labTreeAt(S, u, p){
   const T = labBuildingTurn('chopped'), sec = p * T, tl = map[u.y][u.x]; treeBlows.clear();
   if (S.action === 'standing') { tl.res = 100; return; }
   tl.res = sec < LAB_FELL ? 61 : Math.max(0, Math.ceil(60 * (1 - (sec - LAB_FELL) / (T - LAB_FELL - 0.8))));
+  if (sec >= LAB_FELL) treeFellTicks.set(u.x + ',' + u.y, tick + simFrac() - (sec - LAB_FELL) * LAB_TPS());
   if (sec >= 0.3) treeBlows.set(u.x + ',' + u.y, { at: artNow() - (sec - 0.3) % LAB_BLOW * 1000, ang: -Math.PI / 4, side: 1, by: -1 });
 }
 // The buildings at phase p of the action

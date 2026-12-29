@@ -39,7 +39,7 @@ const WIZ_LIGHT = { rest: [WIZ_COL.light, 'rgba(20,90,110,0.3)', '#beffeb'], hea
 const WIZ_CAST = T30(80), wizCasts = new Map();   // id → { t0, till, kind }: animTicks
 function wizardAction(e, stride, clk){
   const opt = { unit: 'wizard' };
-  if (isUnitMoving(e)) { wizCasts.delete(e.id); return { kind: 'walk', t: ((stride / WALK_TILES.walk) % 1 + 1) % 1, opt }; }
+  if (legsGoing(e)) { wizCasts.delete(e.id); return { kind: 'walk', t: ((stride / WALK_TILES.walk) % 1 + 1) % 1, opt }; }
   let c = wizCasts.get(e.id); if (c && (clk < c.t0 || clk > c.till + WIZ_CAST)) { wizCasts.delete(e.id); c = null; }
   if (e.healId != null && !c) wizCasts.set(e.id, c = { t0: clk, till: clk + WIZ_CAST, kind: 'heal' });
   if (c) { if (e.healId != null) { c.kind = e.order && e.order.kind === 'convert' ? 'convert' : 'heal'; while (c.till <= clk) c.till += WIZ_CAST; }

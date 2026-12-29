@@ -1668,6 +1668,7 @@ function updateGatherTask(e,config){
     e.carrying = 0;
   }
   tile.res--;
+  if(tile.res===60&&tile.t===TERRAIN.FOREST)treeFellTicks.set(gatherTile.x+','+gatherTile.y,tick);   // (it falls: for its picture alone, never read here)
   markMapDirty(gatherTile.x,gatherTile.y);
   e.carrying++;
   e.carryType=config.resource;

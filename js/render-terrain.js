@@ -6,7 +6,10 @@
 // (zooming out reveals more world), so the margin must scale with it too —
 // a fixed-pixel margin here would wrongly cull tiles/entities that are
 // genuinely on screen once zoomed out.
+let cullSpare = 0;   // (more margin yet: js/render.js drawAs)
 function isOffscreen(sx, sy, margin){
+  if (window._maskDraw) return false;   // (an outline's pass, at a scale of its own: what it is given was found in view)
+  margin += cullSpare;
   let halfW = (W/2)/ZOOM + margin;
   let halfH = (H/2)/ZOOM + margin;
   let cy = H/2 + topH;
@@ -775,6 +778,8 @@ const TREE_CROWNS = (() => { const K = TREE_CROWN_K / TREE_PX;
 // stump about its own square. down: how far over (0..1). k: its size.
 const TREE_CROWN_R = 12 / TREE_PX * TREE_CROWN_K, TREE_STUMP_H = 8 / TREE_HPX, TREE_LIE = Math.acos((TREE_CROWN_R - TREE_STUMP_H) / (TREE_TRUNK_H - TREE_STUMP_H));
 const FELL_TICKS = T30(56), FELL_HIT = 0.68;
+// When the tree at `key` began to fall (js/logic.js notes it); one cut before this match was loaded has long lain there
+function treeFellAt(key){ return treeFellTicks.get(key) ?? -FELL_TICKS * 3; }
 function treeFall(k, u){
   const w = (u - FELL_HIT) / (1 - FELL_HIT), hop = (a, b, h) => { const q = (w - a) / (b - a); return q > 0 && q < 1 ? 4 * h * q * (1 - q) : 0; };
   const down = w < 0 ? (u / FELL_HIT) ** 3.6 : 1 - hop(0, 0.6, 0.1) - hop(0.6, 1, 0.03), slid = w < 0 ? 0.7 * down : 1 - 0.3 * (1 - w) ** 3;
@@ -861,7 +866,7 @@ function treeShadow(t, x, y, oval){
   const p = mapToScreen(x, y), k = treeSize(x, y), h1 = tileHash(x, y, 1), h2 = tileHash(x, y, 2), W = Math.SQRT2 * HALF_TW, H = Math.SQRT2 * HALF_TH;
   const sx = Math.round(p.sx) + Math.round((h1 - h2) * 0.2 * HALF_TW), cy = Math.round(p.sy) + HALF_TH + Math.round((h1 + h2 - 1) * 0.2 * HALF_TH);   // (where its trunk stands: drawTreeEntity's nudge)
   if (t.res > 60) { const r = 0.54 * k * (0.9 + tileHash(x, y, 4) * 0.2); oval(sx, cy, r * W, r * H); return; }   // (its crown's reach)
-  const ft = treeFellTicks.get(x + ',' + y), u = ft === undefined ? 1 : Math.min(1, (tick + simFrac() - ft) / FELL_TICKS);
+  const u = Math.min(1, (tick + simFrac() - treeFellAt(x + ',' + y)) / FELL_TICKS);
   oval(sx, cy, 0.14 * k * W, 0.14 * k * H);
   if (t.res > 20 || u < 1) for (const [a, along, across] of felledTreeShadow(k, treeFall(k, u).down)) oval(sx + a * W, cy, along * W, across * H);   // (it falls toward screen right: along (1, −1) on the ground)
 }
@@ -921,18 +926,13 @@ function drawTreeEntity(x,y,part=null){
     if (ht < 1.2) totalSway += treeBlows.get(x + ',' + y).side * 0.13 * Math.exp(-ht * 3.2) * Math.sin(ht * 26);
   }
 
-  // Initialize fell tick for falling tree animation — treeFellTicks
-  // (js/core.js), not a field on the tile itself; see its comment.
   const fellKey = t.res <= 60 ? x + ',' + y : '';   // (hundreds of trees a frame: no key made for one that stands)
-  if(t.res <= 60 && !treeFellTicks.has(fellKey)){
-    treeFellTicks.set(fellKey, f === 2 ? tick : tick - FELL_TICKS * 3);   // (first met in the fog already cut: it lies there, it doesn't fall)
-  }
 
   // How far down it is — at rest in shroud (static snapshot)
-  const cut = t.res <= 60, u = !cut ? 0 : f === 2 ? Math.min(1, (tick + simFrac() - treeFellTicks.get(fellKey)) / FELL_TICKS) : 1, down = u >= 1;
+  const cut = t.res <= 60, u = !cut ? 0 : f === 2 ? Math.min(1, (tick + simFrac() - treeFellAt(fellKey)) / FELL_TICKS) : 1, down = u >= 1;
   let darken = (f === 1);
 
-  const hit = cut && f === 2 ? (tick + simFrac() - treeFellTicks.get(fellKey) - FELL_TICKS * FELL_HIT) / T30(46) : 1;   // (since it struck the ground, 0..1)
+  const hit = cut && f === 2 ? (tick + simFrac() - treeFellAt(fellKey) - FELL_TICKS * FELL_HIT) / T30(46) : 1;   // (since it struck the ground, 0..1)
   if(hit > 0 && hit < 1 && part !== 'crown') drawFellDust(sx, cy, s, hit);
   if(cut && part !== 'crown') drawStump(sx, cy, kw, kh, darken);
   if(!cut){   // (standing: swayed about its foot)

@@ -2,16 +2,10 @@
 // Units are drawn between their last two tick positions, by the share of the next tick already elapsed: drawn at the
 // newest tick, a 4x frame advanced 1,1,2 ticks — every third frame each unit jumped double. gameLoop notes the
 // positions before its last tick; a draw runs inside withDrawPositions, which restores the sim's own positions after.
-const _drawPrev = new Map();   // unit id -> [x, y, tick] one tick before the newest
-// unit id -> the tick it last WALKED (moved on a path or a press — not a nudge): isDrawnMoving's settle window
-const _walkedAt = new Map();
-let _walkedSwept = 0;
+const _drawPrev = new Map();   // unit id -> [x, y] one tick before the newest
 function noteDrawPositions(){
-  for (const e of entities) if (e.type === 'unit') { const p = _drawPrev.get(e.id);
-    if (p && (p[0] !== e.x || p[1] !== e.y) && (e.path.length > 0 || e.pressWalk >= p[2])) _walkedAt.set(e.id, tick); }   // (pressed since it was noted)
-  if (tick - _walkedSwept >= 600 || tick < _walkedSwept) { _walkedSwept = tick; for (const id of _walkedAt.keys()) if (!entitiesById.has(id)) _walkedAt.delete(id); }   // (by ticks run: a frame may take several)
   _drawPrev.clear();
-  for (const e of entities) if (e.type === 'unit') _drawPrev.set(e.id, [e.x, e.y, tick]);
+  for (const e of entities) if (e.type === 'unit') _drawPrev.set(e.id, [e.x, e.y]);
 }
 function withDrawPositions(fn){
   const moved = [];
@@ -33,21 +27,16 @@ function withDrawPositions(fn){
 }
 
 // Frame-scratch structures, reused every frame instead of reallocated:
-// the drawable list, the visible-tree list, per-tile tree records and the
+// the drawable list, the visible-tree list, the outline candidates (collected AT the draw call sites, so
+// "candidate = exactly what was drawn": fog and scouted rules inherited), per-tile tree records and the
 // two per-gate draw proxies (see their use sites in render()).
-const _treesScratch = [];
-const _drawableScratch = [];
+const _frameLists = { trees: [], draw: [], units: [], occs: [] }, _stripLists = { trees: [], draw: [], units: [], occs: [] };   // (units, occs: what was drawn, for the behind-building outlines)
 const _treePool = new Map();      // tile key (y*MAP+x) -> [trunk, crown] tree records
 const _resPool = new Map();       // tile key -> sorted resource record (ore, bush)
 const _gateProxyPool = new Map(); // gate entity id -> {back, front} proxies
 const _marketProxyPool = new Map(); // market entity id -> per-part proxies (walkable plaza)
 const _farmProxyPool = new Map();   // farm entity id -> flat ground-layer proxy (bed + crops)
 const _tcProxyPool = new Map();     // TC entity id -> {back:keep, front:annex} depth proxies (see below)
-// Behind-building outline candidates, collected AT the dispatch draw call
-// sites so "candidate = exactly what was drawn this frame" (fog/scouted rules
-// inherited for free). Consumed by drawBehindBuildingOutlines().
-const _silUnitScratch = [];
-const _silOccScratch = [];
 let _poolMapSize = -1;
 
 // ---- Building depth PROXIES: THE vocabulary ----
@@ -259,9 +248,10 @@ let _viewAt = { x: 0, y: 0, z: 0, t: -1e9 };   // (where the view is, and since 
 function render(){
   const now = performance.now(); if (camDX() !== _viewAt.x || camDY() !== _viewAt.y || ZOOM !== _viewAt.z) _viewAt = { x: camDX(), y: camDY(), z: ZOOM, t: now };
   viewMoving = now - _viewAt.t < 150; frameTicked = tick !== _drawnTick; _drawnTick = tick;
-  if (slidesScene()) slideScene(now);
-  else { if (_scene) _scene.front = _scene.run = null;
+  if (!(slidesScene() && slideScene(now))) {
     startFrame(); try { for (const _ of frameParts(ringsDue('units', frameTicked ? 2 : 1))); } finally { endFrame(); }
+    if (_scene) _scene.front = _scene.run = null;
+    _shown = map.length && !window.world3D ? { key: sceneKey(), map, x: camDX(), y: camDY(), slip: camSlip(), box: dragStart && dragEnd } : null;
     if (map.length) _drawMs += (performance.now() - now - _drawMs) * 0.1; }
   if (map.length && !window.world3D) drawSelection();
   if (map.length) drawMinimap();
@@ -272,49 +262,88 @@ function startFrame(){
 }
 function endFrame(){ poseBuildBudget = stillBudget = Infinity; poseCoarse = false; }
 // ---- Scrolling where a frame takes too long to draw ----
-// The scene goes into a picture of its own, SCENE_PAD larger all round, a slice a frame (frameParts, as far as each frame's
-// time goes); meanwhile the last one finished slides with the view. So the view moves every frame, and what lives in
-// it a few times less often. The camera a scene is drawn from is set at its start, a little ahead of the view.
+// The screen shows a piece of a picture SCENE_PAD larger all round, which slides with the view. What the view is about
+// to run past is added to it, a strip at a time (growScene): however fast the scroll, only new ground is drawn. A fresh
+// picture of it all is made meanwhile, a slice a frame (sceneSlice), so what lives in it moves on a few times a second.
 const SCENE_PAD = 200, SCENE_MORE = 1.25, SCENE_SLOW = isMobile ? 20 : 10, SCENE_FRAME = isMobile ? 26 : 12;   // (px; how much more work the larger picture is; ms: a frame's drawing past which it's worth it, and how far into a frame a slice may run — a phone's frames are twice as long)
-let _drawMs = 0, _scene = null, _sceneGrow = 0;   // (_drawMs: a whole frame's drawing, lately; _sceneGrow: how much larger than the screen the one being drawn is)
+const SCENE_BIT = 48;   // (px: a strip is no thinner than this, where there's room)
+let _drawMs = 0, _scene = null, _shown = null, _sceneGrow = 0;   // (_drawMs: a whole frame's drawing, lately; _sceneGrow: how much taller than the screen the view being drawn is; _shown: the last whole frame, on the screen: from where)
 function slidesScene(){
   return viewMoving && _drawMs > SCENE_SLOW * (_scene && _scene.front ? 0.8 : 1) && map.length > 0 && !window.world3D && !window.__editorMode && !window.cameraFollowId
     && !placing && !window.settingTrap && !window.settingGuard && !window.settingRally;   // (what follows the pointer is drawn with the scene)
 }
-// One slice of the scene under way, for `ms` (all the rest of it: Infinity) → finished
+const sceneKey = () => [ZOOM, W, H, topH, dpr, window.innerHeight].join();
+// The view as one w × h with no bars over it, looking at cx, cy and drawn on `x`, for as long as `draw` runs
+function drawAs(x, w, h, cx, cy, draw){
+  const sv = [X, W, H, topH, camX, camY];
+  X = x; W = w; H = h; topH = 0; camX = cx; camY = cy; _sceneGrow = h - window.innerHeight; cullSpare = 60;   // (what stands past the edge is drawn whole: another strip may join on there)
+  try { return draw(); } finally { [X, W, H, topH, camX, camY] = sv; _sceneGrow = cullSpare = 0; endFrame(); }
+}
+// One slice of the fresh picture under way, for `ms` → finished
 function sceneSlice(S, ms){
-  const B = S.run, sv = [X, W, H, camX, camY], t0 = performance.now();
-  X = B.x; W += 2 * SCENE_PAD; H += 2 * SCENE_PAD; camX = B.cx; camY = B.cy; _sceneGrow = 2 * SCENE_PAD;
-  try {
+  const B = S.run, t0 = performance.now();
+  return drawAs(B.x, S.w, S.h, B.cx, B.cy, () => {
     if (!B.parts) { startFrame(); B.parts = frameParts(ringsDue('units')); } else { poseBuildBudget = B.pose; stillBudget = B.still; poseCoarse = true; }
     let end; do end = B.parts.next().done; while (!end && performance.now() - t0 < ms);
     B.pose = poseBuildBudget; B.still = stillBudget; B.work += performance.now() - t0;
     if (end) _drawMs += (B.work / SCENE_MORE - _drawMs) * 0.1;   // (what a whole frame would take now: once that's quick enough, back to those)
     return end;
-  } finally { [X, W, H, camX, camY] = sv; _sceneGrow = 0; endFrame(); }
+  });
 }
+// A strip of picture B (px in it), drawn as the whole of it would have been: at the very same place on the grid
+function sceneStrip(S, B, l, t, r, b){
+  l = Math.floor(l); t = Math.floor(t); let w = Math.ceil(r) - l, h = Math.ceil(b) - t; w += (S.w - w) & 1; h += (S.h - h) & 1;
+  const at = (len, l, n) => { const mid = Math.round(len / 2), m = Math.round(n / 2), k = Math.round((l + m - mid) / ZOOM); return { cam: k + (n / 2 - m) - (len / 2 - mid), slip: mid - l - m + k * ZOOM }; }, u = at(S.w, l, w), v = at(S.h, t, h);
+  B.x.save(); B.x.beginPath(); B.x.rect(l, t, w, h); B.x.clip(); B.x.translate(l + u.slip, t + v.slip);
+  drawAs(B.x, w, h, B.cx + u.cam, B.cy + v.cam, () => { poseCoarse = true; poseBuildBudget = 0; stillBudget = 10; for (const _ of frameParts(null)); });
+  B.x.restore();
+}
+// Make the picture cover `need` (px on it: [left, top, right, bottom]) → whether anything had to be drawn
+function growScene(S, B, need){
+  const has = B.has, P = [S.w, S.h], past = i => need[i] < has[i] || need[i + 2] > has[i + 2]; if (!past(0) && !past(1)) return false;
+  // (kept no larger across the strip than it has to be, or a sideways scroll would draw the spare ground above and below too)
+  for (const i of [0, 1]) if (past(1 - i)) { has[i] = Math.max(has[i], need[i] - 8); has[i + 2] = Math.min(has[i + 2], need[i + 2] + 8); }
+  for (const i of [0, 1]) for (const lo of [true, false]) {
+    const e = lo ? i : i + 2, from = has[e], to = lo ? Math.min(from, need[e]) : Math.max(from, need[e]); if (to === from) continue;
+    const far = lo ? Math.max(0, Math.min(to, from - SCENE_BIT)) : Math.min(P[i], Math.max(to, from + SCENE_BIT)), q = has.slice(); q[i] = lo ? far : from; q[i + 2] = lo ? from : far;
+    sceneStrip(S, B, ...q); has[e] = far; }
+  return true;
+}
+// → false: nothing to slide yet, or the view leapt: a whole frame is to be drawn
 function slideScene(now){
-  const cw = Math.round((W + 2 * SCENE_PAD) * dpr), ch = Math.round((window.innerHeight + 2 * SCENE_PAD) * dpr), key = [ZOOM, W, H, topH, dpr].join();
+  const vh = window.innerHeight, key = sceneKey(), px = v => Math.round(v * dpr) / dpr;
   let S = _scene;
   if (!S) { const mk = () => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d', { alpha: false }) }; }; S = _scene = { a: mk(), b: mk(), took: 80, rate: 0.4, v: [0, 0] }; }
-  if (S.key !== key || S.map !== map) { S.key = key; S.map = map; S.front = S.run = null; }
+  if (S.key !== key || S.map !== map) { S.key = key; S.map = map; S.front = S.run = null; S.w = W + 2 * SCENE_PAD; S.h = vh + 2 * SCENE_PAD; S.top = px(S.h / 2 - H / 2 - topH); }
+  const cw = Math.round(S.w * dpr), ch = Math.round(S.h * dpr), blank = B => { if (B.c.width !== cw || B.c.height !== ch) { B.c.width = cw; B.c.height = ch; } else B.x.reset(); B.x.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  // where the screen lies on picture B: its left, top (the picture's middle is what the camera looks at, the screen's lies between the bars)
+  const on = B => [SCENE_PAD - px((B.cx - camX) * ZOOM), S.top - px((B.cy - camY) * ZOOM)];
   // (the view's speed, px a ms, evened out over a few frames: timed by the frames' own clock, js/init.js; a leap is no speed)
-  const dt = lastTime - S.at, moved = [camX - S.x, camY - S.y].map((d, i) => dt > 0 && dt < 250 && Math.abs(d) * ZOOM < SCENE_PAD ? (S.v[i] * d > 0 ? 0.3 : 0.6) * (d / dt - S.v[i]) + S.v[i] : 0); S.v = moved; S.at = lastTime; S.x = camX; S.y = camY;
-  // (took: how long it will be in the making — its work, at the rate frames get through it. Drawn for where the view is by then, and half as far again: it is shown as long)
-  // (whole: shown at once, so as far ahead as it still covers the screen — the next one has the longer to be made)
-  const start = (took, whole) => { const B = S.front === S.a ? S.b : S.a, most = SCENE_PAD * (whole ? 0.85 : 0.6) / ZOOM, to = i => { const d = moved[i] * took, m = Math.max(-most, Math.min(most, whole ? d : d / 2)); return whole ? m : d + m; };
-    if (B.c.width !== cw || B.c.height !== ch) { B.c.width = cw; B.c.height = ch; } else B.x.reset();
-    B.x.setTransform(dpr, 0, 0, dpr, 0, 0); B.cx = Math.round(camX + to(0)); B.cy = Math.round(camY + to(1)); B.at = now; B.work = 0; B.parts = null; B.end = false; S.run = B; };
-  const done = () => { S.took += (S.run.work / S.rate - S.took) * 0.4; S.front = S.run; S.run = null; }, reaches = B => B && Math.max(Math.abs(B.cx - camX), Math.abs(B.cy - camY)) * ZOOM <= SCENE_PAD;
-  if (!reaches(S.front) && !(S.run && S.run.end && reaches(S.run))) { if (!reaches(S.run)) start(S.took, true); sceneSlice(S, Infinity); done(); }   // (none yet, or outrun: whole, now)
-  else { if (!S.run) start(S.took); const B = S.run, w = B.work;
-    if (!B.end) { B.end = sceneSlice(S, Math.max(4, SCENE_FRAME - (performance.now() - lastTime))); if (dt > 0 && dt < 250) S.rate += (Math.min(1, (B.work - w) / dt) - S.rate) * 0.1; }   // (lastTime: when the frame began, js/init.js)
-    if (B.end && reaches(B)) done(); }   // (done early, it waits for the view to come to it)
-  const G = S.front, at = v => Math.round(v * ZOOM * dpr) / dpr;
-  X.drawImage(G.c, at(G.cx - camX) - SCENE_PAD, at(G.cy - camY) - SCENE_PAD, cw / dpr, ch / dpr);
+  const dt = lastTime - S.at; S.v = [camX - S.x, camY - S.y].map((d, i) => dt > 0 && dt < 250 && Math.abs(d) * ZOOM < W / 2 ? (S.v[i] * d > 0 ? 0.3 : 0.6) * (d / dt - S.v[i]) + S.v[i] : 0); S.at = lastTime; S.x = camX; S.y = camY;
+  if (!S.front) {   // (the first: what the screen shows now)
+    const L = _shown; if (!L || L.box || L.key !== key || L.map !== map) return false;
+    const B = S.a; blank(B); B.cx = L.x; B.cy = L.y; const x = SCENE_PAD + L.slip.x, y = S.top + L.slip.y;
+    B.x.drawImage(C, x, y, W, vh); B.has = [Math.ceil(x), Math.ceil(y + topH), Math.floor(x + W), Math.floor(y + topH + H)]; S.front = B; }   // (between the bars: under them a whole frame leaves people out)
+  let G = S.front, [x, y] = on(G);
+  if (x + W <= G.has[0] || x >= G.has[2] || y + vh <= G.has[1] || y >= G.has[3]) return false;
+  if (x < 0 || y < 0 || x + W > S.w || y + vh > S.h) {   // off the canvas: the picture moves over on it, to leave the most room ahead
+    const to = i => { const d = S.v[i] * 200, m = SCENE_PAD * 0.8 / ZOOM; return Math.round([camX, camY][i] + Math.max(-m, Math.min(m, d))); }, cx = to(0), cy = to(1);
+    const mx = px((G.cx - cx) * ZOOM), my = px((G.cy - cy) * ZOOM); G.x.save(); G.x.globalCompositeOperation = 'copy'; G.x.drawImage(G.c, mx, my, S.w, S.h); G.x.restore();
+    G.cx = cx; G.cy = cy; G.has = [Math.max(0, Math.ceil(G.has[0] + mx)), Math.max(0, Math.ceil(G.has[1] + my)), Math.min(S.w, Math.floor(G.has[2] + mx)), Math.min(S.h, Math.floor(G.has[3] + my))]; [x, y] = on(G); }
+  growScene(S, G, [x, y, x + W, y + vh]);
+  const left = SCENE_FRAME - (performance.now() - lastTime);   // (lastTime: when the frame began, js/init.js)
+  if (!S.run && left > 0) { const B = S.run = G === S.a ? S.b : S.a, to = i => Math.round([camX, camY][i] + S.v[i] * S.took); blank(B); B.cx = to(0); B.cy = to(1); B.work = 0; B.parts = null; B.end = false; B.gap = Infinity; }   // (for where the view is by the time it's made: its work, at the rate frames get through it)
+  const B = S.run;
+  if (B && !B.end && left > 0) { const w = B.work; if (sceneSlice(S, Math.max(2, left))) { B.end = true; B.has = [0, 0, S.w, S.h]; S.took += (B.work / S.rate - S.took) * 0.4; } if (dt > 0 && dt < 250) S.rate += (Math.min(1, (B.work - w) / dt) - S.rate) * 0.1; }
+  if (B && B.end) { const [bx, by] = on(B), gap = Math.max(0, -bx, -by, bx + W - S.w, by + vh - S.h);   // (done early, it waits for the view to come to it; passed by, it's dropped)
+    if (!gap) { S.front = B; S.run = null; } else if (gap >= B.gap) S.run = null; B.gap = gap; }
+  G = S.front; [x, y] = on(G); X.drawImage(G.c, -x, -y, S.w, S.h);
+  return true;
 }
 // A frame of the world, in parts (each `yield`: it may be left there and taken up in the next frame)
+// rings: the units' outlines are due; null: a strip of a scene (js/render.js sceneStrip) — a view inside another's frame, with lists of its own
 function* frameParts(rings = true){
+  const Q = rings === null ? _stripLists : _frameLists;
   // Tree-pool keys encode MAP — a different map size would silently alias
   // old records onto wrong tiles, so reset the pools on any size change.
   if (MAP !== _poolMapSize) { _treePool.clear(); _resPool.clear(); _gateProxyPool.clear(); _marketProxyPool.clear(); _farmProxyPool.clear(); _tcProxyPool.clear(); _poolMapSize = MAP; }
@@ -372,7 +401,7 @@ function* frameParts(rings = true){
   // arrays for every visible tree every frame was steady GC churn.
   // A tree sorts as two records: its trunk at its tile, its crown out to where its canopy reaches (a unit under it is
   // over the trunk, under the crown). Ore and bushes on visible tiles sort too (isSortedRes): a unit behind is behind.
-  let trees = _treesScratch; trees.length = 0;
+  let trees = Q.trees; trees.length = 0;
   // (each row only as far as the screen reaches, TREE_CULL past it: the box round its diamond is twice the size)
   const reachX = (W/2/ZOOM + TREE_CULL)/HALF_TW, reachY = H/2/ZOOM + TREE_CULL + (elevAny ? 200 : 0), midX = camDX()/HALF_TW, top = (camDY() - reachY)/HALF_TH, foot = (camDY() + reachY)/HALF_TH;
   for(let y=minY;y<=maxY;y++)for(let x=Math.max(minX, Math.floor(Math.max(midX - reachX + y, top - y))), x1=Math.min(maxX, Math.ceil(Math.min(midX + reachX + y, foot - y)));x<=x1;x++){
@@ -400,7 +429,7 @@ function* frameParts(rings = true){
   }
 
   yield;
-  let allDrawable = _drawableScratch; allDrawable.length = 0;
+  let allDrawable = Q.draw; allDrawable.length = 0;
   entities.forEach(en => {
     // Only draw visible entities (either player's team or visible in fog)
     let f;
@@ -569,12 +598,12 @@ function* frameParts(rings = true){
   });
 
   // a fallen barracks' yard spearmen (barracksCrew), fighting on and falling where it stood: drawn as units are
-  yardCrewsStep();
+  if (rings !== null) yardCrewsStep();
   for (const c of yardCrews.values()) if (c.fellAt != null) for (const f of c.figs) { const fy = fog[Math.floor(f.z)];
     if (!f.out && (window.fogDisabled || (fy && fy[Math.floor(f.x)] === 2))) allDrawable.push({ type: 'yardFig', crew: c, fig: f, team: c.team, x: f.x - 0.5, y: f.z - 0.5, sortVal: f.x + f.z - 1 + 0.25 }); }   // (x, y: the draw loop's fog test)
   for (const e of fallsStanding()) { e.sortVal = e.y + e.x + (e.h + e.w) / 2 - 1; allDrawable.push(e); }   // (destroyed, coming down)
   allDrawable.sort((a, b) => a.sortVal - b.sortVal);
-  wheatWalkersFrame(allDrawable);   // (who stands in the wheat: its stalks part round them, and come over their legs)
+  if (rings !== null) wheatWalkersFrame(allDrawable);   // (who stands in the wheat: its stalks part round them, and come over their legs)
 
   yield;
   // Building ground shadows, all in ONE union fill before any entity
@@ -595,8 +624,9 @@ function* frameParts(rings = true){
 
   if (typeof drawSeaRings === 'function') drawSeaRings();   // (the sea dragon's water landing: js/render-seadragon.js)
   drawSpells(true);
-  _silUnitScratch.length = 0; _silOccScratch.length = 0;
+  const silUnits = Q.units, silOccs = Q.occs; silUnits.length = silOccs.length = 0;
   for (const e of allDrawable) {
+    if (rings === null && stripMisses(e)) continue;
     yield;
     // Fog of War checks for entities
     let ex = Math.round(e.x), ey = Math.round(e.y);
@@ -632,32 +662,32 @@ function* frameParts(rings = true){
 
     if(e.type==='building'){
       drawBuilding(e);
-      _silOccScratch.push(e); // foundations occlude too — a near-built (opaque) building hides units; outline them
+      silOccs.push(e); // foundations occlude too — a near-built (opaque) building hides units; outline them
     }
-    else if(e.type==='gate_back'){ drawBuilding(e.entity, 'back'); _silOccScratch.push(e); }
-    else if(e.type==='gate_door'){ drawBuilding(e.entity, 'door'); _silOccScratch.push(e); }
-    else if(e.type==='gate_front'){ drawBuilding(e.entity, 'front'); _silOccScratch.push(e); }
-    else if(e.type==='tc_back'){ drawBuilding(e.entity, 'back'); _silOccScratch.push(e); }
+    else if(e.type==='gate_back'){ drawBuilding(e.entity, 'back'); silOccs.push(e); }
+    else if(e.type==='gate_door'){ drawBuilding(e.entity, 'door'); silOccs.push(e); }
+    else if(e.type==='gate_front'){ drawBuilding(e.entity, 'front'); silOccs.push(e); }
+    else if(e.type==='tc_back'){ drawBuilding(e.entity, 'back'); silOccs.push(e); }
     // Both parts cast silhouettes: a unit walking under the tent canopy is
     // genuinely hidden by it, so it should ghost through. The intersection is
     // exact (only roof-covered pixels), and the foreground punch-out keeps a
     // unit that poked out below the eave (drawn in front) from being tinted.
-    else if(e.type==='tc_front'){ drawBuilding(e.entity, 'front'); _silOccScratch.push(e); }
+    else if(e.type==='tc_front'){ drawBuilding(e.entity, 'front'); silOccs.push(e); }
     else if(e.type==='market_part'){
       drawBuilding(e.entity, e.part);
-      if(e.part!=='ground') _silOccScratch.push(e); // plaza ground sits in the -1000 band, never occludes
+      if(e.part!=='ground') silOccs.push(e); // plaza ground sits in the -1000 band, never occludes
     }
     else if(e.type==='farm_part') drawBuilding(e.entity, e.part); // flat — never occludes
     else if(e.type==='yardFig') drawYardSpear2D(e.crew, e.fig);
     else if(e.type==='corpse') drawCorpse(e);
     else if(e.type==='stuckArrow') drawStuckArrow(e);
-    else if(e.type==='tree'){ drawTreeEntity(e.x, e.y, e.part); _silOccScratch.push(e); } // trees occlude units too (AoE2)
+    else if(e.type==='tree'){ drawTreeEntity(e.x, e.y, e.part); silOccs.push(e); } // trees occlude units too (AoE2)
     else if(e.type==='res') drawTileResourceAt(e.x, e.y);
     else if(e.type==='trap') drawTrapAt(e.x, e.y);
     else {
       if (unitUnderFog(e)) continue;   // (drawn under the fog overlay: drawFoggedUnits)
       drawUnit(e); wheatOverUnit(e);
-      if(!e.garrisonedIn && e.utype!=='sheep_carcass') _silUnitScratch.push(e);
+      if(!e.garrisonedIn && e.utype!=='sheep_carcass') silUnits.push(e);
     }
   }
   yield;
@@ -665,7 +695,7 @@ function* frameParts(rings = true){
   // Behind-building team-color outlines, before drawOutlines so the selection
   // ring paints on top. Same active-ZOOM-transform requirement.
   // (window.__cleanFrame: no HUD cues — outlines, idle "?" — for a trailer capture)
-  if(!window.__cleanFrame) yield* drawBehindBuildingOutlines(_silUnitScratch, _silOccScratch, rings);
+  if(!window.__cleanFrame) yield* drawBehindBuildingOutlines(silUnits, silOccs, rings);
 
   yield;
   // Selection outlines (units + buildings), in their own pass after every
