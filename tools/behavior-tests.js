@@ -2950,6 +2950,10 @@ async function withPage(browser, port, entry, fn){
       for (let y = 10; y <= 30; y++) { const t = map[y][Math.round(v.x) + 2]; t.t = TERRAIN.WATER; markMapDirty(Math.round(v.x) + 2, y); }
       execCommand({ kind: 'steer', unitId: v.id, x: v.x + 3.4, y: v.y }, 0);
       T.ok('a blocked line walks the tiles instead', v.path.length === 0 || Number.isInteger(v.path[0].x));
+      // it makes way for nobody: a friend walking straight over its spot
+      clearUnitPath(v); v.x = 20; v.y = 30; w.x = 16; w.y = 30; selected = [w]; execUnitCommand({ tileX: 25, tileY: 30 });
+      for (let i = 0; i < T30(300); i++) update();
+      T.ok('it holds its spot as a friend walks through', v.x === 20 && v.y === 30 && w.x > 21);
       return T;
     })),
 

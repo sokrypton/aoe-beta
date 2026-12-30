@@ -1730,10 +1730,12 @@ function drawUnitShadow(e, sx, sy){
 // Walking THIS frame: a queued path, or the press-to-contact ring re-armed
 // on this exact tick (js/logic.js).
 function isUnitMoving(e){ return e.path.length>0 || e.pressWalk===tick; }
+// A steered worker with a full load: done, it stands and waits to be walked to a drop-off (its job still on it)
+const armsFull = e => e.possessed && e.carrying > 0 && e.carrying >= e.carryMax && !!(GATHER_TASKS[e.task] || (!e.task && e.target));
 // ---- What a unit is SEEN doing (both views; viewer-only) ----
 // Between one step, one foe or one job and the next the sim lets everything go for a tick or two: read raw, a unit flicked
 // out of what it was doing and back. So an act shows at once, and lingers this long (animTicks) after its last tick.
-const LINGER = { walk: 9, strike: 9, haul: 9, sail: 24, work: 15 }, lastShown = {}; for (const k in LINGER) lastShown[k] = new Map();
+const LINGER = { walk: 9, strike: 9, haul: 9, sail: 24, work: 15, hid: 15 }, lastShown = {}; for (const k in LINGER) lastShown[k] = new Map();
 // on: is it at it now? → what to show (v), what it last showed while that lingers, or null
 function showing(e, act, on, v = true){
   if (entitiesById.get(e.id) !== e) return on ? v : null;   // (a lab's figure, a boat's crew: as they are asked)
@@ -2401,7 +2403,7 @@ function villagerAction(e, stride, clk){
   let kind = 'idle';
   if (e.task === 'return' && e.carrying > 0) { opt.load = villagerLoad(e); return { kind: 'carry', t: 0.25, opt }; } // at the drop, the load still in hand till the throw
   // steered, arms full at its resource: done till the player banks it (updateGatherTask) — held up, no blows, no chips
-  if (e.possessed && e.carrying >= e.carryMax && (GATHER_TASKS[e.task] || (!e.task && e.target))) { opt.load = villagerLoad(e); return { kind: 'carry', t: 0.25, opt }; }
+  if (armsFull(e)) { opt.load = villagerLoad(e); return { kind: 'carry', t: 0.25, opt }; }
   if ((e.task || e.target) && atSite) {
     if (e.task === 'chop') { const felled = e.gatherX >= 0 && map[e.gatherY] && map[e.gatherY][e.gatherX].res <= 60; // a cut tree lies felled: split the trunk on the ground
       kind = felled ? 'split' : up('bow_saw') ? 'saw' : 'chop'; opt.up = { double: up('double_bit_axe') }; }

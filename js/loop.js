@@ -248,7 +248,7 @@ function makeWayFor(mover){
   // A stopped trade cart makes way for anyone — but not while it's trading at a Market.
   let pushable=s.utype==='sheep'||(s.utype==='villager'&&sameSide(s.team,mover.team))||
     (s.utype==='tradecart'&&!cartAtMarket(s));
-  if(!pushable||s.target)return;
+  if(!pushable||s.target||s.possessed)return;   // (a steered character goes only where its player walks it)
   // Never dodge a villager that's WORKING in place (farming/gathering/
   // building): walkable() lets traffic pass straight through it instead
   // (AoE2 farmers don't obstruct). Dodging it off its tile broke the work

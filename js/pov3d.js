@@ -278,6 +278,11 @@ if ( vShW.w > 0.5 ) {
         U.shc = !!(m && (m.isMeshLambertMaterial || m.isMeshPhongMaterial) && !m.transparent && m.depthWrite); if (U.shc && !U.run) o.layers.enable(moves ? SH_MOVE : SH_LAYER); } }   // (not a piece joined into its run: that casts for it)
     for (const c of o.children) if (c.matrixWorldAutoUpdate) placeAll(c, P.v, cast, moves, body);
   }
+  // Something of a standing thing's sets off, or comes to rest: on the move it casts with the movers, every frame (in the
+  // picture kept for what stands, it passed through its own old shadow and flickered)
+  function inMotion(o, on){
+    if (!!o.userData.moves === on) return; o.userData.moves = on; shHeld = null;
+    o.traverse(q => { q.layers.disable(SH_LAYER); q.layers.disable(SH_MOVE); delete q.userData.shc; }); }   // (placeAll sorts it afresh)
   // ---- How often: the same on every machine, busy or not ----
   // The view, where each thing is and the shadows of what moves: every frame. The shadows of what stands (its sway, a wall
   // going up): every SH_EVERY'th, or as the view leaves their picture. A pose: by how large it is in the picture (poseEvery).
@@ -2617,7 +2622,7 @@ if ( vShW.w > 0.5 ) {
     c.moveTo(16, 16 - r); c.lineTo(16 + q, 16 - q); c.lineTo(16 + r, 16); c.lineTo(16 + q, 16 + q);
     c.lineTo(16, 16 + r); c.lineTo(16 - q, 16 + q); c.lineTo(16 - r, 16); c.lineTo(16 - q, 16 - q); c.closePath(); c.fill(); c.stroke();
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    part('glint', new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.3, fog: false }), null);
+    part('glint', new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.3 }), null);
     // Contact shadows as the 2D art draws them: a flat, crisp-edged dark oval
     // on the ground under each tree, boulder, bush (shadow) and unit (shadowU,
     // refilled every frame).
@@ -2869,7 +2874,7 @@ if ( vShW.w > 0.5 ) {
   function animateFeatures(dt = 0){
     updatePopups(dt);
     wind.value = aTick;
-    updateTreeHits(); updateChips(dt); updateFlyers(dt); updateSheaves(dt); foamDraw();
+    updateTreeHits(); updateChips(dt); updateFlyers(dt); updateSheaves(dt); foamDraw(); worldParticles();
     // A cut tree goes down over its stump toward screen-right (treeFall: the 2D's own).
     const fallNow = tick + simFrac(), step = Math.max(0, Math.min(T30(20), fallNow - fallWas)); fallWas = fallNow;
     const T = feat.trunkF, CF = [feat.crownF0, feat.crownF1, feat.crownF2], SF = feat.shadowF;
@@ -4636,7 +4641,7 @@ if ( vShW.w > 0.5 ) {
       open(sc, cam){ scene = sc; camera = cam; initFeatures(); },
       // dt: the clock's step, in seconds of the art's (0: paused); at: the tile of a tree on stage, if one is
       frame(dt, at){
-        rTick = tick - 1 + simFrac(); aTick = rTick * 30 / TPS; wind.value = aTick;
+        rTick = tick - 1 + simFrac(); aTick = rTick * 30 / TPS; wind.value = aTick; advanceParticles(dt * TPS);
         bakesLeft = rigTemplateBudget = firstSamples = rigSampleUntil = Infinity; bldSpent = -Infinity;
         const seen = new Set();
         for (const e of entities) { if (e.type !== 'building' || e.hp <= 0) continue; seen.add(e.id); if (isWallBtype(e.btype) || isGateBtype(e.btype)) refreshWall(e); else refreshModel(e); if (isTowerBtype(e.btype)) towerLink(e); }
@@ -4645,14 +4650,14 @@ if ( vShW.w > 0.5 ) {
         for (const e of entities) if (isNavalUnit(e)) updateVillager3D(e, dt);
         for (const [id, v] of villagers) if (!entitiesById.has(id)) { dropVillager(v); villagers.delete(id); }
         if (at || feat.stump.n || feat.crown0.n || feat.crown1.n || feat.crown2.n) { camAt = eye = { x: at ? at.x : 0, y: at ? at.y : 0 }; viewReach(false); refreshFeatures(true); animateFeatures(dt); }
-        else { updateChips(dt); updateFlyers(dt); foamDraw(); }
+        else { updateChips(dt); updateFlyers(dt); foamDraw(); worldParticles(); }
         updateSeaRings();
       },
       objs: () => entities.map(e => solids.get(e.id) || villagers.get(e.id)).filter(r => r && r.obj).map(r => r.obj),
       fell: e => { bringDown(e); e.hp = 0; entities.splice(entities.indexOf(e), 1); entitiesById.delete(e.id); },
       // (all of it, now: the next stage's entities take the same ids)
       clear(){ dropFalls(); for (const M of [solids, towerLinks]) { for (const r of M.values()) dropSolid(r); M.clear(); } for (const M of [villagers, crewRigs]) { for (const v of M.values()) dropVillager(v); M.clear(); }
-        chips.length = smokes.length = puffs.length = 0; updateChips(0); updateFlyers(0); },
+        chips.length = smokes.length = puffs.length = particles.length = 0; updateChips(0); updateFlyers(0); worldParticles(); },
     },
     // A finished building exactly as the map draws it at full health (refreshModel: the model, its outline shells, baked).
     finished: (btype, age = 0) => { const g = new THREE.Group(); labBuilt(g, btype, age, {}); addHulls(g); bakeStill(g); return g; },
@@ -5785,7 +5790,7 @@ if ( vShW.w > 0.5 ) {
       for (const q of set0) { const on = p >= q.when - 1e-6;
         if (on && q.at == null) q.at = now; else if (!on) q.at = null;
         const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : q.prop && !q.low ? SITE_FALL_MS : SITE_DROP_MS)) : 0;
-        q.obj.visible = on; if (q.flat) continue;
+        q.obj.visible = on; if (q.flat) continue; inMotion(q.obj, on && (k < 1 || !!q.slide && p < q.slide[1]));
         if (q.slide) { q.obj.position.y = q.y0 + (q.top - q.base) * Math.min(1, Math.max(0, 1 - (p - q.slide[0]) / (q.slide[1] - q.slide[0]))); continue; }   // (a door let down in its doorway, as a gate's)
         if (!q.prop || q.low && !q.grow) { q.obj.position.y = q.y0 + (1 - k) * (1 - k) * 0.22; continue; }
         if (q.grow) { growPost(q.obj, k, q.y0, q.base); continue; }
@@ -5815,7 +5820,7 @@ if ( vShW.w > 0.5 ) {
     // the scaffold comes down as the roof goes on (the first piece crowning the walls), never through it
     const { sc, lifts, posts, off } = S, down = S.strike ? S.strike[1] : tops.length ? tops[0].when : set0.length ? 0.85 : 1;
     const set = p => { const y = H * rise(p); below.constant = y; setRing(y); setPieces(p); const now = artNow();
-      for (const q of lifts) { const on = q.when != null ? p >= q.when : y >= q.y; if (!on) q.at = null; else if (q.at == null) q.at = now; const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : SITE_DROP_MS)) : 0; q.obj.visible = on; if (q.grow) growPost(q.obj, k, 0, q.foot); else q.obj.position.y = (1 - k) * (1 - k) * 0.22;
+      for (const q of lifts) { const on = q.when != null ? p >= q.when : y >= q.y; if (!on) q.at = null; else if (q.at == null) q.at = now; const k = on ? Math.min(1, (now - q.at) / (q.grow ? SITE_GROW_MS : SITE_DROP_MS)) : 0; q.obj.visible = on; inMotion(q.obj, on && (k < 1 || !!S.strike && p > S.strike[0])); if (q.grow) growPost(q.obj, k, 0, q.foot); else q.obj.position.y = (1 - k) * (1 - k) * 0.22;
         if (S.strike && p > S.strike[0]) { const z = struckStage(q, H * (S.strike[1] - p) / (S.strike[1] - S.strike[0])); q.obj.visible = on && !!z; if (z && q.post) { const t = Math.max(0.02, z.k); q.obj.scale.y = t; q.obj.position.y = q.foot * (1 - t); } else if (z) q.obj.position.y += z.dy; } }
       if (sc.visible && p >= down && scene && p < 1) for (const [x, z] of posts) puffBurst(x + off[0], 0.04, z + off[1], 2); // (in the game: dust as it comes down)
       sc.visible = p < down; };
@@ -5871,7 +5876,7 @@ if ( vShW.w > 0.5 ) {
     };
     return { set: f => { target = Math.max(0, Math.min(1, f)); }, jump: f => { shown = last = target = f; st = site.damage(f); },
       collapse: () => { target = 0; rate = 1.4; for (let i = 0; i < 8; i++) dust(box.min.x + Math.random() * (box.max.x - box.min.x), 0.05, box.min.z + Math.random() * (box.max.z - box.min.z), 1.6); },
-      tick, get shown(){ return shown; } };
+      tick, get shown(){ return shown; }, get top(){ return st.top + (box.max.y - st.top) * (1 - st.roof); } };   // (top: how high it still stands — its ridge, down to its broken walls)
   }
   // Dev check: a model rendered from the exact iso angle beside its 2D art.
   window.__povIsoCheck = id => {
@@ -5927,7 +5932,7 @@ if ( vShW.w > 0.5 ) {
     d.collapse(); falling(g, d); return true;
   }
   // Coming down, it moves: its shadow goes with the movers', redrawn every frame (it sank through its own kept one, light and dark by turns)
-  function falling(g, d){ g.userData.moves = true; g.traverse(o => { o.layers.disable(SH_LAYER); delete o.userData.shc; o.userData.run = false; }); shHeld = null; falls.push({ g, d }); }
+  function falling(g, d){ g.traverse(o => { o.userData.run = false; }); inMotion(g, true); falls.push({ g, d }); }
   function dropFalls(){ for (const f of falls) dropSolid({ obj: f.g }); falls.length = 0; }
   function animateFalls(dt){
     for (let i = falls.length - 1; i >= 0; i--) if (falls[i].d.tick(dt)) { dropSolid({ obj: falls[i].g }); falls.splice(i, 1); }
@@ -6580,6 +6585,37 @@ if ( vShW.w > 0.5 ) {
     if (!foamN && !foamMesh) return;
     foamMesh = foamMesh || bitsMesh(unitSphere(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 1500, true);
     const n = foamN; foamN = 0; bitsDraw(foamMesh, n === foams.length ? foams : foams.slice(0, n));
+  }
+  // The game's own particles (core.js: blood, dust, sparks, fire, a stone's strike), as bits of the world: hidden by what
+  // stands before them, lost in the haze, smaller far off. Sizes and heights: the 2D's (drawParticles), art px → tiles.
+  const partBits = [], partSolids = [], partCols = new Map(); let partMesh = null, partBox = null, partN = 0, partM = 0;
+  const partCol = c => { let k = partCols.get(c); if (!k) { const m = /^rgba\((.+),([^,]+)\)$/.exec(c); partCols.set(c, k = { c: bitCol(m ? `rgb(${m[1]})` : c), a: m ? +m[2] : 1 }); } return k; };
+  const partSet = (b, x, y, z, sx, sy, sz, col, a, ry, spin) => { b.p.set(x, y, z); b.s.set(sx, sy, sz); b.col = col; b.a = a; b.rx = b.rz = spin; b.ry = ry; };
+  const partNew = () => ({ p: new THREE.Vector3(), s: new THREE.Vector3() });
+  const partBall = (x, y, z, r, col, a, h = r, w = r, ry = 0) => partSet(partBits[partN++] ||= partNew(), x, y, z, r, h, w, col, a, ry, 0);
+  const partSolid = (x, y, z, sx, sy, sz, col, spin) => partSet(partSolids[partM++] ||= partNew(), x, y, z, sx, sy, sz, col, 1, 0, spin);
+  function worldParticles(){
+    partN = partM = 0;
+    for (const p of particles) {
+      let x = p.x + 0.5, z = p.y + 0.5; if (!Number.isFinite(x + z) || !seenAt(x, z) || tooFar(x, z)) continue;
+      const u = Math.max(0, Math.min(1, p.life / p.maxLife)), r = p.size / PX, K = partCol(p.color); let y = Math.max(0.012, (p.z || 0) * 35 / HPX);
+      // (sprung inside a building: its smoke and fire come up over what still stands of it, the rest at its near side)
+      const b = buildingAtTile(Math.floor(x), Math.floor(z), q => q.complete && q.btype !== 'FARM' && !BLDGS[q.btype].walkable);
+      if (b) { const rec = solids.get(b.id);
+        if (p.type === 'fire' || p.type === 'smoke') y += Math.max(0, (rec && rec.dmg ? rec.dmg.top : 1) - 0.3);
+        else { const cx = camera.position.x - x || 1e-6, cz = camera.position.z - z || 1e-6;
+          const k = Math.min(((cx > 0 ? b.x + b.w : b.x) - x) / cx, ((cz > 0 ? b.y + b.h : b.y) - z) / cz) + 0.08 / Math.hypot(cx, cz); x += cx * k; z += cz * k; } }
+      if (p.type === 'fire') { const s = r * (0.3 + u * 0.9), c = partCol(u > 0.65 ? '#ffff80' : u > 0.35 ? '#ff9d21' : '#e02200').c; partBall(x, y, z, s * 2, c, 0.25 * u); partBall(x, y, z, s, c, u); }
+      else if (p.type === 'smoke') partBall(x, y, z, r * (2.5 - u * 1.5), partCol('#646464').c, 0.4 * u);
+      else if (p.type === 'ring') { const R = (6 + 30 * Math.sqrt(1 - u)) * r, w = (1.5 + 5 * u) / PX / 2;   // (a ring of flat dabs)
+        for (let i = 0; i < 20; i++) { const a = i * Math.PI / 10; partBall(x + Math.cos(a) * R, y, z + Math.sin(a) * R, w, K.c, 0.75 * u, 0.003, R * 0.18, -a); } }
+      else if (p.type === 'puff') partBall(x, y, z, r * (1 + 1.6 * Math.sqrt(1 - u)), K.c, 0.5 * Math.min(1, u * 1.6) * Math.min(1, (1 - u) * 8 + 0.3));
+      else if (p.type === 'chunk' || p.type === 'leaf') { const s = r * 1.7 * Math.min(1, p.life / 10), leaf = p.type === 'leaf'; partSolid(x, y, z, s, s * (leaf ? 0.14 : 0.8), s * (leaf ? 0.6 : 0.9), K.c, p.spin || 0); }
+      else partBall(x, y, z, r, K.c, K.a * u);
+    }
+    partBits.length = partN; partSolids.length = partM;
+    bitsDraw(partMesh = partMesh || bitsMesh(unitSphere(), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 1500, true), partBits);
+    bitsDraw(partBox = partBox || bitsMesh(unitBox, new THREE.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), 300), partSolids);
   }
   function boatCrew(v, e){
     const L = boatLook(e), K = BOAT_K, tt = aTick / 30 + (e.id || 0) * 0.71, bob = Math.round(0.8 * Math.sin(tt * 1.7) * 4) / 4, c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
@@ -7326,9 +7362,9 @@ if ( vShW.w > 0.5 ) {
     const shown = near.findIndex(n => n.off);   // (all in the picture have a model — one left out would blink as the order shifts; those beside it only fill up the rest)
     for (const { e, d2, off } of near.slice(0, !world ? MAX_UNITS : Math.max(MAX_UNITS_WORLD, Math.min(MAX_UNITS_SEEN, shown < 0 ? near.length : shown)))) {
       used.add(e.id); const su0 = SU.n;
-      // (posed on its turn, moved every frame — by how far its true spot has gone)
+      // (posed on its turn, moved every frame — by how far its true spot has gone; a boat every frame: its foam, crew and net are laid with it)
       const was = animals.get(e.id) || villagers.get(e.id), at = posOf(e);
-      const held = was && was.obj && was.obj.visible && was.hx !== undefined && e.id !== followId && !myTurn(e.id, poseEvery(at, off));
+      const held = was && was.obj && was.obj.visible && was.hx !== undefined && e.id !== followId && !isNavalUnit(e) && !myTurn(e.id, poseEvery(at, off));
       const dt = held ? 0 : dtF + ((was && was.skipped) || 0);
       if (held) { was.skipped = (was.skipped || 0) + dtF; was.obj.position.x += at[0] - was.hx; was.obj.position.z += at[1] - was.hz; }
       else if (was) { was.skipped = 0; was.blades = null; }
@@ -7426,7 +7462,7 @@ if ( vShW.w > 0.5 ) {
   const steerActive = () => steering && (held.size > 0 || Math.abs(joy.x) > 0.25 || Math.abs(joy.y) > 0.25 || (lastMove != null && performance.now() - lastMoveAt < 700));
   // Driven and free (no job, no target): it keeps facing the steering heading — stopped, or taking its last step
   // after the keys let go — not the way the tile path happened to zigzag (a diagonal walk steps off-axis)
-  const steeredFacing = e => steering && e.id === followId && !e.target && !e.task && (!isUnitMoving(e) || steerActive() || !e.path || e.path.length <= 2);
+  const steeredFacing = e => steering && e.id === followId && (!e.target && !e.task || armsFull(e)) && (!isUnitMoving(e) || steerActive() || !e.path || e.path.length <= 2);
   function setSteering(on){
     if (on === steering) return;
     steering = on;
@@ -7441,8 +7477,9 @@ if ( vShW.w > 0.5 ) {
     if (!e.possessed && performance.now() - lastPossessAt > 2000) possess(e.id, true);
     const fwd = (held.has('fwd') ? 1 : 0) - (held.has('back') ? 1 : 0) - joy.y;
     const turn = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0) + joy.x;
+    const now = performance.now(); if (Math.abs(turn) > 0.25) lookUntil = now + 2500;   // (turned by hand while it works: held, as a drag-look)
     yaw += Math.max(-1, Math.min(1, turn)) * 2.4 * dt;
-    const now = performance.now(), ux = Math.round(e.x), uy = Math.round(e.y);
+    const ux = Math.round(e.x), uy = Math.round(e.y);
     if (Math.abs(fwd) > 0.25) {
       if (now - lastMoveAt < 150) return;
       const k = fwd > 0 ? 1 : -1, cx = Math.cos(yaw) * k, cy = Math.sin(yaw) * k;
@@ -7465,7 +7502,7 @@ if ( vShW.w > 0.5 ) {
         const blk = unitBlock && tx >= 0 && ty >= 0 && tx < MAP && ty < MAP ? entitiesById.get(unitBlock[tx + ty * MAP]) : null;   // other units are passed through; the dragon's body isn't
         if ((tx === ux && ty === uy) || !walkable(tx, ty, e.id, true) || (blk && blk.utype === 'dragon')) continue;
         if (!lastMove || lastMove.x !== tx || lastMove.y !== ty || now - lastMoveAt > 600) {
-          submitCommand({ kind: 'command', unitIds: [e.id], tileX: tx, tileY: ty });
+          submitCommand({ kind: 'steer', unitId: e.id, x: tx, y: ty });   // (a walk, never an order: a farm's tile would set it to work)
           lastMove = { x: tx, y: ty }; lastMoveAt = now;
         }
         return;
@@ -7499,7 +7536,7 @@ if ( vShW.w > 0.5 ) {
     if (!(e.range > 0) && !isNavalUnit(e) && (isUnitMoving(e) || held.has('fwd') || held.has('back') || Math.abs(joy.y) > 0.25)) {   // (a boat never strikes)
       let tgt = null, td = Infinity;
       for (const t of entities) {
-        if (t.hp <= 0 || t.garrisonedIn || sameSide(t.team, e.team) || (t.type === 'unit' ? isHarmlessAnimal(t) || !unitVisible(t) || e.utype === 'ram' : !bldgVisible(t))) continue;
+        if (t.hp <= 0 || t.garrisonedIn || sameSide(t.team, e.team) || (t.type === 'unit' ? isHarmlessAnimal(t) || !unitVisible(t) || e.utype === 'ram' : isIndestructible(t) || !bldgVisible(t))) continue;
         let px = t.x, py = t.y;
         if (t.type === 'building') { px = Math.max(t.x - 0.5, Math.min(e.x, t.x + t.w - 0.5)); py = Math.max(t.y - 0.5, Math.min(e.y, t.y + t.h - 0.5)); } else if (t.type !== 'unit') continue;
         const dx = px - e.x, dy = py - e.y, d = Math.hypot(dx, dy);
@@ -7508,6 +7545,7 @@ if ( vShW.w > 0.5 ) {
       if (tgt) submitCommand({ kind: 'strike', unitId: e.id, targetId: tgt.id });
       return;
     }
+    const full = work && e.carrying > 0 && e.carrying >= e.carryMax;   // (no more to gather till it's banked: sent to, it only walked back)
     let best = null, bestD = Infinity;
     const offer = (x, y, r, cmd) => {
       const dx = x - e.x, dy = y - e.y, d = Math.hypot(dx, dy);
@@ -7517,17 +7555,17 @@ if ( vShW.w > 0.5 ) {
     for (const t of entities) {
       if (t.hp <= 0 || t.id === e.id || t.garrisonedIn) continue;
       if (t.type === 'unit') {
-        const food = vil && (t.utype === 'sheep' || t.utype === 'sheep_carcass');
+        const food = vil && (t.utype === 'sheep' || t.utype === 'sheep_carcass'); if (food && full) continue;
         if ((food || !sameSide(t.team, e.team)) && unitVisible(t))
           offer(t.x, t.y, reach + 1, { targetId: t.id, tileX: Math.round(t.x), tileY: Math.round(t.y) });
       } else if (t.type === 'building') {
         const c = centerOf(t), r = reach + Math.max(t.w, t.h) / 2, tile = { tileX: Math.floor(c.x), tileY: Math.floor(c.y) };
-        if (!sameSide(t.team, e.team) && bldgVisible(t)) offer(c.x - 0.5, c.y - 0.5, r, { targetId: t.id, ...tile });
-        else if (vil && (t.team === e.team ? !t.complete || t.hp < t.maxHp || t.btype === 'FARM' : t.btype === 'FARM' && farmOpenTo(t, e.team)))   // (a planted farm: anyone's)
+        if (!sameSide(t.team, e.team) && !isIndestructible(t) && bldgVisible(t)) offer(c.x - 0.5, c.y - 0.5, r, { targetId: t.id, ...tile });
+        else if (vil && (t.team === e.team && (!t.complete || t.hp < t.maxHp) || !full && t.btype === 'FARM' && (t.team === e.team || farmOpenTo(t, e.team))))   // (a planted farm: anyone's)
           offer(c.x - 0.5, c.y - 0.5, r, { buildTargetId: t.id, ...tile });
       }
     }
-    if (work) {   // (the resources it works: a villager's on the land, a fishing ship's schools — gatherTaskFor)
+    if (work && !full) {   // (the resources it works: a villager's on the land, a fishing ship's schools — gatherTaskFor)
       const R = Math.ceil(reach);
       for (let y = Math.round(e.y) - R; y <= Math.round(e.y) + R; y++) for (let x = Math.round(e.x) - R; x <= Math.round(e.x) + R; x++) {
         if (x < 0 || y < 0 || x >= MAP || y >= MAP || !fog[y][x]) continue;
@@ -7536,7 +7574,7 @@ if ( vShW.w > 0.5 ) {
       }
     }
     if (best) submitCommand({ kind: 'command', unitIds: [e.id], ...best });
-    else if (typeof showMsg === 'function') showMsg('Nothing to do here');
+    else if (typeof showMsg === 'function') showMsg(full ? 'Arms full: walk to a drop-off and press Space' : 'Nothing to do here');
     lastMove = null;
   }
 
@@ -7670,6 +7708,7 @@ if ( vShW.w > 0.5 ) {
     for (const [x, y] of VIEW_CORNERS) { v.set(x, y, 0.5).unproject(camera).sub(p); const h = Math.hypot(v.x, v.z) || 1e-6, t = Math.min(v.y < -1e-4 ? -p.y / v.y : 1e6, (LAND_MAX + oDist) / h);
       const gx = p.x + v.x * t, gz = p.z + v.z * t; L.x0 = Math.min(L.x0, gx); L.x1 = Math.max(L.x1, gx); L.y0 = Math.min(L.y0, gz); L.y1 = Math.max(L.y1, gz); }
   }
+  const YAW_K = 9; let yawV = 0;   // (how briskly the view follows its unit round, 1/s, and how fast it is turning)
   let _vr = null; const VIEW_CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
   function updateCamera(e){
     if (zoomBy !== 1) applyZoom();
@@ -7684,7 +7723,9 @@ if ( vShW.w > 0.5 ) {
     eye.x += (tx - eye.x) * k; eye.y += (ty - eye.y) * k;
     // (a fishing ship at its school: its fisherman's eyes turn to the net, not along the boat lying broadside)
     const boatHaul = e && isNavalUnit(e) && boatLook(e).fishing; const boatRow = e && e.utype === 'fishingship' && boatLook(e).rows;
-    if (e && !steerActive() && !steeredFacing(e) && performance.now() > lookUntil) { let dy = (boatHaul ? Math.atan2(e.gatherY - e.y, e.gatherX - e.x) : worldFacing(e)) - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw += dy * 0.12; } // riding along: turn with the unit
+    if (e && !steerActive() && !steeredFacing(e) && performance.now() > lookUntil) { let dy = (boatHaul ? Math.atan2(e.gatherY - e.y, e.gatherX - e.x) : worldFacing(e)) - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      // (a spring just stiff enough not to swing past, timed by the clock: the view gathers speed into a turn and eases out of it)
+      const v = (yawV - YAW_K * dy) * camDt, d = Math.exp(-YAW_K * camDt); yaw += dy + (v - dy) * d; yawV = (yawV - YAW_K * v) * d; } else yawV = 0; // riding along: turn with the unit
     const cx = Math.cos(yaw), cy = Math.sin(yaw);
     let far = RANGE + 6;
     if (mode === 'orbit' || !e) {
@@ -7785,10 +7826,10 @@ if ( vShW.w > 0.5 ) {
     clouds.position.set(camera.position.x, 0, camera.position.z); clouds.rotation.y = aTick * 0.00004; skyDome.position.copy(camera.position);
     animateModels(fxDt); mark('models');
     updateUnits(); for (const m of [villagers, animals, corpseModels]) for (const r of m.values()) standUpright(r.obj); mark('units');
-    updateXray(); updateSelection();
+    cullRigs(); updateXray(); updateSelection();   // (culled first: a rig taken up again still wears its last wearing's visibility)
     if (world) updateGhost(); mark('fx');
     const t1 = performance.now();
-    cullRigs(); const left = notReady;
+    const left = notReady;
     // (drawn from the camera raised over the hills — camLift; back to the flat frame for everything else)
     sendPoses(); movers.length = 0; placeAll(scene); scene.matrixWorldAutoUpdate = false; mark('place');
     castShadows(); mark('shadow');
@@ -8047,7 +8088,7 @@ if ( vShW.w > 0.5 ) {
 
   // ---- The world view's 2D overlay: the map's own UI marks, drawn over the 3D ----
   // A transparent canvas over the 3D one. Each frame: the 2D map's order overlays
-  // and particles (render.js drawOrderOverlays / drawParticles — the SAME code, its
+  // (render.js drawOrderOverlays — the SAME code, its
   // mapToScreen projecting through the 3D camera for the call), then the unit and
   // building marks the 2D painters carry (HP bars when damaged, cyan while building;
   // train/research progress; garrison counts; the idle villager's "?"), at the 2D sizes.
@@ -8103,6 +8144,8 @@ if ( vShW.w > 0.5 ) {
         M.m.setMatrixAt(i, _m.compose(_p.set(x, y + bob, z), _q.setFromAxisAngle(_s.set(0, 1, 0), Math.atan2(cp.x - x, cp.z - z)), _s.set(sz, sz, sz))); }
       M.m.count = M.h.count = n; sendInst(M.m, n); }
   }
+  // (at a unit's side or through its eyes: past where the haze has closed — nothing there to mark)
+  const HIDDEN = { sx: -9999, sy: -9999, behind: true }, tooFar = (x, z) => mode !== 'orbit' && !!scene.fog && Math.hypot(x - camera.position.x, z - camera.position.z) > scene.fog.far;
   function drawOverlay(){
     ensureOverlay(); _v3 = _v3 || new THREE.Vector3();
     const w = ovW = ov.clientWidth, h = ovH = ov.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -8114,9 +8157,8 @@ if ( vShW.w > 0.5 ) {
       mapToScreen = (x, y) => { const p = ovProj(x, 0, y); return p.behind ? { sx: -9999, sy: -9999 } : p; };
       worldSegmentScreen = ovSegment;
       window.__pick3D = hoverXY && (window.settingGuard || window.settingRally || window.settingTrap) ? pick(hoverXY.x, hoverXY.y) : null;          // the flag ghost reads the hovered tile (screenToTile)
-      const V = { lit: 0.55, foot: drawnAt, P: (x, y, h) => ovProj(x, h * SPELL_TILE, y) }; drawSpells(true, V); drawSpells(false, V);
-      if (P3) drawSwooshes({ shot: P3, ahead: Math.min(1, (performance.now() - arrowT0) / (1000 / TPS)) * PROJECTILE_TILES_PER_TICK, P: (x, y, h) => ovProj(x + 0.5, h / HPX, y + 0.5) });
-      drawParticles();
+      const V = { lit: 0.55, foot: drawnAt, P: (x, y, h) => tooFar(x, y) ? HIDDEN : ovProj(x, h * SPELL_TILE, y) }; drawSpells(true, V); drawSpells(false, V);
+      if (P3) drawSwooshes({ shot: P3, ahead: Math.min(1, (performance.now() - arrowT0) / (1000 / TPS)) * PROJECTILE_TILES_PER_TICK, P: (x, y, h) => tooFar(x, y) ? HIDDEN : ovProj(x + 0.5, h / HPX, y + 0.5) });
       drawOrderOverlays();
       // a loaded ram flies its team flag + rider count (own team), as the 2D painter
       for (const u of entities) {
@@ -8137,7 +8179,7 @@ if ( vShW.w > 0.5 ) {
       if (world && !drawnUnits.has(u.id)) continue;                              // (no bar floating where no model is drawn)
       const idle = showsIdle(u);   // (a crewed fishing ship's too: its villager idle aboard)
       if (u.hp >= u.maxHp && !idle && !(u.castT > 0)) continue;
-      const [x, z] = drawnAt(u); if (!inLand(x, z)) continue;
+      const [x, z] = drawnAt(u); if (!inLand(x, z) || tooFar(x, z)) continue;
       const top = ovProj(x, (PICK_H[u.utype] || 0.32) * 2 + 0.06, z); if (top.behind) continue;
       if (u.hp < u.maxHp) { const sx = top.sx, y = top.sy - 8;
         ovx.fillStyle = '#000000'; ovx.fillRect(sx - 9, y, 18, 5); ovx.fillStyle = '#300'; ovx.fillRect(sx - 8, y + 1, 16, 3);
@@ -8149,7 +8191,7 @@ if ( vShW.w > 0.5 ) {
     _hb = _hb || new THREE.Box3();
     for (const [id, rec] of solids) {
       const e = entitiesById.get(id); if (!e || e.type !== 'building' || e.hp <= 0 || !rec.obj || !rec.obj.visible) continue;
-      const f = buildingFogLevel(e); if (!(f === 2 || sameSide(e.team, myTeam))) continue;
+      const f = buildingFogLevel(e); if (!(f === 2 || sameSide(e.team, myTeam)) || tooFar(e.x + e.w / 2, e.y + e.h / 2)) continue;
       const hurt = e.hp < e.maxHp, busy = (e.queue && e.queue.length) || e.research, garr = e.team === myTeam && e.garrison && e.garrison.length;
       // a locked gate's padlock over its door, as the 2D (only in view: a lock state never shows through the shroud)
       if (e.locked && f === 2 && isGateBtype(e.btype)) { const c = centerOf(e); marks.lock.push([c.x, 16 / HPX + 0.12, c.y, 0.34, id]); }
@@ -8247,7 +8289,7 @@ if ( vShW.w > 0.5 ) {
         if (u.type !== 'unit' || u.hp <= 0 || u.garrisonedIn || (u.id === followId && mode === 'eye')) continue;
         const v = villagers.get(u.id) || animals.get(u.id); if (!v || !v.obj || !v.obj.visible) continue;
         if (!inView(v.x, v.z)) continue;
-        if (v.hid === undefined || myTurn(u.id, 4)) v.hid = hidden(v); if (!v.hid) continue;   // (out of the picture: no twin to draw — they were never culled, a second copy of every hidden unit in range)
+        if (v.hid === undefined || myTurn(u.id, 4)) v.hid = !!showing(u, 'hid', hidden(v)); if (!v.hid) continue;   // (out of the picture: no twin to draw — they were never culled, a second copy of every hidden unit in range)
         v.obj.traverse(o => { if (o.isGroup) o.renderOrder = 10; });                              // the unit draws after its x-ray
         v.obj.updateWorldMatrix(true, true);
         v.obj.traverseVisible(o => {
