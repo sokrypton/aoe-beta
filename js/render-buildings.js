@@ -2116,26 +2116,27 @@ function wheatSprite(n, fseed, darken, sc){
     x.fillStyle = gold(WHEAT_GOLD.ear[s.tone]); x.beginPath(); x.ellipse(px + s.tx + Math.sin(a) * E1 * 0.8, py - s.h - Math.cos(a) * E1 * 0.8, E0, E1, a, 0, Math.PI * 2); x.fill(); }
   _wheatSprites.set(k, c); return c;
 }
-// Who stands among a farm's wheat this frame (render.js, before drawing): their feet, by farm — the stalks part round them
-const _wheatWalkers = new Map(), _farmWheatAt = new WeakMap(); let _wheatFrame = 0;
+// Who stands among a farm's wheat (render.js, before drawing): walkers, their feet by farm — the stalks part round them —
+// and where each farm was drawn. Places on the picture being drawn: a strip drawn meanwhile has its own (sceneStrip)
+let _wheat = { walkers: new Map(), at: new Map() };
 // the farms whose sheaves might stand about a foot: its tile's, and the ones beside it (sheaves reach a tile edge)
 function farmsAboutFoot(f, out){ const rx = Math.round(f.wx), ry = Math.round(f.wy); out.length = 0;
   for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1], [1, 1]]) { const fm = buildingAtTile(rx + dx, ry + dy, b => b.btype === 'FARM'); if (fm && !out.includes(fm)) out.push(fm); } return out; }
 function wheatWalkersFrame(list){
-  _wheatWalkers.clear(); _wheatFrame++; const near = [];
+  const walkers = new Map(), near = []; _wheat = { walkers, at: new Map() };
   for (const e of list) { if (e.type !== 'unit' || e.garrisonedIn || e.hp <= 0 || dragonAloft(e)) continue;
-    const f = unitFootScreen(e); for (const fm of farmsAboutFoot(f, near)) { let a = _wheatWalkers.get(fm); if (!a) _wheatWalkers.set(fm, a = []); a.push(f); } }
+    const f = unitFootScreen(e); for (const fm of farmsAboutFoot(f, near)) { let a = walkers.get(fm); if (!a) walkers.set(fm, a = []); a.push(f); } }
 }
 // After a unit is drawn: the sheaves standing just in front of its feet, again, over its legs (as it wades through)
 function wheatOverUnit(e){
-  if (window._maskDraw || !_wheatWalkers.size) return;
+  if (window._maskDraw || !_wheat.walkers.size) return;
   const f = unitFootScreen(e), near = farmsAboutFoot(f, []);
-  for (const fm of near) { const at = _farmWheatAt.get(fm); if (at && at.frame === _wheatFrame) drawFarmWheat(fm, at.sx, at.sy, at.darken, f); }
+  for (const fm of near) { const at = _wheat.at.get(fm); if (at) drawFarmWheat(fm, at.sx, at.sy, at.darken, f); }
 }
 function drawFarmWheat(e, sx, sy, darken, over){
   const L = _farmWheat.get(e); if (!L || !L.length) return;
-  if (!over) _farmWheatAt.set(e, { sx, sy, darken, frame: _wheatFrame });
-  const walkers = _wheatWalkers.get(e), R = 14.5;   // (R: 0.32 tile, the 3D's push reach, in px with the iso squash undone)
+  if (!over) _wheat.at.set(e, { sx, sy, darken });
+  const walkers = _wheat.walkers.get(e), R = 14.5;   // (R: 0.32 tile, the 3D's push reach, in px with the iso squash undone)
   const sc = Math.ceil(ZOOM * (window.devicePixelRatio || 1)); if (sc !== _wheatSc) { _wheatSprites.clear(); _wheatSc = sc; }
   const M = X.getTransform(), fseed = e.x * 7 + e.y * 13, N = FARM_CROP_ROWS.length * FARM_CROP_COLS, sp = farmSprout(e), at = animTick, w = e.w || 2, h = e.h || 2;
   for (const q of L) {

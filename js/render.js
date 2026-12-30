@@ -292,11 +292,12 @@ function sceneSlice(S, ms){
 }
 // A strip of picture B (px in it), drawn as the whole of it would have been: at the very same place on the grid
 function sceneStrip(S, B, l, t, r, b){
-  l = Math.floor(l); t = Math.floor(t); let w = Math.ceil(r) - l, h = Math.ceil(b) - t; w += (S.w - w) & 1; h += (S.h - h) & 1;
+  const X0 = Math.floor(l * dpr) / dpr, Y0 = Math.floor(t * dpr) / dpr, X1 = Math.ceil(r * dpr) / dpr, Y1 = Math.ceil(b * dpr) / dpr, wheat = _wheat;   // (to whole pixels of the screen: a half one leaves a seam)
+  l = Math.floor(X0); t = Math.floor(Y0); let w = Math.ceil(X1) - l, h = Math.ceil(Y1) - t; w += (S.w - w) & 1; h += (S.h - h) & 1;
   const at = (len, l, n) => { const mid = Math.round(len / 2), m = Math.round(n / 2), k = Math.round((l + m - mid) / ZOOM); return { cam: k + (n / 2 - m) - (len / 2 - mid), slip: mid - l - m + k * ZOOM }; }, u = at(S.w, l, w), v = at(S.h, t, h);
-  B.x.save(); B.x.beginPath(); B.x.rect(l, t, w, h); B.x.clip(); B.x.translate(l + u.slip, t + v.slip);
+  B.x.save(); B.x.beginPath(); B.x.rect(X0, Y0, X1 - X0, Y1 - Y0); B.x.clip(); B.x.translate(l + u.slip, t + v.slip);
   drawAs(B.x, w, h, B.cx + u.cam, B.cy + v.cam, () => { poseCoarse = true; poseBuildBudget = 0; stillBudget = 10; for (const _ of frameParts(null)); });
-  B.x.restore();
+  B.x.restore(); _wheat = wheat;
 }
 // Make the picture cover `need` (px on it: [left, top, right, bottom]) → whether anything had to be drawn
 function growScene(S, B, need){
@@ -315,20 +316,20 @@ function slideScene(now){
   let S = _scene;
   if (!S) { const mk = () => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d', { alpha: false }) }; }; S = _scene = { a: mk(), b: mk(), took: 80, rate: 0.4, v: [0, 0] }; }
   if (S.key !== key || S.map !== map) { S.key = key; S.map = map; S.front = S.run = null; S.w = W + 2 * SCENE_PAD; S.h = vh + 2 * SCENE_PAD; S.top = px(S.h / 2 - H / 2 - topH); }
-  const cw = Math.round(S.w * dpr), ch = Math.round(S.h * dpr), blank = B => { if (B.c.width !== cw || B.c.height !== ch) { B.c.width = cw; B.c.height = ch; } else B.x.reset(); B.x.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  const cw = Math.round(S.w * dpr), ch = Math.round(S.h * dpr), pw = cw / dpr, ph = ch / dpr, blank = B => { if (B.c.width !== cw || B.c.height !== ch) { B.c.width = cw; B.c.height = ch; } else B.x.reset(); B.x.setTransform(dpr, 0, 0, dpr, 0, 0); };
   // where the screen lies on picture B: its left, top (the picture's middle is what the camera looks at, the screen's lies between the bars)
-  const on = B => [SCENE_PAD - px((B.cx - camX) * ZOOM), S.top - px((B.cy - camY) * ZOOM)];
+  const on = B => [px(SCENE_PAD) - px((B.cx - camX) * ZOOM), S.top - px((B.cy - camY) * ZOOM)];
   // (the view's speed, px a ms, evened out over a few frames: timed by the frames' own clock, js/init.js; a leap is no speed)
   const dt = lastTime - S.at; S.v = [camX - S.x, camY - S.y].map((d, i) => dt > 0 && dt < 250 && Math.abs(d) * ZOOM < W / 2 ? (S.v[i] * d > 0 ? 0.3 : 0.6) * (d / dt - S.v[i]) + S.v[i] : 0); S.at = lastTime; S.x = camX; S.y = camY;
   if (!S.front) {   // (the first: what the screen shows now)
     const L = _shown; if (!L || L.box || L.key !== key || L.map !== map) return false;
-    const B = S.a; blank(B); B.cx = L.x; B.cy = L.y; const x = SCENE_PAD + L.slip.x, y = S.top + L.slip.y;
+    const B = S.a; blank(B); B.cx = L.x; B.cy = L.y; const x = px(SCENE_PAD) + L.slip.x, y = S.top + L.slip.y;
     B.x.drawImage(C, x, y, W, vh); B.has = [Math.ceil(x), Math.ceil(y + topH), Math.floor(x + W), Math.floor(y + topH + H)]; S.front = B; }   // (between the bars: under them a whole frame leaves people out)
   let G = S.front, [x, y] = on(G);
   if (x + W <= G.has[0] || x >= G.has[2] || y + vh <= G.has[1] || y >= G.has[3]) return false;
   if (x < 0 || y < 0 || x + W > S.w || y + vh > S.h) {   // off the canvas: the picture moves over on it, to leave the most room ahead
     const to = i => { const d = S.v[i] * 200, m = SCENE_PAD * 0.8 / ZOOM; return Math.round([camX, camY][i] + Math.max(-m, Math.min(m, d))); }, cx = to(0), cy = to(1);
-    const mx = px((G.cx - cx) * ZOOM), my = px((G.cy - cy) * ZOOM); G.x.save(); G.x.globalCompositeOperation = 'copy'; G.x.drawImage(G.c, mx, my, S.w, S.h); G.x.restore();
+    const mx = px((G.cx - cx) * ZOOM), my = px((G.cy - cy) * ZOOM); G.x.save(); G.x.globalCompositeOperation = 'copy'; G.x.drawImage(G.c, mx, my, pw, ph); G.x.restore();
     G.cx = cx; G.cy = cy; G.has = [Math.max(0, Math.ceil(G.has[0] + mx)), Math.max(0, Math.ceil(G.has[1] + my)), Math.min(S.w, Math.floor(G.has[2] + mx)), Math.min(S.h, Math.floor(G.has[3] + my))]; [x, y] = on(G); }
   growScene(S, G, [x, y, x + W, y + vh]);
   const left = SCENE_FRAME - (performance.now() - lastTime);   // (lastTime: when the frame began, js/init.js)
@@ -337,7 +338,7 @@ function slideScene(now){
   if (B && !B.end && left > 0) { const w = B.work; if (sceneSlice(S, Math.max(2, left))) { B.end = true; B.has = [0, 0, S.w, S.h]; S.took += (B.work / S.rate - S.took) * 0.4; } if (dt > 0 && dt < 250) S.rate += (Math.min(1, (B.work - w) / dt) - S.rate) * 0.1; }
   if (B && B.end) { const [bx, by] = on(B), gap = Math.max(0, -bx, -by, bx + W - S.w, by + vh - S.h);   // (done early, it waits for the view to come to it; passed by, it's dropped)
     if (!gap) { S.front = B; S.run = null; } else if (gap >= B.gap) S.run = null; B.gap = gap; }
-  G = S.front; [x, y] = on(G); X.drawImage(G.c, -x, -y, S.w, S.h);
+  G = S.front; [x, y] = on(G); X.drawImage(G.c, -x, -y, pw, ph);   // (pixel for pixel: S.w × dpr need not be whole)
   return true;
 }
 // A frame of the world, in parts (each `yield`: it may be left there and taken up in the next frame)
@@ -603,7 +604,7 @@ function* frameParts(rings = true){
     if (!f.out && (window.fogDisabled || (fy && fy[Math.floor(f.x)] === 2))) allDrawable.push({ type: 'yardFig', crew: c, fig: f, team: c.team, x: f.x - 0.5, y: f.z - 0.5, sortVal: f.x + f.z - 1 + 0.25 }); }   // (x, y: the draw loop's fog test)
   for (const e of fallsStanding()) { e.sortVal = e.y + e.x + (e.h + e.w) / 2 - 1; allDrawable.push(e); }   // (destroyed, coming down)
   allDrawable.sort((a, b) => a.sortVal - b.sortVal);
-  if (rings !== null) wheatWalkersFrame(allDrawable);   // (who stands in the wheat: its stalks part round them, and come over their legs)
+  wheatWalkersFrame(allDrawable);   // (who stands in the wheat: its stalks part round them, and come over their legs)
 
   yield;
   // Building ground shadows, all in ONE union fill before any entity

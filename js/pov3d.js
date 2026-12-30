@@ -7005,6 +7005,8 @@ if ( vShW.w > 0.5 ) {
     // step of the same pose that is, not the last pose (walking on without the plow)
     let sa = s0;   // (the step A is: its template is made from that step's frame — a pose's parts can come and go
     // between steps (a forager's berry), and a template from another step would put every bone on the wrong part)
+    // (at the pose already: held a moment where it is — the nearest step may be one it has played, and it would jerk back)
+    if (!A && v.rig && v.poseOf === base && (v.poseHeld = (v.poseHeld || 0) + 1) < 8) return true;
     if (!A) for (let d = 1; d <= steps >> 1 && !A; d++) { const p = (s0 + d) % steps, q = (s0 - d + steps) % steps;
       A = rigSamples.get(base + '@' + p); if (A) sa = p; else { A = rigSamples.get(base + '@' + q); if (A) sa = q; } }
     if (A && !Bs) Bs = A;
@@ -7016,6 +7018,7 @@ if ( vShW.w > 0.5 ) {
     else v.low = false;
     const T = (v.low && rigTemplateFor(base, A.sig, kind, sa / steps, female, opt, true)) || rigTemplateFor(base, A.sig, kind, sa / steps, female, opt); // (the light one not built yet: the full one)
     if (!T) return !!v.rig;
+    v.poseOf = base; v.poseHeld = 0;
     if (!v.rig || v.rig.T !== T || v.rig.tc !== tc) {
       // an action whose parts come and go (an arrow drawn, a tool fetched) flips between templates: each unit keeps the
       // few it has used and swaps, never rebuilding (a rebuild is new meshes, bones and x-ray twins — a crowd's worth a frame)
