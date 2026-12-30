@@ -5915,7 +5915,7 @@ if ( vShW.w > 0.5 ) {
     // spearmen stay, fighting on: barracksCrew)
     if (rec && (e.btype === 'WALL' || e.btype === 'GATE')) {   // (what still stands of its logs goes down into the ground)
       const g = new THREE.Group(), c = centerOf(e); solids.delete(e.id); rec.run = null; rec.obj.traverse(o => o.layers.set(0)); rec.obj.userData.bid = null; g.add(rec.obj); scene.add(g); let t = 0;
-      falls.push({ g, d: { tick: dt => { if (!t) puffBurst(c.x, 0.1, c.y, 6); t += dt / 0.45; g.scale.y = Math.max(0.01, 1 - t * t); return t >= 1; } } }); return true; }
+      falling(g, { tick: dt => { if (!t) puffBurst(c.x, 0.1, c.y, 6); t += dt / 0.45; g.scale.y = Math.max(0.01, 1 - t * t); return t >= 1; } }); return true; }
     if (rec && rec.dmg) { solids.delete(e.id); g = rec.obj; d = rec.dmg; g.userData.bid = null;
       for (const t of (rec.roof || []).concat(rec.yard || [])) dropVillager(t); rec.roof = rec.yard = null; }
     else if (!isWallBtype(e.btype) && !isGateBtype(e.btype)) { if (!MODELS[e.btype]) return false;   // (its damaged look: a copy, as a standing one's)
@@ -5924,8 +5924,10 @@ if ( vShW.w > 0.5 ) {
     else { g = new THREE.Group(); const snap = { ...e, hp: 1, complete: true, openTop: true };
       try { g.add(wallModel(snap, Object.assign([], { pale: snap.btype === 'WALL' && [[0, 0, true]] })).obj); } catch (err) { return false; }
       addHulls(g); scene.add(g); d = buildingDamage(g, e.x, e.y, w, h); }
-    d.collapse(); falls.push({ g, d }); return true;
+    d.collapse(); falling(g, d); return true;
   }
+  // Coming down, it moves: its shadow goes with the movers', redrawn every frame (it sank through its own kept one, light and dark by turns)
+  function falling(g, d){ g.userData.moves = true; g.traverse(o => { o.layers.disable(SH_LAYER); delete o.userData.shc; o.userData.run = false; }); shHeld = null; falls.push({ g, d }); }
   function dropFalls(){ for (const f of falls) dropSolid({ obj: f.g }); falls.length = 0; }
   function animateFalls(dt){
     for (let i = falls.length - 1; i >= 0; i--) if (falls[i].d.tick(dt)) { dropSolid({ obj: falls[i].g }); falls.splice(i, 1); }
@@ -6038,9 +6040,9 @@ if ( vShW.w > 0.5 ) {
     // a farm: its wheat's shaders, as a site and standing (each its own program) — the first is sown mid-game
     const fk = ((teamAge && teamAge[myTeam]) || 0) + ':FARM';
     if (!warmedKinds.has(fk)) { warmedKinds.add(fk); for (const whole of [false, true]) warmQueue.push({ btype: 'FARM', hurt: false, whole, team: myTeam, age: (teamAge && teamAge[myTeam]) || 0 }); }
-    // walls: standing on the slope (not levelled), their site and damage have programs of their own, the stone its own pattern
-    const wk = ((teamAge && teamAge[myTeam]) || 0) + ':WALL';
-    if (!warmedKinds.has(wk)) { warmedKinds.add(wk); for (const btype of ['WALL', 'SWALL']) for (const hurt of [false, true]) warmQueue.push({ btype, hurt, team: myTeam, age: (teamAge && teamAge[myTeam]) || 0 }); }
+    // walls and gates: standing on the slope (not levelled), their site and damage have programs of their own, the stone its own pattern
+    for (let t = 0; t < NUM_TEAMS; t++) { const age = (teamAge && teamAge[t]) || 0; if (warmedKinds.has(age + ':WALL')) continue;
+      warmedKinds.add(age + ':WALL'); for (const btype of ['WALL', 'SWALL', 'GATE', 'SGATE']) for (const hurt of [false, true]) warmQueue.push({ btype, hurt, team: t, age }); }
   }
   // Compile what g will draw with, off the frame (parallel where the GPU can): its materials fog-patched first, as they
   // will be at their first draw (fowPatch, on render) — compiled unpatched, the warm-up made programs nothing uses.
@@ -6051,7 +6053,7 @@ if ( vShW.w > 0.5 ) {
   function warmRender(g){
     warmRT = warmRT || asScreen(new THREE.WebGLRenderTarget(1, 1)); const cull = [];
     g.traverse(o => { if (o.frustumCulled) { cull.push(o); o.frustumCulled = false; } });
-    scene.add(g); const rt = renderer.getRenderTarget(), left = notReady, hid = scene.children.filter(c => c !== g && c.visible && !c.isLight); for (const c of hid) c.visible = false;   // (it alone)
+    scene.add(g); placeAll(g); movers.length = 0; const rt = renderer.getRenderTarget(), left = notReady, hid = scene.children.filter(c => c !== g && c.visible && !c.isLight); for (const c of hid) c.visible = false;   // (it alone)
     try { renderer.setRenderTarget(warmRT); renderer.render(scene, camera); return notReady === left; } finally { renderer.setRenderTarget(rt); scene.remove(g); for (const c of hid) c.visible = true; for (const o of cull) o.frustumCulled = true; }
   }
   function warmCompile(g){
@@ -6070,9 +6072,9 @@ if ( vShW.w > 0.5 ) {
     let wtp = null;
     const e = { id: -9, warm: true, type: 'building', btype, x: 2, y: 2, w: b.w, h: b.h, team: q.team, complete: hurt || !!q.whole, hp: b.hp * 0.4, maxHp: b.hp, buildProgress: 0, buildTime: 200, gateProgress: 0, queue: [], garrison: [] };
     try { let g, rec;
-      if (isWallBtype(btype)) { const n = { ...e, id: -10, x: e.x + 1 };
-        g = wallModel(e, wallArms(e, (x, y) => y !== e.y ? null : x === e.x ? e : x === n.x ? n : null, () => false)).obj; g.userData.levelAs = e; rec = { obj: g };
-        if (hurt) rec.dmg = buildingDamage(g, e.x, e.y, 1, 1); else rec.site = constructionSite(g, e.x, e.y, 1, 1, false);
+      if (isWallBtype(btype) || isGateBtype(btype)) { const n = isWallBtype(btype) && { ...e, id: -10, x: e.x + 1 };
+        g = wallModel(e, wallArms(e, (x, y) => y !== e.y ? null : x === e.x ? e : n && x === n.x ? n : null, () => false)).obj; g.userData.levelAs = e; rec = { obj: g };
+        if (hurt) rec.dmg = buildingDamage(g, e.x, e.y, b.w, b.h); else rec.site = constructionSite(g, e.x, e.y, b.w, b.h, false);
         fowAll(g); }
       else if (!q.whole) { wtp = siteTemplate(e, modelKey(e, hurt), hurt, SITE_STEP_MS); if (!wtp || wtp.madeAt === frame) { warmQueue.unshift(q); return; }   // (a few ms a frame: back at the head of the queue till it is ready)
         const cp = siteCopy(wtp, e); g = cp.obj; fowAll(g); rec = { obj: g };   // (the template made ahead: a first site is a copy)
