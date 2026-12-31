@@ -295,9 +295,26 @@ function updateDragonAloft(e){
   else dragonFly(e,e.flyX,e.flyY,0);
   dragonAutoBreath(e);
 }
+// A person's side sets eyes on the lair (once a side, `knownTo` its bits): whoever is on a way through it plans again,
+// round it (shunnedGround) — unless that is where he was sent, or he is at the beast already.
+function lairSighted(e){
+  if(tick%T30(10)!==e.id%T30(10))return;
+  const hx=Math.round(e.homeX), hy=Math.round(e.homeY);
+  for(let t=0;t<NUM_TEAMS;t++){
+    if((e.knownTo||0)>>t&1||isAITeam(t)||tileHiddenForTeam(t,hy*MAP+hx))continue;
+    e.knownTo=(e.knownTo||0)|1<<t;
+    for(const u of entities){
+      if(u.type!=='unit'||u.team!==t||u.hp<=0||u.garrisonedIn||u.possessed||!u.path||!u.path.length||u.target===e.id)continue;
+      const M=shunnedGround(u), move=u.order&&u.order.kind==='move', end=u.path[u.path.length-1], gx=move?u.order.x:end.x, gy=move?u.order.y:end.y;
+      if(!M||(M[gx+gy*MAP]&&(move||u.target))||!pathTilesAhead(u,MAP*2).some(p=>M[p.x+p.y*MAP]))continue;
+      if(move)pathUnitToGoal(u,gx,gy); else pathUnitTo(u,gx,gy);
+    }
+  }
+}
 function updateDragonBehavior(e){
   if(e.utype!=='dragon')return;
   if(e.homeX===undefined){e.homeX=e.x;e.homeY=e.y;}
+  lairSighted(e);
   if(dragonAloft(e)){ updateDragonAloft(e); return; }
   // Asleep it heals, 1 hp every DRAGON_REGEN ticks; knocked out (spent) it stays down, deaf to everything, till whole.
   if(!e.awake&&e.hp<e.maxHp&&tick%DRAGON_REGEN===0)e.hp++;
@@ -498,6 +515,7 @@ const SEADRAGON_LEAP_RUNUP=0.2;
 function seadragonLeapAlong(u){ const a=SEADRAGON_LEAP_RUNUP, k=1/(1-a/2); return u<a?k*u*u/(2*a):k*(u-a/2); }
 function seadragonThink(e){
   if(e.homeX===undefined){e.homeX=e.x;e.homeY=e.y;}
+  lairSighted(e);
   if(!e.awake&&e.hp<e.maxHp&&tick%DRAGON_REGEN===0)e.hp++;
   const ridden=e.rideLeft!==undefined; if(ridden)e.rideLeft--;
   if(ridden||e.homing){ let land=false; const c=simCos(e.faceAng||0), s=simSin(e.faceAng||0), n=(e.spd||0)>SEADRAGON_ACC?SEADRAGON_AHEAD:0;

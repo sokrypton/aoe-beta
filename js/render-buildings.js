@@ -2637,7 +2637,7 @@ function drawBuilding(e, part = null){
       const cut = near(0).concat(near(q).reverse()); X.save(); bpath(cut); X.clip(); bareWalls(true, body); X.restore(); siteInk(cut.concat([cut[0]])); } sc(false); }
     const top = (live, sails) => millTop(e, sx, by, ty, millAt, ownerAge, W1, dip(1), tc, darken, live, sails);
     if (!st) { stillArt(e, ownerAge + tc + (darken ? 'd' : ''), sx, sy, -bw - 14, -80, bw * 2 + 28, bhh * 2 + 90, () => { body(); top(false); }); if (e.complete) top(visible, true); }
-    else sitePiece(st, capAt, () => top(e.complete && visible));
+    else { if (!st.bare(capAt)) body(); sitePiece(st, capAt, () => top(e.complete && visible)); }   // (its cap down, the wall under it is the finished one)
     if (st) sitePiece(st, siteWhen(1, 2), () => millTop(e, sx, by, ty, millAt, ownerAge, W1, dip(1), tc, darken, visible, true));
   }
   else if(e.btype==='CASTLE'){

@@ -19,6 +19,7 @@ function chatAvailable(){
   let connected = (netRole === 'host' || netRole === 'guest') && netConnected;
   // Available both in-match AND in the pre-match lobby (js/lobby.js) — the
   // lobby has no gameStarted yet.
+  if (!netRole && typeof lead !== 'undefined' && lead) return gameStarted && !gameOver;   // (Claude leads the computer: js/ai-claude.js)
   return connected && ((gameStarted && !gameOver) || window.__mpSession.inLobby);
 }
 
@@ -100,6 +101,7 @@ function closeChatInput(){
 function sendChatMessage(text){
   text = text.trim().slice(0, CHAT_MAX_LEN);
   if (!text) return;
+  if (!netRole) { addChatLine(myTeam, text); leadHear(text); return; }
   let msg = { type: 'chat', text };
   if (netRole === 'host') broadcastToGuests(msg);
   else sendToHost(msg); // the host's relay forwards it to the other guests

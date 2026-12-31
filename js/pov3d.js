@@ -2761,7 +2761,7 @@ if ( vShW.w > 0.5 ) {
       if (!(ph < last)) continue;
       treeBlow(e, kind); if (kind === 'saw') continue;
       const tx = e.gatherX + 0.5, tz = e.gatherY + 0.5, ang = Math.atan2(tz - (e.y + 0.5), tx - (e.x + 0.5));
-      chipBurst(tx - Math.cos(ang) * 0.12, CHIP_AT, tz - Math.sin(ang) * 0.12, ang); leafFall(tx, 1.2, tz, treeSize(e.gatherX, e.gatherY));
+      chipBurst(tx - Math.cos(ang) * 0.12, CHIP_AT, tz - Math.sin(ang) * 0.12, ang);
     }
     const H = treeHits.value, B = _blown; B.length = 0;
     for (const [key, b] of treeBlows) { const age = treeBlowAge(key); if (age > 2) { treeBlows.delete(key); continue; }
@@ -2805,12 +2805,6 @@ if ( vShW.w > 0.5 ) {
     for (let i = 0; i < 10; i++) { const a = i * 2.4, sp = 0.35 + Math.random() * 0.4;
       chips.push({ p: new THREE.Vector3(x + Math.cos(a) * 0.3 * k, 0.65 * k, z + Math.sin(a) * 0.3 * k), s: new THREE.Vector3(0.075, 0.01, 0.045), col: bitCol('#a9dc6a'), rx: 0, rz: 0, v: new THREE.Vector3(Math.cos(a) * sp, 0.9 + Math.random() * 0.5, Math.sin(a) * sp), age: 0 }); }
   }
-  // a few leaves shaken out of a crown about (x, z), y up (of a tree's size k), drifting down
-  function leafFall(x, y, z, k){
-    if (!seenAt(x, z)) return;
-    for (let i = 0; i < 3; i++) { const a = Math.random() * 6.28, d = 0.45 * k;
-      chips.push({ p: new THREE.Vector3(x + Math.cos(a) * d, (y + 0.4 * Math.random()) * k, z + Math.sin(a) * d), s: new THREE.Vector3(0.075, 0.01, 0.045), col: bitCol('#a9dc6a'), rx: a, rz: 0, g: 1.3, v: new THREE.Vector3(Math.cos(a) * 0.12, 0, Math.sin(a) * 0.12), age: 0 }); }
-  }
   function chipBurst(x, y, z, ang){
     if (!seenAt(x, z)) return;
     for (let i = 0; i < 9; i++) {
@@ -2820,7 +2814,7 @@ if ( vShW.w > 0.5 ) {
   }
   function updateChips(dt){
     for (let i = chips.length - 1; i >= 0; i--) {
-      const c = chips[i]; c.age += dt; c.v.y -= (c.g || 3.4) * dt; c.p.addScaledVector(c.v, dt); c.rx += dt * 12; c.rz += dt * 9;
+      const c = chips[i]; c.age += dt; c.v.y -= 3.4 * dt; c.p.addScaledVector(c.v, dt); c.rx += dt * 12; c.rz += dt * 9;
       if (c.p.y < 0.007) { c.p.y = 0.007; c.v.set(0, 0, 0); }
       if (c.age > 1.5) chips.splice(i, 1);
     }
@@ -6335,14 +6329,23 @@ if ( vShW.w > 0.5 ) {
   }
   const vilKey = (kind, step, female, opt) => (opt.unit ? opt.unit + JSON.stringify(opt.eq) + (opt.load === false ? '|e' : '') + '|' : '') + kind + '|' + step + '|' + (female ? 'f' : 'm') + '|' + (opt.load || '') + '|' + (opt.tool || '') + '|' + (opt.up ? (opt.up.double ? 'd' : '') + (opt.up.bright ? 'b' : '') : '') + (opt.noBlood ? '|nb' : '') + (opt.noFly ? '|nf' : '') + (opt.haul ? '|h' : '') + (opt.eye ? '|eye' : '') + (opt.aft ? '|aft' : '');
   const STEP_KEEP = 20, dropStep = (K, key) => { disposeFaded(K.get(key).obj); K.delete(key); vilRefs.set(key, (vilRefs.get(key) || 1) - 1); };
+  // (a trebuchet throwing from the fog, render-units' trebShades: every part one flat dark colour, the fog's own shade kept off it)
+  const shadeMats = {};
+  function shadeMat(tc, line){
+    const k = tc + (line ? 'l' : ''); if (shadeMats[k]) return shadeMats[k];
+    const m = new (line ? THREE.LineBasicMaterial : THREE.MeshBasicMaterial)({ color: SHADE_COL[tc === 'shade2' ? 1 : 0] }); m.onBeforeCompile = function(){}; m.onBeforeCompile.fow = true;
+    return shadeMats[k] = m;
+  }
   function useVilFrame(rec, key, f, tc){
-    if (rec.key === key) return;
+    if (rec.key === key && rec.tc === tc) return;
+    rec.tc = tc;
     // (it keeps the last STEP_KEEP it wore: a cart's or a ram's walk goes round the same steps)
     const K = rec.steps || (rec.steps = new Map()), was = K.get(key); if (rec.obj) scene.remove(rec.obj);
     if (was && was.tc === tc) { K.delete(key); K.set(key, was); scene.add(was.obj); rec.obj = was.obj; rec.key = key; return; }
     if (was) dropStep(K, key);
     const o = f.clone(), sw = m => tcSwaps.has(m) ? tcSwaps.get(m)(tc) : m;
-    if (tc !== VIL_TC) o.traverse(m => { if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(sw) : sw(m.material); });
+    if (tc.startsWith('shade')) o.traverse(m => { if (m.isMesh || m.isLine) { m.material = shadeMat(tc, m.isLine); m.castShadow = m.receiveShadow = false; } });
+    else if (tc !== VIL_TC) o.traverse(m => { if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(sw) : sw(m.material); });
     scene.add(o); rec.obj = o; rec.key = key; K.set(key, { obj: o, tc }); vilRefs.set(key, (vilRefs.get(key) || 0) + 1);
     if (K.size > STEP_KEEP) dropStep(K, K.keys().next().value);
   }
@@ -6487,7 +6490,7 @@ if ( vShW.w > 0.5 ) {
         const hitX = T[0] - c * 0.08, hitZ = T[1] - sn * 0.08;
         if (p.kind === 'mine') oreChips(hitX, 0.22, hitZ, ph, e.task === 'mine_gold' ? ['#e8b90f', '#f5d44a', '#9d9d9d'] : ['#9d9d9d', '#bdbdbd', '#7c7c7c']);
         else if (p.kind === 'butcher') oreChips(hitX, 0.15, hitZ, ph, ['#f2eddd', '#b33']);
-        else if (p.kind === 'split') { const k = treeSize(e.gatherX, e.gatherY); treeBlow(e, 'split'); chipBurst(T[0], 0.3, T[1], ph); leafFall(e.gatherX + 0.5 + 0.5 * k, 0.7, e.gatherY + 0.5 - 0.5 * k, k); }
+        else if (p.kind === 'split') { treeBlow(e, 'split'); chipBurst(T[0], 0.3, T[1], ph); }
         else { puffBurst(hitX, 0.3, hitZ, 3); if (p.kind === 'build') chipBurst(hitX, 0.25, hitZ, ph); }
       }
     } else if (p.kind === 'fight' || p.target) { const t2 = workTarget(e, 'fight'); if (t2) { const h = Math.atan2(t2[1] - (e.y + 0.5), t2[0] - (e.x + 0.5)); ty = -h; setHeading(e, h); } } // face whom (or what) it strikes
@@ -6549,7 +6552,7 @@ if ( vShW.w > 0.5 ) {
     if (RIG_UNITS(e.utype)) { if (!rigPose(v, p.kind, p.t, e.female, p.opt, teamColor(e.team), VIL_STEPS, e.id === followId && eyeView(), p.legs, true)) return false; }
     else { const step = Math.floor(p.t * VIL_STEPS) % VIL_STEPS, key = vilKey(p.kind, step, e.female, p.opt);
       const fr = vilFrame(key, p.kind, step / VIL_STEPS, e.female, p.opt, v);
-      if (fr) useVilFrame(v, key, fr, teamColor(e.team));
+      if (fr) useVilFrame(v, key, fr, e.__shade ? 'shade' + e.__shade : teamColor(e.team));
       if (!v.obj) return false;
       if (p.opt && p.opt.art != null && v.key === key) trebLive(v.obj, p.opt.eq.s, p.opt.art); }
     if (fpv) viewmodel(v, e);
@@ -6610,7 +6613,7 @@ if ( vShW.w > 0.5 ) {
       else if (p.type === 'ring') { const R = (6 + 30 * Math.sqrt(1 - u)) * r, w = (1.5 + 5 * u) / PX / 2;   // (a ring of flat dabs)
         for (let i = 0; i < 20; i++) { const a = i * Math.PI / 10; partBall(x + Math.cos(a) * R, y, z + Math.sin(a) * R, w, K.c, 0.75 * u, 0.003, R * 0.18, -a); } }
       else if (p.type === 'puff') partBall(x, y, z, r * (1 + 1.6 * Math.sqrt(1 - u)), K.c, 0.5 * Math.min(1, u * 1.6) * Math.min(1, (1 - u) * 8 + 0.3));
-      else if (p.type === 'chunk' || p.type === 'leaf') { const s = r * 1.7 * Math.min(1, p.life / 10), leaf = p.type === 'leaf'; partSolid(x, y, z, s, s * (leaf ? 0.14 : 0.8), s * (leaf ? 0.6 : 0.9), K.c, p.spin || 0); }
+      else if (p.type === 'chunk') { const s = r * 1.7 * Math.min(1, p.life / 10); partSolid(x, y, z, s, s * 0.8, s * 0.9, K.c, p.spin || 0); }
       else partBall(x, y, z, r, K.c, K.a * u);
     }
     partBits.length = partN; partSolids.length = partM;
@@ -7343,6 +7346,7 @@ if ( vShW.w > 0.5 ) {
       if (!inLand(e.x + 0.5, e.y + 0.5, 2) || !unitVisible(e)) continue; // (nothing near the camera is hidden: a tree or unit in the way blocks the view, as it would)
       near.push({ e, d2, k: world ? (e.x + 0.5 - camera.position.x) ** 2 + (e.y + 0.5 - camera.position.z) ** 2 : d2 }); // the world view keeps those nearest the camera
     }
+    for (const { e } of trebShades()) { const dx = e.x + 0.5 - camAt.x, dy = e.y + 0.5 - camAt.y; if (inLand(e.x + 0.5, e.y + 0.5, 2)) near.push({ e, d2: dx * dx + dy * dy, k: 0 }); }
     // The world view's budget goes to units the camera can SEE: in a big battle the RANGE circle held hundreds beside and
     // behind the view, and those nearest the camera took every slot while units on screen got no model (only their HP bar).
     if (world) { _uFr.fr = _uFr.fr || new THREE.Frustum(); _uFr.m = _uFr.m || new THREE.Matrix4(); _uFr.s = _uFr.s || new THREE.Sphere(new THREE.Vector3(), 2);
@@ -7370,7 +7374,7 @@ if ( vShW.w > 0.5 ) {
       else if (was) { was.skipped = 0; was.blades = null; }
       if (was) { was.hx = at[0]; was.hz = at[1]; }
       if (e.utype === 'seadragon') { updateSeaDragon3D(e); continue; }
-      if (e.utype !== 'sheep_carcass') { // a soft contact shadow under every standing unit
+      if (e.utype !== 'sheep_carcass' && !e.__shade) { // a soft contact shadow under every standing unit
         const r = e.utype === 'bear' ? 0.42 : e.utype === 'sheep' ? 0.3 : isMountedUnit(e.utype) || e.utype === 'ram' || e.utype === 'tradecart' || e.utype === 'fishingship' ? 0.4 : e.utype === 'ferry' ? 0.5 : e.utype === 'barge' ? 0.7 : e.utype === 'trebuchet' ? 0.6 * TREB_K / 1.5 : 0.2;
         const a = was, sx = held ? a.obj.position.x : a ? a.x : e.x + 0.5, sz = held ? a.obj.position.z : a ? a.z : e.y + 0.5;
         const bs = e.utype === 'dragon' ? null : bodyShadow(e), cs = unitShadowCast(e);   // (a long body: the 2D's oval, along its heading over the whole of it; a hull's thrown along the light)

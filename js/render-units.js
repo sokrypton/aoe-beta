@@ -739,6 +739,25 @@ function trebSetupDrawn(e){
   const step = 1000 / (TPS * ART_SPEED), f = Math.min(1, Math.max(0, now - S.at) / step);   // (a tick on the art's clock)
   return Math.max(0, Math.min(1, (v + S.dir * f) / TREB_SETUP));
 }
+// The trebuchets throwing at the viewer's side from the fog: each shows as a dark moving shape, the fog left closed —
+// from its first throw until a moment after it stops. [{ e (a copy to draw; one aboard a Barge stands at its boat), a
+// (0..1, how far faded in), dark (its ground never explored) }]
+const _trebShades = new Map();
+function trebShades(){
+  const out = []; if (window.fogDisabled || window.seeMapMode) return out;
+  for (const e of entities) {
+    if (e.utype !== 'trebuchet' || e.type !== 'unit' || e.hp <= 0 || sameSide(e.team, myTeam)) continue;
+    const t = e.target != null ? entitiesById.get(e.target) : null, at = t && e.setup >= TREB_SETUP && e.atkCooldown > 0 && sameSide(t.team, myTeam);
+    let S = _trebShades.get(e.id); if (S && tick < S.last) { _trebShades.delete(e.id); S = null; }   // (a replay jumped back)
+    if (at) { if (!S || tick - S.last > T30(60)) _trebShades.set(e.id, S = { first: tick }); S.last = tick; }
+    if (!S || tick - S.last > T30(60)) continue;
+    const b = e.garrisonedIn != null ? entitiesById.get(e.garrisonedIn) : e; if (!b) continue;
+    const row = fog[Math.round(b.y)], f = row ? row[Math.round(b.x)] : 2; if (f === 2) continue;
+    out.push({ e: { ...e, x: b.x, y: b.y, garrisonedIn: null, __shade: f ? 1 : 2 }, dark: !f, a: Math.min(1, (tick - S.first + 1) / T30(12)) * (1 - (tick - S.last) / T30(60)) });
+  }
+  return out;
+}
+const SHADE_COL = ['#10151d', '#3c4656'];   // (over explored ground; over the black)
 function trebPose(e){
   const s = trebSetupDrawn(e), rof = UNITS.trebuchet.rof, cd = e.atkCooldown || 0;
   if (s < 1 || cd <= 0) return { s, stone: s >= 1 };
@@ -2108,13 +2127,8 @@ function chopBlow2D(e, t, kind){
   const last = _blowPh2D.get(e.id); _blowPh2D.set(e.id, { t, kind });
   if (!last || last.kind !== kind || t >= last.t || window._maskDraw || !(e.gatherX >= 0)) return;
   treeBlow(e, kind); if (kind === 'saw') return;
-  const x = e.gatherX, y = e.gatherY, split = kind === 'split', n0 = particles.length;
+  const n0 = particles.length;
   spawnParticles(...treeWork(e, kind).at, '#d8b98a', 5, 0.05, 0.5); for (let i = n0; i < particles.length; i++) particles[i].z += TREE_STUMP_H;
-  // leaves shaken out of its crown (lying, that is off to screen right)
-  const [hue, L] = TREE_GREENS[treeShade(x, y)], k = treeSize(x, y), at = split ? 0.5 * k : 0;
-  for (let i = 0; i < 3; i++) { const r = () => cosmeticRandom() - 0.5, a = 0.7 * k * r(), life = randInt(30, 42);
-    particles.push({ type: 'leaf', x: x + at + a, y: y - at - a, z: (split ? 0.9 : 1.15 + 0.5 * cosmeticRandom()) * k, vx: 0.012 * r(), vy: 0.012 * r(), vz: split ? 0.03 : 0, gravity: 0.0022, drag: 0.98,
-      spin: 6 * r(), vspin: 0.3 * r(), life, maxLife: life, size: 2.4, color: `hsl(${hue - 12},56%,${Math.round(L * 135)}%)` }); }
 }
 const WALK_TILES = { walk: 0.62, carry: 0.62, barrow: 0.66, plow: 0.5, flee: 1.0 }; // ground covered per stride cycle
 

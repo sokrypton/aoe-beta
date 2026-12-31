@@ -1008,6 +1008,14 @@ function pageSuite() {
     assert(store.prepaidFarms === 0 && store.wood === 1000, 'cancel to empty is a no-op: ' + store.prepaidFarms + '/' + store.wood);
   });
 
+  T('farm: the Mill researches Auto Reseed from Feudal; with it nothing is left to prepay', () => {
+    stage(); const mill = createBuilding('MILL', 26, 26, 0); mill.complete = true; selected = [mill]; teamAge[0] = 1; updateUI();
+    const prepay = () => [...document.querySelectorAll('.act-btn')].some(b => b.dataset.tipLabel === 'Prepay Farm Reseed');
+    assert(document.querySelector('#actions .icon-up-auto_reseed') && prepay(), 'offered, with the prepay button');
+    applyTech(0, 'auto_reseed'); updateUI();
+    assert(!document.querySelector('#actions .icon-up-auto_reseed') && !prepay(), 'known: both gone');
+  });
+
   T('gate: upgrading a LOCKED gate to stone does NOT inherit the lock', () => {
     stage();
     const store = resourceStore(0); store.wood = 1000; store.stone = 1000;
@@ -2127,6 +2135,73 @@ function pageSuite() {
       })()`);
       if (r.slid < 6) throw new Error('the scene never slid: ' + JSON.stringify(r));
       if (!r.same || r.whilePlacing || r.diff > 60) throw new Error(JSON.stringify(r));
+    });
+
+    // A replay (js/replay.js) is the match again, tick for tick, after jumps and at any watching speed; the sim's own
+    // GAME_SPEED is left alone, the watcher can order nothing, and another version's recording is refused.
+    await tapT('replay: the match again, tick for tick', async () => {
+      const rp = await newAuxPage();
+      await rp.goto(base + '/index.html', { waitUntil: 'load' });
+      await rp.waitForFunction(() => { const b = document.getElementById('start-game-btn'); return b && !b.disabled; });
+      const r = await rp.evaluate(`(()=>{
+        restartGame('hard'); const rec=replayRecord('Tester'), sum={}, sp=GAME_SPEED, tc=teamTC(0), vil=entities.filter(e=>e.team===0&&e.utype==='villager').map(e=>e.id);
+        const f0=tick;
+        for(let i=0;i<2400;i++){ if(i===20)submitCommand({kind:'train-unit',bldgId:tc.id,utype:'villager'}); if(i===50)submitCommand({kind:'command',unitIds:vil,tileX:Math.round(tc.x)+8,tileY:Math.round(tc.y)-3});
+          update(); if(tick%1000===0)rec.marks.push([tick,simChecksum()]); if(tick===700||tick===2300)sum[tick]=simChecksum(); }
+        rec.notes.push([600,'grow <b>first</b>',1],[600,'home here; they: unseen',3],[640,'gather wood 3',0,'3 to wood'],[2000,'later',1]); const file=JSON.parse(JSON.stringify(replayFile(rec))); DET.log=null;
+        const go=t=>{ replayJump(t); for(let i=0;i<500&&replay.jump!=null;i++)replayFrame(16); return simChecksum(); };
+        loadGame(file); const bar=!!byId('replay-bar'); submitCommand({kind:'delete-units',unitIds:vil});
+        const a=go(2300), b=go(700); replayRate(8); const c=go(2300), kept=GAME_SPEED===sp, off=replay.off, all=(replayShowAll(true),fog[1][1]===2&&!window.fogDisabled), hid=(replayShowAll(false),fog[1][1]!==2);
+        replayFrame(16); const alive=vil.every(id=>entitiesById.has(id)); go(700); termTick(); const T=byId('term-body').textContent, told=T.includes('grow <b>first</b>')&&T.includes('3 to wood')&&!T.includes('later')&&byId('term-world').textContent==='home here\\nthey: unseen'&&byId('term-map').textContent.includes('H')&&getComputedStyle(byId('term')).display!=='none';
+        endReplay(); const gone=!byId('replay-bar')&&!replay; loadGame({...file,net:file.net-1}); const refused=!replay;
+        return { cmds:file.cmds.length, same:[a===sum[2300],b===sum[700],c===sum[2300]], off, kept, all, hid, bar, alive, told, gone, refused };
+      })()`);
+      await rp.close();
+      if (r.cmds !== 2 || r.same.includes(false) || r.off || !r.kept || !r.all || !r.hid || !r.bar || !r.alive || !r.told || !r.gone || !r.refused) throw new Error(JSON.stringify(r));
+    });
+
+    // Claude as the computer player (js/ai-claude.js), with a stand-in for /lead.
+    await tapT('Claude as opponent: report out, orders in, chat both ways, plays on without it', async () => {
+      const lp = await newAuxPage();
+      await lp.addInitScript(() => { const real = window.fetch; window.__asked = []; window.__dead = false;
+        window.fetch = (u, o) => { if (!String(u).endsWith('/lead')) return real(u, o); if (!o || o.method !== 'POST') return Promise.resolve(Response.json({}));
+          if (window.__dead) return Promise.reject(new Error('down')); window.__asked.push(JSON.parse(o.body).report);
+          const a = { comment: 'They "wall" {early}.', world: 'home south\nthey: unseen', order: 'hold', x: 30, y: 31, set: { maxVils: 41 }, note: 'boom first', say: '<b>hello</b>' }, s = JSON.stringify(a);
+          return Promise.resolve(new Response([{ live: s.slice(0, 30) }, { live: s.slice(30) }, { answer: a }].map(l => JSON.stringify(l) + '\n').join(''))); }; });
+      await lp.goto(base + '/index.html', { waitUntil: 'load' });
+      await lp.waitForFunction(() => { const b = document.getElementById('start-game-btn'); return b && !b.disabled; });
+      const r = await lp.evaluate(`(async()=>{
+        const wait=async f=>{ for(let i=0;i<100&&!f();i++)await new Promise(g=>setTimeout(g,50)); return !!f(); }, pill=getComputedStyle(byId('diff-claude')).display!=='none';
+        document.querySelector('input[name="difficulty"][value="claude"]').click(); onStartClicked();
+        const led=await wait(()=>AI_STATES[1].lead), hard=teamControllers[1].difficulty==='hard', said=byId('chat-log').textContent;
+        const sees=entities.filter(e=>e.team===0&&e.type==='unit').every(e=>!__asked[0].includes(Math.round(e.x)+','+Math.round(e.y)));
+        const chat=chatAvailable(); sendChatMessage('good game?'); lead.last=0; const heard=await wait(()=>__asked[1]&&__asked[1].includes('"good game?"'))&&__asked[1].includes('boom first');
+        await wait(()=>!lead.busy); if(byId('term').classList.contains('collapsed'))byId('term-head').click(); const body=byId('term-body'), out=()=>body.querySelector('.term-out');
+        termType(Infinity);
+        const log=getComputedStyle(body).display!=='none'&&/hold at 30,31/.test(body.textContent)&&/maxVils: 60 → 41/.test(body.textContent)&&[...body.querySelectorAll('.term-in')].some(e=>e.textContent.startsWith(__asked[1].slice(0,200)))&&(termTick(),__asked[1].includes(byId('term-map').textContent.split('\\n')[1]))&&byId('term-world').textContent.startsWith('home south')&&out().querySelector('.t').textContent.includes('{early}')&&out().querySelectorAll('.k').length===9&&/as you left them at [\\d:]+:\\nhome south/.test(__asked[1])&&/\\?{5}/.test(__asked[0])&&/\\dx\\d tiles/.test(__asked[0])&&!body.querySelector('b')&&body.textContent.includes('you > claude   good game?'); byId('term-head').click();
+        __dead=true; lead.last=0; const down=await wait(()=>lead.fail===1), t0=tick, on=await wait(()=>tick>t0);
+        const file=JSON.parse(JSON.stringify(serializeGame())); restartGame('easy'); await new Promise(g=>setTimeout(g,1200)); const off=!lead&&!chatAvailable(); __dead=false; loadGame(file); const back=await wait(()=>lead&&lead.t===1);
+        return { pill, led, hard, set:aiProfileFor(1).maxVils===41, text:said.includes('Claude: <b>hello</b>'), sees, chat, heard, log, down, on, off, back };
+      })()`);
+      await lp.close();
+      if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
+    });
+
+    // A file dropped on the page loads as Load Game does; in a multiplayer match it is refused.
+    await tapT('drag and drop: a dropped save loads, not in a multiplayer match', async () => {
+      const dp = await newAuxPage();
+      await dp.goto(base + '/index.html', { waitUntil: 'load' });
+      await dp.waitForFunction(() => { const b = document.getElementById('start-game-btn'); return b && !b.disabled; });
+      const r = await dp.evaluate(`(async()=>{
+        restartGame('easy'); for(let i=0;i<300;i++)update(); const at=tick, text=JSON.stringify(serializeGame());
+        const send=(type)=>{ const d=new DataTransfer(); d.items.add(new File([text],'a.json',{type:'application/json'})); const e=new DragEvent(type,{dataTransfer:d,bubbles:true,cancelable:true}); document.getElementById('bottom').dispatchEvent(e); return e.defaultPrevented; };
+        gamePaused=true; manualPause=true; tick=5; netRole='guest'; send('dragover'); send('drop'); await new Promise(f=>setTimeout(f,300)); const kept=tick<at; netRole=null;
+        const over=send('dragover'), hint=!!byId('drop-hint'); const took=send('drop'), gone=!byId('drop-hint');
+        for(let i=0;i<40&&tick<at;i++)await new Promise(f=>setTimeout(f,50));
+        return { kept, over, hint, took, gone, loaded: tick>=at };
+      })()`);
+      await dp.close();
+      if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
     });
 
     // Un-stub for anything that runs after this section.

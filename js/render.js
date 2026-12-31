@@ -704,6 +704,7 @@ function* frameParts(rings = true){
   // must run from inside the same active ZOOM transform as everything else
   // (moving it outside and re-applying ZOOM by hand was the source of a
   // frame-to-frame "glitchy" drift between the ring and the real sprite).
+  drawTrebShades();
   drawOutlines();
 
   drawSpells(false);

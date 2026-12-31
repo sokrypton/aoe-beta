@@ -368,7 +368,7 @@ const UPGRADES = {
   sails: {age:1, cost:{w:150}, researchTicks:T30(900), name:'Sails', desc:'Boats hoist sails and become Sailboats: they move 20% faster', apply(team){
     entities.forEach(u => { if (u.type==='unit' && u.team===team && u.hp>0 && isNavalUnit(u)) u.speed = UNITS[u.utype].speed * SAILS_SPEED; });
   }},
-  // At the Dock: a boat whose Fish Trap runs out lays it again by itself (depleteGatherTile). Ours — AoE2's auto-reseed is a setting.
+  // At the Dock: a boat whose Fish Trap runs out lays it again by itself (depleteGatherTile). Ours, as is Auto Reseed (AoE2 DE has it as a setting).
   net_mending: {age:1, cost:{f:75, w:75}, researchTicks:T30(900), name:'Net Mending', desc:'A boat whose Fish Trap runs out lays it again by itself (100 wood each time)'},
   // At the Monastery, AoE2's costs, times and effects: Sanctity, Fervor, Illumination, Block Printing.
   // (max / absolute: a wizard converted from a side that had one is not raised twice)
@@ -380,6 +380,7 @@ const UPGRADES = {
   }},
   spellbook: {age:2, cost:{g:120}, researchTicks:T30(1950), name:'Spellbook', desc:'Wizards gather their power twice as fast after converting'}, // live: wizardRecharge
   crystal_orb: {age:2, cost:{g:200}, researchTicks:T30(1650), name:'Crystal Orb', desc:'Wizards convert from 3 tiles further away'}, // live: wizardCastReach
+  auto_reseed: {age:1, cost:{f:75, w:75}, researchTicks:T30(900), name:'Auto Reseed', desc:'Farms that run out are replanted by themselves (60 wood each time)'}, // live: reseedsItself
 };
 const SAILS_SPEED = 1.2, BOOTS_SPEED = 1.15;
 function wizardMaxHp(robed){ return UNITS.wizard.hp + (robed ? 15 : 0); }
@@ -667,12 +668,13 @@ function freshAIState(team){
     // The seat's AI script (js/aiscript.js): the levers its rules have set (profile keys → values) and which rules
     // have fired. Hashed (aiScriptChecksum).
     scriptSet: null, scriptDone: null,
+    lead: null,         // a leader's standing order (execAILead, js/aiscript.js): {order, x, y, until, sent}
     // Size of the last launched attack (reported by tools/sim.html).
     lastWaveSize: 0,
     // Civilian-militia response window: while set (> tick), villagers are
     // fighting a small raid and the garrison bell stays suppressed.
     militiaUntil: null,
-    seenWarTick: null, warNoticeTick: null, lastBaseHitTick: null, savingForAge: false, lastAgeUpTick: null,
+    seenWarTick: null, warNoticeTick: null, handsBusy: 0, beatenSince: null, handWait: [0, 0, 0, 0, 0], lastBaseHitTick: null, savingForAge: false, lastAgeUpTick: null,
     // Wildlife danger memory: gather tiles near a bear that mauled a
     // villager are off-limits until the stamp expires or the bear is hunted
     // (canGatherTile, js/logic.js) — a 1.2-speed bear outruns 0.8-speed
@@ -892,7 +894,7 @@ const BLDGS={
   HOUSE:{name:'House',w:1,h:1,hp:550,hpAge:[550,750,900],cost:{w:25},pop:5,buildTime:T30(750),armor:{m:0,p:7},desc:'Increases population capacity by 5.',icon:'🏠'},
   LCAMP:{name:'Lumber Camp',w:1,h:1,hp:600,hpAge:[600,800,1000],cost:{w:100},drop:'wood',researches:['double_bit_axe','bow_saw'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Drop site for Wood. Researches wood-gathering upgrades.',icon:'🪓'},
   MCAMP:{name:'Mining Camp',w:1,h:1,hp:600,hpAge:[600,800,1000],cost:{w:100},drop:'gold,stone',researches:['gold_mining'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Drop site for Gold and Stone. Researches mining upgrades.',icon:'⛏️'},
-  MILL:{name:'Mill',w:2,h:2,hp:600,hpAge:[600,800,1000],cost:{w:100},drop:'food',researches:['horse_collar','heavy_plow'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Drop site for Food. Lets you prepay Farm reseeds and researches farming upgrades.',icon:'🛞'},
+  MILL:{name:'Mill',w:2,h:2,hp:600,hpAge:[600,800,1000],cost:{w:100},drop:'food',researches:['horse_collar','heavy_plow','auto_reseed'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Drop site for Food. Lets you prepay Farm reseeds and researches farming upgrades.',icon:'🛞'},
   // isFarm buildings only turn their ORIGIN tile (x,y) into actual farmland
   // (see createBuilding in entities.js) — the extra footprint is just a
   // bigger plot of tilled ground for the crop art to fill, not extra food.
@@ -1128,6 +1130,7 @@ const AI_BASE = {
   dockVil: 12,              // a Dock once the town has this many villagers (and fish in reach)
   maxFishingShips: 5,
   wizards: 2,               // healers kept once in the Castle Age (planAIWizards); 0: no Monastery
+  stoneForts: true,         // a Castle (its trebuchets and knights) and stone walls; without: palisades only
   navy: 1,                  // its boats in a fight (aiNavy): 0 none; 1 archers aboard a ferry — the shore's defence, a raid by sea; 2 a landing beside its attack's objective too
   ecoRatios: {forage:4,chop:4,mine_gold:4,mine_stone:1},
   farmShare: 4,
@@ -1139,15 +1142,17 @@ const AI_BASE = {
   ageSurgeFactor: 0.6,
 };
 const AI_LEVELS = {
-  easy: { ...AI_BASE, navy:0, wizards:1, aiTimeMult:2, name:'Easy', reactSec:2.5, decisionInterval:T30(300), maxVils:25, attackSize:2, waveCap:5, armyCap:8, armyMax:15, civilianMilitia:4, commitPercent:38, armyPerVil:0.3, attacksVillagers:false, wallRadius:4, wallAge:2, maxTowers:1, ageUpVils:[0,18,24], ageUpTick:[0,T30(21600),T30(63000)] },
-  standard: { ...AI_BASE, aiTimeMult:1.33, name:'Medium', reactSec:1.5, decisionInterval:T30(180), maxVils:40, attackSize:3, waveCap:8, armyCap:12, commitPercent:56, armyPerVil:0.6, wallRadius:6, wallAge:2, maxTowers:1, ageUpVils:[0,20,28], ageUpTick:[0,T30(12600),T30(27000)] },
-  hard: { ...AI_BASE, navy:2, aiTimeMult:1, name:'Hard', reactSec:0.8, decisionInterval:T30(120), maxVils:60, attackSize:4, waveCap:10, armyCap:24, commitPercent:75, armyPerVil:0.9, wallRadius:7, wallAge:2, maxTowers:2, ageUpVils:[0,21,30], ageUpTick:[0,T30(9000),T30(19800)] },
+  easy: { ...AI_BASE, stoneForts:false, navy:0, wizards:1, aiTimeMult:2, name:'Easy', reactSec:2.5, apm:15, decisionInterval:T30(300), maxVils:25, attackSize:2, waveCap:5, armyCap:8, armyMax:15, civilianMilitia:4, commitPercent:38, armyPerVil:0.3, attacksVillagers:false, wallRadius:4, wallAge:2, maxTowers:1, ageUpVils:[0,18,24], ageUpTick:[0,T30(21600),T30(63000)] },
+  standard: { ...AI_BASE, aiTimeMult:1.33, name:'Medium', reactSec:1.5, apm:26, decisionInterval:T30(180), maxVils:40, attackSize:3, waveCap:8, armyCap:12, commitPercent:56, armyPerVil:0.6, wallRadius:6, wallAge:2, maxTowers:1, ageUpVils:[0,20,28], ageUpTick:[0,T30(12600),T30(27000)] },
+  hard: { ...AI_BASE, navy:2, aiTimeMult:1, name:'Hard', reactSec:0.8, apm:50, decisionInterval:T30(120), maxVils:60, attackSize:4, waveCap:10, armyCap:24, commitPercent:75, armyPerVil:0.9, wallRadius:7, wallAge:2, maxTowers:2, ageUpVils:[0,21,30], ageUpTick:[0,T30(9000),T30(19800)] },
 };
 // The AI's human limits are REAL time, so a faster game speed never makes it a faster opponent: it reacts to being hit
-// after reactSec real seconds, and above 2x its planning stretches to keep the 2x real-time pace. (GAME_SPEED is
+// after reactSec real seconds, and its planning keeps the real-time pace it has at 2x. (GAME_SPEED is
 // peer-synced and rides the snapshots: lockstep-safe.)
 function aiReactTicks(team){ return Math.max(1, Math.round(aiProfileFor(team).reactSec*TPS*GAME_SPEED)); }
-function aiPace(ticks){ return Math.max(1, Math.round(ticks*Math.max(1, GAME_SPEED/2))); }
+// Ticks one order takes its hands: `apm` orders a real minute (aiHand, js/ai.js).
+function aiHandTicks(team){ return Math.max(1, Math.round(60*TPS*GAME_SPEED/aiProfileFor(team).apm)); }
+function aiPace(ticks){ return Math.max(1, Math.round(ticks*GAME_SPEED/2)); }
 
 
 
@@ -1627,7 +1632,7 @@ function updateFog() {
   // Fog is about to change — drop the per-building fog-level memo
   // (buildingFogLevel, js/render-terrain.js) so the next frame recomputes.
   if (typeof invalidateBuildingFogMemo === 'function') invalidateBuildingFogMemo();
-  if (window.fogDisabled) {
+  if (window.fogDisabled || (window.replaySeesAll && replaySeesAll())) {
     // Map revealed: every tile reads as actively-visible (2) so render/build
     // logic (which already branches on fog level) just sees a lit map.
     for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) fog[y][x] = 2;

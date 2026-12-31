@@ -130,6 +130,7 @@ function update(){
   }
 
   detExitSim();
+  if (window.replayTick) replayTick(); // js/replay.js
   if (DET.enabled) detAfterTick();
 }
 

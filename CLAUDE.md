@@ -26,6 +26,10 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `net.js` / `net-sync.js` / `lobby.js` | PeerJS host-relay star, seat/token identity, lobby config |
 | `determinism.js` | `simChecksum` / `detEntityHash` — the desync tripwire |
 | `save.js` | save format **v15** (RLE map, derived `occupied`, RLE explored grids, scenario script + state, AI scripts, barracks guard, Fish Traps) |
+| `replay.js` | replays: a recorded match (start save + commands + checksums) run again, with pause, jumps and what the player read, said and ordered (`notes`); recorded by `tools/play.js`, opened with Load Game |
+| `terminal.js` | the terminal beside a match: what an agent reads, says and orders, its map in letters (`seatChart`) and its notes; live (`ai-claude.js`) and in replays (`replay.js`) |
+| `agent-seat.js` | an AI agent at a seat: `PLAY`, its orders and what it sees (used by `tools/play.js`) |
+| `ai-claude.js` | Claude as the computer player (Difficulty → Claude): reports to `/lead` (`tools/claude-opponent.js`), answers with the `ai-lead` command (`execAILead`, `aiscript.js`) — see `docs/agent-play.md` |
 | `loop.js` | the per-tick `update()` orchestrator |
 | `init.js` | boot, menus, match start paths |
 | `render*.js`, `ui.js`, `audio.js` | viewer-only (never read by the sim) |

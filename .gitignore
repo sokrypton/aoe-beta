@@ -7,3 +7,6 @@ package-lock.json
 # Ephemeral render-acceptance snapshots (tools/screenshot*.js output)
 tools/shots/
 tools/trailer/out/
+
+# Claude-as-opponent logs (tools/claude-opponent.js)
+dev/claude-log/

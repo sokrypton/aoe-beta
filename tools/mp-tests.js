@@ -570,6 +570,22 @@ async function assertChecksumsAgree(pages){
     await host.close(); await gA.close(); await gB.close();
   });
 
+  await scenario('agent: takes a seat by the invite link (tools/play.js join) -> plays live beside a computer player -> chats -> in step', async () => {
+    const { host, joinQuery } = await hostGame(), play = (...a) => new Promise(q => require('child_process').execFile(process.execPath, [__dirname + '/play.js', ...a], (e, out, err) => q(out + err)));
+    const joined = await play('join', base + '/index.html' + joinQuery, 'game=mptest', 'by=Robo'); if (!/^joined/.test(joined)) throw new Error('join: ' + joined);
+    try {
+      await host.waitForFunction(() => lobbyState && lobbyState.seats[1] && lobbyState.seats[1].agent && lobbyState.seats[1].ready && lobbyState.seats[1].name === 'Robo', null, { timeout: 15000 });
+      await host.evaluate(() => lobbyAddAi()); await startMatch(host); await waitMatchRunning(host);
+      const a = await play('game=mptest', '# Hello there; train villager 2; gather sheep 3; wait 5'); if (!/2 villager queued/.test(a) || !/LIVE/.test(a) || !/enemies: .*computer/.test(a)) throw new Error('orders: ' + a);
+      const got = await host.evaluate(() => ({ chat: byId('chat-log').textContent, q: entities.find(e => e.team === 1 && e.btype === 'TC').queue.length, busy: entities.filter(e => e.team === 1 && e.utype === 'villager' && (e.task || e.target)).length }));
+      if (!/Robo \(agent\): Hello there/.test(got.chat) || got.q < 1 || got.busy < 3) throw new Error('on the host: ' + JSON.stringify(got));
+      await host.evaluate(() => sendChatMessage('hi robot')); await host.waitForTimeout(1000);
+      const b = await play('game=mptest', 'wait 20'); if (!/says: "hi robot"/.test(b)) throw new Error('did not hear the chat: ' + b);
+      await host.waitForTimeout(8000); await assertHealthy(host, 'host');
+      if (!await host.evaluate(() => DET.history.length)) throw new Error('no checksums');
+    } finally { await play('game=mptest', 'stop'); await host.close(); }
+  });
+
   await browser.close();
   srv.close();
 

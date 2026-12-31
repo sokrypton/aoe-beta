@@ -362,10 +362,6 @@ function drawParticles() {
       X.globalAlpha = Math.min(1, p.life / 10); X.fillStyle = p.color; X.strokeStyle = '#000'; X.lineWidth = 0.8;
       X.beginPath(); X.moveTo(sx + c * r, sy + s2 * r); X.lineTo(sx - s2 * r * 0.8, sy + c * r * 0.8); X.lineTo(sx - c * r * 0.9, sy - s2 * r * 0.7); X.lineTo(sx + s2 * r * 0.6, sy - c * r); X.closePath(); X.fill(); X.stroke();
     }
-    else if (p.type === 'leaf') {
-      X.globalAlpha = Math.min(1, p.life / 10); X.fillStyle = p.color; X.strokeStyle = '#000'; X.lineWidth = 0.7;
-      X.beginPath(); X.ellipse(sx, sy, p.size, p.size * 0.55, p.spin, 0, Math.PI * 2); X.fill(); X.stroke();
-    }
     else if (p.type === 'blood') {
       X.fillStyle = p.color;
       if (pz <= 0.01) {

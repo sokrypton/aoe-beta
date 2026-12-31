@@ -194,6 +194,7 @@ function triggerLoadDialog(){
 // map-shape test would misroute them to the scenario loader). Used by the
 // Load-Game button AND the editor. Returns 'save' | 'scenario'.
 function loadGame(data){
+  if (data && data.replay && window.startReplay) { startReplay(data); return 'replay'; }   // (js/replay.js)
   if (typeof loadScenario === 'function' && data.version == null) {
     loadScenario(data);
     window.fogDisabled = data.fog !== true; // reveal the authored map (loadScenario also sets this)
@@ -223,7 +224,33 @@ function loadGameFromFile(file){
   reader.readAsText(file);
 }
 
+// A save, scenario or replay dropped anywhere on the page loads as Load Game does. (Not in a multiplayer match; the
+// editor has its own loader.) A file let go in a page that doesn't take it would be opened by the browser instead.
+if (!window.__editorMode) {
+  const files = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  let hint = null, last = 0;
+  const hide = () => { if (hint) hint.remove(); hint = null; };
+  window.addEventListener('dragover', e => {
+    if (!files(e)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = netRole ? 'none' : 'copy'; last = performance.now();
+    if (hint) return;
+    hint = document.createElement('div'); hint.id = 'drop-hint';
+    hint.style.cssText = 'position:fixed;inset:12px;z-index:9999;pointer-events:none;display:flex;align-items:center;justify-content:center;text-align:center;border:3px dashed #d9a441;border-radius:12px;background:rgba(28,20,12,.72);color:#f3e6c4;font:600 22px system-ui,sans-serif';
+    hint.textContent = netRole ? 'A game can’t be loaded in a multiplayer match'
+      : 'Drop a saved game or a replay to load it' + (gameStarted && !gameOver && !replay ? ' (this game ends)' : '');
+    document.body.append(hint);
+    // (left for another window or let go of with Esc: no more dragover)
+    const watch = setInterval(() => { if (!hint || performance.now() - last > 400) { clearInterval(watch); hide(); } }, 200);
+  });
+  window.addEventListener('drop', e => {
+    if (!files(e)) return;
+    e.preventDefault(); hide();
+    if (!netRole) loadGameFromFile(e.dataTransfer.files[0]);
+  });
+}
+
 function applySavedGame(data, opts){
+  if (window.endReplay && !(replay && replay.loading)) endReplay();
   if (!data || typeof data !== 'object' || !Array.isArray(data.entities) || !data.map || !Array.isArray(data.map.t)) {
     if (window.showMsg) showMsg('Load failed: not a recognized save file');
     return;

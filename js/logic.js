@@ -544,7 +544,7 @@ function stampDangerZone(dzAi,x,y,bearId,by,r=4,ticks=T30(6000)){
   // Dedup: bear zones by bear id (one zone per bear); raid zones by the
   // Chebyshev-4 consume radius (a massacre refreshes ONE zone, not eight).
   if(bearId!=null){
-    if(dzAi.dangerZones.some(z=>z.bearId===bearId))return;
+    const den=dzAi.dangerZones.find(z=>z.bearId===bearId); if(den){den.until=Math.max(den.until,tick+ticks);return;}
     dzAi.dangerZones.push({x,y,r,until:tick+ticks,bearId});
   } else {
     let near=dzAi.dangerZones.find(z=>z.bearId==null&&Math.abs(z.x-x)<=4&&Math.abs(z.y-y)<=4);
@@ -593,13 +593,24 @@ function dangerAt(team,x,y){
   return false;
 }
 
+// Enemy soldiers it sees about (x, y), a raid's worth: no work there (its woodcutters went tree by tree into a siege
+// army, one after another). The seen soldiers are listed once a tick (a same-tick cache, never carried: not hashed).
+const AI_ARMY_BY_R = 8;
+let _armySeen = [];
+function enemyArmyBy(ai, x, y){
+  let c = _armySeen[ai.team];
+  if (!c || c.tick !== tick || c.gen !== simGen) { c = _armySeen[ai.team] = { tick, gen: simGen, list: entities.filter(e => e.type === 'unit' && e.hp > 0 && !e.garrisonedIn && MILITARY.has(e.utype) && isEnemyOf(ai.team, e) && entityVisibleToTeam(e, ai.team)) }; }
+  let p = 0; for (const e of c.list) if (Math.abs(e.x - x) <= AI_ARMY_BY_R && Math.abs(e.y - y) <= AI_ARMY_BY_R) p += unitPower(e);
+  return p >= 2 * unitPower('militia');
+}
 // terrain (optional): the resource being sought there — the contraction below never shuts a town off from a resource
 // it has NONE of inside its umbrella (aiUmbrellaHas): cut bare inside, a raided town sat idle and woodless, its
 // villagers "safe", with forest standing a few tiles beyond.
+function aiArmyAt(team,x,y){ const ai=isAITeam(team)&&AI_STATES&&AI_STATES[team]; return !!ai&&enemyArmyBy(ai,x,y); }
 function aiVillagerSafeAt(team,x,y,terrain){
   let ai=isAITeam(team)&&AI_STATES&&AI_STATES[team];
   if(!ai)return true; // humans manage their own safety (a seat back from AI keeps a dormant brain: it isn't one)
-  if(dangerAt(team,x,y))return false;
+  if(dangerAt(team,x,y)||enemyArmyBy(ai,x,y))return false;
   // WAR-STATE GATHER CONTRACTION (sn-minimum-town-size spirit): while the
   // base is taking core hits (aiRecentlyRaided), work only inside the TC's
   // alarm radius — field gatherers beyond the town's umbrella are
@@ -688,9 +699,9 @@ function farmSlotsNear(team,cx,cy,except){
 }
 function canGatherTile(e,terrain,x,y){
   if(terrain===TERRAIN.FISH){ const t=map[y][x]; if(t.trap&&t.res<=0)return false; }   // (a Fish Trap: not till it's laid)
-  if(terrain===TERRAIN.FARM){const f=farmAtTile(x,y,e.team,true);return !!f&&farmHasRoom(f,e);}
-  // Farms bypass the safety predicate via the early-return above —
-  // deliberately: farms sit at the TC and are the protected income.
+  if(terrain===TERRAIN.FARM){const f=farmAtTile(x,y,e.team,true);return !!f&&farmHasRoom(f,e)&&!aiArmyAt(e.team,x,y);}
+  // Farms bypass the rest of the safety predicate — deliberately: they sit at the TC and are the protected income.
+  // Only an army standing on them shuts them (a fallen town's farmers went back to work among its archers, to the last).
   return aiVillagerSafeAt(e.team,x,y,terrain);
 }
 
@@ -827,6 +838,17 @@ function aiSparesVillager(unit, foe){
   return foe.utype === 'villager' && aiDrives(unit) && aiProfileFor(unit.team).attacksVillagers === false
     && entities.some(en => en.type === 'building' && en.team === foe.team && en.hp > 0 && !isWallLikeBtype(en.btype));
 }
+// A fight a person's soldier picks itself (a foe seen near, or hitting it or its building) remembers where it stood:
+// e.stray. AoE2's Defensive stance walks back there when nobody is left near it (updateIdleMilitary); Aggressive
+// holds the ground it chased to, but no more than CHASE_FAR from it (enforceChaseLeash): one runaway at a walker's
+// own pace drew an army across the map.
+const CHASE_FAR = 16;
+function ownFight(e, foe){
+  if(isHumanTeam(e.team)&&isSoldierUnit(e)&&!e.order){
+    if(!e.stray&&!e.target)e.stray={x:Math.round(e.x),y:Math.round(e.y)};
+  }
+  e.target=foe.id;
+}
 function canStrikeInPlace(e, foe){
   if(!inWeaponRange(e, foe)) return false;
   if((e.range||0)>0 || foe.type==='building') return true;
@@ -851,6 +873,9 @@ function enforceChaseLeash(e){
     let adx=e.x-e.defendX, ady=e.y-e.defendY;
     if(Math.sqrt(adx*adx+ady*ady) <= GUARD_LEASH) return false;
     home={x:e.defendX, y:e.defendY};
+  } else if(e.stray&&simHypot(e.x-e.stray.x,e.y-e.stray.y)>CHASE_FAR){
+    const t=entitiesById.get(e.target); if(t&&canStrikeInPlace(e,t))return false;
+    stampUnreachable(e,e.target,T30(300));   // (out of mind a while, or it takes up the same chase again; e.stray stays, or the next runaway draws it on from here)
   } else return false;
   e.target=null;
   clearUnitPath(e);
@@ -1039,7 +1064,7 @@ function nearestReachableWallLike(unit, team, excludeId){
     .map(w => ({ w, score: wallBreachTicks(unit, w) + marchTicks(w) }))
     .sort((a, b) => a.score - b.score || a.w.id - b.w.id) // deterministic tiebreak
     .map(s => s.w)
-    .find(w => w.id!==excludeId && !(unit.unreachId===w.id && unit.unreachUntil>tick) && isTargetReachable(unit, w)) || null;
+    .find(w => w.id!==excludeId && !foundUnreachable(unit,w.id) && isTargetReachable(unit, w)) || null;
 }
 
 // Is this unit completely boxed in by OTHER units (its own not-yet-moving
@@ -1075,14 +1100,14 @@ function crowdedByUnits(u){
 //   3. 'chaseBlocked' 2-strike      — two stalled/empty-path rounds hand off
 //      to resolveStalledAttack (redirect to a breachable wall / disengage /
 //      drop + unreach stamp)
-//   4. unreachId/unreachUntil       — the memory that stops instant
+//   4. e.unreach (foundUnreachable) — the memory that stops instant
 //      re-acquire/retaliation thrash; readers: combatApproach human back-off,
 //      the acquire scan + retaliation gate (both via canStrikeInPlace),
 //      nearestReachableWallLike's exclusion
 //   5. stuck-watchdog (updateStuckWatchdog) — last-resort net, unchanged
 //
 // State contract (lockstep): chaseProg{id,d,hp,x,y,since} — since+id hashed,
-// d/hp/x/y deliberately derived-only; unreachId/Until hashed; retry entries
+// d/hp/x/y deliberately derived-only; unreach hashed; retry entries
 // hashed generically. Field names and stamp ticks are frozen — see
 // detEntityHash (js/determinism.js).
 // Shared approach-with-patience: pathing can fail TRANSIENTLY when the
@@ -1125,14 +1150,14 @@ function chasePath(e, t){
 }
 function combatApproach(u,tgt,dist,pathFn){
   // Known-unreachable back-off — HUMANS only. Humans KEEP an explicit target
-  // (so target===unreachId persists), and without this a player army ordered
+  // (so a found-unreachable target persists), and without this a player army ordered
   // onto a sealed-off target re-runs a full-map findPath every 15 ticks — a
   // pathfinding storm that tanks the tick rate. The AI DROPS such targets
-  // (resolveStalledAttack), so it never has target===unreachId here and this
+  // (resolveStalledAttack), so it never has such a target here and this
   // is a no-op for it (keeps AI byte-identical); gating avoids idling the AI
   // if its planner re-assigns a remembered-unreach target. Expires so a
   // breach re-engages.
-  if(!aiDrives(u) && u.unreachUntil>tick && u.unreachId===tgt.id){ clearUnitPath(u); return false; } // same "human" test as resolveStalledAttack (a possessed unit counts)
+  if(!aiDrives(u) && foundUnreachable(u,tgt.id)){ clearUnitPath(u); return false; } // same "human" test as resolveStalledAttack (a possessed unit counts)
   // A re-plan that just failed waits out its strike spacing before searching again (the combat block only reaches here
   // path-less, so this IS the repath throttle — and two strikes are T30(15) apart, not two consecutive ticks).
   if(retryActive(u,RETRY.CHASE_BLOCKED) && !retryReady(u,RETRY.CHASE_BLOCKED)) return false;
@@ -1147,6 +1172,9 @@ function combatApproach(u,tgt,dist,pathFn){
   if(chaseBudgetSpent()) return false;
   if(pathFn)pathFn();
   else setUnitPath(u,chasePath(u,tgt));
+  // The search counts from its rounded tile, the weapon from where it stands: between two tiles, the one said "there" and
+  // the other "too far", for good. Onto the tile's middle, if that shoots.
+  if(!u.path.length&&u.range>0){ const x=Math.round(u.x), y=Math.round(u.y); if((x!==u.x||y!==u.y)&&inWeaponRange({x,y,range:u.range},tgt)&&walkable(x,y,u.id)) setUnitPath(u,[{x,y}]); }
   if(u.path.length>0){
     // "Has a path" is NOT "advancing": findPath ignores MOVING units, so a
     // unit can hold a valid path it can't walk (breach-point crowd), and a
@@ -1195,17 +1223,20 @@ function combatApproach(u,tgt,dist,pathFn){
 // enemy wall/gate/tower to breach TOWARD the target; if there's none, back off.
 // The no-wall fallback is the only AI/human split — an AI DROPS the impossible
 // target (its planner re-picks) while a human KEEPS the explicit order — but
-// BOTH record the target unreachable (unreachId/unreachUntil) so combatApproach
+// BOTH record the target unreachable (e.unreach) so combatApproach
 // stops re-pathing it every tick (the pathfinding storm on a sealed-off target).
 // Humans only redirect for BUILDING targets (attacking the wall in the way
 // fulfils "attack this building"); a unit-chase is never hijacked onto a wall.
 // Scouts never breach (recon; controlAIScouts strips their building targets).
 // THE one unreach stamp — every writer goes through here so the ladder's
 // stage-4 memory is set uniformly (readers listed in the section header).
+// Several at once (e.unreach, hashed): remembering one, a unit between two such foes swapped them twice a second.
+const UNREACH_KEEP = 4;
 function stampUnreachable(e, id, ticks){
-  e.unreachId = id;
-  e.unreachUntil = tick + ticks;
+  e.unreach = (e.unreach || []).filter(u => u.until > tick && u.id !== id).slice(1 - UNREACH_KEEP);
+  e.unreach.push({ id, until: tick + ticks });
 }
+function foundUnreachable(e, id){ return !!e.unreach && e.unreach.some(u => u.id === id && u.until > tick); }
 
 // A wall/tower/gate of `team` this unit is touching right now (the weakest; id tiebreak) — the breach in front of it.
 // An overflow attacker (its target's contact tiles all held) parks against the run beside it: hitting that beats
@@ -1493,6 +1524,7 @@ function reseedFarm(bt,team){   // (team: who replants it — its farm cards set
   tile.res = bt.farmMax = farmFoodFor(team);  // Horse Collar / Heavy Plow included
   markMapDirty(bt.x, bt.y);
 }
+const reseedsItself = team => isAITeam(team) || hasUpgrade(team, 'auto_reseed');   // (pays wood for a run-out farm unasked: the AI as its own farmer-in-chief)
 // …and its farmer `e` straight back on it (the prepaid and wood branches of updateVillagerBuild).
 function reseedFarmForFarmer(bt, e){
   reseedFarm(bt, e.team);
@@ -1514,6 +1546,9 @@ function depleteGatherTile(pos,config,gatherer){
         store.prepaidFarms--;
         tile.res = farm.farmMax = farmFoodFor(by);
         feedbackFor(by, () => showMsg("Farm auto-reseeded! (Prepaid remaining: " + store.prepaidFarms + ")"));
+        return;
+      } else if (store && hasUpgrade(by,'auto_reseed') && canAfford(by, FARM_RESEED_COST)) {
+        spendCost(by, FARM_RESEED_COST); tile.res = farm.farmMax = farmFoodFor(by);
         return;
       } else {
         farm.exhausted = true;
@@ -1573,7 +1608,7 @@ function updateGatherTask(e,config){
       // (updateVillagerBuild) or via the Mill's prepay queue, never silently.
       // Without the isAITeam gate a human farmer with wood but no prepaid
       // ping-pongs build↔farm at the exhausted plot forever.
-      if(store&&((store.prepaidFarms||0)>0||(isAITeam(e.team)&&canAfford(e.team,FARM_RESEED_COST)))){
+      if(store&&((store.prepaidFarms||0)>0||(reseedsItself(e.team)&&canAfford(e.team,FARM_RESEED_COST)))){
         let ex=null,best=Infinity;
         entities.forEach(en=>{
           if(en.type!=='building'||en.btype!=='FARM'||!en.exhausted)return;
@@ -1798,6 +1833,15 @@ function tryBuildElsewhere(e, blockedId){
 // defense and the idle auto-acquire scan key on stanceOf().acquires and
 // isSoldierUnit (villagers retaliate but never acquire) and use plain
 // path-or-order move tests; folding them in would change behavior.
+// Marching on a player's order: its leader, or in a column behind one still on his way. AoE2: such a one walks, he picks no
+// fight — a column's rear stopped to hack at houses, came in one by one, and plugged the way out for its own leader.
+function onMarch(e){
+  const o=e.order; if(!o)return false;
+  if(o.kind==='move')return true;
+  if(isAITeam(e.team))return false;   // (the computer's columns are attacks: they fight on the way — barred from it, its wars were hardly ever won)
+  if(o.kind!=='follow'||o.gx==null)return false;
+  const f=entitiesById.get(o.id); return !!f&&f.hp>0&&!!f.order&&f.order.kind==='move';
+}
 function shouldRetaliate(target, attacker){
   // Nothing without a missile turns on a dragon overhead (damageEntity: it couldn't touch it).
   if (dragonAloft(attacker) && !(target.range > 1)) return false;
@@ -1816,7 +1860,7 @@ function shouldRetaliate(target, attacker){
   let hasActiveMoveOrder = target.type==='unit' && (target.task==='garrison' || (
     target.utype==='villager'
       ? (target.order&&target.order.kind==='move')
-      : (target.path.length>0 || (target.order&&target.order.kind==='move'))));
+      : ((target.path.length>0&&!(target.stray&&!target.target)) || onMarch(target))));   // (walking back from a fight of its own is no order)
   // AoE2: villagers fight back against melee attackers — INCLUDING bears:
   // gatherers mob-retaliate as a group (a flee reflex instead let bears
   // outrun and pick off runners one at a time). They don't chase ranged
@@ -1836,11 +1880,11 @@ function shouldRetaliate(target, attacker){
   // it, the opposite of what the stance promises).
   let passiveNoRetaliate = !stanceOf(target).retaliates;
   // Don't re-lock an attacker this victim has already PROVEN unreachable
-  // (unreachId, stamped by the stall resolver) — unless it's strikable
+  // (e.unreach, stamped by the stall resolver) — unless it's strikable
   // RIGHT NOW (canStrikeInPlace), when pathing is moot and the stamp
   // doesn't apply. Same nuance as auto-acquire.
   // (shot from a boat: the boat is whom it turned on and found out of reach — damageEntity's foe)
-  let unreachAttacker = (target.unreachUntil>tick && (target.unreachId===attacker.id || (attacker.garrisonedIn && target.unreachId===attacker.garrisonedIn)))
+  let unreachAttacker = (foundUnreachable(target,attacker.id) || (!!attacker.garrisonedIn && foundUnreachable(target,attacker.garrisonedIn)))
     && !canStrikeInPlace(target, attacker);
   // An AI unit in tactical retreat (retreatUntil, js/ai.js) keeps running:
   // retaliating would cancel the disengage the moment the pursuer lands a
@@ -1863,7 +1907,7 @@ function shouldRetaliate(target, attacker){
   // spearman now stabbing it (gaia is never the bigger threat). Nor does a foe it has itself found unreachable (waiting
   // that out, it stood ~5s being stabbed by the one it can reach).
   return !curT || curT.type==='building'||curT.utype==='sheep'||curT.utype==='sheep_carcass'||curT.team===GAIA_TEAM
-    || (target.unreachId===curT.id && target.unreachUntil>tick);
+    || foundUnreachable(target,curT.id);
 }
 
 // THE damage of one blow — attacker's attack, its bonus against this target, less the target's armour (AoE2:
@@ -2037,7 +2081,7 @@ function damageEntity(attacker, target){
   if(!target.garrisonedIn&&shouldRetaliate(target, attacker)){   // (one aboard a boat answers from it: boatStrike / boatShoot)
     // Save task details so they can resume after defending themselves
     if (target.utype === 'villager') stashVillagerTask(target);
-    target.target = foe.id;
+    ownFight(target, foe);
     target.task = null; // drop gathering/farming/building tasks
     clearUnitPath(target);
   }
@@ -2061,7 +2105,7 @@ function damageEntity(attacker, target){
       // arrows). Being HIT is still knowledge (the AI's bell/militia
       // reactions key off lastTeamHit) — hide from a ghost, don't hunt it.
       if(!entityVisibleToTeam(foe, en.team))return;
-      en.target=foe.id;
+      ownFight(en, foe);
     });
   }
 
@@ -2525,7 +2569,7 @@ function enterGarrison(e,b){
     resourceStore(e.team)[e.carryType]+=e.carrying;
     e.carrying=0;
   }
-  e.garrisonedIn=b.id;
+  e.garrisonedIn=b.id; e.stray=undefined;
   // Park the unit at the container's center so fog/minimap stay sane while
   // hidden (a ram has no w/h — riders sit ON the ram, and updateUnit keeps
   // them tracking it as it moves).
@@ -2609,6 +2653,7 @@ function villagerEvade(e){
 // (messages, sound), which stays keyed to myTeam only.
 // shelters: which villagers answer (default: all in bell range — the player's bell); quiet: no sound/message (the
 // AI's running shelter pass, not a fresh alarm)
+const SHELTER_HOLD=T30(360);   // an AI's villager sent to cover stays there this long at least (e.hideUntil: aiShelterPass)
 function ringTownBell(team, shelters, quiet){
   team=team===undefined?0:team;
   // bellRinging is per-team world state (like resources/teamExploredGrid),
@@ -2649,7 +2694,7 @@ function ringTownBell(team, shelters, quiet){
     if(e.order&&e.order.kind==='move')e.order=null;   // (an evading villager: the run is over once there's room)
     stashVillagerTask(e);
     e.target=null;e.buildTarget=null;
-    e.task='garrison';e.garrisonTarget=refuge.id;
+    e.task='garrison';e.garrisonTarget=refuge.id;e.hideUntil=tick+SHELTER_HOLD;
     pathToContact(e,refuge);
     sent++;
   });
@@ -2775,7 +2820,7 @@ function countSiteWorker(bt){
 // explored grid + simRandInt. Only reached with an empty path (arrived);
 // re-pick on a light cadence so a blocked pick doesn't churn every tick.
 // Manual orders replace the scout order (execUnitCommand).
-// Keeps clear of a bear (it barely outruns one), of enemy soldiers it sees, and of an enemy building that shoots (a
+// Keeps clear of a bear (it barely outruns one), of the dragon, of enemy soldiers it sees, and of an enemy building that shoots (a
 // tower, a Town Center, a Castle): recon, not a fighter. scoutDanger marks that ground; its routes go round it, and
 // caught inside it rides out. (Routes must know it too: only turning back at its edge, a scout in a corner past a Castle
 // set off through it and turned back forever.) It never keeps a mark: answering a tower's arrow, it stood under it.
@@ -2788,19 +2833,28 @@ function scoutDanger(e){
   for(const t of entities){
     if(t.hp<=0)continue;
     if(t.type==='building'){ const B=BLDGS[t.btype];
-      if(t.complete&&B.atk>0&&isEnemyOf(e.team,t)&&entityVisibleToTeam(t,e.team)){ const c=footprintCenter(t); mark(c.x,c.y,(B.range||0)+3,false); } }
-    else if(!t.garrisonedIn&&Math.abs(t.x-e.x)<=SCOUT_DANGER_NEAR&&Math.abs(t.y-e.y)<=SCOUT_DANGER_NEAR&&(t.utype==='bear'||(isEnemyOf(e.team,t)&&isSoldierUnit(t)&&!isSiegeUnit(t.utype)&&entityVisibleToTeam(t,e.team))))
+      if(!(t.complete&&B.atk>0&&isEnemyOf(e.team,t)))continue;
+      // (once seen it is remembered, `seenBy` a bit a team: forgotten out of sight, a scout fled a Town Center and set off through it again for good)
+      if(entityVisibleToTeam(t,e.team))t.seenBy=(t.seenBy||0)|1<<e.team;
+      if((t.seenBy||0)>>e.team&1){ const c=footprintCenter(t); mark(c.x,c.y,(B.range||0)+3,false); } }
+    else if(!t.garrisonedIn&&Math.abs(t.x-e.x)<=SCOUT_DANGER_NEAR&&Math.abs(t.y-e.y)<=SCOUT_DANGER_NEAR&&(t.utype==='bear'||isLairBeast(t)||(isEnemyOf(e.team,t)&&isSoldierUnit(t)&&!isSiegeUnit(t.utype)&&entityVisibleToTeam(t,e.team))))
       mark(t.x,t.y,AUTOSCOUT_BEAR_R,true);
   }
   return M;
+}
+// Out of danger, to the nearest open ground: none of it within a tile (in a pocket between the wood and a dragon's
+// ground, "safe", a scout found every way on barred and stood there for good).
+function scoutEscape(e,M){
+  const open=(x,y)=>{ for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ const tx=x+dx,ty=y+dy; if(tx>=0&&ty>=0&&tx<MAP&&ty<MAP&&M[tx+ty*MAP])return false; } return true; };
+  const sp=findSpawnTile(Math.round(e.x),Math.round(e.y),SCOUT_DANGER_NEAR,null,false,null,(x,y)=>open(x,y)&&regionReaches(e.x,e.y,x,y,e.id,0));
+  if(sp)pathUnitTo(e,sp.x,sp.y);
 }
 function autoScoutShy(e){
   if(e.target){ e.target=null; e.explicitAttack=false; }
   if((tick+e.id)%AUTOSCOUT_REPICK_EVERY!==0)return;
   const M=scoutDanger(e), rx=Math.round(e.x), ry=Math.round(e.y);
   if(M[rx+ry*MAP]){
-    const sp=findSpawnTile(rx,ry,SCOUT_DANGER_NEAR,null,false,null,(x,y)=>!M[x+y*MAP]&&regionReaches(e.x,e.y,x,y,e.id,0));
-    if(sp)pathUnitTo(e,sp.x,sp.y);
+    scoutEscape(e,M);
     return;
   }
   // the way ahead now runs into danger (it came into sight, or moved): a new way, picked at once (updateAutoScoutTick)
@@ -2813,7 +2867,7 @@ function updateAutoScoutTick(e){
     const M=scoutDanger(e), x=Math.round(e.x), y=Math.round(e.y);
     if(M[x+y*MAP])return;   // (no way out of it: autoScoutShy looked)
     const pt=pickExploreWaypoint(e.team, teamTC(e.team)||null, landmassNear(e.x,e.y), M);   // (the island it stands on)
-    if(pt)setUnitPath(e,findPath(x,y,pt.x,pt.y,e.id,0,null,null,false,M),M);
+    if(pt&&!setUnitPath(e,findPath(x,y,pt.x,pt.y,e.id,0,null,null,false,M),M).length)scoutEscape(e,M);
   }
 }
 
@@ -2875,7 +2929,7 @@ function updateIdleMilitary(e){
     // A HUMAN scout still auto-acquires (the player expects it to fight).
     // Nothing unarmed takes a target of its own (a ferry: it sailed into whoever came near — its archers shoot from it
     // where it lies, boatArcherFire).
-    if (stanceOf(e).acquires && e.atk > 0 && !isRetreatingUnit(e) && (tick + e.id) % ACQUIRE_STAGGER === 0 && !(e.utype==='scout'&&aiDrives(e))) {
+    if (stanceOf(e).acquires && e.atk > 0 && !onMarch(e) && !isRetreatingUnit(e) && (tick + e.id) % ACQUIRE_STAGGER === 0 && !(e.utype==='scout'&&aiDrives(e))) {
       let stanceScan = stanceOf(e).scan;
       let scanRange = stanceScan === 'range' ? (e.range > 0 ? e.range : 1.5) : stanceScan;
       let reachAtk=(e.range>0?e.range:1.6);
@@ -2898,7 +2952,7 @@ function updateIdleMilitary(e){
         // that's merely CLOSE but not strikable is the wedge itself —
         // re-grabbing it just thrashes give-up→re-acquire in place. Keep
         // skipping until the flag expires and the crowd may have changed.
-        if(e.unreachUntil>tick && e.unreachId===en.id && !canStrikeInPlace(e,en))return false;
+        if(foundUnreachable(e,en.id) && !canStrikeInPlace(e,en))return false;
         let ey=Math.round(en.y),ex=Math.round(en.x);
         if(ey<0||ey>=MAP||ex<0||ex>=MAP)return false;
         // Fog gate, symmetric per team via the sim's deterministic
@@ -2914,7 +2968,7 @@ function updateIdleMilitary(e){
           // Already in attack range → engage directly; no pathing needed (also
           // skips the findPath below, the auto-acquire hotspot at a wall standoff).
           // Melee must be able to STRIKE from here: 2 tiles across a wall is not "in range".
-          e.target=closest.id;
+          ownFight(e, closest);
         } else {
           // Only lock on if we can actually GET there — an idle unit grabbing a foe it can't reach (a raider outside
           // our sealed wall ring) re-acquires every few ticks and freezes chasing an impossible target. Regions, units
@@ -2922,7 +2976,7 @@ function updateIdleMilitary(e){
           // tile, not its tile (inside our own walls only the first is ever true); MELEE a tile strike-ADJACENT to it.
           let ok=e.range>0 ? regionReachesWithin(e,closest.x,closest.y,reachAtk+0.5)
                            : regionReaches(e.x,e.y,closest.x,closest.y,e.id,1);
-          if(ok) e.target=closest.id;
+          if(ok) ownFight(e, closest);
           else stampUnreachable(e, closest.id, UNREACH_UNIT_TICKS);   // (remembered a while: no re-check every acquire)
         }
       } else if (isHumanTeam(e.team)) {
@@ -2940,7 +2994,7 @@ function updateIdleMilitary(e){
           if (sameSide(b.team, e.team) || b.team === GAIA_TEAM || b.hp <= 0 || isIndestructible(b)) continue;
           if (isWallBtype(b.btype) || isGateBtype(b.btype)) continue;
           if (guardZone && guardZoneDist(guardZone, b.x + b.w/2, b.y + b.h/2) > GUARD_LEASH) continue; // outside the guard zone
-          if (b.id === e.unreachId && e.unreachUntil > tick) continue;   // (found unreachable lately: don't let it hide a reachable one)
+          if (foundUnreachable(e, b.id)) continue;   // (found unreachable lately: don't let it hide a reachable one)
           let d = distToTarget(e, b);
           if (d > scanRange + 0.1) continue;
           if (!entityVisibleToTeam(b, e.team)) continue;
@@ -2958,13 +3012,20 @@ function updateIdleMilitary(e){
             // Ranged: a reachable tile within firing range of the FOOTPRINT is
             // the commit test (same geometry as the ordered approach) — walking
             // adjacent to the building isn't required to shoot it.
-            if(inWeaponRange(e,bestB) || regionReachesWithin(e,0,0,e.range+0.5,bestB)) e.target=bestB.id;
+            if(inWeaponRange(e,bestB) || regionReachesWithin(e,0,0,e.range+0.5,bestB)) ownFight(e, bestB);
           } else {
-            if(canReachBuilding(e,bestB)) e.target=bestB.id; // a path onto its CONTACT ring, not merely "near"
+            if(canReachBuilding(e,bestB)) ownFight(e, bestB); // a path onto its CONTACT ring, not merely "near"
           }
           // Unreachable: remembered a while (a failed A* every acquire tick, forever, for a parked army behind a wall)
           if(e.target!==bestB.id) stampUnreachable(e, bestB.id, T30(300));
         }
+      }
+      // (the way back barred: it stays)
+      if(e.stray && !e.target && !stanceOf(e).leashed)e.stray=undefined;
+      else if(e.stray && !e.target){
+        const s=e.stray, near=simHypot(e.x-s.x,e.y-s.y)<=1.5;
+        if(!near)pathUnitTo(e, s.x, s.y);
+        if(near||!e.path.length)e.stray=undefined;
       }
     }
   }
@@ -3096,10 +3157,11 @@ function updateVillagerDropoff(e){
   }
 }
 
-// A farmer idling on its exhausted plot strolls to the plot's centre, then stands; a reseed or removal ends the wait.
+// A farmer idling on its exhausted plot strolls to the plot's centre, then stands; a replanting sends it back to work, a removal ends the wait.
 function updateIdleFarmer(e){
   let f=entitiesById.get(e.idleFarm);
-  if(!f||!f.exhausted){e.idleFarm=null;return;}
+  if(!f||!f.exhausted){ e.idleFarm=null; if(f&&f.complete){e.task='farm';e.gatherX=f.x;e.gatherY=f.y;} return; }   // (replanted: back to work)
+  if(hasUpgrade(e.team,'auto_reseed')&&canAfford(e.team,FARM_RESEED_COST)){ e.idleFarm=null; e.task='build'; e.buildTarget=f.id; return; }   // (the wood has come in)
   pressToContact(e,f.x+0.5,f.y+0.5,0);
 }
 
@@ -3161,7 +3223,7 @@ function updateVillagerBuild(e){
       // automatic paths — exhaustion-continuity and auto-wander — leave the flag
       // false, so a human's wood is only ever spent on prepaid credit or an
       // explicit order, never silently.
-      let payWood = isAITeam(e.team) || e.explicitReseed;
+      let payWood = reseedsItself(e.team) || e.explicitReseed;
       e.explicitReseed = false;
       if (store && store.prepaidFarms > 0) {
         store.prepaidFarms--;
@@ -3244,7 +3306,9 @@ function updateVillagerBuild(e){
 
         // Next site, else the finished building's own work (a camp's resource, a farm), else properly IDLE — a builder
         // with nothing next was left task 'build' with no target: neither working nor counted idle.
-        const handOff = u => { if(!checkNextBuild(u)){ u.task=null; autoTaskBuilder(u, bt); } };
+        // (AoE2: who builds a farm farms it, unless he was given more to build — he went to help at the house near by and stood idle there)
+        const farms = u => bt.btype==='FARM' && !aiDrives(u) && !(u.buildQueue&&u.buildQueue.length) && farmHasRoom(bt,u);
+        const handOff = u => { if(farms(u)||!checkNextBuild(u)){ u.task=null; autoTaskBuilder(u, bt); } };
         handOff(e);
         // The whole crew is done, not just whoever landed the last tick: co-builders hand off the same way (a site
         // damaged while going up would otherwise turn them into PAID repairers the next tick).
@@ -3463,6 +3527,7 @@ function updateUnitCombat(e){
       // between returning and carving for good)
       if(e.carrying>=e.carryMax&&(e.carryType==='food'||nearestDrop(e,e.carryType))){
         if(e.possessed)return;   // (steered: held till banked by hand, as at any resource)
+        if(!nearestDrop(e,e.carryType)){ stampUnreachable(e,t.id,T30(900)); e.target=null; return; }   // (nowhere to bank it: free for other work, not frozen at the carcass)
         e.prevTask=null;
         e.task='return';
         return;
@@ -3701,14 +3766,16 @@ function updateFollowOrder(e){
     // 0,0 for offset-less orders, e.g. the AI's ram-surplus riders): a big
     // group holds its shape around the leader instead of every follower
     // chasing the leader's exact tile in a dogpile.
-    // INTERCEPT, don't chase: project the leader ~4 tiles ahead along its
-    // own path so followers cut the corner toward where it's GOING —
-    // pathing to its live tile meant equal-speed followers never closed
-    // and the convoy only assembled on arrival (user caught the
-    // scattered march). A stopped leader projects to itself (exact).
-    let lead=f.path&&f.path.length?f.path[Math.min(3,f.path.length-1)]:f;
+    // INTERCEPT, don't chase: project the leader 4 TILES ahead along its
+    // own path (its legs are long: never count path nodes) so followers cut
+    // the corner toward where it's GOING — pathing to its live tile meant
+    // equal-speed followers never closed. A stopped leader projects to
+    // itself (exact).
+    let ahead=f.path&&f.path.length?pathTilesAhead(f,4):null, lead=ahead&&ahead.length?ahead[ahead.length-1]:f;
     let sx=Math.max(0,Math.min(MAP-1,Math.round(lead.x)+(e.order.x||0)));
     let sy=Math.max(0,Math.min(MAP-1,Math.round(lead.y)+(e.order.y||0)));
+    // (a place on ground they shun — the leader skirts a dragon's lair, his flank cut through it: behind him instead)
+    if(e.order.gx!=null){ const M=shunnedGround(e), lx=Math.round(f.x), ly=Math.round(f.y); if(M&&M[sx+sy*MAP]&&!M[lx+ly*MAP]){ sx=lx; sy=ly; } }
     // A CONVOY follow (gx stamped) is ONE-SHOT: once the leader settles,
     // the march is over — hand the follower a plain move to its station,
     // which clears itself on arrival. A standing follow here meant moving
@@ -3719,6 +3786,8 @@ function updateFollowOrder(e){
       return;
     }
     let d=dist(e,{x:sx,y:sy});
+    // In a convoy one who has caught up keeps the leader's pace; one behind walks at his own.
+    if(e.order.gx!=null) e.groupSpeed=d<=dist(f,lead)+0.5?unitMoveSpeed(f):undefined;
     if(d>1.5){
       // Re-path when idle OR when the station has drifted well away from
       // this walk's goal — a follower otherwise finishes its ENTIRE stale
@@ -3743,7 +3812,7 @@ function changeUnitOwner(u, team){
   u.team=team; u.possessed=false;
   issueOrder(u,null); clearUnitPath(u);
   u.target=null; u.task=null; u.prevTask=null; u.savedTask=null; u.buildTarget=null; u.buildQueue=[]; u.gatherX=-1; u.gatherY=-1;
-  u.explicitAttack=false; u.explicitReseed=false; u.retreatUntil=0; u.groupSpeed=undefined; u.defendX=u.x; u.defendY=u.y;
+  u.explicitAttack=false; u.explicitReseed=false; u.retreatUntil=0; u.stray=undefined; u.groupSpeed=undefined; u.defendX=u.x; u.defendY=u.y;
   if(u.castT)u.castT=0;
   for(const g of entities){
     if(g.target===u.id&&sameSide(g.team,team)&&g!==u){ g.target=null; g.explicitAttack=false; clearUnitPath(g); }
@@ -4103,7 +4172,9 @@ function findNearTile(e,terrain,excludeList=null,anchor=null,noClaim=false){
     if(best){if(!noClaim)claimed.add(best.x+best.y*MAP);return best;}
   }
   // Nothing (free OR claimed) within 12: the near patch is exhausted —
-  // widen to 28 before giving up (see the two-stage comment above).
+  // widen to 28 before giving up (see the two-stage comment above). A person's villagers go that far by themselves for
+  // wood only: berries, ore and farms elsewhere are another place, the player's to choose (AoE2: they stop, idle).
+  if(terrain!==TERRAIN.FOREST&&terrain!==TERRAIN.FISH&&!aiDrives(e))return null;
   return scan(12,28);
 }
 
@@ -4257,16 +4328,7 @@ function handleDeath(e,killerTeam){
   if(e.utype==='sheep_carcass'){
     entities.forEach(v=>{
       if(v.type!=='unit'||v.utype!=='villager'||v.target!==e.id)return;
-      let next=null,best=12;
-      entities.forEach(en=>{
-        if(en.id===e.id||en.hp<=0)return;
-        let isCarc=en.utype==='sheep_carcass';
-        let isSheep=en.utype==='sheep'&&(en.team===v.team||en.team===GAIA_TEAM);
-        if(!isCarc&&!isSheep)return;
-        if(!entityVisibleToTeam(en,v.team))return;   // (information parity: not a sheep in the fog)
-        let d2=dist(v,en);
-        if(d2<best||(d2===best&&next&&en.id<next.id)){best=d2;next=en;}
-      });
+      const next=nearestMutton(v,v,12,e.id);
       v.target=next?next.id:null;
       if(next)clearUnitPath(v);
     });
@@ -4279,6 +4341,12 @@ function handleDeath(e,killerTeam){
   // …and the knockout: a team that loses its last Town Center with no villager left to build another — or its last
   // villager with no Town Center to train one — is out. (Only on those deaths: a scenario's army-only team stands.)
   checkKnockout(e.team,e.btype==='TC'||e.utype==='villager');
+}
+// A side out of the match by its own choice (AoE2: the computer resigns — aiGivesUp).
+function resignTeam(team){
+  defeatedTeams[team]=true;
+  if(!window.__resim&&typeof showMsg==='function')showMsg(teamName(team)+' resigns!');
+  checkAllianceVictory();
 }
 // (core: what the team lost was a Town Center or a villager)
 function checkKnockout(team,core){
@@ -4807,7 +4875,21 @@ function rallyNewUnit(e, unit){
             pathToGatherNode(unit, gx, gy);
           }
         } else {
-          pathUnitTo(unit,e.rallyX,e.rallyY);
+          // (a flag among the sheep: AoE2 — he goes to butcher them, not to stand beside them)
+          const mutton=unit.utype==='villager'&&!isAITeam(e.team)?nearestMutton(unit,{x:e.rallyX,y:e.rallyY},4):null;
+          if(mutton) assignAttack(unit,mutton); else pathUnitTo(unit,e.rallyX,e.rallyY);
         }
       }
+}
+// The nearest carcass, or sheep of theirs or nobody's, that villager `v`'s team sees within `r` of `at` (id ties).
+function nearestMutton(v,at,r,notId){
+  let next=null,best=r;
+  for(const en of entities){
+    if(en.id===notId||en.hp<=0||en.garrisonedIn)continue;
+    if(en.utype!=='sheep_carcass'&&!(en.utype==='sheep'&&(en.team===v.team||en.team===GAIA_TEAM)))continue;
+    if(!entityVisibleToTeam(en,v.team))continue;   // (information parity: not a sheep in the fog)
+    const d=dist(at,en);
+    if(d<best||(d===best&&next&&en.id<next.id)){best=d;next=en;}
+  }
+  return next;
 }

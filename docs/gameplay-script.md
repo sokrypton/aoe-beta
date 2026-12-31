@@ -27,7 +27,7 @@ one Barracks that trains every military unit, no relics or Imperial Age. Times a
 | **Town Center** | Villagers, age-ups, Wheelbarrow; arrows; shelters villagers; drop site for everything. Losing it loses the game. |
 | **House** (25w, +5 pop) | Keep ahead of population — being "housed" stalls the TC. |
 | **Lumber Camp / Mill / Mining Camp** | Drop sites next to the resource; eco techs. Short walks = fast economy. |
-| **Farm** (60w) | Endless-but-slow food once sheep and berries are gone; reseed when exhausted (Mill pre-pay queue). |
+| **Farm** (60w) | Endless-but-slow food once sheep and berries are gone; reseed when exhausted (Mill: pre-pay queue, or research Auto Reseed: replanted from your wood as they run out). |
 | **Barracks** | All military units; military techs. |
 | **Market** (Feudal) | Buy/sell resources; trade carts; Guilds. |
 | **Palisade wall / gate / Palisade Watch Tower** | Cheap early safety from raids. |
@@ -85,7 +85,8 @@ one Barracks that trains every military unit, no relics or Imperial Age. Times a
 3. **Siege**: 2–3 rams with the army; infantry rides inside for protection and speed; the army keeps enemy
    melee off the rams while they break walls, gates, towers and finally the TC.
 4. **Defense**: stone walls with gates, towers on the gates, Masonry/Fortified Wall if the enemy has rams.
-5. **Win**: destroy the TC and the villagers who could build another (knockout), or everything. The AI never resigns.
+5. **Win**: destroy the TC and the villagers who could build another (knockout), or everything. A beaten AI that can't easily rebuild resigns
+   (its Town Center and Castle gone, its army beaten or next to nobody left: `aiGivesUp`).
 
 ### Dumb things that must not happen
 
@@ -114,7 +115,7 @@ one Barracks that trains every military unit, no relics or Imperial Age. Times a
 | Continuous villager production, houses (+5 pop, 200 cap) | ✅ | Pop cap shown; AI keeps houses ahead (`ensureAIHousing`). |
 | Sheep at the TC, conversion by finder, ally donation | ✅ | Butcher ring; herding; donation (2026-10). |
 | Berries + Mill, woodline + Lumber Camp, gold/stone + Mining Camp | ✅ | Drop sites claim distinct stands; AI places camps by the resource. |
-| Farms (175 food), reseed queue at the Mill, Horse Collar / Heavy Plow | ✅ | `FARM_RESEED_COST`; human prepay queue; AI auto-reseeds. |
+| Farms (175 food), reseed queue at the Mill, Horse Collar / Heavy Plow | ✅ | `FARM_RESEED_COST`; human prepay queue, or the Auto Reseed technology (Mill, Feudal, 75f 75w; AoE2 DE has it as a setting); AI auto-reseeds. |
 | **Hunting (boar, deer)** | ✖ | Only sheep + berries as wild food. Bears are a hazard, not food. Fine to leave out. |
 | **Loom** (Dark Age TC: villagers +15 HP, +1/+1 armor) | ✖ | The one Dark-Age tech every player clicks; it's what lets villagers survive a scout/militia raid. |
 | Age-up at the TC, Feudal 500f / Castle 800f+200g, AoE2 research times | ✅ | One age-up per team (2026-10 fix). |
@@ -125,7 +126,7 @@ one Barracks that trains every military unit, no relics or Imperial Age. Times a
 | Walls (palisade + stone), gates, towers, upgrades wood → stone | ✅ | Salvage-swap; gates lock. |
 | Market buy/sell, trade carts, Guilds | ✅ | Distance-scaled gold; a route to any other player's Market (an ally's in practice — an enemy's gets raided). |
 | Rams: ride inside (soldiers on foot, not villagers), break buildings, helpless in melee | ✅ | AI loads its wave's foot soldiers. |
-| Victory: no TC and no villager left to rebuild it; the AI never resigns | ✅ | `handleDeath`, `teamHasTC`/`teamCanRebuild`. |
+| Victory: no TC and no villager left to rebuild it; a beaten AI resigns | ✅ | `handleDeath`, `aiGivesUp`, `teamHasTC`/`teamCanRebuild`. |
 | **Attack-move** (walk there, fight on the way) | ✖ | Players can only move or attack. The AI's recon march is a plain move. |
 | Second TC / Imperial Age | ✖ by design | Out of scope (one TC a team; a lost one can be rebuilt). |
 | Healers: Monastery → Wizard | ✅ players, ✖ AI | `updateWizard` (logic.js): heals; converts an enemy unit (`wizardConvert`); several tame the dragon (`dragonTame`). No relics; the AI builds no Monastery. |

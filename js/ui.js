@@ -1409,7 +1409,7 @@ function updateUI(){
         // exactly like the training queue.
         if(!isClassicUI && prepaid>0)btn.innerHTML+=`<div class="queue-count queue-count-static" title="${prepaid} reseed${prepaid>1?'s':''} prepaid">${prepaid}</div>`;
         btn.onclick=()=>prepayFarm();
-        act.appendChild(btn);
+        if(!hasUpgrade(myTeam,'auto_reseed')) act.appendChild(btn);   // (nothing left to prepay)
         if(isClassicUI && prepaid>0){
           let strip=document.createElement('div');
           strip.className='queue-strip-row';

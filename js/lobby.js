@@ -31,7 +31,7 @@
 // Wire types (over js/net.js's envelope, gated by NET_PROTOCOL_VERSION):
 //   {type:'lobby-open', ...payload, yourSeat}  host->guest: "you're in"
 //   {type:'lobby-sync', ...payload, yourSeat}  host->guest: state changed
-//   {type:'lobby-seat', name, colorIdx, ready, team, with}  guest->host: request
+//   {type:'lobby-seat', …the fields changed: name, colorIdx, ready, team, with}  guest->host: request
 //       (applied to the SENDING connection's seat — never a claimed one)
 // payload = { seats:[{type,name,colorIdx,ready,present,team,with}], aiDifficulty,
 //             mapSize, speed, numTeams }. Chat rides the existing
@@ -253,7 +253,7 @@ function lobbySetTeam(idx, team){
   } else if (idx === lobbyMySeatIndex()) {
     lobbyState.seats[idx].team = team;
     renderLobby();
-    sendLobbySeat();
+    sendLobbySeat('team');
   }
 }
 
@@ -266,7 +266,7 @@ function lobbySetWith(idx, other){
     lobbyBroadcast();
   } else if (idx === lobbyMySeatIndex()) {
     lobbyState.seats[idx].with = other;
-    sendLobbySeat();   // (the host's answer redraws the roster: the seat moves)
+    sendLobbySeat('with');   // (the host's answer redraws the roster: the seat moves)
   }
 }
 
@@ -496,7 +496,7 @@ function buildSeatRow(seat, t){
     let nm = document.createElement('span');
     nm.className = 'lobby-seat-name';
     nm.setAttribute('readonly', '');
-    nm.textContent = lobbySeatLabel(seat, t);
+    nm.textContent = lobbySeatLabel(seat, t) + (seat.agent ? ' (agent)' : '');
     nm.style.color = PLAYER_TEAM_COLORS[(town || seat).colorIdx];
     row.appendChild(nm);
   }
@@ -604,7 +604,7 @@ function lobbyEditName(val){
   } else {
     let me = lobbyState.seats[lobbyMySeatIndex()];
     if (me) me.name = name;
-    sendLobbySeat();
+    sendLobbySeat('name');
   }
 }
 
@@ -614,7 +614,7 @@ function lobbyPickColor(idx){
   if (lobbyTakenColors(me).has(idx)) return; // another human has it — ignore
   lobbyState.seats[me].colorIdx = idx;
   if (netRole === 'host') { lobbyReassignAiColors(lobbyState.seats); lobbyBroadcast(); }
-  else { renderLobby(); sendLobbySeat(); }
+  else { renderLobby(); sendLobbySeat('colorIdx'); }
 }
 
 // Host-only: settings radios changed.
@@ -659,15 +659,14 @@ function onLobbyReadyClicked(){
   if (!me) return;
   me.ready = !me.ready;
   renderLobby();
-  sendLobbySeat();
+  sendLobbySeat('ready');
 }
 
-// Guest -> host request with this tab's current seat prefs.
-function sendLobbySeat(){
+// Guest -> host: what this tab changed of its seat, and only that — the whole seat, sent as the host set its team, undid the host's pick.
+function sendLobbySeat(...keys){
   if (netRole !== 'guest') return;
   let s = lobbyState.seats[lobbyMySeatIndex()] || {};
-  sendToHost({ type: 'lobby-seat', name: s.name || '', colorIdx: s.colorIdx || 0, ready: !!s.ready,
-    team: s.team == null ? null : s.team, with: s.with == null ? null : s.with });
+  sendToHost(Object.assign({ type: 'lobby-seat', agent: !!window.__agentSeat }, Object.fromEntries(keys.map(k => [k, s[k] == null ? null : s[k]]))));
 }
 
 // Host: validate + merge a guest's seat request, then rebroadcast. The
@@ -687,7 +686,7 @@ function hostApplyLobbySeat(msg, src){
     s.team = msg.team;
   }
   if (msg.with === null || Number.isInteger(msg.with)) s.with = msg.with;   // (checked by lobbyNormalize)
-  s.ready = !!msg.ready;
+  if (typeof msg.ready === 'boolean') s.ready = msg.ready; s.agent = !!msg.agent;   // (an AI agent at a player's seat, tools/play.js join: it says so)
   lobbyReassignAiColors(lobbyState.seats); // AI slide off the guest's chosen color
   lobbyBroadcast();
 }
@@ -712,7 +711,7 @@ function applyLobbyConfigToTeams(){
   teamControllers = towns.map(s => s.type === 'ai' ? Object.assign({ type: 'ai', difficulty: diff }, s.aiScript ? { script: s.aiScript } : {}) : { type: 'human' });
   teamAlliance = lobbySeatAlliances();
   teamColorMap = towns.map(s => s.colorIdx);
-  teamNames = towns.map(s => (s.name && s.name.trim()) || null);
+  teamNames = towns.map(s => s.name && s.name.trim() ? s.name.trim() + (s.agent ? ' (agent)' : '') : null);
   coSeats = lobbyState.seats.slice(towns.length).map(s => ({ team: s.with, name: (s.name && s.name.trim()) || null }));
   resetAIStates(); // (re)create the AI brains for the AI slots (js/core.js)
 }

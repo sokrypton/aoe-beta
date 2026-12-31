@@ -320,6 +320,27 @@ function tilePassable(x,y,ignore,walkerGiven){
 // bestEffort: when the goal turns out to be unreachable, return the path to the
 // closest tile the search DID reach instead of []. Opt-in — every other caller
 // relies on the empty path to mean "no route, give up".
+// Ground a team's people walk round, as a mask, or null: a dragon's lair the team has seen — and for an AI every den it
+// knows of (its danger zones). A price, not a wall: a pass with no other way through is still taken, and one sent to
+// the beast still gets there. Kept per team until its dens change (derived from hashed state).
+const SHUN_COST=3;
+const _shun=new Map();
+let _lairs=[], _lairTick=-1, _lairGen=-1;
+function shunnedGround(e){
+  if(!e||e.type!=='unit'||!isPlayerTeam(e.team)||isLairBeast(e))return null;
+  const ai=aiDrives(e); let Z=ai&&AI_STATES&&AI_STATES[e.team]&&AI_STATES[e.team].dangerZones||[];
+  if(!ai){
+    if(_lairTick!==tick||_lairGen!==simGen){ _lairTick=tick; _lairGen=simGen; _lairs=entities.filter(b=>isLairBeast(b)&&b.hp>0&&b.homeX!==undefined).map(b=>({x:Math.round(b.homeX),y:Math.round(b.homeY),r:DANGER_BEAR_R,bearId:b.id,until:Infinity})); }
+    Z=_lairs.filter(z=>!tileHiddenForTeam(e.team,z.y*MAP+z.x));
+  }
+  let key=''; for(const z of Z) if(z.bearId!=null&&tick<z.until)key+=z.x+','+z.y+','+z.r+';';
+  if(!key)return null; key=MAP+':'+key;
+  const who=e.team*2+(ai?1:0); let S=_shun.get(who); if(S&&S.key===key)return S.mask;
+  const M=new Uint8Array(MAP*MAP);
+  for(const z of Z){ if(z.bearId==null||tick>=z.until)continue; const r=z.r+1;
+    for(let y=Math.max(0,z.y-r);y<=Math.min(MAP-1,z.y+r);y++)for(let x=Math.max(0,z.x-r);x<=Math.min(MAP-1,z.x+r);x++) if((x-z.x)*(x-z.x)+(y-z.y)*(y-z.y)<=r*r)M[x+y*MAP]=1; }
+  _shun.set(who,{key,mask:M}); return M;
+}
 function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid){
   sx=Math.round(sx);sy=Math.round(sy);ex=Math.round(ex);ey=Math.round(ey);
   if(ex<0)ex=0;if(ey<0)ey=0;if(ex>=MAP)ex=MAP-1;if(ey>=MAP)ey=MAP-1;
@@ -425,7 +446,7 @@ function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid){
   if(!_pfWalkGen||_pfWalkGen.length!==N){_pfWalkGen=new Int32Array(N);_pfWalk=new Uint8Array(N);}
   const walk=(x,y)=>{if(x<0||y<0||x>=MAP||y>=MAP)return false;const k=x+y*MAP;if(_pfWalkGen[k]!==gen){_pfWalkGen[k]=gen;_pfWalk[k]=walkable(x,y,ignore)&&!(avoid&&avoid[k])?1:0;}return _pfWalk[k]===1;};
   // The start may sit off the map (its key then outside the arrays): its coords, g and h are kept here, never read back.
-  const sk=sx+sy*MAP, sh=heur(sx,sy);
+  const sk=sx+sy*MAP, sh=heur(sx,sy), shun=ignore==null?null:shunnedGround(entitiesById.get(ignore));
   G[sk]=0;H[sk]=sh;P[sk]=-1;S[sk]=0;open[0]=sk;nOpen=1;setF(0,sh);OG[sk]=gen;
   let iters=0;
   // Track the node that got closest to the goal so far. If the search runs out
@@ -454,7 +475,7 @@ function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid){
       if(dx&&dy&&(!_pfW[4+dx]||!_pfW[(dy+1)*3+1]))continue;
       let k=nx+ny*MAP;
       if(CG[k]===gen)continue;
-      let g=cg+(dx&&dy?1.41:1);
+      let g=cg+(dx&&dy?1.41:1)+(shun&&shun[k]?SHUN_COST:0);
       if(OG[k]===gen){if(g<G[k]){G[k]=g;P[k]=ck;setF(S[k],g+H[k]);}}
       else{
         let h=heur(nx,ny);
@@ -548,7 +569,7 @@ function smoothPath(e,path,avoid){
 }
 // Does the straight line from (ax,ay) to (bx,by) enter a tile the mask marks?
 function lineEnters(mask,ax,ay,bx,by){ return !walkLineTiles(ax,ay,bx,by,(x,y)=>!mask[x+y*MAP]); }
-function setUnitPath(e,path,avoid){
+function setUnitPath(e,path,avoid=shunnedGround(e)){
   // A path is planned from the unit's ROUNDED tile; a unit pressed off its tile centre (against the tree it was
   // chopping) can find the straight line from where it really stands clipping a corner that tile-to-tile step clears —
   // the walker then refuses the first step every retry, forever (stuck-watchdog). Step back to its own centre first.
@@ -740,10 +761,11 @@ function boatGivesWay(e){
 // state; once a tile apart they're out of each other's lane and it stops.
 // true: every walker; a unit id: that unit alone; false: AoE2's pass-through (tools/simulate.sh sidestep=0).
 let WALKER_SIDESTEP = true;
-const SIDESTEP_LEAD = 0.6, SIDESTEP_EVERY = 4;   // (tiles between the two fronts when it steps; ticks between looks)
+const SIDESTEP_LEAD = 0.6, SIDESTEP_EVERY = 4, SIDESTEP_LEN = 1.6;   // (tiles between the two fronts when it steps; ticks between looks; the longest step)
 function sidestepOncoming(e){
   const n = e.path[0]; let hx = n.x - e.x, hy = n.y - e.y; const hl = Math.sqrt(hx*hx + hy*hy);
-  if (hl < 1e-4) return; hx /= hl; hy /= hl;
+  // (one step at a time: in a crowd each was taken off the last one's heading, turning him right round — a column's leader circled)
+  if (hl < SIDESTEP_LEN) return; hx /= hl; hy /= hl;
   const grid = trafficGrid(e), c = UNIT_GRID_CELL, B = walkBody(e), R = isNavalUnit(e) ? BOAT_REACH : SIDESTEP_REACH;
   const gx0 = Math.max(0, ((e.x - R) / c) | 0), gx1 = Math.min(unitGridNX - 1, ((e.x + R) / c) | 0);
   const gy0 = Math.max(0, ((e.y - R) / c) | 0), gy1 = Math.min(unitGridNY - 1, ((e.y + R) / c) | 0);

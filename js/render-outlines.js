@@ -445,6 +445,18 @@ function _slideRings(slot){
 // buffers would be O(N) offscreen churn; every member is already on-screen
 // — _outlineExtent drops off-screen ones — so clamping the union box to
 // the viewport loses nothing, and far-apart rings still don't touch.)
+// The trebuchets throwing from the fog (trebShades, js/render-units.js): each one's shape, flat and dark.
+function drawTrebShades(){
+  const S = 200, ax = 100, ay = 130;
+  for (const { e, a, dark } of trebShades()) {
+    const p = unitAnchorLogical(e); if (isOffscreen(p.x, p.y, S)) continue;
+    _silEnsure(S, S); const n = Math.ceil(S * _silSuperSample());
+    _silMaskX.clearRect(0, 0, S + 2, S + 2); _drawInfosMask(_silMaskX, [{ e, isUnit: true, anchorX: ax, anchorY: ay, sx: p.x, sy: p.y }], p.x - ax, p.y - ay);
+    _silFlatX.clearRect(0, 0, n, n); _silFlatX.fillStyle = SHADE_COL[dark ? 1 : 0]; _silFlatX.fillRect(0, 0, n, n);
+    _silFlatX.globalCompositeOperation = 'destination-in'; _silFlatX.drawImage(_silMaskC, 0, 0, n, n, 0, 0, n, n); _silFlatX.globalCompositeOperation = 'source-over';
+    X.save(); X.globalAlpha = 0.9 * a; X.drawImage(_silFlatC, 0, 0, n, n, p.x - ax, p.y - ay, S, S); X.restore();
+  }
+}
 function drawOutlines(){
   if(!selected.length){ const info=_outlineExtentRes(selectedResource()); if(info) _renderRingGroup([info], info.left, info.top, info.cssPx, info.cssPx); return; }
   let infos = selected.map(_outlineExtent).filter(Boolean);

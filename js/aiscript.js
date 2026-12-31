@@ -124,6 +124,21 @@ function runAIScript(ai){
   });
   if (changed) ai.scriptSet = set;   // (a NEW object on change: aiProfileFor caches by it)
 }
+// ---- A leader over the seat (the 'ai-lead' command; js/ai-claude.js) ----
+// It sets levers as a script's rules do, and gives the army one order at a time: attack or hold, at a place or not.
+// ai.lead = {order, x, y, until, sent} (hashed below). It lapses at `until`: a leader gone silent leaves a plain AI.
+const AI_LEAD_TICKS = T30(7200), AI_LEAD_MIN = 3;   // (four game-minutes; the fewest an attack order sends)
+function aiLead(ai){ return ai.lead && tick < ai.lead.until ? ai.lead : null; }
+function aiLeadPoint(ai, order){ const l = aiLead(ai); return l && l.order === order && l.x != null ? { x: l.x, y: l.y } : null; }
+function execAILead(cmd){
+  const ai = isAITeam(cmd.t) && AI_STATES && AI_STATES[cmd.t]; if (!ai) return;
+  let set = ai.scriptSet;   // (each lever checked by itself: a bad one is left out, the rest hold)
+  if (cmd.set && typeof cmd.set === 'object') for (const k of Object.keys(cmd.set)) { const r = compileAIScript({ rules: [{ set: { [k]: cmd.set[k] } }] }); if (r.script) set = { ...(set || {}), ...r.script.rules[0].set }; }
+  ai.scriptSet = set;
+  if (cmd.order !== 'attack' && cmd.order !== 'hold') { ai.lead = null; return; }
+  const on = Number.isFinite(cmd.x) && Number.isFinite(cmd.y), at = v => Math.max(1, Math.min(MAP - 2, Math.round(v)));
+  ai.lead = { order: cmd.order, x: on ? at(cmd.x) : null, y: on ? at(cmd.y) : null, until: tick + AI_LEAD_TICKS, sent: ai.squad && !ai.squad.raid ? 1 : 0 };   // (an army already out is turned there, not sent twice)
+}
 // The profile with the script's levers over it (cached per set object — a rollback restores another object).
 const _aiScriptProfiles = new WeakMap();
 function aiScriptedProfile(base, set){
@@ -140,6 +155,7 @@ function aiScriptChecksum(h, team){
   if (s) { let v = _aiScriptHash.get(s); if (v === undefined) { v = 0; const j = JSON.stringify(s); for (let i = 0; i < j.length; i++) v = detMix(v, j.charCodeAt(i)); _aiScriptHash.set(s, v); } h = detMix(h, v); }
   const ai = AI_STATES && AI_STATES[team];
   if (ai && ai.scriptSet) { const j = JSON.stringify(ai.scriptSet); for (let i = 0; i < j.length; i++) h = detMix(h, j.charCodeAt(i)); }
+  if (ai && ai.lead) { const l = ai.lead; h = detMix(h, l.order === 'attack' ? 1 : 2); h = detMix(h, l.x == null ? -1 : l.x); h = detMix(h, l.y == null ? -1 : l.y); h = detMix(h, l.until); h = detMix(h, l.sent); }
   if (ai && ai.scriptDone) for (const d of ai.scriptDone) h = detMix(h, d);
   return h;
 }

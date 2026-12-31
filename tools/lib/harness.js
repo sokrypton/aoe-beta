@@ -33,20 +33,21 @@ function parseArgs(argv) {
 
 // Serves the repo root; `/` resolves to defaultPath (e.g. '/index.html' or
 // '/tools/sim.html').
-function startServer(defaultPath) {
+function startServer(defaultPath, port = 0, route = null) {   // (route(req, res): true when it answers)
   return new Promise((resolve, reject) => {
     const srv = http.createServer((req, res) => {
+      if (route && route(req, res)) return;
       let rel = decodeURIComponent(req.url.split('?')[0]);
       if (rel === '/') rel = defaultPath;
       const fp = path.join(ROOT, rel);
       if (!fp.startsWith(ROOT + path.sep) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) {
         res.writeHead(404); return res.end('not found');
       }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       fs.createReadStream(fp).pipe(res);
     });
     srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => resolve(srv));
+    srv.listen(port, '127.0.0.1', () => resolve(srv));
   });
 }
 

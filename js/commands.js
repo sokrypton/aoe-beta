@@ -30,6 +30,7 @@ let commandQueue = new Map(); // execTick -> [{seat, team, seq, cmd}] — seat: 
 let localCmdSeq = 0;
 
 function submitCommand(cmd){
+  if (window.startReplay && replay) return;   // (watching a replay: its commands are the match's)
   cmd.team = myTeam;
   // Single player: the very next tick (nobody to wait for); lockstep: the adaptive delay (js/lockstep.js).
   let execTick = tick + (typeof lockstepEnabled === 'function' && lockstepEnabled() ? INPUT_DELAY_TICKS : 1);
@@ -219,14 +220,17 @@ function execCommand(cmd, team, seat = team){
         if (!window.__resim && typeof showMsg === 'function') showMsg(cmd.standIn ? 'The AI is playing for ' + teamName(cmd.t) + ' until they return' : teamName(cmd.t) + "'s seat was handed to the AI");
       }
       break;
+    case 'ai-lead':   // whoever leads an AI seat (js/ai-claude.js) steers it: the host's page only
+      if (seat === 0) execAILead(cmd);
+      break;
     case 'autopilot':
       // A player hands its OWN seat to the AI or takes it back (character
       // mode, js/pov3d.js). Sim state like set-controller, so it rides the
-      // command stream. 'hard' is the one level with no time handicap
-      // (aiTimeMult 1); a fresh brain adopts the town as it stands.
+      // command stream. cmd.level: how good an AI (none named: hard); a
+      // fresh brain adopts the town as it stands.
       if (isPlayerTeam(team)) {
         if (cmd.on) {
-          teamControllers[team] = { type: 'ai', difficulty: 'hard', autopilot: true };
+          teamControllers[team] = { type: 'ai', difficulty: Object.hasOwn(AI_LEVELS, cmd.level) ? cmd.level : 'hard', autopilot: true };
           AI_STATES[team] = freshAIState(team);
         } else {
           teamControllers[team] = { type: 'human' };
@@ -266,7 +270,7 @@ function execCommand(cmd, team, seat = team){
       if (dragonAloft(u)) { u.flyTarget = undefined; u.flyX = Math.max(0, Math.min(MAP - 1, cmd.x)); u.flyY = Math.max(0, Math.min(MAP - 1, cmd.y)); break; }
       if (u.order) issueOrder(u, null);
       u.task = null; u.target = null; u.buildTarget = null; u.buildQueue = []; u.prevTask = null; u.savedTask = null;
-      u.explicitAttack = false; clearGatherTarget(u); u.defendX = u.x; u.defendY = u.y;
+      u.explicitAttack = false; u.stray = undefined; clearGatherTarget(u); u.defendX = u.x; u.defendY = u.y;
       if (straightWalkClear(u, cmd.x, cmd.y)) setUnitPath(u, [{ x: cmd.x, y: cmd.y }]);
       else pathUnitTo(u, Math.max(0, Math.min(MAP - 1, Math.round(cmd.x))), Math.max(0, Math.min(MAP - 1, Math.round(cmd.y))));
       break;
@@ -388,7 +392,7 @@ function execSetStance(cmd, team){
     // passive unit are still obeyed). ONLY the fight: a unit merely walking
     // keeps its move order.
     if (cmd.stance === 'passive' && (u.target != null || u.explicitAttack)) {
-      u.target = null; u.explicitAttack = false;
+      u.target = null; u.explicitAttack = false; u.stray = undefined;
       if (typeof clearUnitPath === 'function') clearUnitPath(u);
     }
   });
@@ -433,7 +437,7 @@ function execGarrison(cmd, team){
     if (!(u && u.type === 'unit' && u.team === team && u.hp > 0 &&
           !u.garrisonedIn && !(u.task === 'garrison' && u.garrisonTarget === b.id) && canGarrisonIn(b, team, u))) return; // (one walking to ANOTHER shelter is redirected: last order wins)
     if (u.order) issueOrder(u, null);        // LAST ORDER WINS (mirrors execUnitCommand)
-    u.target = null; u.buildTarget = null; u.buildQueue = []; u.explicitAttack = false;
+    u.target = null; u.buildTarget = null; u.buildQueue = []; u.explicitAttack = false; u.stray = undefined;
     u.task = 'garrison'; u.garrisonTarget = b.id;
     // A ram is a moving point (no footprint); a building routes to its edge.
     if (b.type === 'unit') pathToBoard(u, b);
@@ -461,6 +465,7 @@ function assignAttack(u, target){
   if (outOfReach(u, target)) return;   // (a blade sent at a dragon overhead: not taken up — js/logic.js)
   if (u.order) issueOrder(u, null);
   u.target = target.id; u.task = null; clearUnitPath(u); u.buildTarget = null;
+  u.stray = undefined;
   u.explicitAttack = target.type === 'building' ? 'building' : 'unit'; // (truthy; the kind decides the mop-up on its fall)
   u.defendX = Math.round(target.x); u.defendY = Math.round(target.y);
 }
@@ -508,7 +513,7 @@ function issueOrder(e, order){
   // orders, and a guard order un-passives — a passive guard could neither
   // acquire nor retaliate (the "inert guard" bug).
   if (order != null && GUARD_ORDER_KINDS.has(order.kind) && e.stance === 'passive') e.stance = 'aggressive';
-  e.order = order || null;
+  e.order = order || null; e.stray = undefined;
   // Fresh order → fresh guard-return attempts (a unit that backed off at an
   // old post must not ignore its new one for the T30(600) back-off).
   if (e.retry && e.retry['guardret']) e.retry['guardret'].n = 0;
@@ -570,6 +575,34 @@ function dir8(dx, dy){
   return DIRS8.findIndex(d => d[0] === v[0] && d[1] === v[1]);
 }
 const formsUp = u => isArmyUnit(u.utype);   // (who takes a formation: fighters and siege)
+// One unit's part in a group's march on (x, y), led by `lead`: he walks to his slot there, the others keep their
+// station by him — order.x/y, their own slot less his — so the group arrives in formation.
+function marchWith(s, lead, leadSlot, slot, x, y, pace){
+  const [ox, oy] = slot, on = v => Math.max(0, Math.min(MAP - 1, v));
+  s.task = null;
+  // (one nearer the place itself than the leader is to him walks there on his own: joining up would lead him away)
+  if (lead && s.id !== lead.id && dist(s, lead) <= dist(s, { x: x + ox, y: y + oy }) && (isArmyUnit(s.utype) || s.utype === 'ram')) {
+    const rx = ox - leadSlot[0], ry = oy - leadSlot[1];
+    s.groupSpeed = undefined;   // (his own pace: station-holding paces him, and lets a straggler close)
+    // gx/gy: his own destination. A one-shot group move, not a standing bond: a plain move if the leader dies, over on
+    // arrival (updateFollowOrder, js/logic.js).
+    issueOrder(s, {kind:'follow', id: lead.id, x: rx, y: ry, gx: on(x + ox), gy: on(y + oy)});
+    pathUnitTo(s, on(Math.round(lead.x) + rx), on(Math.round(lead.y) + ry));
+    return;
+  }
+  // (the leader at 85% of the slowest: at equal speeds followers never close on a moving station)
+  if (lead && s.id === lead.id && pace !== undefined) s.groupSpeed = pace * 0.85;
+  issueMoveOrder(s, x + ox, y + oy);
+}
+// A squad's march on (x, y) as one body, the way a player's group order goes (the AI's: aiSquadJoin) — led by its
+// slowest, so nobody leaves the siege behind.
+function marchTogether(units, x, y, speedOf){
+  if (!units.length) return;
+  let cx = 0, cy = 0; for (const u of units) { cx += u.x; cy += u.y; } cx /= units.length; cy /= units.length;
+  const off = formationOffsets(units, false, { dx: x + 0.5 - cx, dy: y + 0.5 - cy }), slot = u => off.get(u.id) || [0, 0], size = u => Math.abs(slot(u)[0]) + Math.abs(slot(u)[1]);
+  const lead = units.length > 1 ? [...units].sort((a, b) => speedOf(a) - speedOf(b) || size(a) - size(b) || a.id - b.id)[0] : null;
+  for (const u of units) marchWith(u, lead, lead ? slot(lead) : [0, 0], slot(u), x, y, lead ? speedOf(lead) : undefined);
+}
 function groupFormation(units){
   const n = new Map(); for (const u of units) { if (!formsUp(u)) continue; const f = FORMATIONS.includes(u.formation) ? u.formation : 'line'; n.set(f, (n.get(f) || 0) + 1); }
   let best = 'line', bn = 0; for (const f of FORMATIONS) if ((n.get(f) || 0) > bn) { best = f; bn = n.get(f); }
@@ -640,7 +673,7 @@ function execGuard(cmd, team){
   let finish = (u, order, px, py) => {
     issueOrder(u, order); // replaces any standing order; un-passives (no inert guards)
     u.target = null; u.task = null;
-    u.explicitAttack = false;
+    u.explicitAttack = false; u.stray = undefined;
     clearUnitPath(u);
     pathUnitTo(u, Math.round(px), Math.round(py));
   };
@@ -882,7 +915,7 @@ function execUnitCommand(cmd){
     s.buildTarget = null;
     s.buildQueue = [];
     s.defendX = s.x; s.defendY = s.y;
-    s.explicitAttack = false;
+    s.explicitAttack = false; s.stray = undefined;
     s.explicitReseed = false;
     // A sheep sent AT the dragon is an offering (dragonOffering, js/wildlife.js): it walks up to it. Any other order
     // takes the offer back.
@@ -1097,32 +1130,7 @@ function execUnitCommand(cmd){
         // issueMoveOrder itself, so every plain-move site gets it without a
         // paired re-pin.
         let [ox, oy] = slotFor(s);
-        if (convoyLeader && s.id !== convoyLeader.id && (isArmyUnit(s.utype) || s.utype === 'ram')) {
-          // Follower: station = leader + (own slot − leader slot); the
-          // leader's arrival composes the exact destination formation.
-          // Followers run at NATURAL speed (no group clamp) — station-
-          // holding paces them, and the headroom is what lets stragglers
-          // actually close on a moving leader.
-          let rx = ox - leaderSlot[0], ry = oy - leaderSlot[1];
-          s.task = null; s.groupSpeed = undefined;
-          // gx/gy = this follower's OWN destination tile: a convoy follow is
-          // a one-shot group move, not a standing bond — it converts to a
-          // plain move if the leader dies (the destination must not die with
-          // it) and dissolves on arrival (updateFollowOrder, js/logic.js).
-          issueOrder(s, {kind:'follow', id: convoyLeader.id, x: rx, y: ry,
-                         gx: Math.max(0, Math.min(MAP - 1, tileX + ox)),
-                         gy: Math.max(0, Math.min(MAP - 1, tileY + oy))});
-          pathUnitTo(s, Math.max(0, Math.min(MAP - 1, Math.round(convoyLeader.x) + rx)),
-                        Math.max(0, Math.min(MAP - 1, Math.round(convoyLeader.y) + ry)));
-        } else {
-          // The leader marches at 85% of the slowest member (AoE2
-          // formations move slower than solo units): equal speeds meant
-          // followers chasing a moving station never closed the gap and
-          // the "formation" only assembled on arrival.
-          if (convoyLeader && s.id === convoyLeader.id && groupSpeed !== undefined)
-            s.groupSpeed = groupSpeed * 0.85;
-          s.task = null; issueMoveOrder(s, tileX + ox, tileY + oy);
-        }
+        marchWith(s, convoyLeader, leaderSlot, [ox, oy], tileX, tileY, groupSpeed);
       }
     }
   });

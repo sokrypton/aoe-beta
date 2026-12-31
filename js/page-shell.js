@@ -149,6 +149,12 @@ document.body.insertAdjacentHTML('afterbegin', `
   <button type="button" id="pl-head" onclick="togglePlayerList()"><span id="pl-title">Players</span><span id="pl-chev"></span></button>
   <div id="pl-body"></div>
 </div>
+<!-- All an agent reads and writes, for development (js/terminal.js). -->
+<div id="term" class="collapsed" style="display:none;">
+  <button type="button" id="term-head" onclick="toggleTerm()"><span id="term-title"></span><span id="term-state"></span><span id="term-chev"></span></button>
+  <div id="term-body"></div>
+  <div id="term-side"><b>what it can see</b><div id="term-map"></div><b>its notes</b><div id="term-world"></div></div>
+</div>
 <div id="mp-disconnect-overlay" style="display:none;">
   <div id="mp-disconnect-box">
     <div id="mp-disconnect-title">Connection Lost</div>
@@ -253,7 +259,7 @@ document.body.insertAdjacentHTML('afterbegin', `
 
     <div class="help-section">
       <h4>Play Your Way</h4>
-      <p><b>Character mode:</b> select a unit and tap the eye button to follow it in 3D from right behind it, and steer it yourself. <b>Settings &rarr; Town AI</b> hands your town (economy, building, army) to the AI while you play, and <b>Settings &rarr; View</b> switches between the 2D map and the 3D world at any time.</p>
+      <p><b>Character mode:</b> select a unit and tap the eye button to follow it in 3D from right behind it, and steer it yourself. <b>Settings &rarr; Town AI</b> hands your town (economy, building, army) to the AI while you play, as good a player as you pick (Easy, Medium, Hard), and <b>Settings &rarr; View</b> switches between the 2D map and the 3D world at any time.</p>
     </div>
 
     <div class="help-section">
@@ -315,7 +321,7 @@ document.body.insertAdjacentHTML('afterbegin', `
         </div>
         <div class="setup-col">
           <h3>Difficulty</h3>
-          <div class="opt-pills"><label class="opt-pill"><input type="radio" name="difficulty" value="easy" checked><span title="Easy">E</span></label><label class="opt-pill"><input type="radio" name="difficulty" value="standard"><span title="Medium">M</span></label><label class="opt-pill"><input type="radio" name="difficulty" value="hard"><span title="Hard">H</span></label></div>
+          <div class="opt-pills"><label class="opt-pill"><input type="radio" name="difficulty" value="easy" checked><span title="Easy">E</span></label><label class="opt-pill"><input type="radio" name="difficulty" value="standard"><span title="Medium">M</span></label><label class="opt-pill"><input type="radio" name="difficulty" value="hard"><span title="Hard">H</span></label><label class="opt-pill" id="diff-claude" style="display:none;"><input type="radio" name="difficulty" value="claude"><span title="Claude leads the first enemy (Hard hands); it talks in the chat">Claude</span></label></div>
         </div>
         <div class="setup-col setup-col-wide">
           <h3>Map Size</h3>
@@ -377,7 +383,7 @@ document.body.insertAdjacentHTML('afterbegin', `
         </div>
         <div class="setup-col" id="townai-col" title="The AI runs your town (economy, building, army) while you play a character">
           <h3>Town AI</h3>
-          <div class="opt-pills"><label class="opt-pill"><input type="radio" name="townai" value="on" onchange="setTownAI(true)"><span>On</span></label><label class="opt-pill"><input type="radio" name="townai" value="off" checked onchange="setTownAI(false)"><span>Off</span></label></div>
+          <div class="opt-pills"><label class="opt-pill"><input type="radio" name="townai" value="off" checked onchange="setTownAI('off')"><span title="You run your town">Off</span></label><label class="opt-pill"><input type="radio" name="townai" value="easy" onchange="setTownAI('easy')"><span title="Easy">E</span></label><label class="opt-pill"><input type="radio" name="townai" value="standard" onchange="setTownAI('standard')"><span title="Medium">M</span></label><label class="opt-pill"><input type="radio" name="townai" value="hard" onchange="setTownAI('hard')"><span title="Hard">H</span></label></div>
         </div>
       </div>
     </div>

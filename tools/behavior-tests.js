@@ -152,6 +152,7 @@ async function withPage(browser, port, entry, fn){
       applySavedGame(serializeGameForWire());
       T.ok('a save load clears steering', entities.every(e => !e.possessed));
       T.ok('autopilot marks a person present', seatHasPerson(0) && teamControllers[0].autopilot === true);
+      T.ok('…a Hard one unless a level is named', teamControllers[0].difficulty === 'hard'); for (const level of ['easy', 'standard', 'hard', 'constructor']) { execCommand({ kind: 'autopilot', on: true, level }, 0); T.ok('…level ' + level, teamControllers[0].difficulty === (level === 'constructor' ? 'hard' : level) && teamControllers[0].autopilot); }
       execCommand({ kind: 'autopilot', on: false }, 0);
       T.ok('autopilot off returns the seat', teamControllers[0].type === 'human' && seatHasPerson(0));
       // Kicking a player hands the seat to the AI and frees their steered unit.
@@ -400,6 +401,125 @@ async function withPage(browser, port, entry, fn){
            aiOnWallRing(ai, onRing.x, onRing.y, 1, 1, 'TOWER') === false);
       // a tile well inside the ring is fine
       T.ok('inside the ring is still buildable', aiOnWallRing(ai, 30, 30, 1, 1, 'HOUSE') === false);
+      return T;
+    })),
+
+    // ---------------------------------------------- starting sheep
+    // Every one stands where its town's people can walk to, none in a glade shut in by trees.
+    // ---------------------------------------------- a clumped army sets out
+    // Ordered away while still crossing each other's paths, some of them sent back again: their leader keeps his pace.
+    'clump-marches': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T; let worst = 1e9; const all = [];
+      for (const [wait, bx, by] of [[2, 66, 46], [4, 70, 44], [6, 62, 40], [8, 66, 50], [10, 58, 52]]) {
+        window.__pendingMatchSeed = 3; NUM_TEAMS = 2; setMapSize('medium'); restartGame('hard');
+        teamControllers = [{ type: 'human' }, { type: 'human' }]; entities = entities.filter(e => e.type === 'building'); entitiesById.clear(); entities.forEach(e => entitiesById.set(e.id, e));
+        for (let y = 20; y < 70; y++) for (let x = 10; x < 90; x++) if (!map[y][x].occupied) map[y][x] = { t: TERRAIN.GRASS, res: 0, occupied: null };
+        passabilityChangedAt(0, 0, MAP, MAP);
+        const U = []; for (let i = 0; i < 32; i++) U.push(createUnit(i % 8 === 7 ? 'ram' : i % 4 === 3 ? 'spearman' : 'archer', 60 + i % 6, 42 + (i / 6 | 0), 0));
+        const go = (x, y) => { selected = U.slice(); myTeam = 0; execCommand({ kind: 'command', unitIds: U.map(u => u.id), tileX: x, tileY: y, team: 0 }, 0); };
+        go(74, 52); for (let i = 0; i < wait * TPS; i++) update(); go(30, 44); const lead = U.find(u => u.order && u.order.kind === 'move'), x0 = lead.x, back = U.filter(u => u !== lead).slice(0, 8);
+        for (let i = 0; i < 4 * TPS; i++) update(); execCommand({ kind: 'command', unitIds: back.map(u => u.id), tileX: bx, tileY: by, team: 0 }, 0);
+        for (let i = 0; i < 36 * TPS; i++) update(); worst = Math.min(worst, x0 - lead.x); all.push((x0 - lead.x).toFixed(1));
+      }
+      T.ok(`he makes ${all.join(', ')} tiles in 40 s`, worst > 11);
+      return T;
+    })),
+
+    // ---------------------------------------------- what the AI knows and where it goes
+    'ai-field-sense': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T, set = seed => { window.__pendingMatchSeed = seed; NUM_TEAMS = 2; setMapSize('medium'); restartGame('hard'); teamControllers = [{ type: 'human' }, { type: 'ai', difficulty: 'hard' }]; resetAIStates(); };
+      let near = 1e9; for (let s = 1; s <= 40; s++) { set(s); for (const b of entities.filter(e => e.utype === 'bear')) for (const q of STARTS) { const c = footprintCenter(teamTC(q.team)); near = Math.min(near, dist(b, c)); } }
+      T.ok(`no bear lives near a town (${near.toFixed(1)} tiles)`, near >= 22);
+      set(5); const ai = AI_STATES[1], tc = teamTC(0), home = teamTC(1); for (let i = 0; i < 5; i++) update();
+      updateAIIntel(ai, home); T.ok('an unseen Town Center is not known', !ai.intel.tcSeen);
+      tc.seenBy = 2; updateAIIntel(ai, home); T.ok('one its scout rode past is remembered', ai.intel.tcSeen && ai.intel.tcX === tc.x && ai.intel.tcY === tc.y);
+      const at = centerTile(home); T.ok('quiet ground at home', !aiArmyInTown(ai, at));
+      createUnit('ram', at.x + 5, at.y + 4, 0); for (let i = 0; i < 3; i++) update(); T.ok('a ram in sight: no Town Center goes up there', aiArmyInTown(ai, at));
+      // its field army at an empty spot, a villager seen across the map: not its business
+      set(5); const A = AI_STATES[1], S = []; for (let i = 0; i < 6; i++) S.push(createUnit('militia', 50 + i % 3, 40 + (i / 3 | 0), 1));
+      const far = createUnit('villager', 88, 70, 0), eye = createUnit('scout', 86, 70, 1); eye.stance = 'standground'; for (let i = 0; i < 3; i++) update();
+      A.squad = { state: SQ_ATTACK, x: 51, y: 41, raid: 0, power: 1, since: A.tick, best: null, ids: S.map(m => m.id) };
+      aiFieldSquad(A, teamTC(1), aiProfileFor(1), false); T.ok('seen, but far off: let be', entityVisibleToTeam(far, 1) && S.every(m => !m.target));
+      const sp = findSpawnTile(54, 42, 4, null, false, null, (x, y) => regionReaches(S[0].x, S[0].y, x, y, S[0].id, 0)), by = createUnit('villager', sp.x, sp.y, 0); for (let i = 0; i < 3; i++) update(); A.handsBusy = 0; _handKeys.clear(); aiFieldSquad(A, teamTC(1), aiProfileFor(1), false);
+      T.ok('one near by: taken on', S.some(m => m.target === by.id));
+      return T;
+    })),
+
+    // ---------------------------------------------- what the first agent matches tripped over
+    'march-no-fights': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T; window.__pendingMatchSeed = 3; NUM_TEAMS = 2; setMapSize('medium'); restartGame('hard');
+      teamControllers = [{ type: 'human' }, { type: 'human' }]; entities = entities.filter(e => e.btype === 'TC'); entitiesById.clear(); entities.forEach(e => entitiesById.set(e.id, e));
+      for (let y = 20; y < 70; y++) for (let x = 10; x < 90; x++) if (!map[y][x].occupied) map[y][x] = { t: TERRAIN.GRASS, res: 0, occupied: null };
+      passabilityChangedAt(0, 0, MAP, MAP);
+      const U = []; for (let i = 0; i < 24; i++) U.push(createUnit(i % 6 === 5 ? 'ram' : 'knight', 56 + i % 6, 41 + (i / 6 | 0), 0));
+      for (let y = 20; y < 70; y++) if (y !== 43) map[y][47] = { t: TERRAIN.STONE, res: 900, occupied: null }; passabilityChangedAt(47, 20, 1, 50);   // (one gap, houses about it)
+      for (const [x, y] of [[50, 40], [50, 45], [44, 40], [44, 45], [52, 40], [52, 46]]) { const h = createBuilding('HOUSE', x, y, 1); h.complete = true; h.hp = h.maxHp; }
+      for (let i = 0; i < 3; i++) update();
+      myTeam = 0; execCommand({ kind: 'command', unitIds: U.map(u => u.id), tileX: 30, tileY: 43, team: 0 }, 0);
+      let fights = 0; for (let i = 0; i < 110 * TPS && U.some(u => u.order && u.order.kind === 'move'); i++) { update(); fights += U.filter(u => u.target).length; }
+      T.ok(`a column under way picks no fight (${fights})`, fights === 0);
+      const left = U.filter(u => simHypot(u.x - 30, u.y - 43) > 16).length;
+      T.ok(`and all of it comes through the gap (${left} left behind)`, left === 0);
+      for (let i = 0; i < 6 * TPS; i++) update(); const foe = createUnit('militia', Math.round(U[0].x) + 3, Math.round(U[0].y), 1); let took = false; for (let i = 0; i < 4 * TPS; i++) { update(); took = took || U.some(u => u.target === foe.id); }
+      T.ok('arrived, they fight as ever', took);
+      return T;
+    })),
+
+    'villager-goes-to-work': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T, set = () => { window.__pendingMatchSeed = 3; NUM_TEAMS = 2; setMapSize('medium'); restartGame('hard'); teamControllers = [{ type: 'human' }, { type: 'human' }]; myTeam = 0; for (let i = 0; i < 5; i++) update(); };
+      // builds a farm beside a house going up: farms it
+      set(); const tc = teamTC(0), v = entities.find(e => e.team === 0 && e.utype === 'villager'), spot = (w, h, t) => { for (let r = 6; r < 16; r++) for (let y = tc.y - r; y <= tc.y + r; y++) for (let x = tc.x - r; x <= tc.x + r; x++) if (canPlace(t, x, y, 0, true)) return { x, y }; throw new Error('no spot for ' + t + ' by ' + tc.x + ',' + tc.y); };
+      const f = spot(2, 2, 'FARM'), farm = createBuilding('FARM', f.x, f.y, 0), h = spot(2, 2, 'HOUSE'), house = createBuilding('HOUSE', h.x, h.y, 0);
+      for (const b of [farm, house]) { b.complete = false; b.buildProgress = 0; b.hp = 1; }
+      execCommand({ kind: 'command', unitIds: [v.id], tileX: f.x, tileY: f.y, buildTargetId: farm.id, team: 0 }, 0);
+      for (let i = 0; i < 90 * TPS && !farm.complete; i++) update();
+      T.ok('the farm stands', farm.complete); for (let i = 0; i < 2 * TPS; i++) update();
+      T.ok(`its builder farms it (${v.task})`, v.task === 'farm' && !house.complete);
+      // a flag beside a sheep: the new villager butchers it
+      set(); const tc2 = teamTC(0), s = createUnit('sheep', tc2.x + 7, tc2.y + 2, 0); for (let i = 0; i < 3; i++) update();
+      execCommand({ kind: 'rally', bldgId: tc2.id, tileX: Math.round(s.x), tileY: Math.round(s.y), team: 0 }, 0);
+      const had = new Set(entities.map(e => e.id)); execCommand({ kind: 'train-unit', bldgId: tc2.id, utype: 'villager', team: 0 }, 0);
+      let nv; for (let i = 0; i < 60 * TPS && !nv; i++) { update(); nv = entities.find(e => !had.has(e.id) && e.utype === 'villager'); }
+      const t = nv && nv.target && entitiesById.get(nv.target); T.ok('a new villager takes the sheep at the flag', !!t && /^sheep/.test(t.utype));
+      // Auto Reseed: paid from the wood as a farm runs out
+      const st = resourceStore(0); st.wood = 200; st.prepaidFarms = 0; T.ok('not known to begin with', !hasUpgrade(0, 'auto_reseed'));
+      const g = spot(2, 2, 'FARM') || f, fm = createBuilding('FARM', g.x, g.y, 0); fm.complete = true; plantFarm(fm, 0);
+      const w = entities.find(e => e.team === 0 && e.utype === 'villager'); w.task = 'farm'; w.gatherX = g.x; w.gatherY = g.y;
+      applyTech(0, 'auto_reseed'); map[g.y][g.x].res = 1; for (let i = 0; i < 40 * TPS && st.wood === 200; i++) update();
+      T.ok(`replanted for 60 wood (${st.wood})`, st.wood === 140 && !fm.exhausted && map[g.y][g.x].res > 100);
+      return T;
+    })),
+
+    'sheep-reachable': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T; let shut = 0, short = 0;
+      for (let seed = 1; seed <= 12; seed++) {
+        window.__pendingMatchSeed = seed; NUM_TEAMS = seed % 2 ? 2 : 4; setMapSize(seed % 2 ? 'medium' : 'large'); restartGame('hard');
+        const sheep = entities.filter(e => e.utype === 'sheep'), tcs = STARTS.map(s => teamTC(s.team));
+        if (sheep.length !== 12 * NUM_TEAMS) short++;
+        shut += sheep.filter(e => !tcs.some(tc => regionReaches(tc.rallyX, tc.rallyY, e.x, e.y, null, 0))).length;
+      }
+      T.ok(`none is out of reach (${shut})`, shut === 0);
+      T.ok(`each town has its twelve (${short} maps short)`, short === 0);
+      return T;
+    })),
+
+    // ---------------------------------------------- wall ring along the shore
+    // It follows a slanting shore corner to corner (no stairs), and still closes.
+    'ring-slants': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T; let stairs = 0, shore = 0, open = 0;
+      for (const seed of [1, 2, 3, 4]) {
+        window.__pendingMatchSeed = seed; NUM_TEAMS = 2; setMapSize('medium'); restartGame('hard');
+        teamControllers = [{ type: 'ai', difficulty: 'hard' }, { type: 'ai', difficulty: 'hard' }]; resetAIStates();
+        for (const t of [0, 1]) {
+          const tc = teamTC(t), plan = computeAIWallRing(AI_STATES[t], tc, 11), on = new Set(plan.map(q => q.x + ',' + q.y)), at = (x, y) => on.has(x + ',' + y);
+          for (const q of plan) if (q.side === 'C') { shore++; if ((at(q.x - 1, q.y) || at(q.x + 1, q.y)) && (at(q.x, q.y - 1) || at(q.x, q.y + 1))) stairs++; }
+          for (const q of plan) if (!terrainBarrier(q.x, q.y)) createBuilding('WALL', q.x, q.y, t).complete = true;
+          passabilityChangedAt(0, 0, MAP, MAP); if (!aiBaseSealed(tc, AI_STATES[t].wallRadiusUsed)) open++;
+        }
+      }
+      T.ok(`shore runs planned (${shore} tiles)`, shore > 50);
+      T.ok(`hardly a stair among them (${stairs})`, stairs * 20 < shore);
+      T.ok(`every ring closes (${open} open)`, open === 0);
       return T;
     })),
 
@@ -1131,7 +1251,38 @@ async function withPage(browser, port, entry, fn){
       // the gather CONTRACTION (separate mechanism) would keep rejecting
       // this far-from-TC tile even with the zone expired.
       lastTeamHit[1] = null; AI_STATES[1].lastBaseHitTick = null;
+      // (the raiders in sight there keep it shut on their own: enemyArmyBy — gone, it is free)
+      for (const e of entities) if (e.team === 0 && e.type === 'unit') { e.x = 2; e.y = 2; } update();
       T.ok('expired zone frees the tile', canGatherTile(probe, TERRAIN.FOREST, z.x, z.y));
+      return T;
+    })),
+
+    // ---------------------------------------- a leader over an AI seat (the 'ai-lead' command)
+    'ai-lead': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2],
+        entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'TC', x: 44, y: 44, team: 1 }] });
+      const ai = AI_STATES[1], prof = () => aiProfileFor(1), tc1 = entities.find(e => e.btype === 'TC' && e.team === 1);
+      const army = [0, 1, 2, 3, 4, 5].map(i => createUnit('militia', 40 + i % 3, 41 + (i / 3 | 0), 1));
+      const run = n => { for (let i = 0; i < n; i++) update(); }, order = c => { submitCommand({ kind: 'ai-lead', t: 1, ...c }); run(1); };
+      const launch = () => aiLaunchSquad(ai, army.filter(m => !m.target), army, tc1, prof());
+      ai.intel = freshAIIntel(); ai.intel.strength = 900; ai.intel.strengthByTeam[0] = 900;
+      launch(); T.ok('left to itself it holds back from a far stronger enemy', !ai.squad);
+      const h0 = simChecksum(); order({ set: { maxVils: 33, nonsense: 5, maxTowers: 999, unitMix: { archer: 2 } }, order: 'attack', x: 20, y: 22 });
+      T.ok('good levers are set, bad ones left out', prof().maxVils === 33 && prof().unitMix.archer === 2 && prof().maxTowers !== 999 && !('nonsense' in prof()));
+      { const l = ai.lead; const a = simChecksum(); ai.lead = null; const b = simChecksum(); ai.lead = l; T.ok('the order is hashed', a !== b && a === simChecksum()); }
+      ai.squad = null; ai.lead.sent = 0; launch();
+      T.ok('told to attack, it goes past its own doubts, to the place named', !!ai.squad && ai.squad.x === 20 && ai.squad.y === 22 && ai.lead.sent === 1);
+      army.forEach(m => { m.x = 30; m.y = 32; clearUnitPath(m); });
+      order({ order: 'attack', x: 12, y: 30 }); aiFieldSquad(ai, tc1, prof(), false);
+      T.ok('a new place turns the army that is out', ai.squad && ai.squad.x === 12 && ai.squad.y === 30);
+      order({ order: 'hold', x: 40, y: 38 }); controlAIMilitary(ai, army, tc1, prof());
+      T.ok('told to hold, it comes home and no attack goes', !ai.squad); army.forEach(m => { dropTarget(m); m.retreatUntil = 0; }); launch(); T.ok('…nor a new one', !ai.squad);
+      { const r = aiRallyPoint(ai, tc1); T.ok('…and it stands where it was told', r.x === 40 && r.y === 38); }
+      ai.lead.until = tick; T.ok('a leader gone silent: the order lapses', aiLead(ai) === null && aiRallyPoint(ai, tc1).x !== 40);
+      order({ order: 'auto' }); T.ok('auto: no order', ai.lead === null);
+      scheduleCommand(tick + 1, 1, 9e6, { kind: 'ai-lead', t: 1, order: 'hold' }); run(1); T.ok('only the host\'s seat may lead', ai.lead === null);
+      submitCommand({ kind: 'ai-lead', t: 0, order: 'hold', set: { maxVils: 5 } }); run(1); T.ok('a person\'s town takes no leader', !AI_STATES[0] || !AI_STATES[0].lead);
       return T;
     })),
 
@@ -1214,7 +1365,7 @@ async function withPage(browser, port, entry, fn){
         hold(); c2.target = car.id; c2.task = null;
         let far = 0; for (let i = 0; i < 600 && c2.target === car.id; i++) { update(); hold(); if (!c2.path.length && distToTarget(c2, car) > SHEEP_HARVEST_RANGE) far++; }
         T.ok('the second villager finds no place at it and waits (' + far + ' ticks, ' + distToTarget(c2, car).toFixed(2) + ' off)', far > 0);
-        T.ok('…then gives the carcass up for other work', c2.target !== car.id && c2.unreachId === car.id); }
+        T.ok('…then gives the carcass up for other work', c2.target !== car.id && foundUnreachable(c2, car.id)); }
       // a camp in the field razed by the enemy: its ground is marked, and no new camp goes up inside the mark
       { const camp = createBuilding('MCAMP', 36, 20, 1); camp.complete = true; camp.hp = 1;
         const ram = createUnit('ram', 35, 22, 0); ram.stance = 'passive';
@@ -1249,6 +1400,70 @@ async function withPage(browser, port, entry, fn){
         w2.task = 'garrison'; w2.garrisonTarget = tc1.id; soundAllClear(1);
         T.ok('…and so does the all-clear', w2.task !== 'garrison' && w1.task === 'garrison');
         for (const u of [ride, w1, w2]) { u.hp = 0; handleDeath(u, 0); } }
+      // …and one sent to cover stays there a while: turning back the moment the raider was out of sight, he met him again
+      { const w = createUnit('villager', 42, 30, 1); w.task = 'chop'; w.gatherX = 41; w.gatherY = 20; const foe = createUnit('militia', 45, 30, 0); foe.stance = 'passive';
+        aiShelterPass(ai); T.ok('a soldier close by sends a villager to cover', shelterBound(w));
+        foe.hp = 0; handleDeath(foe, 1); aiShelterPass(ai);
+        T.ok('…he keeps going, though the soldier is out of sight', shelterBound(w));
+        w.hideUntil = tick; aiShelterPass(ai); T.ok('…and is let go once the while is up', !shelterBound(w));
+        w.hp = 0; handleDeath(w, 0); }
+      // the known den is walked round — by the AI's people; a player's go where they are sent
+      { const zones = ai.dangerZones; ai.dangerZones = []; const b3 = createUnit('bear', 30, 24, 255); b3.homeX = 30; b3.homeY = 24; stampDangerZone(ai, 30, 24, b3.id, undefined, DANGER_BEAR_R);
+        const a1 = createUnit('spearman', 14, 24, 1), h1 = createUnit('spearman', 14, 25, 0);
+        const near = (u, y) => { setUnitPath(u, findPath(14, y, 46, y, u.id)); let d = 99; for (const t of pathTilesAhead(u, 999)) d = Math.min(d, Math.hypot(t.x - 30, t.y - 24)); return u.path.length ? d : -1; };
+        const da = near(a1, 24), dh = near(h1, 25);
+        T.ok('an AI soldier walks round a known den (' + da.toFixed(1) + ' off), a player\'s straight past it (' + dh.toFixed(1) + ')', da > DANGER_BEAR_R && dh < 3);
+        T.ok('…and one ordered at the den itself still gets there', findPath(14, 24, 30, 23, a1.id).length > 0);
+        // a dragon's lair is walked round by a person's units too, once they have seen it; one sent to it still goes
+        b3.hp = 0; handleDeath(b3, 0);
+        const dr = createUnit('dragon', 30, 24, 255); dr.homeX = 30; dr.homeY = 24; const K = 24 * MAP + 30, was = teamExploredGrid[0][K], fogOff = window.fogDisabled; window.fogDisabled = false;
+        teamExploredGrid[0][K] = 0; bumpSimGen(); const d0 = near(h1, 25); teamExploredGrid[0][K] = 1; bumpSimGen(); const d1 = near(h1, 25);
+        T.ok('a player\'s soldier passes an unseen lair as if it were nothing (' + d0.toFixed(1) + '), and walks round one he has seen (' + d1.toFixed(1) + ')', d0 < 3 && d1 > DANGER_BEAR_R);
+        const to = findPath(14, 25, 30, 22, h1.id), end = to[to.length - 1]; T.ok('…and sent to the dragon he still goes', !!end && Math.hypot(end.x - 30, end.y - 22) < 2);
+        // seen on the way: the walk already begun is planned again, round it; one sent to the beast keeps his
+        teamExploredGrid[0][K] = 0; bumpSimGen(); dr.knownTo = 0; issueMoveOrder(h1, 46, 25); const off = () => { let d = 99; for (const t of pathTilesAhead(h1, 999)) d = Math.min(d, Math.hypot(t.x - 30, t.y - 24)); return d; }, w0 = off();
+        teamExploredGrid[0][K] = 1; bumpSimGen(); const t0 = tick; while (tick % T30(10) !== dr.id % T30(10)) tick++; lairSighted(dr); const w1 = off(), g = h1.path[h1.path.length - 1];
+        T.ok('the lair comes into sight: his walk past it (' + w0.toFixed(1) + ') turns aside (' + w1.toFixed(1) + '), to the same place', w0 < 3 && w1 > DANGER_BEAR_R && h1.order && h1.order.x === 46 && g.x === 46 && g.y === 25);
+        dr.knownTo = 0; issueMoveOrder(h1, 30, 22); lairSighted(dr); T.ok('…one sent right to it is left his way', off() < 3); tick = t0;
+        window.fogDisabled = fogOff; teamExploredGrid[0][K] = was; entities.splice(entities.indexOf(dr), 1); entitiesById.delete(dr.id); bumpSimGen();
+        for (const u of [a1, h1]) { u.hp = 0; handleDeath(u, 0); } ai.dangerZones = zones; }
+      // a march: the rest keep near their leader all the way; one close to the goal is not led off to a leader far away
+      { const march = c => execCommand({ kind: 'command', ...c }, 0); const L = []; for (let i = 0; i < 6; i++) L.push(createUnit(i < 3 ? 'spearman' : 'archer', 14 + i % 3, 40 + (i / 3 | 0), 0)); for (const u of L) u.stance = 'passive';
+        march({ unitIds: L.map(u => u.id), tileX: 14, tileY: 12, team: 0 }); const lead = L.find(u => u.order && u.order.kind === 'move'); let worst = 0, n = 0;
+        while (n++ < 1500 && L.some(u => u.order || u.path.length)) { update(); if (n > 60) for (const u of L) worst = Math.max(worst, dist(u, lead)); }
+        const end = Math.max(...L.map(u => dist(u, { x: 14, y: 12 })));
+        T.ok('six on a march stay within a few tiles of their leader (' + worst.toFixed(1) + ') and all arrive (' + end.toFixed(1) + ')', worst < 5.5 && end < 5);
+        let astray = 0; const at0 = L.slice(0, 3).map(u => [u.x, u.y]);
+        for (let k = 0; k < 3; k++) { L.slice(0, 3).forEach((u, i) => { [u.x, u.y] = i === k ? [50, 40] : at0[i]; clearUnitPath(u); });
+          march({ unitIds: L.slice(0, 3).map(u => u.id), tileX: 16, tileY: 18, team: 0 }); astray += L.slice(0, 3).filter(u => u.order && u.order.kind === 'follow' && u.order.id === L[k].id).length; }
+        T.ok('two beside the goal walk to it, not out to a leader across the map (' + astray + ')', astray === 0);
+        for (const u of L) { u.hp = 0; handleDeath(u, 0); } }
+      // a patch picked bare: a player's villagers look about them, not across the map (wood excepted); an AI's go on
+      { const keep = []; const lay = (x, y, t) => { keep.push([x, y, { ...map[y][x] }]); map[y][x].t = t; map[y][x].res = 100; teamExploredGrid[0][y * MAP + x] = teamExploredGrid[1][y * MAP + x] = 1; };
+        for (let y = 0; y < MAP; y++) for (let x = 0; x < MAP; x++) if (map[y][x].t === TERRAIN.BERRIES || map[y][x].t === TERRAIN.FOREST) { keep.push([x, y, { ...map[y][x] }]); map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+        lay(48, 24, TERRAIN.BERRIES); lay(48, 26, TERRAIN.FOREST); passabilityChangedAt(0, 0, MAP, MAP);
+        const p0 = createUnit('villager', 28, 24, 0), p1 = createUnit('villager', 28, 25, 1);
+        T.ok('a player\'s berry picker does not set off for a patch 20 tiles away; an AI\'s does', !findNearTile(p0, TERRAIN.BERRIES, null, null, true) && !!findNearTile(p1, TERRAIN.BERRIES, null, null, true));
+        T.ok('…a woodcutter walks on to the next wood', !!findNearTile(p0, TERRAIN.FOREST, null, null, true));
+        p0.x = 40; T.ok('…and berries close by are picked as before', !!findNearTile(p0, TERRAIN.BERRIES, null, null, true));
+        for (const [x, y, t] of keep) Object.assign(map[y][x], t); passabilityChangedAt(0, 0, MAP, MAP); for (const u of [p0, p1]) { u.hp = 0; handleDeath(u, 0); } }
+      // two foes neither of which can be reached: both are remembered, so he does not swap between them
+      { const m = createUnit('militia', 40, 32, 1); stampUnreachable(m, 9001, 50); stampUnreachable(m, 9002, 50);
+        T.ok('two foes found out of reach: both remembered, till their time is up', foundUnreachable(m, 9001) && foundUnreachable(m, 9002) && !foundUnreachable(m, 9003));
+        const h0 = detEntityHash(m, 0); m.unreach[0].until++; T.ok('…and hashed', detEntityHash(m, 0) !== h0);
+        m.hp = 0; handleDeath(m, 0); }
+      // a sheep penned in by trees, off its tile's middle, the one open tile a corner away: not picked (nothing can strike it), one in the open is
+      { for (const [x, y] of [[30, 41], [31, 41], [29, 42], [31, 42], [29, 43], [30, 43], [31, 43]]) { map[y][x].t = TERRAIN.FOREST; map[y][x].res = 100; }
+        passabilityChangedAt(29, 41, 3, 3);
+        const pen = createUnit('sheep', 30, 42, 1); pen.x = 30.3; pen.y = 42.3; const v = createUnit('villager', 34, 44, 1);
+        T.ok('a penned sheep is nobody\'s dinner', nearestAISheep(ai, v) !== pen);
+        const ewe = createUnit('sheep', 36, 46, 1); T.ok('…one in the open is', nearestAISheep(ai, v) === ewe);
+        for (const u of [pen, v, ewe]) { u.hp = 0; handleDeath(u, 0); } for (const e of entities.slice()) if (e.utype === 'sheep_carcass') { e.hp = 0; handleDeath(e, 0); } }
+      // a squad's patience: a lift on its way holds the clock while it marches, not once it stands where it was going
+      { const men = [0, 1].map(i => createUnit('militia', 30 + i, 52, 1)), lifts = ai.lifts, intel = ai.intel, see = aiVisibleEnemies; ai.intel = { ...intel, tcSeen: false }; aiVisibleEnemies = () => [];   // (nothing in sight)
+        const land = landmassAt(30, 50), mk = st => { ai.squad = { state: st, x: 30, y: 50, raid: 0, power: 1, since: ai.tick - 5, best: 0, ids: men.map(m => m.id) }; const s0 = ai.squad.since; ai.lifts = [{ ids: [men[0].id] }]; aiFieldSquad(ai, tc1, prof, false); return ai.squad && ai.squad.since !== s0; };
+        T.ok('a squad standing at its goal runs out of patience, lifts or no; one marching waits for them', land > 0 && mk(1) === false && mk(0) === true);
+        ai.squad = null; ai.lifts = lifts; ai.intel = intel; aiVisibleEnemies = see; for (const m of men) { m.hp = 0; handleDeath(m, 0); } }
       // boarding, the carrier's side: a ram told off to take riders stands for them, and is not emptied while it waits
       { const ram2 = createUnit('ram', 30, 10, 0), r1 = createUnit('militia', 36, 10, 0), r2 = createUnit('militia', 37, 11, 0);   // (the player's: no AI of its own to move them meanwhile)
         issueOrder(ram2, { kind: 'move', x: 10, y: 10 }); pathUnitTo(ram2, 10, 10);
@@ -1284,12 +1499,18 @@ async function withPage(browser, port, entry, fn){
           T.ok('no Barracks either: no farmers, every hand on what the price is short of (' + JSON.stringify(p2) + ')', !p2.farm && !p2.forage && p2.mine_gold === 1 && heads >= 20 && p2.chop > p2.mine_stone);
           keep.forEach(b => { b.team = 1; }); }
         const mk = aiOwnMarket(1) || createBuilding('MARKET', 50, 50, 1); mk.complete = true; mk.hp = mk.maxHp; st.gold = 400; const s0 = st.stone;   // (its own, if it has laid one)
-        planAIMarketExchange(ai);
+        ai.handsBusy = 0; planAIMarketExchange(ai);
         T.ok('gold in hand and a Market: stone for it is bought', st.stone > s0 && st.gold < 400);
-        st.gold = 0; st.food = 500; planAIMarketExchange(ai);
+        st.gold = 0; st.food = 500; ai.handsBusy = 0; planAIMarketExchange(ai);
         T.ok('no gold: its idle food is sold for some', st.food < 500 && st.gold > 0);
-        st.wood = c.w; st.stone = c.s; const f0 = st.food, g0 = st.gold; planAIMarketExchange(ai);
+        st.wood = c.w; st.stone = c.s; const f0 = st.food, g0 = st.gold; ai.handsBusy = 0; planAIMarketExchange(ai);
         T.ok('its price in hand: no more trades', st.food === f0 && st.gold === g0); }
+      // a full load of meat and nowhere to bank it: the butcher is let go, not frozen between carving and returning
+      { const sc2 = createUnit('sheep_carcass', 24, 24, 255), b2 = createUnit('villager', 24, 25, 0); sc2.hp = 60;
+        const tcs = entities.filter(e => e.type === 'building' && e.team === 0 && dropAccepts(e, 'food')); tcs.forEach(b => { b.complete = false; });
+        b2.carrying = b2.carryMax; b2.carryType = 'food'; b2.target = sc2.id;
+        run(60); T.ok('a full butcher with no drop-off lets the carcass go', b2.target == null, JSON.stringify([b2.target, b2.task]));
+        tcs.forEach(b => { b.complete = true; }); }
       return T;
     })),
 
@@ -2495,6 +2716,22 @@ async function withPage(browser, port, entry, fn){
       T.ok(`it packs before it moves (${packTicks} ticks, stood still: ${tr.x === x1})`, tr.x === x1 && packTicks >= TREB_SETUP - 2);
       for (let i = 0; i < T30(60); i++) update();
       T.ok('then it rolls', tr.x < x1);
+      return T;
+    })),
+
+    // Throwing at you from the fog, it shows as a shadow (trebShades) — and only then, only to you, with the fog left closed.
+    'trebuchet-shade': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      loadScenario({ map: 'small', seed: 6, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], fog: true, entities: [{ b: 'TC', x: 28, y: 28, team: 0 }, { b: 'TC', x: 6, y: 6, team: 1 }] });
+      myTeam = 0; const tc = entities.find(e => e.btype === 'TC' && e.team === 0), tr = createUnit('trebuchet', 44, 30, 1), run = n => { for (let i = 0; i < n; i++) { update(); updateFog(); trebShades(); } };
+      run(T30(30)); T.ok('packed and idle in the fog, nothing shows', !trebShades().length);
+      tr.target = tc.id; tr.explicitAttack = 'building'; run(TREB_SETUP + T30(400));
+      const s = trebShades(); T.ok('throwing, its shadow shows, throw after throw', s.length === 1 && s[0].e.id === tr.id && s[0].a === 1);
+      T.ok('…the fog stays closed', !entityVisibleToTeam(tr, 0));
+      myTeam = 1; updateFog(); T.ok('its owner sees no shadow of it', !trebShades().length); myTeam = 0; updateFog();
+      const sc = createUnit('scout', 42, 30, 0); run(T30(20)); T.ok('seen for itself, no shadow', !trebShades().length); sc.hp = 0; handleDeath(sc); run(T30(20));
+      tr.target = null; tr.explicitAttack = false; submitCommand({ kind: 'command', unitIds: [tr.id], tileX: 52, tileY: 30 }); run(T30(150));
+      T.ok('done throwing, it fades', !trebShades().length);
       return T;
     })),
 
@@ -3816,6 +4053,167 @@ async function withPage(browser, port, entry, fn){
       T.ok('no alarm before the reaction time', hitAt != null && !early);
       for (let i = 0; i < T30(120) && !alarm(); i++) update();
       T.ok('alarm once the reaction time has passed', alarm());
+      return T;
+    })),
+
+    // ------------------------------------------------- AI hands
+    // The AI gives no more orders than a person: `apm` a REAL minute at every game speed, a few at once; one click's
+    // worth (same key, same tick) is one order; the last hands are kept for the fight.
+    'ai-follies-2': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      // a scout in a corner past an enemy Town Center: once it has seen it, it does not set off through it again and again
+      loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1], entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }] });
+      window.fogDisabled = false; const foeTC = entities.find(e => e.btype === 'TC' && e.team === 1), sc = createUnit('scout', 52, 60, 0); issueOrder(sc, { kind: 'scout' });
+      let turns = 0, was = 0; const hp = sc.hp, c = footprintCenter(foeTC), T0 = tick;
+      for (let i = 0; i < 6000 && sc.hp > 0; i++) { update(); const near = Math.max(Math.abs(sc.x - c.x), Math.abs(sc.y - c.y)) <= BLDGS.TC.range + 3.4 ? 1 : 0; if (near && !was) turns++; was = near; }
+      T.ok('a scout by an enemy Town Center comes up to its arrows and turns back twice at most in five minutes (' + turns + ' times)', turns <= 2 && sc.hp > 0);
+      T.ok('…and remembers it once out of sight', (foeTC.seenBy & 1) === 1);
+      // in a pocket between a wood and a dragon's ground: he gets out and scouts on
+      { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1], entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }] });
+        const d = createUnit('dragon', 37, 28, 255); d.homeX = 37; d.homeY = 28; d.awake = false; const s2 = createUnit('scout', 30, 31, 0), M = scoutDanger(s2);
+        for (let y = 22; y <= 38; y++) for (let x = 20; x <= 34; x++) if (map[y][x].t !== TERRAIN.GRASS && !M[x + y * MAP]) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+        let px = 30; while (M[px + 31 * MAP]) px--; s2.x = px; s2.y = 31; clearUnitPath(s2);
+        for (let y = 28; y <= 34; y++) for (let x = px - 4; x < 37; x++) if (!M[x + y * MAP] && !(x === px && y === 31)) { map[y][x].t = TERRAIN.FOREST; map[y][x].res = 100; }
+        passabilityChangedAt(0, 0, MAP, MAP); issueOrder(s2, { kind: 'scout' }); let far = 0; for (let i = 0; i < 1200 && s2.hp > 0; i++) { update(); far = Math.max(far, dist(s2, { x: px, y: 31 })); }
+        T.ok('a scout in a pocket by a dragon gets out and goes on scouting (' + far.toFixed(0) + ' tiles off)', far > 12); }
+      // a player's soldiers walk back after a fight they picked themselves, not after one they were sent into
+      { const stage = () => { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1], entities: [{ b: 'TC', x: 4, y: 4, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }] });
+          for (let y = 18; y <= 42; y++) for (let x = 14; x <= 46; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; } passabilityChangedAt(0, 0, MAP, MAP); for (let i = entities.length - 1; i >= 0; i--) if (entities[i].team === GAIA_TEAM) entities.splice(i, 1); entitiesById.clear(); entities.forEach(e => entitiesById.set(e.id, e)); };
+        const chase = (order, stance) => { stage(); const s = createUnit('archer', 20, 30, 0), v = createUnit('villager', 26, 30, 1); s.hp = s.maxHp = 500; s.stance = stance; v.hp = v.maxHp = 200; issueMoveOrder(v, 40, 30); if (order) assignAttack(s, v); let far = 0; for (let i = 0; i < 2400 && !gameOver; i++) { update(); far = Math.max(far, s.x - 20); if (v.hp > 0 && i > 200) { v.hp = 0; handleDeath(v, 0); } } return { s, far, end: Math.abs(s.x - 20) + Math.abs(s.y - 30) }; };
+        const own = chase(false, 'defensive'), sent = chase(true, 'defensive'), free = chase(false, 'aggressive');
+        T.ok('a defensive soldier who ran after a raider walks back to where it stood (' + own.far.toFixed(0) + ' tiles out, ends ' + own.end.toFixed(1) + ' off)', own.far > 3 && own.end <= 2 && !own.s.stray);
+        T.ok('…an aggressive one stays where the chase ended (' + free.end.toFixed(1) + ')', free.end > 3);
+        T.ok('…one ordered to attack stays where the fight ended (' + sent.end.toFixed(1) + ')', sent.end > 3);
+        stage(); const s = createUnit('spearman', 20, 30, 0), far = createUnit('militia', 25, 30, 1); s.hp = s.maxHp = 500; s.stance = 'defensive'; s.stray = { x: 34, y: 30 }; pathUnitTo(s, 34, 30); for (let i = 0; i < 5; i++) update();
+        damageEntity(far, s); T.ok('…hit on its way back, it turns to fight', s.target === far.id);
+        issueMoveOrder(s, 20, 34); T.ok('…a new order ends the walk back', !s.stray);
+        const h = simChecksum(); s.stray = { x: 3, y: 3 }; T.ok('…and it is hashed', simChecksum() !== h);
+      { stage(); const s = createUnit('spearman', 14, 40, 0), v = createUnit('militia', 18, 40, 1); s.hp = s.maxHp = v.hp = v.maxHp = 5000; v.stance = 'passive';
+        for (let i = 0; i < 40 && !s.target; i++) update(); const took = s.target === v.id; let far = 0; const lap = [[44, 40], [44, 20], [16, 20], [16, 38]];
+        for (let i = 0, k = 0; i < 3000 && s.target; i++) { if (!v.path.length) { const p = lap[k++ % 4]; issueMoveOrder(v, p[0], p[1]); } update(); far = Math.max(far, dist(s, { x: 14, y: 40 })); }
+        T.ok('one runaway does not draw a soldier across the map (' + far.toFixed(0) + ' tiles)', took && !s.target && far > 10 && far < 20);
+        // (a second runaway passing where the first chase was given up draws it no farther)
+        s.x = 31; s.y = 40; clearUnitPath(s); s.stray = { x: 14, y: 40 }; const w = createUnit('militia', 35, 40, 1); w.hp = w.maxHp = 5000; w.stance = 'passive'; v.x = 14; v.y = 20; clearUnitPath(v); v.order = null; issueMoveOrder(w, 46, 40); let on = 0; for (let i = 0; i < 300; i++) { update(); on = Math.max(on, dist(s, { x: 31, y: 40 })); }
+        T.ok('…nor does the next one, from where the first was given up (' + on.toFixed(1) + ')', on < 3); s.stray = undefined;
+        assignAttack(s, v); for (let i = 0; i < 100; i++) update(); T.ok('…but one ordered after it keeps at it', s.target === v.id); }
+      // a farmer waiting on a dry farm: replanted, it works it again
+      { stage(); const f = createBuilding('FARM', 24, 30, 0); f.complete = true; f.exhausted = true; const u = createUnit('villager', 24, 30, 0); u.idleFarm = f.id; for (let i = 0; i < 20; i++) update(); const waits = !u.task && u.idleFarm === f.id;
+        resourceStore(0).wood = 500; execCommand({ kind: 'reactivate-farm', bldgId: f.id, team: 0 }, 0); for (let i = 0; i < 20; i++) update(); T.ok('a farmer waiting on a dry farm works it again once replanted', waits && u.task === 'farm' && u.gatherX === f.x); }
+      }
+      // Easy: no Castle, no stone walls
+      T.ok('Easy builds no Castle and no stone walls', !AI_LEVELS.easy.stoneForts && AI_LEVELS.standard.stoneForts && AI_LEVELS.hard.stoneForts);
+      // a beaten AI resigns; one left alone rebuilds; one with an ally fights on
+      { const stage = (foes, vils, seats = ['human', 'ai:easy'], alliances, foeY = 49) => { loadScenario({ map: 'small', seed: 15, numTeams: seats.length, controllers: seats, alliances, ages: seats.map(() => 1), entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'HOUSE', x: 40, y: 46, team: 1 }, ...(seats[2] ? [{ b: 'TC', x: 44, y: 8, team: 2 }] : [])] });
+          for (let i = 0; i < vils; i++) createUnit('villager', 38 + i % 6, 40 + Math.floor(i / 6), 1); for (let i = 0; i < foes; i++) { const m = createUnit('militia', 36 + i % 6, foeY, 0); m.stance = 'passive'; m.hp = m.maxHp = 9999; } fogDisabled = false; };
+        const run = (n, bank = 0) => { for (let i = 0; i < n && !defeatedTeams[1]; i++) { const st = resourceStore(1); st.gold = 0; st.wood = st.stone = bank; update(); } return !!defeatedTeams[1]; }, wait = AI_RESIGN_SEC * TPS * GAME_SPEED;
+        stage(12, 14); const soon = run(wait - 100), then = run(wait + 1500); T.ok('its town lost and an army in it, the AI resigns, after a moment', !soon && then && gameOver && won);
+        stage(12, 14); createUnit('villager', 10, 40, 1); { const b = createBuilding('HOUSE', 12, 44, 1, true); T.ok('…but not with the price of a new Town Center and quiet ground for it: it builds', !run(wait + 1500, 400) && !!b && entities.some(e => e.btype === 'TC' && e.team === 1)); }
+        stage(12, 14); T.ok('…with the price and the army all over its town, it resigns', run(wait + 1500, 400));
+        stage(12, 14, undefined, undefined, 35); T.ok('…and with that army ten tiles off', run(wait + 1500, 400));
+        stage(0, 14); T.ok('…left alone it does not', !run(wait * 2 + 1500));
+        stage(12, 3, ['human', 'ai:easy', 'ai:easy'], [0, 1, 1]); T.ok('…nor with an ally still in the match', !run(wait + 1500));
+        stage(0, 3); T.ok('…with next to nobody left it does, unseen', run(wait + 1500));
+        const ai = AI_STATES[1], h = simChecksum(); ai.beatenSince = 7; T.ok('…and its patience is hashed', simChecksum() !== h); }
+      // an AI squad marches as one body, the ram among it
+      { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2], entities: [{ b: 'TC', x: 4, y: 50, team: 0 }, { b: 'TC', x: 50, y: 4, team: 1 }] });
+        for (let y = 12; y <= 44; y++) for (let x = 8; x <= 50; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; } passabilityChangedAt(0, 0, MAP, MAP); for (const b of entities) if (b.team === GAIA_TEAM && b.type === 'unit' && !['sheep'].includes(b.utype)) { b.x = b.homeX = 2; b.y = b.homeY = 2; }
+        const ai = AI_STATES[1], sq = [...['knight', 'archer', 'spearman', 'militia', 'archer', 'ram']].map((t, i) => createUnit(t, 40 + (i * 5) % 9, 14 + (i * 7) % 8, 1));
+        ai.squad = { state: SQ_MARCH, x: 14, y: 40, raid: 0, power: 0, since: ai.tick, best: null, ids: [] }; aiSquadJoin(ai, sq, { x: 14, y: 40 }); let worst = 0;
+        for (let i = 0; i < 700; i++) { for (const u of sq) if (u.path.length === 0 && !u.order) break; ai.tick = 0; update(); if (i === 500) worst = Math.max(...sq.filter(u => !u.garrisonedIn).map(u => dist(u, sq[5]))); }
+        T.ok('an AI squad stays round its ram on the march (' + worst.toFixed(1) + ' tiles at most)', worst > 0 && worst < 6); }
+      // the squad at the enemy town, reinforcements leaving home: they come as one body, none sent on ahead
+      { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2], entities: [{ b: 'TC', x: 6, y: 48, team: 0 }, { b: 'HOUSE', x: 12, y: 46, team: 0 }, { b: 'TC', x: 50, y: 4, team: 1 }] });
+        for (let y = 8; y <= 52; y++) for (let x = 10; x <= 50; x++) if (!map[y][x].occupied) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; } passabilityChangedAt(0, 0, MAP, MAP); for (const b of entities) if (b.team === GAIA_TEAM && b.type === 'unit' && b.utype !== 'sheep') { b.x = b.homeX = 2; b.y = b.homeY = 2; }
+        const ai = AI_STATES[1], there = createUnit('militia', 14, 44, 1), go = [['trebuchet', 44, 12], ['militia', 47, 10], ['militia', 48, 14], ['spearman', 45, 9]].map(([t, x, y]) => createUnit(t, x, y, 1)); there.hp = there.maxHp = 9999;
+        ai.squad = { state: SQ_ATTACK, x: 8, y: 50, raid: 0, power: 1, since: ai.tick, best: null, ids: [there.id] }; aiSquadJoin(ai, go, { x: 8, y: 50 }); let worst = 0;
+        for (let i = 0; i < 700; i++) { if (i % 20 === 0) { ai.handsBusy = 0; if (ai.squad) aiFieldSquad(ai, entities.find(b => b.btype === 'TC' && b.team === 1), aiProfileFor(1), false); } ai.tick = 0; update(); if (i > 200) worst = Math.max(worst, ...go.map(u => dist(u, go[0]))); }
+        T.ok('reinforcements keep together on the way (' + worst.toFixed(1) + ' tiles at most, ' + dist(go[0], { x: 44, y: 12 }).toFixed(0) + ' walked)', worst < 7 && dist(go[0], { x: 44, y: 12 }) > 8); }
+      // no work beside an enemy army it sees
+      { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2], entities: [{ b: 'TC', x: 6, y: 48, team: 0 }, { b: 'TC', x: 40, y: 10, team: 1 }] });
+        const at = { x: 38, y: 18 }, was = aiVillagerSafeAt(1, at.x, at.y); createUnit('militia', 38, 20, 0); update(); const one = aiVillagerSafeAt(1, at.x, at.y); createUnit('militia', 39, 20, 0); createUnit('militia', 37, 20, 0); update();
+        T.ok('the AI sends nobody to work beside an army it sees, one raider aside', was && one && !aiVillagerSafeAt(1, at.x, at.y)); }
+      // a player's army past a lair they know: not only its leader keeps off it
+      { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'human'], ages: [1, 1], entities: [{ b: 'TC', x: 4, y: 50, team: 0 }, { b: 'TC', x: 50, y: 2, team: 1 }] });
+        for (let i = entities.length - 1; i >= 0; i--) if (entities[i].team === GAIA_TEAM) { entitiesById.delete(entities[i].id); entities.splice(i, 1); }
+        for (let y = 8; y <= 50; y++) for (let x = 8; x <= 50; x++) if (!map[y][x].occupied) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; } passabilityChangedAt(0, 0, MAP, MAP);
+        const d = createUnit('dragon', 30, 30, 255); d.homeX = 30; d.homeY = 30; d.awake = false; let inside = 0, all = 0, lost = 0, there = 0, M = null;
+        for (const [fx, fy, tx, ty] of [[12, 42, 45, 16], [12, 26, 48, 38], [30, 46, 27, 12]]) { const sq = []; for (let i = 0; i < 35; i++) sq.push(createUnit(['militia', 'archer', 'militia', 'ram'][i % 9 === 8 ? 3 : i % 3], fx - 3 + i % 6, fy - 3 + Math.floor(i / 6), 0));
+          M = shunnedGround(sq[0]); execCommand({ kind: 'command', unitIds: sq.map(u => u.id), tileX: tx, tileY: ty, team: 0 }, 0);
+          for (let i = 0; i < 2600; i++) { update(); for (const u of sq) if (u.hp > 0) { all++; if (M && M[Math.round(u.x) + Math.round(u.y) * MAP]) inside++; } }
+          lost += sq.filter(u => u.hp <= 0).length; there += sq.filter(u => u.hp > 0 && dist(u, { x: tx, y: ty }) < 11).length; for (const u of sq) if (u.hp > 0) { u.hp = 0; handleDeath(u, 1); } d.x = 30; d.y = 30; d.awake = false; }
+        T.ok('an army marches round a known lair, flanks and all (' + lost + ' of 105 lost, ' + there + ' there, ' + (100 * inside / all).toFixed(1) + '% of their steps inside)', !!M && lost === 0 && inside / all < 0.01 && there >= 95); }
+      // the edge of its range, between two tiles: the search said "there", the weapon "too far", and it stood for good
+      for (const [who, team] of [['trebuchet', 0], ['trebuchet', 1], ['archer', 0], ['archer', 1]]) { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai'], ages: [2, 2], entities: [{ b: 'TC', x: 4, y: 4, team }, { b: 'TC', x: 50, y: 4, team: 1 - team }, { b: 'BARRACKS', x: 17, y: 43, team: 1 - team }] });
+        for (let y = 25; y <= 55; y++) for (let x = 8; x <= 45; x++) if (!map[y][x].occupied) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; } passabilityChangedAt(0, 0, MAP, MAP);
+        const e = createUnit(who, 30, 37, team), b = entities.find(q => q.btype === 'BARRACKS'), reach = (e.range || 0) + 0.5; let found = false;
+        for (let x = 19; x < 40 && !found; x++) for (let y = 30; y < 43 && !found; y++) for (const [fx, fy] of [[0.12, -0.49], [0.45, -0.45], [0.49, 0]]) { const d = edgeDistToBuilding(x, y, b), f = edgeDistToBuilding(x + fx, y + fy, b); if (d <= reach && f > reach && Math.round(x + fx) === x && Math.round(y + fy) === y) { e.x = x + fx; e.y = y + fy; found = true; break; } }
+        const hp = b.hp; assignAttack(e, b); for (let i = 0; i < T30(900) && b.hp === hp; i++) update();
+        T.ok(who + ' of a ' + (team ? 'computer' : 'player') + ' on the edge of its range steps up and shoots', found && b.hp < hp); }
+      // an army among its farms: no farming there, and no fishing fleet while the war lasts
+      { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai'], ages: [2, 2], entities: [{ b: 'TC', x: 50, y: 4, team: 0 }, { b: 'TC', x: 26, y: 26, team: 1 }, { b: 'FARM', x: 31, y: 27, team: 1 }, { u: 'villager', x: 30, y: 30, team: 1 }] });
+        const f = entities.find(e => e.btype === 'FARM'), v = entities.find(e => e.utype === 'villager' && e.team === 1); update();
+        T.ok('its farm is open in peace', canGatherTile(v, TERRAIN.FARM, f.x, f.y));
+        const A = []; for (let i = 0; i < 8; i++) { const q = createUnit('archer', 33 + i % 4, 30 + (i >> 2), 0); q.stance = 'passive'; A.push(q); } for (let i = 0; i < 3; i++) update();
+        T.ok('…and shut while an army stands by it', !canGatherTile(v, TERRAIN.FARM, f.x, f.y));
+        for (const q of A) { q.x = 4; q.y = 50; } update(); T.ok('…and open again once it has gone', canGatherTile(v, TERRAIN.FARM, f.x, f.y)); }
+      // the squad out, a new trebuchet at home: it waits for an escort, then goes with it
+      { loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2], entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'TC', x: 44, y: 44, team: 1 }] });
+        const ai = AI_STATES[1], prof = { ...aiProfileFor(1), armyReserve: 0, commitPercent: 100, waveCap: 20 }, inField = createUnit('militia', 20, 20, 1), treb = createUnit('trebuchet', 40, 42, 1);
+        ai.squad = { state: SQ_MARCH, x: 10, y: 10, raid: 0, power: 1, since: ai.tick, best: null, ids: [inField.id] }; ai.handsBusy = 0;
+        aiReinforceSquad(ai, [treb], prof, false); T.ok('a new trebuchet does not set off alone after the army', !ai.squad.ids.includes(treb.id));
+        const foot = []; for (let i = 0; i < AI_FEUDAL_RAID_MIN; i++) foot.push(createUnit('militia', 41 + i, 42, 1));
+        aiReinforceSquad(ai, [treb, ...foot], prof, false); T.ok('…with an escort it does', [treb, ...foot].every(u => ai.squad.ids.includes(u.id))); }
+      // the AI's Town Center razed, the enemy army still standing there: no new one is founded amid it, but elsewhere it is
+      loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:easy'], ages: [2, 2],
+        entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'HOUSE', x: 44, y: 44, team: 1 }, { b: 'HOUSE', x: 24, y: 50, team: 1 }] });
+      const ai = AI_STATES[1], rs = resourceStore(1); Object.assign(rs, { food: 500, wood: 900, gold: 300, stone: 900 });
+      const vs = [0, 1, 2].map(i => createUnit('villager', 26 + i, 48, 1)), army = [0, 1, 2, 3].map(i => createUnit('militia', 42 + i, 48, 0)); for (const u of army) u.stance = 'passive';
+      const lost = () => entities.filter(e => e.btype === 'TC' && e.team === 1);
+      for (let i = 0; i < 900 && !lost().length; i++) { ai.handsBusy = 0; update(); }
+      T.ok('its Town Center lost, it founds the next one by its house, clear of the enemy army', lost().length === 1 && army.every(u => dist(u, footprintCenter(lost()[0])) > AI_ZONE_CLEAR_R));
+      for (const b of lost()) { b.hp = 0; handleDeath(b, 0); } for (const u of [0, 1, 2, 3]) { const m = createUnit('militia', 23 + u, 53, 0); m.stance = 'passive'; } rs.wood = rs.stone = 900;
+      for (let i = 0; i < 400; i++) { ai.handsBusy = 0; for (const v of vs) v.hp = v.maxHp; update(); }
+      T.ok('…and with soldiers by every building of its own it waits', lost().length === 0);
+      // raided without end, its hands full of the fight: those standing idle get an order all the same, once they have waited
+      loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:standard'], ages: [2, 2], entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'TC', x: 44, y: 44, team: 1 }] });
+      const a2 = AI_STATES[1], idle = [0, 1, 2].map(i => createUnit('villager', 42, 49 + i, 1)), far = createUnit('villager', 52, 44, 1), H = aiHandTicks(1);
+      const all = [...idle, far], busy = v => !!(v.task || v.target || v.path.length), ask = (b, waited) => { for (const v of all) { v.task = null; v.target = null; clearUnitPath(v); } _handKeys.clear(); a2.handsBusy = tick + b * H; a2.handWait.fill(0); if (waited) a2.handWait[HAND.KEEP] = tick - waited * H; assignAIVillagers(a2, all, aiProfileFor(1)); return all.filter(busy).length; };
+      T.ok('hands full of the fight: the idle wait', ask(4.5, 0) === 0);
+      const n1 = ask(4.5, 3 * AI_HAND_WAIT); T.ok('…but not for good: one group of them is sent to work, then the next waits its turn (' + n1 + ')', n1 > 0 && n1 < 4);
+      return T;
+    })),
+    'ai-hands': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T, sp = GAME_SPEED, t0 = tick;
+      loadScenario({ map: 'small', seed: 15, numTeams: 2, controllers: ['human', 'ai:hard'], ages: [2, 2],
+        entities: [{ b: 'TC', x: 8, y: 8, team: 0 }, { b: 'TC', x: 40, y: 40, team: 1 }] });
+      const ai = AI_STATES[1], apm = aiProfileFor(1).apm, given = [], every = [], fresh = b => { ai.handsBusy = b; ai.handWait.fill(0); _handKeys.clear(); };
+      for (const v of [1, 2, 4]) {
+        GAME_SPEED = v; fresh(0); let n = 0, most = 0; const start = tick;
+        for (; tick < start + 60 * TPS * v; tick++) { _handKeys.clear(); let k = 0; while (k < 50 && aiHand(ai, 'o' + k, HAND.LIFE)) k++; n += k; most = Math.max(most, k); }
+        given.push(n); T.ok('at ' + v + 'x: about apm orders a real minute, a few at once', n >= apm && n <= apm + AI_HANDS && most === AI_HANDS, n + ' / ' + most);
+        every.push(aiPace(T30(120)));
+      }
+      T.ok('planning keeps one real-time pace at every speed', every[1] === 2 * every[0] && every[2] === 4 * every[0]);
+      GAME_SPEED = sp; tick = t0; fresh(0);
+      let row = 0; for (let i = 0; i < 20; i++) if (aiHand(ai, 'same', HAND.FIGHT)) row++;
+      T.ok('one order for a whole group is one order', row === 20 && ai.handsBusy === tick + aiHandTicks(1));
+      const room = rank => { fresh(0); let k = 0; while (k < 50 && aiHand(ai, 'c' + k, rank)) k++; return k; };
+      T.ok('the more it matters, the more orders at once', [HAND.LIFE, HAND.FIGHT, HAND.KEEP, HAND.GROW, HAND.TIDY].map(room).join() === '6,5,4,3,2');
+      // a fight that takes every hand it can get, minute after minute: each lesser rank still has its turn, the greater sooner; the pace holds
+      { fresh(0); const got = [0, 0, 0, 0, 0], first = [0, 0, 0, 0, 0], H = aiHandTicks(1), start = tick;
+        for (; tick < start + 100 * H; tick++) { _handKeys.clear(); for (let k = 0; k < 9 && aiHand(ai, 'f' + k, HAND.LIFE); k++) got[0]++;
+          for (const q of [HAND.TIDY, HAND.GROW, HAND.KEEP]) if (aiHand(ai, 'q' + q, q)) { got[q]++; if (!first[q]) first[q] = tick - start; } }
+        T.ok('every rank has its turn in the longest fight, the greater the sooner (' + got + ')', got[2] >= 3 && got[4] >= 1 && first[2] < first[3] && first[3] < first[4] && got[0] > 50);
+        T.ok('…at no more orders in all', got.reduce((a, b) => a + b) <= 100 + AI_HANDS + 1); tick = t0; }
+      const h = simChecksum(); ai.handsBusy++; T.ok('the hands are hashed', simChecksum() !== h); ai.handsBusy--; fresh(0); const h2 = simChecksum(); ai.handWait[2] = 7; T.ok('…and what waits', simChecksum() !== h2);
+      // no hand free: the town places nothing, trains nothing; a hand free: it does
+      Object.assign(resourceStore(1), { food: 2000, wood: 2000, gold: 2000, stone: 2000 });
+      const tc = teamTC(1), prof = aiProfileFor(1), vils = [0, 1, 2].map(i => createUnit('villager', 38, 36 + i, 1)), n0 = entities.length;
+      const pos = findAIBuildSpot(ai, tc, 'HOUSE');
+      fresh(tick + 99999); queueAIVillagers(ai, tc, vils, prof); placeAIBuilding(ai, 'HOUSE', pos.x, pos.y);
+      T.ok('hands full: no order is given', !tc.queue.length && entities.length === n0);
+      fresh(0); queueAIVillagers(ai, tc, vils, prof); placeAIBuilding(ai, 'HOUSE', pos.x, pos.y);
+      T.ok('hands free: they are', tc.queue.length > 0 && entities.length === n0 + 1);
       return T;
     })),
 

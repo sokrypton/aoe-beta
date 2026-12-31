@@ -64,12 +64,14 @@ function placeStartingSheep(){
       {angle:angle-3.0-simRandom()*0.3,dist:11}
     ]
   });
-  let placeKit=(center,offs,sign)=>{
+  let placeKit=(center,offs,sign,team)=>{
+    // (on ground its people can walk to: a glade shut in by trees keeps its sheep for ever)
+    const tc=teamTC(team), open=(x,y)=>regionReaches(tc.rallyX,tc.rallyY,x,y,null,0);
     let place=(o,count)=>{
       let ox=Math.round(simCos(o.angle)*o.dist)*sign;
       let oy=Math.round(simSin(o.angle)*o.dist)*sign;
       for(let i=0;i<count;i++){
-        let sp=findSpawnTile(center.x+ox+i,center.y+oy,3);
+        let sp=findSpawnTile(center.x+ox+i,center.y+oy,9,null,false,null,open);
         if(sp)createUnit('sheep',sp.x,sp.y,GAIA_TEAM);
       }
     };
@@ -80,12 +82,12 @@ function placeStartingSheep(){
     let baseAngle=simAtan2(starts[1].y-starts[0].y,starts[1].x-starts[0].x);
     let offs=buildOffsets(baseAngle); // one shared kit, mirrored by the sign flip
     STARTS.forEach((start,index)=>{
-      placeKit({x:start.x+1,y:start.y+1},offs,index===0?1:-1);
+      placeKit({x:start.x+1,y:start.y+1},offs,index===0?1:-1,start.team);
     });
   } else {
     STARTS.forEach(start=>{
       let center={x:start.x+1,y:start.y+1};
-      placeKit(center,buildOffsets(simAtan2(MAP/2-center.y,MAP/2-center.x)),1);
+      placeKit(center,buildOffsets(simAtan2(MAP/2-center.y,MAP/2-center.x)),1,start.team);
     });
   }
 }
@@ -94,6 +96,7 @@ function placeStartingSheep(){
 // the no-man's-land between the two towns. Kept well away from both TCs so
 // the starting economy is safe — they punish careless scouting and lone
 // villagers sent to far resources, not the opening build order.
+const BEAR_TOWN_R=24;   // (a den this far from every town: its wander and charge clear of the first camps, 14 tiles out)
 function placeWildBears(){
   if(window.__noBears)return; // headless-sim opt-out (tools/sim.html 'bears=0') — never set by the real game
   let starts=STARTS.map(s=>({x:s.x+1,y:s.y+1}));
@@ -102,7 +105,7 @@ function placeWildBears(){
     attempts++;
     let x=simRandInt(4,MAP-5), y=simRandInt(4,MAP-5);
     if(!walkable(x,y))continue;
-    if(starts.some(s=>{let bdx=s.x-x,bdy=s.y-y;return Math.sqrt(bdx*bdx+bdy*bdy)<16}))continue;
+    if(starts.some(s=>{let bdx=s.x-x,bdy=s.y-y;return Math.sqrt(bdx*bdx+bdy*bdy)<BEAR_TOWN_R}))continue;
     let bear=createUnit('bear',x,y,GAIA_TEAM);
     // Den anchor: the bear leashes back here after a chase (see logic.js)
     bear.homeX=x; bear.homeY=y;
@@ -145,10 +148,12 @@ function placeDragonLair(){
 }
 
 function startGame(difficulty){
-  aiDifficulty=AI_LEVELS[difficulty]?difficulty:'easy';
+  const led = difficulty === 'claude' && !netRole;   // (js/ai-claude.js: a Hard AI that Claude leads)
+  aiDifficulty=led?'hard':AI_LEVELS[difficulty]?difficulty:'easy';
   // Sync the AI slots' difficulty to the menu pick (per-team difficulty is
   // what the AI actually reads — aiProfileFor, js/core.js).
   teamControllers.forEach(c => { if (c && c.type === 'ai') c.difficulty = aiDifficulty; });
+  if (led) { const foe = teamControllers.findIndex((c, t) => c && c.type === 'ai' && !sameSide(t, myTeam)); if (foe >= 0) teamControllers[foe].claude = true; }   // (never read by the sim)
   if (!netRole && window.applyAIPlanToSeats) applyAIPlanToSeats(); // the menu's AI Plan on every AI seat (js/aiscript-ui.js); MP: per seat, from the lobby
   gameStarted=true;
   gamePaused=false;
@@ -172,7 +177,7 @@ function startGame(difficulty){
   
   let menu=byId('tutorial');
   if(menu)menu.style.display='none';
-  showMsg('Difficulty: '+AI_LEVELS[aiDifficulty].name);
+  showMsg(led ? 'Claude is your opponent' : 'Difficulty: '+AI_LEVELS[aiDifficulty].name);
 }
 
 function applyAudioSettings(){
@@ -287,14 +292,15 @@ function syncLiveOptions(){
   const view = inMatch && window.povWorld ? (povWorld() ? '3d' : '2d') : ((window.preferredView && preferredView()) || '3d');
   const vr = document.querySelector('input[name="viewmode"][value="' + view + '"]'); if (vr) vr.checked = true;
   const col = byId('townai-col'); if (col) col.style.display = inMatch ? '' : 'none';
-  const on = !!(typeof teamControllers !== 'undefined' && teamControllers[myTeam] && teamControllers[myTeam].type === 'ai');
-  const tr = document.querySelector('input[name="townai"][value="' + (on ? 'on' : 'off') + '"]'); if (tr) tr.checked = true;
+  const mine = typeof teamControllers !== 'undefined' && teamControllers[myTeam];
+  const tr = document.querySelector('input[name="townai"][value="' + (mine && mine.type === 'ai' ? mine.difficulty : 'off') + '"]'); if (tr) tr.checked = true;
   // Speed is a match rule: set in Match Setup, then changed from Settings by whoever owns it (never a guest).
   const speed = byId('opt-speed-row');
   if (speed) { byId(inMatch ? 'opt-live-row' : 'setup-speed-row').append(speed); speed.style.display = inMatch && netRole === 'guest' ? 'none' : ''; }
 }
 // Options → Town AI: the AI runs your town (economy, building, army) while you play a character — the 'autopilot' command
-function setTownAI(on){ if (gameStarted && !gameOver) submitCommand({ kind: 'autopilot', on }); }
+// (level: 'off', or how good an AI: easy / standard / hard)
+function setTownAI(level){ if (gameStarted && !gameOver) submitCommand({ kind: 'autopilot', on: level !== 'off', level }); }
 
 function showMenuPanel(which){
   let main = byId('menu-panel-main');
@@ -1063,7 +1069,7 @@ let disconnectedPause = false;
 // A menu pauses a single-player game only: in a multiplayer match the game runs on behind it for everyone, the
 // player who opened it included (a peer that stopped simulating would stall the others through the pacing).
 function recomputeGamePaused(){
-  gamePaused = (localMenuOpen && !lockstepEnabled()) || disconnectedPause || waitingHold || manualPause;
+  gamePaused = (localMenuOpen && !lockstepEnabled()) || disconnectedPause || waitingHold || manualPause || !!(window.replayHolds && replayHolds());
 }
 
 // Which lobby seat (== sim team id) the host assigned this guest. Arrives
@@ -1361,6 +1367,7 @@ function openRestartMenu(){
 }
 
 function restartGame(difficulty){
+  if (window.endReplay) endReplay();
   resetScenario(); // a scenario re-arms itself after this (loadScenario)
   gameOver = false;
   won = false;
@@ -1618,6 +1625,7 @@ function gameLoop(vsync){
   lastTime = now;
 
   if (elapsed > 250) elapsed = 250; // prevent spiral of death
+  if (window.replayFrame) replayFrame(elapsed); // js/replay.js
 
   if(gameStarted && !gamePaused) {
     handleScroll(elapsed);

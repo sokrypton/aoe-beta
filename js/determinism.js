@@ -86,6 +86,7 @@ function detEntityHash(e){
   h = detMix(h, e.research && typeof e.research.target === 'number' ? e.research.target : -1);
   h = detMixStr(h, e.research && typeof e.research.target === 'string' ? e.research.target : null);
   h = detMix(h, e.leashCooling ? 1 : 0); // bear leash hysteresis (sim-read)
+  h = detMix(h, e.knownTo || 0); h = detMix(h, e.seenBy || 0); h = detMix(h, e.stray ? e.stray.x * 1000 + e.stray.y : -1);
   h = detMix(h, e.awake ? 1 : 0); h = detMix(h, e.spent ? 1 : 0); h = detMixFloat(h, e.rouse || 0); h = detMixFloat(h, e.wind || 0); if (e.faceAng !== undefined) h = detMixFloat(h, e.faceAng); h = detMix(h, e.calmSince === undefined ? -1 : e.calmSince);
   h = detMix(h, e.air || 0); h = detMix(h, e.rideLeft === undefined ? -1 : e.rideLeft); h = detMixFloat(h, e.eatLeft === undefined ? -1 : e.eatLeft); h = detMix(h, e.eatId === undefined ? -1 : e.eatId); h = detMix(h, e.offered ? 1 : 0); h = detMix(h, e.offerTo === undefined ? -1 : e.offerTo); h = detMix(h, e.homing ? 1 : 0); h = detMix(h, e.tameReadyAt || 0); h = detMix(h, e.flyTarget === undefined ? -1 : e.flyTarget);
   if (e.flyX !== undefined) { h = detMixFloat(h, e.flyX); h = detMixFloat(h, e.flyY); } // the dragon's sleep (sim-read)
@@ -179,8 +180,8 @@ function detEntityHash(e){
   // Proven-unreachable stamp (stall resolver, js/logic.js): gates whether
   // retaliation and auto-acquire may re-lock that attacker — unhashed, a
   // diverged stamp changes future targeting invisibly.
-  h = detMix(h, e.unreachUntil || 0);
-  h = detMix(h, e.unreachId == null ? -1 : e.unreachId);
+  if (e.hideUntil > tick) h = detMix(h, e.hideUntil); // (aiShelterPass)
+  if (e.unreach) for (const u of e.unreach) { h = detMix(h, u.id); h = detMix(h, u.until); }
   // Trade cart route (updateTradeCart, js/logic.js): which Markets it shuttles
   // between and which leg it's on decide its pathing and gold delivery on later
   // ticks — unhashed, a diverged route is invisible until it moves gold/position.
@@ -223,8 +224,8 @@ const DET_HASHED_KEYS = new Set([
   'garrison','buildQueue','locked','rallyResourceType','gatherX','gatherY',
   'explicitAttack','explicitReseed','defendX','defendY','savedTask','buildBackoffUntil','retry','avoid',
   'order','prevTask','stepWait','groupSpeed','stuck','chaseProg',
-  'lastAtkTick','unreachUntil','unreachId','tradeHomeId','tradeDestId','tradePhase','lastDodgeTick','dodgeCount',
-  'air','stance','formation','formDir','retreatUntil','lastEnemyHitTick','lastMeleeHitTick','possessed','idleFarm','freeVillagerQueued','awake','calmSince','spent','rouse','wind','faceAng','jet','jetX','jetY','body','circ','spd','leap','leapX0','leapY0','leapX','leapY','leapAt','rideLeft','eatLeft','eatId','offered','offerTo','homing','tameReadyAt','flyTarget','flyX','flyY','woodDebt','stoneDebt','eatTicks','gateProgress','salvage','pressWalk',
+  'lastAtkTick','unreach','hideUntil','tradeHomeId','tradeDestId','tradePhase','lastDodgeTick','dodgeCount',
+  'air','stance','formation','formDir','retreatUntil','lastEnemyHitTick','lastMeleeHitTick','possessed','idleFarm','freeVillagerQueued','awake','knownTo','seenBy','stray','calmSince','spent','rouse','wind','faceAng','jet','jetX','jetY','body','circ','spd','leap','leapX0','leapY0','leapX','leapY','leapAt','rideLeft','eatLeft','eatId','offered','offerTo','homing','tameReadyAt','flyTarget','flyX','flyY','woodDebt','stoneDebt','eatTicks','gateProgress','salvage','pressWalk',
 ]);
 // Viewer-only, cosmetic, constant-from-type, or derivable from already-hashed
 // state — legitimately NOT hashed:
@@ -329,7 +330,7 @@ function simChecksum(){
   h = detMix(h, NUM_TEAMS);
   for (let t = 0; t < NUM_TEAMS; t++) {
     let c = teamControllers[t];
-    h = detMix(h, c && c.type === 'ai' ? 1 : 0);
+    h = detMix(h, c && c.type === 'ai' ? 1 + Math.max(0, Object.keys(AI_LEVELS).indexOf(c.difficulty)) : 0);   // (a player can change their Town AI's level mid-match)
     let ai = AI_STATES && AI_STATES[t];
     if (ai) {
       h = detMix(h, ai.tick);
@@ -360,7 +361,7 @@ function simChecksum(){
       // classifier cursor).
       h = detMix(h, ai.lastBaseHitTick == null ? -1 : ai.lastBaseHitTick);
       h = detMix(h, ai.seenWarTick == null ? -1 : ai.seenWarTick);
-      h = detMix(h, ai.warNoticeTick == null ? -1 : ai.warNoticeTick);
+      h = detMix(h, ai.warNoticeTick == null ? -1 : ai.warNoticeTick); h = detMix(h, ai.handsBusy || 0); h = detMix(h, ai.beatenSince == null ? -1 : ai.beatenSince); for (const w of ai.handWait || []) h = detMix(h, w);
       // Scout bookkeeping steers controlAIScouts/ensureAIScout on later ticks.
       h = detMix(h, ai.baseSurveyed ? 1 : 0);
       h = detMix(h, ai.surveyIdx || 0);
@@ -426,7 +427,7 @@ function detStartLog(seed, settings){
   DET.log = { seed: seed, settings: settings || {}, commands: [] };
 }
 function detRecordCommand(execTick, team, seq, cmd){
-  if (DET.log) DET.log.commands.push({ execTick: execTick, team: team, seq: seq, cmd: cmd });
+  if (DET.log) DET.log.commands.push({ execTick: execTick, team: team, seq: seq, cmd: JSON.parse(JSON.stringify(cmd)) });   // (a copy: executors may write on theirs)
 }
 // Console entry point (no in-code callers by design): paste `detDumpLog()`
 // in devtools to export the seed+command journal for replay/diffing.
