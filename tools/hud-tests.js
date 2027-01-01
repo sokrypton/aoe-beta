@@ -2263,6 +2263,23 @@ function pageSuite() {
       if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
     });
 
+    await tapT('walls side by side stay two, slanted or straight: runs, rings, corners, bends; steps, blocks and a T hold', async () => {
+      const wp = await newAuxPage(); await wp.goto(base + '/index.html', { waitUntil: 'load' });
+      const r = await wp.evaluate(`(()=>{ const D=[[1,1],[1,-1],[-1,-1],[-1,1]], bad=[];
+        // every piece's wall, walked along its joins: two walls of 11, one inside the other (shifted the other way the
+        // corners cross, and trade a piece there)
+        const walls=L=>{ const on=new Set(L.map(String)), like=(x,y)=>on.has(x+','+y), left=new Set(on), out=[]; while(left.size){ const q=[left.values().next().value]; left.delete(q[0]); let n=0; while(q.length){ const [x,y]=q.pop().split(',').map(Number); n++;
+          for(const [u,v] of [[1,0],[-1,0],[0,1],[0,-1],...D]){ const k=(x+u)+','+(y+v); if(left.has(k)&&(u&&v?wallDiag(like,x,y,u,v):wallSide(like,x,y,u,v))){ left.delete(k); q.push(k); } } } out.push(n); } return out.join(); };
+        for(let i=0;i<4;i++)for(const o of [[1,0],[0,1]]){ const L=[]; for(const [ox,oy] of [[0,0],o])for(let k=0;k<6;k++)for(const w of [D[i],D[(i+1)%4]])L.push([ox+w[0]*k,oy+w[1]*k]); const g=walls(L); if(g!==((i%2?o[1]:o[0])?'11,11':'12,10'))bad.push('corner '+i+' '+o+': '+g); }
+        for(const [dx,dy] of D){ const L=[]; for(const oy of [0,1]){ for(let k=1;k<6;k++)L.push([-k*dx,oy]); for(let k=0;k<6;k++)L.push([k*dx,oy+k*dy]); } const g=walls(L); if(g!=='11,11')bad.push('bend '+dx+','+dy+': '+g); }
+        const ring=(a,b)=>{ const L=[]; for(let y=a;y<=b;y++)for(let x=a;x<=b;x++)if(x===a||x===b||y===a||y===b)L.push([x,y]); return L; }, row=(y,a,b)=>Array.from({length:b-a},(_,i)=>[a+i,y]), want=(n,L,w)=>{ const g=walls(L); if(g!==w)bad.push(n+': '+g); };
+        want('ring in ring',[...ring(0,9),...ring(1,8)],'36,28'); want('small ring in ring',[...ring(0,4),...ring(1,3)],'16,8'); want('two rows',[...row(0,0,6),...row(1,2,9)],'6,7');
+        want('a block',[...row(0,0,4),...row(1,0,4),...row(2,0,4),...row(3,0,4)],'16'); want('three deep',[...row(0,0,8),...row(1,0,8),...row(2,0,8)],'24'); want('a jog',[...row(0,0,4),...row(1,3,8)],'9');
+        want('a T into two',[...row(0,0,9),...row(1,0,9),[4,2],[4,3],[4,4]],'9,12'); want('a cross',[...row(0,0,7),[3,-1],[3,-2],[3,1],[3,2]],'11');
+        const S=[]; for(let k=0;k<4;k++)S.push([k,k],[k+1,k]); if(walls(S.slice(0,5))!=='5')bad.push('steps'); return bad; })()`);
+      await wp.close(); if (r.length) throw new Error(r.join(' | '));
+    });
+
     // A file dropped on the page loads as Load Game does; in a multiplayer match it is refused.
     await tapT('drag and drop: a dropped save loads, not in a multiplayer match', async () => {
       const dp = await newAuxPage();

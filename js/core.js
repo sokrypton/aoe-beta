@@ -252,6 +252,7 @@ const WALL_STONE_MATCH = { WALL: 'SWALL', GATE: 'SGATE', PTOWER: 'TOWER' };
 // Returns {ox, oy, gw, gh}. Shared by player (commands.js) and AI (ai.js) so
 // both stay in lockstep on gate sizing.
 function gateFootprint(x, y, isWall){
+  const slant = isWall(x, y) && gateDiagRun(x, y, isWall); if (slant && slantRun(isWall, x, y, slant)) return { ox:x, oy:y, gw:1, gh:1 };   // (a slanted run, with another beside it)
   // 3-wide E-W: centred, then extend right, then extend left
   if (isWall(x-1, y) && isWall(x, y) && isWall(x+1, y)) return { ox:x-1, oy:y, gw:3, gh:1 };
   if (isWall(x, y) && isWall(x+1, y) && isWall(x+2, y)) return { ox:x,   oy:y, gw:3, gh:1 };
@@ -260,7 +261,6 @@ function gateFootprint(x, y, isWall){
   if (isWall(x, y-1) && isWall(x, y) && isWall(x, y+1)) return { ox:x, oy:y-1, gw:1, gh:3 };
   if (isWall(x, y) && isWall(x, y+1) && isWall(x, y+2)) return { ox:x, oy:y,   gw:1, gh:3 };
   if (isWall(x, y-2) && isWall(x, y-1) && isWall(x, y)) return { ox:x, oy:y-2, gw:1, gh:3 };
-  if (isWall(x, y) && gateDiagRun(x, y, isWall)) return { ox:x, oy:y, gw:1, gh:1 };   // (a slanted run, with another beside it)
   // 2-wide / 2-tall fallbacks (e.g. a wall gap only two tiles long)
   if (isWall(x, y) && isWall(x+1, y)) return { ox:x,   oy:y, gw:2, gh:1 };
   if (isWall(x-1, y) && isWall(x, y)) return { ox:x-1, oy:y, gw:2, gh:1 };
@@ -270,9 +270,13 @@ function gateFootprint(x, y, isWall){
 }
 // SLANTED WALLS: pieces corner to corner are one wall (wallDiag, render-buildings.js) and as closed as a straight one —
 // nothing cuts a corner (findPath).
-// Is (x, y) on a slanted run of three pieces or more? way: gateDiagRun's 1 or 2. Two such runs side by side stay two
-// walls (wallRung, render-buildings.js).
-function slantRun(like, x, y, way){ const d = way === 1 ? -1 : 1, on = k => like(x + k, y + k * d), a = on(-1), b = on(1); return a && b || a && on(-2) || b && on(2); }
+// Is (x, y) on a slanted run of three pieces or more? way: gateDiagRun's 1 or 2. Pieces corner to corner with both tiles
+// between them walled too are the thick of a wall, no run. Two such runs side by side stay two walls (wallRung,
+// render-buildings.js).
+function slantRun(like, x, y, way){
+  const d = way === 1 ? -1 : 1, step = (k, s) => like(x + k + s, y + (k + s) * d) && !(like(x + k + s, y + k * d) && like(x + k, y + (k + s) * d)), a = step(0, -1), b = step(0, 1);
+  return a && b || a && step(-1, -1) || b && step(1, 1);
+}
 // A gate on a slanted run is ONE tile, its posts on that tile's two corners along the run: 1 = (x-1,y+1)..(x+1,y-1),
 // across the screen; 2 = (x-1,y-1)..(x+1,y+1), down it; 0 = no such run. It keeps its way (e.gateRun, set as it is
 // placed: commitBuildingPlacement) when the walls beside it fall. A unit crosses it straight or corner to corner.

@@ -1202,14 +1202,7 @@ function isWallLike(b, mat){
   if (!m) return false;
   return !mat || m === mat;
 }
-// Wall-like tiles link only S and E to ANY wall-like neighbour, so two runs a
-// tile apart would rung together into a ladder. A link is a "rung" — a cross
-// perpendicular to the run its tiles belong to — when both ends sit on a rail
-// crossing it AND it isn't itself continuing a run along its own axis; drop
-// those to keep side-by-side parallels separate. (A nested-ring corner still
-// meets: a local rule can't unpick a tile boxed in on all four sides, and a
-// joined double-wall corner reads better than a broken ring.) Shared by WALL,
-// TOWER, PTOWER and GATE — every structure that draws these link stubs.
+// A wall-like piece there: what walls, towers and gates join (but for a rung: wallRung).
 function _wlLike(tx, ty){ return isWallLike(getConnectedBuilding(tx, ty)); }
 // A tower or a gate there — what a tower or a gate draws a wall stub toward (a WALL piece runs to them itself: wallPiece).
 function _wlStub(tx, ty){ const b = getConnectedBuilding(tx, ty); return isWallLike(b) && !isWallBtype(b.btype); }
@@ -1239,11 +1232,18 @@ function drawsWallStubs(e){
   return true;
 }
 // THE wall-linking rules, for the 2D here and the 3D (wallArms, js/pov3d.js). like(x, y): a wall-like piece stands there.
-// Side by side, (x,y) -> (x+dx,y+dy): joined, but for a RUNG between two slanted runs laid side by side (slantRun,
-// js/core.js): each stays a wall of its own, not the steps of one zigzag. A straight run's own links never are.
+// Side by side, (x,y) -> (x+dx,y+dy): joined, but for a RUNG between two runs laid side by side, straight (railRung) or
+// slanted (slantRun, js/core.js): each stays a wall of its own, no ladder or zigzag. Three deep, they are one thick wall.
 function wallRung(like, x, y, dx, dy){
-  if (like(x - dx, y - dy) || like(x + 2 * dx, y + 2 * dy)) return false;
-  return [1, 2].some(w => slantRun(like, x, y, w) && slantRun(like, x + dx, y + dy, w));
+  return railRung(like, x, y, dx, dy) && !railRung(like, x + dx, y + dy, dx, dy) && !railRung(like, x - dx, y - dy, dx, dy)
+    || [1, 2].some(w => slantRun(like, x, y, w) && slantRun(like, x + dx, y + dy, w));
+}
+// Pairs of pieces alike on both sides of this one; the last pair of a row (three or more) only where no wall runs on
+// across it: there it is a corner's own.
+function railRung(like, x, y, dx, dy){
+  const pair = k => like(x + k * dy, y + k * dx) && like(x + dx + k * dy, y + dy + k * dx);
+  if (!pair(0)) return false; const a = pair(-1), b = pair(1);
+  return a && b || (a && pair(-2) || b && pair(2)) && !like(x - dx, y - dy) && !like(x + 2 * dx, y + 2 * dy);
 }
 const wallSide = (like, x, y, dx, dy) => like(x + dx, y + dy) && !wallRung(like, x, y, dx, dy);
 // Corner to corner, (x,y) -> (x+dx,y+dy): joined unless a piece stands between them (the wall turns through that one),
