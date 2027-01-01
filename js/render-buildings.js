@@ -1239,25 +1239,22 @@ function drawsWallStubs(e){
   return true;
 }
 // THE wall-linking rules, for the 2D here and the 3D (wallArms, js/pov3d.js). like(x, y): a wall-like piece stands there.
-// Side by side, (x,y) -> (x+dx,y+dy): joined, but for a RUNG — a cross-link INSIDE a doubled wall: the edge two full
-// squares of pieces share (one on each side of it). So a doubled wall is two rails closed at its ends (one thick
-// wall, not a ladder), a ring inside a ring stays two rings, and a staircase, a corner, a T and a 2x2 block keep
-// every join.
-// OFF (WALL_RUNGS): every side-by-side pair joins. Dropping rungs made the joins depend on pieces two tiles away, so a
-// wall going up or coming down re-linked the walls round it; joined to everything, a join changes only with its own
-// two pieces.
-const WALL_RUNGS = false;
+// Side by side, (x,y) -> (x+dx,y+dy): joined, but for a RUNG between two slanted runs laid side by side (slantRun,
+// js/core.js): each stays a wall of its own, not the steps of one zigzag. A straight run's own links never are.
 function wallRung(like, x, y, dx, dy){
-  if (!WALL_RUNGS) return false;
-  const px = dy, py = dx;   // across the link: along the rails
-  return like(x-px, y-py) && like(x+px, y+py) && like(x+dx-px, y+dy-py) && like(x+dx+px, y+dy+py);
+  if (like(x - dx, y - dy) || like(x + 2 * dx, y + 2 * dy)) return false;
+  return [1, 2].some(w => slantRun(like, x, y, w) && slantRun(like, x + dx, y + dy, w));
 }
-// Corner to corner, (x,y) -> (x+dx,y+dy): joined unless a piece stands on either tile between them (the wall turns
-// through that one) — or it is a rung, as above, inside a doubled SLANTED wall (its rails run the other diagonal).
+const wallSide = (like, x, y, dx, dy) => like(x + dx, y + dy) && !wallRung(like, x, y, dx, dy);
+// Corner to corner, (x,y) -> (x+dx,y+dy): joined unless a piece stands between them (the wall turns through that one),
+// but for one of a second slanted run beside this one; nor across from one slanted run to the next, a tile apart.
 // Units never cut a corner (findPath), so a diagonal run is as closed as a straight one.
 function wallDiag(like, x, y, dx, dy){
-  if (!like(x+dx, y+dy) || like(x+dx, y) || like(x, y+dy)) return false;
-  return !(like(x-dx, y+dy) && like(x+dx, y-dy) && like(x, y+2*dy) && like(x+2*dx, y));
+  if (!like(x+dx, y+dy)) return false;
+  const way = dx === dy ? 2 : 1, a = like(x+dx, y), b = like(x, y+dy), on = (u, v, w) => slantRun(like, u, v, w);
+  if (a && b) return false;
+  if (a || b) return on(x, y, way) && (a ? on(x+dx, y, way) : on(x, y+dy, way));
+  return on(x, y, way) || !(on(x, y, 3 - way) && on(x+dx, y+dy, 3 - way));
 }
 // A wall piece's run STOPS against what stands its way (dx, dy) — the map's edge, or a building that isn't a wall-like
 // neighbour — met head on: straight on into it, or a run's last piece; never by a run passing alongside (it would stub
@@ -1298,8 +1295,8 @@ function paleLogs(b, like, at){
   const J = [[0, -1], [-1, 0], [1, 0], [0, 1], ...WALL_SLANTS], out = [], theirs = []; let n = 0;
   for (const [dx, dy] of J) { const sl = dx && dy, N = sl ? PALE.Nd : PALE.N, gl = sl ? Math.SQRT2 : 1;
     let nb = null, far = 0;
-    if (sl ? wallDiag(like, b.x, b.y, dx, dy) : like(b.x + dx, b.y + dy)) nb = at(b.x + dx, b.y + dy);
-    else if (!sl) { const st = wallStop(like, at, b.x, b.y, dx, dy); if (st < 0) continue; far = 0.5 + st; }
+    if (sl ? wallDiag(like, b.x, b.y, dx, dy) : wallSide(like, b.x, b.y, dx, dy)) nb = at(b.x + dx, b.y + dy);
+    else if (!sl && !like(b.x + dx, b.y + dy)) { const st = wallStop(like, at, b.x, b.y, dx, dy); if (st < 0) continue; far = 0.5 + st; }
     else continue;
     n++; const wood = nb && nb.btype === 'WALL', fwd = dx + dy > 0 || (dx + dy === 0 && dx > 0);
     const room = !nb ? far * gl - paleR * 0.6 : wood ? gl / 2 + (fwd ? 0.01 : -0.01) : isWallBtype(nb.btype) ? gl * 0.499 : roundFoot(nb) && !isDiagGate(nb) ? gl - roundFoot(nb).r + paleR - 0.01 : (isDiagGate(nb) ? gl * (1 - DIAG_POST) : gl) - (roundFoot(nb) || WOOD_FOOT).r - paleR + 0.01;   // (a tower, a stone gate: on at the same step till one is lost in its shaft)
@@ -1339,8 +1336,6 @@ function _wlStop(x, y, dx, dy){ return wallStop(_wlLike, getConnectedBuilding, x
 const DIAG_POST = 1 - (palePostR + paleR) / Math.SQRT2;
 const isDiagGate = b => !!b && isGateBtype(b.btype) && (b.w || 1) === 1 && (b.h || 1) === 1;
 function diagGateAt(x, y){ const b = getConnectedBuilding(x, y); return isDiagGate(b) ? b.gateRun || gateDiagRun(x, y, _wlLike) || 1 : 0; }
-function wallSouthRung(x, y){ return wallRung(_wlLike, x, y, 0, 1); } // vertical link (x,y) -> (x,y+1)
-function wallEastRung(x, y){ return wallRung(_wlLike, x, y, 1, 0); }  // horizontal link (x,y) -> (x+1,y)
 // On hills, a wall piece drawn about tile (x, y)'s centre: px the ground at a level-ground screen offset from that centre
 // stands above it (drawStoneWall's lift, drawWallLink's). null on flat ground.
 function wallLift(x, y){
@@ -1536,7 +1531,7 @@ const stoneButt = m => m.open ? { L: m.D - m.r * Math.cos(Math.PI / ROUND_POST.n
 function stoneArms(b, like, at, level){
   const out = [], lay = stoneLay(b.team), meets = (n, m) => m.open && !postStands(n, lay) ? stoneButt(m) : m;
   for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1], ...WALL_SLANTS]) { const sl = dx && dy, l = sl ? Math.SQRT2 : 1;
-    if (sl ? !wallDiag(like, b.x, b.y, dx, dy) : !like(b.x + dx, b.y + dy)) { const st = sl ? -1 : wallStop(like, at, b.x, b.y, dx, dy), n = st >= 0 && at(b.x + dx, b.y + dy), end = i => i === 0 || i === 3;
+    if (sl ? !wallDiag(like, b.x, b.y, dx, dy) : !wallSide(like, b.x, b.y, dx, dy)) { const st = sl ? -1 : wallStop(like, at, b.x, b.y, dx, dy), n = st >= 0 && at(b.x + dx, b.y + dy), end = i => i === 0 || i === 3;
       if (st >= 0) out.push({ d: [dx, dy], ...(n && n.btype === 'CASTLE' ? meets(n, castleMeets(end(b.x + dx - n.x) && end(b.y + dy - n.y), 1, dx)) : { L: 0.5 + st }) }); continue; }
     const n = at(b.x + dx, b.y + dy), foot = roundFoot(n) || WOOD_FOOT;
     if (n.btype === 'WALL') out.push({ d: [dx, dy], L: paleFace(!!sl) * l });
@@ -2689,7 +2684,7 @@ function drawBuilding(e, part = null){
     const off = isP ? 10 : 12;   // (px along the stretch to the shaft's face)
     const wood = (dx, dy, d1, d2, k) => drawWallLink(sx, linkY - 0.5, (dx - dy) * 32, (dx + dy) * 16, wallH * k, darken, d1, d2, null, tc, 3.5, false, wallLift(e.x, e.y));
     const stub = (dx, dy, ...ds) => { if (towerLinkMat(e, getConnectedBuilding(e.x + dx, e.y + dy)) !== 'wood') drawStoneLink(e.x, e.y, dx, dy, sx, linkY - 0.5, e.team, tc, darken); else wood(dx, dy, ...ds, wlRise(e.x, e.y, e.x + dx, e.y + dy)); };
-    for (const [dx, dy] of [[0, 1], [1, 0]]) if (_wlStub(e.x + dx, e.y + dy)) stub(dx, dy, off, 3.5 * Math.sqrt(5) / 2);
+    for (const [dx, dy] of [[0, 1], [1, 0]]) if (_wlStub(e.x + dx, e.y + dy) && !wallRung(_wlLike, e.x, e.y, dx, dy)) stub(dx, dy, off, 3.5 * Math.sqrt(5) / 2);
     for (const [dx, dy] of [[1, -1], [1, 1]]) if (_wlStub(e.x + dx, e.y + dy) && !diagGateAt(e.x + dx, e.y + dy) && wallDiag(_wlLike, e.x, e.y, dx, dy)) { const ac = dx !== dy; stub(dx, dy, isP ? (ac ? 11.4 : 5.7) : ac ? 13.5 : 6.8, ac ? 8 : 4); }
     }
 
@@ -2736,7 +2731,7 @@ function drawBuilding(e, part = null){
     let mat = wallMatOf(e);
     // (stone: the walls' own two greys — the gate's posts and its wall run are one piece of masonry)
     // Its stubs toward a tower or another gate, in the run's own make: from its post on tile (x, y)
-    const stub = (x, y, dx, dy, px, py, d1) => { if (mat !== 'wood') drawStoneLink(x, y, dx, dy, px, py - 0.5, e.team, tc, darken);
+    const stub = (x, y, dx, dy, px, py, d1) => { if (wallRung(_wlLike, x, y, dx, dy)) return; if (mat !== 'wood') drawStoneLink(x, y, dx, dy, px, py - 0.5, e.team, tc, darken);
       else drawWallLink(px, py - 0.5, (dx - dy) * 32, (dx + dy) * 16, 14 * wlRise(x, y, x + dx, y + dy), darken, d1, 3.5 * Math.sqrt(5) / 2, null, tc, 3.5, false, wallLift(x, y)); };
     let pillarH = 28;
     bh = pillarH;

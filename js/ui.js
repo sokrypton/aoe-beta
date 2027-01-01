@@ -2150,6 +2150,7 @@ window.updateBottomHeight = function() {
     bottomH = 0;
     topH = 36;
   }
+  if (document.body.classList.contains('versus')) bottomH = topH = 0;   // (js/versus.js: the whole window is the stage)
   H = window.innerHeight - bottomH;
   W = w;
   

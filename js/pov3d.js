@@ -288,7 +288,7 @@ if ( vShW.w > 0.5 ) {
   // going up): every SH_EVERY'th, or as the view leaves their picture. A pose: by how large it is in the picture (poseEvery).
   // What can wait (a model or a sample to make, the ground looked over): in the frames the sim leaves free.
   const SH_EVERY = 4, POSE_FAR = 20, myTurn = (id, n) => (frame + id) % n === 0; let shHeld = null;
-  const poseEvery = (at, off) => off ? 4 : (at[0] - camera.position.x) ** 2 + (at[1] - camera.position.z) ** 2 > POSE_FAR * POSE_FAR ? 2 : 1;   // (off: out of the picture, where only its shadow could show)
+  const poseEvery = (at, off) => off ? 4 : camD2(at[0], at[1]) > POSE_FAR * POSE_FAR ? 2 : 1;   // (off: out of the picture, where only its shadow could show)
   // (once a frame, before the picture: the light's box fitted round the ground in view — its size in steps and its place
   // by whole texels, or the shadows' edges crawl as the view moves)
   function castShadows(){
@@ -298,7 +298,7 @@ if ( vShW.w > 0.5 ) {
     const E = shCam.matrixWorld.elements, R = [E[0], E[1], E[2]], U = [E[4], E[5], E[6]], D = [-E[8], -E[9], -E[10]], dt = (a, x, y, z) => a[0] * x + a[1] * y + a[2] * z;
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, dm = 0; const cp = camera.position;
     for (const [nx, ny] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1]]) { shPt.set(nx, ny, 0.5).unproject(camera).sub(cp);
-      let t = shPt.y < -1e-4 ? -cp.y / shPt.y : 1e6; const h = Math.hypot(shPt.x, shPt.z) || 1e-6, far = LAND.map ? 80 : SH_REACH; if (t * h > far) t = far / h;
+      let t = shPt.y < -1e-4 ? -cp.y / shPt.y : 1e6; const h = Math.hypot(shPt.x, shPt.z) || 1e-6, far = LAND.map ? Math.max(80, oDist * 1.6) : SH_REACH; if (t * h > far) t = far / h;
       const px = cp.x + shPt.x * t, pz = cp.z + shPt.z * t, a = dt(R, px, 0, pz), b = dt(U, px, 0, pz); x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); dm += dt(D, px, 0, pz) / 5; }
     const half = Math.ceil((Math.max(x1 - x0, y1 - y0) / 2 + 5) / 4) * 4, tx = 2 * half / SH_N, cx = Math.round((x0 + x1) / 2 / tx) * tx, cy = Math.round((y0 + y1) / 2 / tx) * tx, cd = dm - SH_BACK;
     const K = shHeld, keep = K && K.scene === scene && frame - K.at < SH_EVERY && x0 > K.x - K.half && x1 < K.x + K.half && y0 > K.y - K.half && y1 < K.y + K.half;
@@ -985,7 +985,7 @@ if ( vShW.w > 0.5 ) {
     if (gate) {
       for (let fy = e.y; fy < e.y + h; fy++) for (let fx = e.x; fx < e.x + w; fx++) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const n = at(fx + dx, fy + dy);
-        if (!n || n === e || n.id === e.id || n.team !== e.team || !isWallLike(n) || isWallBtype(n.btype)) continue;
+        if (!n || n === e || n.id === e.id || n.team !== e.team || !isWallLike(n) || isWallBtype(n.btype) || wallRung(like, fx, fy, dx, dy)) continue;
         if (dx + dy < 0 && shared(n)) continue;   // (the other gate's own)
         if (e.btype === 'SGATE') { (arms.stone = arms.stone || []).push({ S: stoneShape(stoneLinkArms(ROUND_FOOT, roundFoot(n) || WOOD_FOOT, dx, dy), lay, 0), x: fx + 0.5 + dx / 2, z: fy + 0.5 + dy / 2 }); continue; }
         const s0 = pillarHalf(e), s1 = 1 - pillarHalf(n), neg = dx + dy < 0;
@@ -2672,12 +2672,12 @@ if ( vShW.w > 0.5 ) {
     for (const k in feat) feat[k].n = 0;
     fallers = []; glints = [];
     if (!_fFr.fr) { _fFr.fr = new THREE.Frustum(); _fFr.m = new THREE.Matrix4(); _fFr.s = new THREE.Sphere(new THREE.Vector3(), 2.5); }
-    camera.updateMatrixWorld(); _fFr.fr.setFromProjectionMatrix(_fFr.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    setSight(_fFr.fr, _fFr.m); featView.b = pair && camB.position.clone();
     featView.pos = camera.position.clone(); featView.dir = camera.getWorldDirection(new THREE.Vector3()); featView.fov = camera.fov;
     for (let y = Math.max(0, Math.floor(LAND.y0) - 4); y < Math.min(MAP, LAND.y1 + 4); y++) for (let x = Math.max(0, Math.floor(LAND.x0) - 4); x < Math.min(MAP, LAND.x1 + 4); x++) {
       const t = seenTile(x, y);   // (in the fog: as last seen)
       if (!t.res || t.res <= 0 || !(fog[y] && fog[y][x])) continue;
-      _fFr.s.center.set(x + 0.5, elevAny ? 0.8 + groundH(x + 0.5, y + 0.5) - camLift : 0.8, y + 0.5); if (!all && !_fFr.fr.intersectsSphere(_fFr.s)) continue; // (radius 2.5: a crown's reach, plus the margin a turn eats before the re-list)
+      _fFr.s.center.set(x + 0.5, elevAny ? 0.8 + groundH(x + 0.5, y + 0.5) - camLift : 0.8, y + 0.5); if (!all && !sees(_fFr.fr, _fFr.s)) continue; // (radius 2.5: a crown's reach, plus the margin a turn eats before the re-list)
       const wx = x + 0.5, wz = y + 0.5; putTile = y * MAP + x;
       if (t.t === TERRAIN.FOREST) {
         const k = treeSize(x, y); // the art's per-tree size noise (render-terrain)
@@ -2744,7 +2744,7 @@ if ( vShW.w > 0.5 ) {
   }
   // Has the camera turned, zoomed or slid enough since the last list that the margin might show its edge?
   function viewTurned(){
-    if (!featView.dir) return true;
+    if (!featView.dir || pair && (!featView.b || camB.position.distanceToSquared(featView.b) > 2.25)) return true;
     return camera.getWorldDirection(_fFr.d || (_fFr.d = new THREE.Vector3())).dot(featView.dir) < 0.985   // ~10°
       || camera.position.distanceToSquared(featView.pos) > 2.25 || Math.abs(camera.fov - featView.fov) > 3;
   }
@@ -2756,7 +2756,7 @@ if ( vShW.w > 0.5 ) {
   function updateTreeHits(){
     for (const e of entities) {
       if (e.type !== 'unit' || e.utype !== 'villager' || e.task !== 'chop' || e.path.length || !(e.gatherX >= 0) || e.carrying >= e.carryMax || map[e.gatherY][e.gatherX].res <= 60) continue;   // (full: done chopping)
-      if ((e.x - camAt.x) ** 2 + (e.y - camAt.y) ** 2 > 400 || !atGatherTile(e, e.gatherX, e.gatherY)) continue;
+      if (atD2(e.x, e.y) > 400 || !atGatherTile(e, e.gatherX, e.gatherY)) continue;
       const kind = hasUpgrade(e.team, 'bow_saw') ? 'saw' : 'chop', ph = workPhase(e, kind), last = lastPh.get(e.id); lastPh.set(e.id, ph);
       if (!(ph < last)) continue;
       treeBlow(e, kind); if (kind === 'saw') continue;
@@ -2765,7 +2765,7 @@ if ( vShW.w > 0.5 ) {
     }
     const H = treeHits.value, B = _blown; B.length = 0;
     for (const [key, b] of treeBlows) { const age = treeBlowAge(key); if (age > 2) { treeBlows.delete(key); continue; }
-      const [x, y] = key.split(',').map(Number); B.push([b.by === followId ? -1 : (x - camAt.x) ** 2 + (y - camAt.y) ** 2, y * MAP + x, x, y, age, b.ang]); }
+      const [x, y] = key.split(',').map(Number); B.push([b.by === followId ? -1 : atD2(x, y), y * MAP + x, x, y, age, b.ang]); }
     B.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     for (let n = 0; n < 8; n++) { const b = B[n]; if (b) H[n].set(b[2] + 0.5, b[3] + 0.5, b[4], b[5]); else H[n].set(1e6, 1e6, 9, 0); }
   }
@@ -4890,7 +4890,7 @@ if ( vShW.w > 0.5 ) {
       if (!f || (f === 1 && !sameSide(c.team, myTeam) && !c.seen) || !inLand(c.x, c.y)) continue;
       const age = corpseAge(c);
       if (age >= CORPSE_LIFE) continue;
-      if (world && _uFr.fr) { _uFr.s.center.set(c.x + 0.5, 0.3, c.y + 0.5); if (!_uFr.fr.intersectsSphere(_uFr.s)) continue; } // (off screen: no model — a battlefield's dead outnumber the living in view)
+      if (world && _uFr.fr) { _uFr.s.center.set(c.x + 0.5, 0.3, c.y + 0.5); if (!sees(_uFr.fr, _uFr.s)) continue; } // (off screen: no model — a battlefield's dead outnumber the living in view)
       if (isNavalUnit(c)) { boatWreck(c, age); continue; }
       used.add('c' + c.id);
       if (c.utype === 'villager' || MIL3D.has(c.utype)) { villagerCorpse(c, age); continue; }
@@ -6092,7 +6092,7 @@ if ( vShW.w > 0.5 ) {
   function towerLink(e){
     const want = [];
     const like = (x, y) => { const n = occupantAt(x, y); return !!n && n.team === e.team && isWallLike(n); };
-    if (e.complete) for (const [dx, dy] of [[1, 0], [0, 1], [1, -1], [1, 1]]) { if (dx && dy && !wallDiag(like, e.x, e.y, dx, dy)) continue; const n = occupantAt(e.x + dx, e.y + dy);
+    if (e.complete) for (const [dx, dy] of [[1, 0], [0, 1], [1, -1], [1, 1]]) { if (dx && dy ? !wallDiag(like, e.x, e.y, dx, dy) : wallRung(like, e.x, e.y, dx, dy)) continue; const n = occupantAt(e.x + dx, e.y + dy);
       if (n && n.id !== e.id && n.team === e.team && isTowerBtype(n.btype) && n.complete) want.push([dx, dy, n, towerLinkMat(e, n)]); }
     const key = want.map(([dx, dy, n, m]) => dx + ',' + dy + ',' + m + ',' + ageOf(n)).join(';') + ':' + teamColor(e.team) + ':' + ageOf(e) + ':' + stoneLay(e.team).h;
     let rec = towerLinks.get(e.id);
@@ -7054,7 +7054,7 @@ if ( vShW.w > 0.5 ) {
     // (none yet at all: its first is made past the frame's sampling time, FIRST_SAMPLES a frame — the pose shows at once)
     if (!A && firstSamples > 0) { firstSamples--; rigSampleUntil = Infinity; A = Bs = rigSample(base + '@' + s0, kind, s0 / steps, female, opt); rigSampleUntil = until; }
     if (!A) return !!v.rig;                                                     // keep the last pose until a sample of it is built
-    if (lod && !fp) { const d2 = (v.x - camera.position.x) ** 2 + camera.position.y ** 2 + (v.z - camera.position.z) ** 2;   // (hysteresis: no flicker at the edge)
+    if (lod && !fp) { const d2 = camD2(v.x, v.z) + camera.position.y ** 2;   // (hysteresis: no flicker at the edge)
       if (d2 > RIG_LOD_FAR * RIG_LOD_FAR) v.low = true; else if (d2 < RIG_LOD_NEAR * RIG_LOD_NEAR) v.low = false; }
     else v.low = false;
     const T = (v.low && rigTemplateFor(base, A.sig, kind, sa / steps, female, opt, true)) || rigTemplateFor(base, A.sig, kind, sa / steps, female, opt); // (the light one not built yet: the full one)
@@ -7191,11 +7191,11 @@ if ( vShW.w > 0.5 ) {
   // The view's frustum, this frame's (the rigs' culling, the x-ray's): is a unit standing at (x, z) in it?
   function viewFrustum(){
     if (!_fr) { _fr = new THREE.Frustum(); _pm = new THREE.Matrix4(); _sp = new THREE.Sphere(new THREE.Vector3(), 1.6); _bsp = new THREE.Sphere(new THREE.Vector3(), 4.5); }
-    camera.updateMatrixWorld(); _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
+    setSight(_fr, _pm);
   }
   // (a building's: its middle, and room for the tallest and the widest)
-  const inViewBox = rec => { const e = entitiesById.get(rec.obj.userData.bid); if (!e) return true; const c = centerOf(e); _bsp.center.set(c.x, 1, c.y); return _fr.intersectsSphere(_bsp); };
-  const inView = (x, z, y = 0) => { _sp.center.set(x, y + 0.6, z); return _fr.intersectsSphere(_sp); };
+  const inViewBox = rec => { const e = entitiesById.get(rec.obj.userData.bid); if (!e) return true; const c = centerOf(e); _bsp.center.set(c.x, 1, c.y); return sees(_fr, _bsp); };
+  const inView = (x, z, y = 0) => { _sp.center.set(x, y + 0.6, z); return sees(_fr, _sp); };
   function cullRigs(){
     viewFrustum();
     for (const v of villagers.values()) { if (!v.rig) continue; const r = v.rig.root;
@@ -7342,16 +7342,16 @@ if ( vShW.w > 0.5 ) {
         if (a) a.obj.visible = false;                                           // over the camera, bobbing with every step)
         continue;
       }
-      const dx = e.x + 0.5 - camAt.x, dy = e.y + 0.5 - camAt.y, d2 = dx * dx + dy * dy;
+      const d2 = atD2(e.x + 0.5, e.y + 0.5);
       if (!inLand(e.x + 0.5, e.y + 0.5, 2) || !unitVisible(e)) continue; // (nothing near the camera is hidden: a tree or unit in the way blocks the view, as it would)
-      near.push({ e, d2, k: world ? (e.x + 0.5 - camera.position.x) ** 2 + (e.y + 0.5 - camera.position.z) ** 2 : d2 }); // the world view keeps those nearest the camera
+      near.push({ e, d2, k: world ? camD2(e.x + 0.5, e.y + 0.5) : d2 }); // the world view keeps those nearest the camera
     }
-    for (const { e } of trebShades()) { const dx = e.x + 0.5 - camAt.x, dy = e.y + 0.5 - camAt.y; if (inLand(e.x + 0.5, e.y + 0.5, 2)) near.push({ e, d2: dx * dx + dy * dy, k: 0 }); }
+    for (const { e } of trebShades()) { if (inLand(e.x + 0.5, e.y + 0.5, 2)) near.push({ e, d2: atD2(e.x + 0.5, e.y + 0.5), k: 0 }); }
     // The world view's budget goes to units the camera can SEE: in a big battle the RANGE circle held hundreds beside and
     // behind the view, and those nearest the camera took every slot while units on screen got no model (only their HP bar).
     if (world) { _uFr.fr = _uFr.fr || new THREE.Frustum(); _uFr.m = _uFr.m || new THREE.Matrix4(); _uFr.s = _uFr.s || new THREE.Sphere(new THREE.Vector3(), 2);
-      camera.updateMatrixWorld(); _uFr.fr.setFromProjectionMatrix(_uFr.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-      for (const n of near) { _uFr.s.center.set(n.e.x + 0.5, 0.4, n.e.y + 0.5); _uFr.s.radius = n.e.utype === 'dragon' || n.e.utype === 'seadragon' ? 8 : 2; if (!_uFr.fr.intersectsSphere(_uFr.s)) { n.k += 1e6; n.off = true; } } }   // (off screen: after every on-screen one)
+      setSight(_uFr.fr, _uFr.m);
+      for (const n of near) { _uFr.s.center.set(n.e.x + 0.5, 0.4, n.e.y + 0.5); _uFr.s.radius = n.e.utype === 'dragon' || n.e.utype === 'seadragon' ? 8 : 2; if (!sees(_uFr.fr, _uFr.s)) { n.k += 1e6; n.off = true; } } }   // (off screen: after every on-screen one)
     near.sort((a, b) => a.k - b.k || a.e.id - b.e.id);
     const used = drawnUnits; used.clear();
     const SU = feat.shadowU; SU.n = 0;
@@ -7604,7 +7604,9 @@ if ( vShW.w > 0.5 ) {
   // ranges allow) — across the view the map shows 64·ZOOM px to a tile's diagonal, the lens (H/2)/tan(FOV/2)/oDist to a
   // tile — so the zoom carries over a switch of view either way.
   const zoomK = () => ((renderer && renderer.domElement.clientHeight) || window.innerHeight || 800) / 2 / Math.tan(ORBIT_FOV * Math.PI / 360) / (64 / Math.SQRT2);
-  function distFromZoom(){ oDist = Math.max(ORBIT_MIN, Math.min(ORBIT_MAX, zoomK() / ZOOM)); }
+  const distMax = () => window.wideZoom ? 400 : ORBIT_MAX;   // (a replay's watcher: as far as the whole map)
+  function distFromZoom(){ oDist = Math.max(ORBIT_MIN, Math.min(distMax(), zoomK() / ZOOM)); }
+  window.pov3dZoom = distFromZoom;
   function zoomFromDist(){ const { ax, ay } = zoomAnchor(); setZoomAroundPoint(zoomK() / oDist, ax, ay); }   // (about the view's centre: the camera stays put)
   const mapCenter = () => fromIso(camX, camY);                          // map coords of the 2D camera, unrounded (screenToMap rounds to whole pixels: a fine swipe would step)
   function panTo(x, y){ // map coords
@@ -7659,7 +7661,7 @@ if ( vShW.w > 0.5 ) {
     if (at) { panTo(at[0] - 0.5, at[1] - 0.5); eye = { x: at[0], y: at[1] }; }
   }
   function applyZoom(){
-    const f = Math.max(ORBIT_MIN, Math.min(ORBIT_MAX, oDist * zoomBy)) / oDist; zoomBy = 1;
+    const f = Math.max(ORBIT_MIN, Math.min(distMax(), oDist * zoomBy)) / oDist; zoomBy = 1;
     if (f !== 1 && followId == null && eye && zoomAt) { const g = pick(zoomAt.x, zoomAt.y).map, cx = eye.x, cy = eye.y;
       // (the shift goes to the camera AND the eased view alike, so the view keeps whatever it trails the camera by: set
       // onto the camera, a zoom in mid-glide skipped the view ahead)
@@ -7714,6 +7716,34 @@ if ( vShW.w > 0.5 ) {
   }
   const YAW_K = 9; let yawV = 0;   // (how briskly the view follows its unit round, 1/s, and how fast it is turning)
   let _vr = null; const VIEW_CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+  // Two views side by side (viewPanes, js/render.js): one scene for both, seen through a camera each — each half is that
+  // half of a whole picture, so two that look at the same spot join without a seam. What is listed, culled or judged by
+  // distance counts for whichever sees it (camD2, sees).
+  let pair = null, camB = null, liftB = 0;
+  const eyesOf = [null, null];
+  const camD2 = (x, z) => { const a = camera.position, d = (x - a.x) ** 2 + (z - a.z) ** 2; if (!pair) return d; const b = camB.position; return Math.min(d, (x - b.x) ** 2 + (z - b.z) ** 2); };
+  const atD2 = (x, y) => { const d = (x - camAt.x) ** 2 + (y - camAt.y) ** 2; if (!pair) return d; const b = eyesOf[1]; return Math.min(d, (x - b.x) ** 2 + (y - b.y) ** 2); };
+  function setSight(F, m){ camera.updateMatrixWorld(); F.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    if (pair) { camB.updateMatrixWorld(); (F.b = F.b || new THREE.Frustum()).setFromProjectionMatrix(m.multiplyMatrices(camB.projectionMatrix, camB.matrixWorldInverse)); } }
+  function sees(F, ball){ if (F.intersectsSphere(ball)) return true; if (!pair) return false; const y = ball.center.y; ball.center.y += camLift - liftB; const r = F.b.intersectsSphere(ball); ball.center.y = y; return r; }
+  function aimPair(){
+    const sv = [camX, camY, yaw, camera, camLift], q = p => p.w / 2 / ZOOM; camB = camB || camera.clone(); let L = null;
+    for (const t of [1, 0]) { const p = pair[t]; camX = p.x + (t ? -q(p) : q(p)); camY = p.y; eye = null; if (t) camera = camB; else camera = sv[3];
+      updateCamera(null); eyesOf[t] = eye; if (t) L = { ...LAND }; }
+    for (const k of ['x0', 'y0']) LAND[k] = Math.min(LAND[k], L[k]); for (const k of ['x1', 'y1']) LAND[k] = Math.max(LAND[k], L[k]);
+    [camX, camY, yaw] = sv; liftB = elevAny ? groundH(eyesOf[1].x, eyesOf[1].y) : 0; camLift = elevAny ? groundH(eye.x, eye.y) : 0;
+  }
+  // The picture itself: the shadows for what this camera sees, the scene, the marks over it.
+  function takePicture(p){
+    if (p) shHeld = null; castShadows(); if (p) { renderer.setScissorTest(true); renderer.setScissor(p.l, 0, p.w, renderer.domElement.clientHeight); }   // (after the shadows: they reset the drawing state)
+    if (!p) frameMark('shadow'); if (window.shadows3D) shMat.copy(shLive);
+    clouds.position.set(camera.position.x, 0, camera.position.z); skyDome.position.copy(camera.position); if (p) { clouds.updateMatrixWorld(true); skyDome.updateMatrixWorld(true); }
+    camera.position.y += camLift; camera.updateMatrixWorld(); renderer.render(scene, camera); camera.position.y -= camLift; camera.updateMatrixWorld();
+    if (p) renderer.setScissorTest(false);
+  }
+  function overlayHalf(p){ ensureOverlay(); ovx.save(); const k = Math.min(2, window.devicePixelRatio || 1); ovx.setTransform(k, 0, 0, k, 0, 0); ovx.beginPath(); ovx.rect(p.l, 0, p.w, ov.clientHeight); ovx.clip(); try { drawOverlay(); } finally { ovx.restore(); } }
+  function withB(f){ const c = camera, l = camLift; camera = camB; camLift = liftB; try { f(); } finally { camera = c; camLift = l; } }
+  let frameMark = () => {};
   function updateCamera(e){
     if (zoomBy !== 1) applyZoom();
     if (lookPend.yaw || lookPend.pitch) { const f = 1 - Math.exp(-camDt / LOOK_EASE), dy = lookPend.yaw * f, dp = lookPend.pitch * f;
@@ -7740,7 +7770,7 @@ if ( vShW.w > 0.5 ) {
       camera.position.set(px, camH, pz);
       camera.lookAt(eye.x, h, eye.y);
       camAt = { x: eye.x, y: eye.y };                                          // culling and the tree cut-away centre on the anchor
-      far = LAND_MAX + oDist + 6;
+      far = oDist > ORBIT_MAX ? oDist * 2 + 40 : LAND_MAX + oDist + 6;
     } else if (mode === 'chase') {
       chaseNow += (chaseK - chaseNow) * Math.min(1, camDt * 10);
       camAt = { x: eye.x - cx * 4.2 * chaseNow, y: eye.y - cy * 4.2 * chaseNow };                  // above and behind the character, looking down past it
@@ -7768,8 +7798,9 @@ if ( vShW.w > 0.5 ) {
     }
     const orbit = mode === 'orbit' || !e, fov = orbit ? ORBIT_FOV : mode === 'chase' ? 55 : isMountedUnit(e.utype) ? 60 : 70;
     const sky = skyForce != null ? skyForce && !orbit : mode === 'eye' && !!window.fogDisabled, bg = sky ? SKY_H : VOID;   // (the sky behind a unit or through its eyes; the map view keeps black beyond the map, as 2D)
-    if (camera.far !== far || camera.fov !== fov) { camera.far = far; camera.fov = fov; camera.updateProjectionMatrix();
-      const hz = RANGE + oDist + 6; scene.fog.near = orbit ? hz * 0.8 : far * 0.45; scene.fog.far = orbit ? hz + 20 : far - 6; } // the world view: only a light haze
+    if (camera.far !== far || camera.fov !== fov) { camera.far = far; camera.near = oDist > ORBIT_MAX && far > LAND_MAX ? oDist * 0.1 : 0.05;   // (so far off, a near limit of 0.05 leaves the depths too coarse: dark lines across the ground)
+      camera.fov = fov; camera.updateProjectionMatrix();
+      const hz = oDist > ORBIT_MAX ? 1e4 : RANGE + oDist + 6; scene.fog.near = orbit ? hz * 0.8 : far * 0.45; scene.fog.far = orbit ? hz + 20 : far - 6; } // the world view: only a light haze
     if (scene.background !== bg) { scene.background = bg; scene.fog.color = bg; }
     clouds.visible = skyDome.visible = sky; updateSea(); updateRangeTiles(); updateFish(); thickCache.clear();
     blendCamera(); viewReach(orbit);
@@ -7812,22 +7843,22 @@ if ( vShW.w > 0.5 ) {
     if (steering && e) { steer(e, dt); actHeldTick(e, performance.now()); }
     const t0 = performance.now();
     if (groundFor !== map || groundData.length !== MAP * MAP * 4) { buildGround(); lastStatic = 0; }
-    camDt = dt || 1 / 60; updateCamera(e);
-    if (!panEye || (eye.x - panEye.x) ** 2 + (eye.y - panEye.y) ** 2 > 1e-4) panEye = { x: eye.x, y: eye.y, t: now }; panning = now - panEye.t < 300;
+    camDt = dt || 1 / 60; pair = world && viewPanes && !e ? viewPanes : null; if (pair) aimPair(); else updateCamera(e);
+    if (!panEye || (eye.x - panEye.x) ** 2 + (eye.y - panEye.y) ** 2 > 1e-4) panEye = { x: eye.x, y: eye.y, t: now }; panning = now - panEye.t < 300; const eB = pair && eyesOf[1], movedB = !!eB && (!staticAt || !staticAt.b || (eB.x - staticAt.b.x) ** 2 + (eB.y - staticAt.b.y) ** 2 > 9);
     { const fp = world && mode === 'eye' && e != null; if (fp !== fpDimmed) { fpDimmed = fp; const mw = document.getElementById('minimap-wrap'); if (mw) mw.classList.toggle('fp-active', fp); } } // first person: the minimap steps back (styles.css)
     // on the cadence, or at once when the view has moved a few tiles (a jump: the new place mustn't wait for it)
-    const P = frameParts, mark = k => { const n = performance.now(); P[k] = n - P._t; P._t = n; }; P._t = performance.now(); // (the last frame's time by part: __povFrame)
+    const P = frameParts, mark = k => { const n = performance.now(); P[k] = n - P._t; P._t = n; }; P._t = performance.now(); frameMark = mark; // (the last frame's time by part: __povFrame)
     // (the ground is the whole map's: on the cadence alone)
     const due = (now - lastStatic > STATIC_MS && !(wait && now - lastStatic < 2 * STATIC_MS)) || !staticAt;
-    if (due || (eye.x - staticAt.x) ** 2 + (eye.y - staticAt.y) ** 2 > 9) {
+    if (due || movedB || (eye.x - staticAt.x) ** 2 + (eye.y - staticAt.y) ** 2 > 9) {
       const t1 = performance.now(); if (due) refreshGround(); const t2 = performance.now(); refreshFeatures(); const t3 = performance.now(); refreshBuildings(); if (bldLeft) lastLoad = frame; refreshButtons();
       P.sGround = t2 - t1; P.sFeat = t3 - t2; P.sBld = performance.now() - t3;   // (the static refresh by part: __povFrame)
-      if (due) lastStatic = now; staticAt = { x: eye.x, y: eye.y }; }
+      if (due) lastStatic = now; staticAt = { x: eye.x, y: eye.y, b: eB }; }
     else { P.sGround = P.sFeat = P.sBld = 0; if (viewTurned()) refreshFeatures(); if (bldLeft) { refreshBuildings(); lastLoad = frame; } else if (panning) {} else if (!wait && farLeft) makeAhead(); else if (frame - lastLoad < 60 || frame & 3) { if (!wait) makeAhead(); } else if (warmQueue.length) warmStep(); else if (frame % 60 === 0) prewarmShapes(); }
     mark('static');
     animateFeatures(fxDt);
     updateArrows(now);
-    clouds.position.set(camera.position.x, 0, camera.position.z); clouds.rotation.y = aTick * 0.00004; skyDome.position.copy(camera.position);
+    clouds.rotation.y = aTick * 0.00004;
     animateModels(fxDt); mark('models');
     updateUnits(); for (const m of [villagers, animals, corpseModels]) for (const r of m.values()) standUpright(r.obj); mark('units');
     cullRigs(); updateXray(); updateSelection();   // (culled first: a rig taken up again still wears its last wearing's visibility)
@@ -7836,16 +7867,15 @@ if ( vShW.w > 0.5 ) {
     const left = notReady;
     // (drawn from the camera raised over the hills — camLift; back to the flat frame for everything else)
     sendPoses(); movers.length = 0; placeAll(scene); scene.matrixWorldAutoUpdate = false; mark('place');
-    castShadows(); mark('shadow');
-    // (the lookup is live for this picture only: a model's portrait, drawn by another renderer, has no shadow texture)
-    if (window.shadows3D) shMat.copy(shLive);
-    camera.position.y += camLift; camera.updateMatrixWorld(); renderer.render(scene, camera); scene.matrixWorldAutoUpdate = true; camera.position.y -= camLift; camera.updateMatrixWorld(); shMat.elements.fill(0); for (const o of aside) o.visible = true; aside.length = 0; mark('render');
+    // (the lookup is live for the picture only: a model's portrait, drawn by another renderer, has no shadow texture)
+    takePicture(pair && pair[0]); if (pair) withB(() => takePicture(pair[1]));
+    scene.matrixWorldAutoUpdate = true; shMat.elements.fill(0); for (const o of aside) o.visible = true; aside.length = 0; mark('render');
     if (unrevealed && fadeIn) renderer.domElement.style.opacity = '0';   // (nothing half there: what's ready first would stand alone on black)
     if (unrevealed && (notReady === left || performance.now() - openedAt > REVEAL_MAX)) { unrevealed = false; pip.style.visibility = ''; window.world3D = world;
       if (fadeIn) { fadeIn = false;                                               // a match opening: its first frame (and the minimap) fade up from black
         for (const el of [renderer.domElement, document.getElementById('minimap-wrap')]) { if (!el) continue;
           el.style.transition = 'none'; el.style.opacity = '0'; void el.offsetWidth; el.style.transition = 'opacity 200ms ease-out'; el.style.opacity = '1'; } } }
-    if (world && !unrevealed) drawOverlay(); else if (ov) ovx.clearRect(0, 0, ov.width, ov.height); mark('overlay');
+    if (world && !unrevealed) { if (pair) { overlayHalf(pair[0]); withB(() => overlayHalf(pair[1])); } else drawOverlay(); } else if (ov) ovx.clearRect(0, 0, ov.width, ov.height); mark('overlay');
     // Running averages (ms/frame): our JS (art repaints, uploads, layout) vs the
     // WebGL submit — for profiling from the console.
     stats.js += ((t1 - t0) - stats.js) * 0.05;
@@ -8053,7 +8083,7 @@ if ( vShW.w > 0.5 ) {
       const r = drag.d / Math.max(20, d);                                                                // pinch: zoom (no rotation, as 2D)
       if (followId != null && mode === 'eye') { if (r > 1.3) { zoomOut(true); drag = null; } return; }
       if (followId != null && mode !== 'orbit') { if (drag.k * r < CHASE_MIN * 0.75) { zoomIn(true); drag = null; return; } chaseK = Math.max(CHASE_MIN, Math.min(CHASE_MAX, drag.k * r)); return; }
-      oDist = Math.max(ORBIT_MIN, Math.min(ORBIT_MAX, drag.dist * r)); zoomFromDist(); return; }
+      oDist = Math.max(ORBIT_MIN, Math.min(distMax(), drag.dist * r)); zoomFromDist(); return; }
     const dx = x - drag.x, dy = y - drag.y;
     if (drag.kind === 'wall') { withPick(pick(x, y), () => updateWallDrag(x, y)); return; }
     if (drag.kind === 'cmd') return;
@@ -8144,7 +8174,7 @@ if ( vShW.w > 0.5 ) {
     for (const k of ['q', 'lock']) { const M = markMeshes[k], L = marks[k], n = Math.min(L.length, 64);
       for (let i = 0; i < n; i++) { const [x, y, z, s0, id] = L[i], bob = k === 'q' ? 0.025 * Math.sin(t * 2.4 + id) : 0;
         // (never under MARK_PX on screen: far off it stays a sign, close up it is a thing of the world)
-        const sz = Math.max(s0, MARK_PX * 2 * Math.hypot(cp.x - x, cp.y - y, cp.z - z) * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, renderer.domElement.clientHeight));
+        const sz = Math.max(s0, (k === 'q' ? 10 : MARK_PX) * 2 * Math.hypot(cp.x - x, cp.y - y, cp.z - z) * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, renderer.domElement.clientHeight));
         M.m.setMatrixAt(i, _m.compose(_p.set(x, y + bob, z), _q.setFromAxisAngle(_s.set(0, 1, 0), Math.atan2(cp.x - x, cp.z - z)), _s.set(sz, sz, sz))); }
       M.m.count = M.h.count = n; sendInst(M.m, n); }
   }
@@ -8176,7 +8206,7 @@ if ( vShW.w > 0.5 ) {
     } finally { window.__pick3D = null; X = sv.X; W = sv.W; H = sv.H; topH = sv.topH; ZOOM = sv.ZOOM; mapToScreen = sv.m2s; worldSegmentScreen = sv.seg; }
     // units: HP bar when damaged (2D: 18×5 over the head), an idle worker's "?"
     ovx.lineWidth = 2;
-    const marks = { q: [], lock: [] };
+    const marks = { q: [], lock: [] }; if (window.mapDots) { drawMarks(marks); return; }   // (the whole map at once: no bars)
     for (const u of entities) {
       if (u.type !== 'unit' || u.hp <= 0 || u.garrisonedIn || !unitVisible(u)) continue;
       if (u.id === followId && mode === 'eye') continue;
@@ -8189,7 +8219,7 @@ if ( vShW.w > 0.5 ) {
         ovx.fillStyle = '#000000'; ovx.fillRect(sx - 9, y, 18, 5); ovx.fillStyle = '#300'; ovx.fillRect(sx - 8, y + 1, 16, 3);
         ovx.fillStyle = u.hp / u.maxHp > 0.5 ? '#0c0' : '#c00'; ovx.fillRect(sx - 8, y + 1, 16 * u.hp / u.maxHp, 3); }
       if (u.castT > 0) { const sx = top.sx, y = top.sy - 15; ovx.fillStyle = '#000'; ovx.fillRect(sx - 9, y, 18, 5); ovx.fillStyle = '#c98bff'; ovx.fillRect(sx - 8, y + 1, 16 * castShare(u), 3); }   // (converting: how far along)
-      if (idle) marks.q.push([x, isNavalUnit(u) && !boatLook(u).oars ? ar(boatSpec(u).mast[1] * BOAT_K) + 0.2 : (PICK_H[u.utype] || 0.32) * 2 + 0.17, z, 0.24, u.id]);   // (a sailing boat's: over its masthead)
+      if (idle) marks.q.push([x, isNavalUnit(u) && !boatLook(u).oars ? ar(boatSpec(u).mast[1] * BOAT_K) + 0.2 : (PICK_H[u.utype] || 0.32) * 2 + 0.17, z, 0.17, u.id]);   // (a sailing boat's: over its masthead)
     }
     // buildings: HP/construction bar, train or research progress, garrison count — above the roof
     _hb = _hb || new THREE.Box3();
@@ -8281,8 +8311,8 @@ if ( vShW.w > 0.5 ) {
       for (const rec of solids.values()) if (rec.obj && rec.obj.visible && rec.obj.userData.bid != null) {
         if (!rec.box || rec.boxKey !== rec.key) { rec.box = new THREE.Box3().setFromObject(rec.obj); rec.boxKey = rec.key; } bl.push(rec.box); }
       _xr = _xr || { ray: new THREE.Ray(), p: new THREE.Vector3(), hit: new THREE.Vector3() }; viewFrustum();
-      const cam = camera.position, R = _xr.ray;
-      const hidden = v => {
+      const R = _xr.ray;
+      const hidden = v => { _sp.center.set(v.x, 0.6, v.z); const cam = (pair && !_fr.intersectsSphere(_sp) ? camB : camera).position;
         _xr.p.set(v.x, 0.3, v.z); const dist = cam.distanceTo(_xr.p); R.origin.copy(cam); R.direction.copy(_xr.p).sub(cam).normalize();
         for (const b of bl) if (R.intersectBox(b, _xr.hit) && cam.distanceTo(_xr.hit) < dist - 0.05) return true;
         const dx = cam.x - v.x, dz = cam.z - v.z, dh = Math.hypot(dx, dz) || 1;                   // back toward the lens, along the ground

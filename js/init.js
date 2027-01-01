@@ -1743,6 +1743,11 @@ if (typeof window !== 'undefined' && window.location && new URLSearchParams(wind
   maybeLoadScenarioFromURL();
 }
 
+// ?replay=<file beside this page>: a recorded match, straight away (js/replay.js)
+if (/^[\w-][\w./-]*\.json$/.test(bootParams.get('replay') || '') && !joinHostId)
+  fetch(bootParams.get('replay')).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(loadGame)
+    .catch(e => { console.error('replay:', e); showMsg('That replay could not be loaded'); });
+
 if (joinHostId) {
   enterGuestJoinMode(joinHostId);
 } else if (resumeHostId) {

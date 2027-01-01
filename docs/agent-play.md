@@ -23,6 +23,18 @@ node tools/play.js game=NAME stop                                 (leave: once t
 Start with `help`: it says how a live match is played and lists the orders. Then play until the match is over. Use only
 this command: don't read the game's code, files or logs while you play.
 
+### Said once, done by itself
+
+At the pace of a person's clicks (`apm`), between your own orders and while you wait:
+
+- `keep villager 40` (any unit), `keep houses`, `keep farms 12` (builds them, replants those that run out), `keep busy wood`
+  (the idle go to work), `keep wall`; `keep` lists them, `keep off [what]` ends them.
+- What you can't pay yet, or is an age too early, goes on your to-do list and is done once it can be: `todo`,
+  `todo first <n>`, `todo drop <n|all>`. What the first entry lacks is saved for it.
+- `build FARM x4` with no spot picks sensible ones; builders go back to their old work.
+- `wall town [stone] [radius]` rings the town, gates included, using trees and water. It keeps out scouts and small
+  raids, not rams.
+
 ## Claude as the computer player
 
 **Claude** under Difficulty (single player; shown where `/lead` answers). The first enemy seat is a Hard AI, and Claude
@@ -44,3 +56,18 @@ to it with the next report), its orders. What its side does goes to the browser'
 
 Inviting Claude from a claude.ai chat (an MCP server, the lobby's Invite Claude, the menu's Add to Claude) is parked on
 the branch `claude-connect`.
+
+## Two agents against each other
+
+```
+node tools/play.js start game=a by=Ann with=Bob seed=5 apm=30     (stays running: start it in the background)
+node tools/play.js game=aAnn "train villager 3; wait 20"          (Ann's orders; Bob uses game=aBob)
+node tools/play.js game=aAnn stop                                 (ends it for both: totals, a save, one replay)
+```
+
+The match runs only while both have a `wait` running, so neither gains by thinking faster. A call comes back after 90
+seconds at most and lists what was not done if the other is still at their orders. Each hears only their own side's news;
+`chat <words>` speaks to the other.
+
+The replay opens as a showdown (`js/versus.js`): Load Game, or `index.html?replay=<file beside the page>.json`. Its buttons: Camera (follows the action), Two views (a half each until both look at the same place), Whole map, Chats (off: only the popup messages stay).
+While the two are apart the field is two views, one a player; where they meet they join into one.

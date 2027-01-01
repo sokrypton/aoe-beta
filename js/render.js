@@ -245,7 +245,18 @@ const TREE_CULL = 200;
 const treeStands = (x, y) => { if (x >= MAP || y >= MAP || !fog[y][x]) return false; const t = seenTile(x, y); return t.t === TERRAIN.FOREST && t.res > 60; };
 let viewMoving = false, _drawnTick = -1, frameTicked = false;   // (the sim ran in this frame: less time left to draw it — what can wait does)
 let _viewAt = { x: 0, y: 0, z: 0, t: -1e9 };   // (where the view is, and since when)
+// Two views side by side ({l, w: its place across the screen, x, y: where it looks}), or null for the usual one (js/versus.js)
+let viewPanes = null;
+function drawPanes(){
+  const h = window.innerHeight, k = viewPanes.map(p => [p.x, p.y, ZOOM].join()).join(); if (k !== _viewAt.k) _viewAt = { k, t: performance.now() };
+  viewMoving = performance.now() - _viewAt.t < 150; frameTicked = tick !== _drawnTick; _drawnTick = tick; _shown = _scene = null;
+  viewPanes.forEach((p, i) => {
+    X.save(); X.beginPath(); X.rect(p.l, 0, p.w, h); X.clip(); X.translate(p.l, 0); if (i) swapRings();
+    try { drawAs(X, p.w, h, p.x, p.y, () => { startFrame(); for (const _ of frameParts(ringsDue('units', frameTicked ? 2 : 1))); }); } finally { if (i) swapRings(); X.restore(); }
+  });
+}
 function render(){
+  if (viewPanes && map.length && !window.world3D) return drawPanes();
   const now = performance.now(); if (camDX() !== _viewAt.x || camDY() !== _viewAt.y || ZOOM !== _viewAt.z) _viewAt = { x: camDX(), y: camDY(), z: ZOOM, t: now };
   viewMoving = now - _viewAt.t < 150; frameTicked = tick !== _drawnTick; _drawnTick = tick;
   if (!(slidesScene() && slideScene(now))) {
@@ -763,7 +774,17 @@ function drawRangeTiles(minX, maxX, minY, maxY){
 // mapToScreen — the 2D map calls it inside its zoom transform; the 3D view
 // (js/pov3d.js) calls it on its overlay canvas with mapToScreen projecting
 // through the 3D camera, so both views show the same overlays from one code path.
+// Zoomed out over the whole map (replays): everyone a dot in their colour, soldiers larger than villagers.
+function drawMapDots(){
+  const k = 1 / ZOOM; X.save(); X.lineWidth = 1.2 * k; X.strokeStyle = 'rgba(0,0,0,.75)';
+  for (const big of [false, true]) for (const e of entities) {
+    if (e.type !== 'unit' || e.hp <= 0 || e.garrisonedIn || e.team === GAIA_TEAM || e.utype === 'sheep' || (e.utype !== 'villager') !== big || !window.fogDisabled && !(fog[Math.round(e.y)] && fog[Math.round(e.y)][Math.round(e.x)] === 2)) continue;
+    const p = mapToScreen(e.x, e.y); X.beginPath(); X.arc(p.sx, p.sy, (isSiegeUnit(e.utype) ? 4.6 : big ? 3.6 : 2.3) * k, 0, 7); X.fillStyle = teamColor(e.team); X.fill(); X.stroke();
+  }
+  X.restore();
+}
 function drawOrderOverlays(){
+  if (window.mapDots) drawMapDots();
   drawScenarioMarkers();
   // Just-clicked flag PREVIEWS (issuer-side, cosmetic): rally/guard
   // commands execute INPUT_DELAY_TICKS after the click, and the planted

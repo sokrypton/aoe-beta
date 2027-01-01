@@ -6,16 +6,19 @@
 //   node tools/play.js join <invite link> game=a by=Name [apm=30]             (a player in somebody's multiplayer game, live: docs/agent-play.md)
 //   node tools/play.js bot diff=easy seed=1 [seeds=10] [minutes=60] [root=<another checkout>]
 //                                         a fixed ordinary player instead (play-bot.js): a yardstick of difficulty, a line a match
+//   node tools/play.js start game=a by=Ann with=Bob        two agents against each other: Ann orders with game=aAnn, Bob with game=aBob;
+//                                         the match stands still until both have a wait running
 //   node tools/play.js game=a stop        ends it with both sides' totals, a save and a replay: Load Game opens either (js/replay.js; [by=Name])
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 const { ROOT, requireChromium, parseArgs, startServer, launchBrowser } = require('./lib/harness');
 const argv = process.argv.slice(2), words = argv.filter(a => !/^[\w-]+=[^\s]*$/.test(a)), o = parseArgs(argv.filter(a => /^[\w-]+=[^\s]*$/.test(a)));
-const FILE = path.join(os.tmpdir(), `aoe-play-${(o.game || 'a').replace(/\W/g, '')}.json`);
+const fileFor = g => path.join(os.tmpdir(), `aoe-play-${g.replace(/\W/g, '')}.json`), FILE = fileFor(o.game || 'a');
 async function host() {
   const srv = await startServer('/tools/sim.html'), b = await launchBrowser(requireChromium()), p = await b.newPage();
   p.on('pageerror', e => console.log('PAGE ERROR', e.message));
   await p.goto(`http://127.0.0.1:${srv.address().port}/`); for (const f of ['js/terminal.js', 'js/replay.js', 'js/agent-seat.js']) await p.addScriptTag({ path: path.join(ROOT, f) });
-  serve(p, await p.evaluate(c => PLAY.start(c), o));
+  const first = await p.evaluate(c => PLAY.start(c), o); if (!o.with) return serve(p, first);
+  serve(p, first, fileFor((o.game || 'a') + o.by)); serve(p, await p.evaluate(() => PLAY.other().look()), fileFor((o.game || 'a') + o.with), true);
 }
 // A guest in a live match: the game's own page behind the invite link (so the same version as the host), or this checkout's for a bare room code
 async function guest() {
@@ -27,15 +30,15 @@ async function guest() {
   catch (e) { console.log('could not join: ' + ((await p.evaluate(() => (document.getElementById('mp-status-text') || {}).textContent)) || 'no answer from the host')); process.exit(1); }
   serve(p, `in the lobby as ${o.by}`);
 }
-function serve(p, first) {
+function serve(p, first, FILE = fileFor(o.game || 'a'), other = false) {   // (other: the second agent's seat)
   const log = o.log || FILE.replace('.json', '.log'); fs.writeFileSync(log, '');
   const note = (a, r) => fs.appendFileSync(log, `> ${a}\n${r}\n\n`);
   note(words[0] + ' ' + JSON.stringify(o), first);
   const api = http.createServer((q, r) => { let s = ''; q.on('data', d => s += d); q.on('end', async () => {
     try {
-      if (s === 'stop') { const t = await p.evaluate(() => ({ t: PLAY.total(), save: JSON.stringify(serializeGame()), replay: JSON.stringify(PLAY.replay() || null) })); fs.writeFileSync(FILE.replace('.json', '.save.json'), t.save); if (t.replay !== 'null') fs.writeFileSync(FILE.replace('.json', '.replay.json'), t.replay);
+      if (s === 'stop') { const t = await p.evaluate(() => ({ t: [PLAY, PLAY.other()].filter(Boolean).map(s => s.total()), save: JSON.stringify(serializeGame()), replay: JSON.stringify(PLAY.replay() || null) })); fs.writeFileSync(FILE.replace('.json', '.save.json'), t.save); if (t.replay !== 'null') fs.writeFileSync(FILE.replace('.json', '.replay.json'), t.replay);
         r.end(JSON.stringify(t.t) + '\nsave: ' + FILE.replace('.json', '.save.json') + (t.replay !== 'null' ? '\nreplay: ' + FILE.replace('.json', '.replay.json') : '') + '\nlog: ' + log); note(s, JSON.stringify(t.t)); fs.unlinkSync(FILE); setTimeout(() => process.exit(0), 100); return; }
-      const a = await p.evaluate(l => PLAY.act(l), s); note(s, a); r.end(a);
+      const a = await p.evaluate(([l, other]) => (other ? PLAY.other() : PLAY).act(l), [s, other]); note(s, a); r.end(a);
     } catch (e) { r.end('error: ' + e.message); } }); });
   api.listen(0, '127.0.0.1', () => { fs.writeFileSync(FILE, JSON.stringify({ port: api.address().port })); console.log('ready', FILE); });
 }

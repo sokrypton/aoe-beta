@@ -594,13 +594,19 @@ function marchWith(s, lead, leadSlot, slot, x, y, pace){
   if (lead && s.id === lead.id && pace !== undefined) s.groupSpeed = pace * 0.85;
   issueMoveOrder(s, x + ox, y + oy);
 }
+// Who stands in the middle of them: the least way in all to the others (one far behind never is: all would turn back to him).
+function midmost(units){
+  let best = null, bd = Infinity;
+  for (const u of units) { let d = 0; for (const v of units) d += dist(u, v); if (d < bd - 1e-9 || Math.abs(d - bd) <= 1e-9 && u.id < best.id) { best = u; bd = d; } }
+  return best;
+}
 // A squad's march on (x, y) as one body, the way a player's group order goes (the AI's: aiSquadJoin) — led by its
 // slowest, so nobody leaves the siege behind.
 function marchTogether(units, x, y, speedOf){
   if (!units.length) return;
   let cx = 0, cy = 0; for (const u of units) { cx += u.x; cy += u.y; } cx /= units.length; cy /= units.length;
-  const off = formationOffsets(units, false, { dx: x + 0.5 - cx, dy: y + 0.5 - cy }), slot = u => off.get(u.id) || [0, 0], size = u => Math.abs(slot(u)[0]) + Math.abs(slot(u)[1]);
-  const lead = units.length > 1 ? [...units].sort((a, b) => speedOf(a) - speedOf(b) || size(a) - size(b) || a.id - b.id)[0] : null;
+  const off = formationOffsets(units, false, { dx: x + 0.5 - cx, dy: y + 0.5 - cy }), slot = u => off.get(u.id) || [0, 0], slow = Math.min(...units.map(speedOf));
+  const lead = units.length > 1 ? midmost(units.filter(u => speedOf(u) === slow)) : null;
   for (const u of units) marchWith(u, lead, lead ? slot(lead) : [0, 0], slot(u), x, y, lead ? speedOf(lead) : undefined);
 }
 function groupFormation(units){
@@ -881,21 +887,14 @@ function execUnitCommand(cmd){
   if (movers.length > 1) { const fd = dir8(fDir.dx, fDir.dy); movers.forEach(m => { m.formDir = fd; }); }   // (the way the group faces: a reform keeps it)
   let slotFor = m => formOff.get(m.id) || [0, 0];
   // CONVOY: a plain group move marches as a BODY — the most central unit
-  // leads with the move order, the rest hold their formation offsets
+  // (midmost) leads with the move order, the rest hold their formation offsets
   // relative to it via FOLLOW stations (updateFollowOrder), so the group
-  // musters at once and travels together instead of each unit walking its
-  // own line and only meeting at the destination (user caught the
-  // scattered march). Deterministic leader: smallest slot, id tiebreak.
+  // musters at once and travels together.
   let convoyLeader = null, leaderSlot = [0, 0];
   if (!target && !buildTarget && !followTarget && !ramTarget) {
     let mil = movers.filter(m => isArmyUnit(m.utype) || m.utype === 'ram');
     if (mil.length > 1) {
-      let best = null, bestD = Infinity;
-      for (const m of mil) {
-        let [ox, oy] = slotFor(m), d = Math.abs(ox) + Math.abs(oy);
-        if (d < bestD || (d === bestD && best && m.id < best.id)) { best = m; bestD = d; }
-      }
-      convoyLeader = best;
+      convoyLeader = midmost(mil);
       leaderSlot = slotFor(convoyLeader);
     }
   }
@@ -1218,7 +1217,7 @@ function execBuildPlacement(cmd){
   let r = placeBuilding(btype, tile.x, tile.y, myTeam);
   if (r.bldg) { dispatchBuilders(vils, r.bldg); return; }
   if (r.fail === 'afford') feedbackFor(myTeam, () => showMsg('Not enough resources!'));
-  else if (r.fail === 'place') feedbackFor(myTeam, () => { showMsg('Can\'t build here!'); if (window.playSound) playSound('error'); });
+  else if (r.fail === 'place') feedbackFor(myTeam, () => { showMsg(cmd.btype === 'TC' && teamHasTC(myTeam) ? 'You have a Town Center already!' : 'Can\'t build here!'); if (window.playSound) playSound('error'); });
 }
 // Queue villagers onto a build target and send each idle one to it (pathToBuilding:
 // farm plot, else cheapest-walk contact tile).
@@ -1268,7 +1267,7 @@ function execWallDrag(cmd){
     let r = placeBuilding(wallB, t.x, t.y, myTeam, true);
     if (r.upgrade) { upgrades.push(r.upgrade); targets.push(r.upgrade); }
     else if (r.bldg) targets.push(r.bldg);
-    else if (r.fail === 'afford') feedbackFor(myTeam, () => { showMsg('Not enough stone!'); if (window.playSound) playSound('error'); });
+    else if (r.fail === 'afford') feedbackFor(myTeam, () => { showMsg(`Not enough ${BLDGS[wallB].cost.s ? 'stone' : 'wood'}!`); if (window.playSound) playSound('error'); });
   });
   // Batch the counterpart upgrades (one afford/salvage pass, like the button). A
   // batch that can't afford aborts inside applyStoneUpgrade — drop those targets.

@@ -2160,6 +2160,82 @@ function pageSuite() {
       if (r.cmds !== 2 || r.same.includes(false) || r.off || !r.kept || !r.all || !r.hid || !r.bar || !r.alive || !r.told || !r.gone || !r.refused) throw new Error(JSON.stringify(r));
     });
 
+    // Two agents against each other (js/agent-seat.js): each hears its own news alone, and the other's words even from a comment
+    // line; their replay opens as the showdown (js/versus.js), which leaves the page as it found it.
+    await tapT('two agents: private news, words across, the replay as a showdown', async () => {
+      const ap = await newAuxPage(); await ap.goto(base + '/tools/sim.html', { waitUntil: 'load' });
+      for (const f of ['terminal', 'replay', 'agent-seat']) await ap.addScriptTag({ url: base + '/js/' + f + '.js' });
+      const d = await ap.evaluate(`(async()=>{
+        PLAY.start({by:'Ann',with:'Bob',seed:7,apm:30}); const B=PLAY.other();
+        const both=(a,b)=>Promise.all([PLAY.act(a),B.act(b)]), first=await both('# Off <b>we</b> go; chat good luck!\\nwait 20','train villager; wait 20');
+        feedbackFor(1,()=>showMsg('Forging researched!')); const second=await both('wait 5','chat same to you; wait 5');
+        entities.find(e=>e.team===1&&e.utype==='villager').hp=0; handleDeath(entities.find(e=>e.team===1&&e.utype==='villager'),0); const third=await both('wait 5','wait 5');
+        return { first, second, file:JSON.parse(JSON.stringify(PLAY.replay())) };
+      })()`);
+      await ap.close();
+      if (!/Ann says: "good luck!"/.test(d.first[1]) || /Forging/.test(d.second[0]) || !/Forging researched/.test(d.second[1])) throw new Error(JSON.stringify([d.first, d.second]));
+      if (d.file.players.join() !== 'Ann,Bob' || !d.file.curve.length || !d.file.events.some(e => e[1] === 'lost' && e[2] === 1 && e[3] === 'villager')) throw new Error('diary: ' + JSON.stringify([d.file.players, d.file.curve, d.file.events]));
+      const vp = await newAuxPage(); await vp.goto(base + '/index.html', { waitUntil: 'load' });
+      await vp.waitForFunction(() => { const b = document.getElementById('start-game-btn'); return b && !b.disabled; });
+      const r = await vp.evaluate(`((file)=>{
+        const h0=bottomH, sp=GAME_SPEED; loadGame(file); const card=!!versus&&!!versus.ui.card&&replay.paused; versusUncard(true);
+        const go=t=>{ replayJump(t); for(let i=0;i<500&&replay.jump!=null;i++)replayFrame(16); }; go(200);
+        const feed=versus.ui.sides.map(s=>s.feed), words=feed[0].textContent.includes('Off <b>we</b> go')&&feed[0].querySelector('.chat').textContent.includes('good luck!')&&!feed[0].querySelector('b'), full=bottomH===0;
+        const pair=()=>!!viewPanes&&viewPanes.length===2, two=pair(); render(); versus.two=false; replayFrame(16); const one=!viewPanes; versus.two=true; replayFrame(16); const again=pair(), seen=camX; camX+=60; mouseX=5; replayFrame(16); const own=versus.eyes[0].free&&!versus.eyes[1].free;
+        const z0=ZOOM; versusMap(true); for(let i=0;i<200;i++)replayFrame(16); const map=!viewPanes&&ZOOM<=0.45; versusMap(false); for(let i=0;i<200;i++)replayFrame(16); const unmap=!window.mapDots&&Math.abs(ZOOM-z0)<0.05;
+        versusChats(false); const quiet=byId('versus').classList.contains('quiet')&&feed[0].getBoundingClientRect().height===0; versusChats(true); const loud=!byId('versus').classList.contains('quiet');
+        go(file.end-1); update(); replayFrame(16); replayFrame(16); const both=feed[1].textContent.includes('same to you'), end=!!versus.ui.card&&/Villagers lost1/.test(versus.ui.card.textContent), off=replay.off;
+        versusUncard(); versusClose(); const back=!viewPanes&&!byId('versus')&&bottomH===h0&&getComputedStyle(byId('replay-bar')).display!=='none'; replaySeat(1); const side=myTeam===1; endReplay();
+        return { card, words, full, two, one, again, own, map, unmap, quiet, loud, both, end, same:!off&&GAME_SPEED===sp, back, side, left:!versus&&myTeam===0&&localHumanTeam===0 };
+      })(${JSON.stringify(d.file)})`);
+      await vp.close();
+      if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
+    });
+
+    // What an agent says once and its hands then do (js/agent-seat.js): keep, the to-do list, builders back to work, the town wall.
+    await tapT('agent orders that go on by themselves: keep, to do, builders back, wall town', async () => {
+      const ap = await newAuxPage(); await ap.goto(base + '/tools/sim.html', { waitUntil: 'load' });
+      for (const f of ['terminal', 'replay', 'agent-seat']) await ap.addScriptTag({ url: base + '/js/' + f + '.js' });
+      const r = await ap.evaluate(`(async()=>{
+        PLAY.start({by:'Ann',seed:171,diff:'easy',apm:30}); const res=resourceStore(0), of=t=>entities.filter(e=>e.team===0&&e.hp>0&&(e.utype===t||e.btype===t)), say=l=>PLAY.act(l);
+        await say('gather sheep 3; keep villager 12; keep houses; keep busy wood; wait 5'); res.food=2000; res.wood=0;
+        const short=await say('build mill 1; build FARM x2; research auto_reseed; wait 10'), n0=PLAY.chores().todo.length;
+        res.wood=900; await say('wait 100'); const town={ vils:of('villager').length>=6, houses:of('HOUSE').length>=1, mill:of('MILL').length===1, farms:entities.filter(e=>e.btype==='FARM').length===2, left:PLAY.chores().todo.map(q=>q.k).join() };
+        const idle=of('villager').filter(v=>!v.task&&!v.path.length&&!v.garrisonedIn).length;
+        res.wood=900; const wall=await say('wall town; keep wall; wait 150'), state=/town wall: ([^\\n]*)/.exec(await say('wait 60'));
+        const w=of('WALL')[0]; w.hp=0; handleDeath(w,1); const hole=!buildingAtTile(w.x,w.y,e=>e.team===0&&e.hp>0); res.wood=900; await say('wait 70'); const mended=!!buildingAtTile(w.x,w.y,e=>e.team===0&&e.hp>0);
+        const v=of('villager').length; await say('keep off; todo drop all'); const none=PLAY.chores(); res.food=2000; await say('wait 40');
+        return { short, n0, town, idle, wall, state:state&&state[1], hole, mended, off:!none.keep.length&&!none.todo.length, costs:/knight 60f 75g/.test(await say('help')) };
+      })()`);
+      await ap.close();
+      const ok = /to-do list: build MILL 1/.test(r.short) && r.n0 >= 2 && r.town.vils && r.town.houses && r.town.mill && r.town.farms && r.town.left === 'research' && r.idle <= 1 && /a ring of \d+ tiles/.test(r.wall) && /closed|all laid out|a way in is left/.test(r.state) && r.hole && r.mended && r.off && r.costs;
+      if (!ok) throw new Error(JSON.stringify(r).slice(0, 3000));
+    });
+
+    await tapT('agent orders say what they do: keep off, buy, a second Town Center, a Castle\'s spot, called to arms', async () => {
+      const ap = await newAuxPage(); await ap.goto(base + '/tools/sim.html', { waitUntil: 'load' });
+      for (const f of ['terminal', 'replay', 'agent-seat']) await ap.addScriptTag({ url: base + '/js/' + f + '.js' });
+      const r = await ap.evaluate(`(async()=>{
+        PLAY.start({by:'Ann',seed:171,diff:'easy',apm:60}); const res=resourceStore(0), out={}, say=l=>PLAY.act(l), kept=()=>PLAY.chores().keep.map(k=>k.what).join(), tc=teamTC(0), c=centerTile(tc), on=(x,y)=>x>1&&y>1&&x<MAP-6&&y<MAP-6;
+        window.fogDisabled=true; await say('keep farms 9; keep busy gold; keep villager 9; keep off farms'); out.off1=kept()==='busy,villager'; await say('keep busy off'); out.off2=kept()==='villager'; out.off3=/archer was not kept/.test(await say('keep off archer')); await say('keep off');
+        teamAge[0]=2; res.food=res.wood=res.stone=5000; res.gold=0; out.tc=/has only one/.test(await say('build TC '+(c.x+6)+','+(c.y+6)));
+        const mk=createBuilding('MARKET',c.x+(c.x<MAP/2?9:-9),c.y,0); mk.complete=true; mk.hp=mk.maxHp; out.buy=/not bought: 100 food cost/.test(await say('buy food 3')); res.gold=marketPrices.food; out.buy1=/bought 100 food \\(then: short of gold\\)/.test(await say('buy food 3'));
+        // a Castle goes up where it was asked for or not at all
+        let far=0; for(const [dx,dy] of [[8,0],[-8,0],[0,8],[0,-8],[10,6],[-10,-6]]){ const x=c.x+dx,y=c.y+dy; if(!on(x,y))continue; const n=entities.length; await say('build CASTLE '+x+','+y+'; todo drop all'); const b=entities.slice(n).find(e=>e.btype==='CASTLE'); if(b){ if(Math.hypot(b.x-x,b.y-y)>3.01)far++; b.hp=0; handleDeath(b,1); } } out.castle=far===0;
+        const v=()=>entities.filter(e=>e.team===0&&e.utype==='villager'&&e.hp>0), s=c.x<MAP/2?1:-1; res.gold=5000; while(v().length<8)createUnit('villager',c.x+s*(4+v().length%3),c.y+s*5,0);
+        // the Mining Camp not finished yet gets the builders, not a second one beside it
+        const q=near=>{ for(let r=5;r<14;r++)for(let i=-r;i<=r;i++)if(on(c.x+s*r,c.y+i)&&canPlace('LCAMP',c.x+s*r,c.y+i,0))return [c.x+s*r,c.y+i].join(); }, at=q(); await say('build LCAMP '+at); out.same=/still going up/.test(await say('build LCAMP '+at+' 2'))&&entities.filter(e=>e.btype==='LCAMP'&&e.team===0).length===1;
+        out.from=/nobody on berries/.test(await say('build HOUSE from berries'));
+        // two foes one after the other: the called fight both, then work again
+        await say('gather wood 8; wait 5'); const p={x:c.x+s*5,y:c.y+s*5}; const foes=[0,1].map(i=>{ const m=createUnit('spearman',p.x+i*s*3,p.y,1); m.hp=20; m.stance='standground'; return m; }); await say('villagers fight '+p.x+','+p.y+' 8'); await say('wait 45');
+        out.fight=foes.every(m=>!(m.hp>0)); await say('wait 20'); out.back=!entities.some(e=>e.team===0&&e.btype==='LCAMP'&&!e.complete)&&v().filter(u=>u.task).length>=4;   /* (their site first, then their old work) */
+        for(let i=0;i<2;i++)createUnit('militia',p.x+i,p.y,0); createUnit('archer',p.x,p.y+s,0); out.kinds=/^army go [^→]*→ 3 /m.test(await say('army go '+p.x+','+p.y+' militia archer'));
+        const ram=createUnit('trebuchet',p.x+s*6,p.y,1); out.hit=/at the trebuchet/.test(await say('army hit trebuchet')); return out;
+      })()`);
+      await ap.close();
+      if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
+    });
+
     // Claude as the computer player (js/ai-claude.js), with a stand-in for /lead.
     await tapT('Claude as opponent: report out, orders in, chat both ways, plays on without it', async () => {
       const lp = await newAuxPage();

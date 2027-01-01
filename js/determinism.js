@@ -162,6 +162,7 @@ function detEntityHash(e){
     // updateFollowOrder) — read on later ticks, so it IS sim state.
     h = detMix(h, e.order.gx == null ? -1 : e.order.gx);
     h = detMix(h, e.order.gy == null ? -1 : e.order.gy);
+    h = detMix(h, (e.order.shut || 0) * 2 + (e.order.through ? 1 : 0));   // an auto-scout shut in by danger
   } else {
     h = detMix(h, 0x51a17);
   }

@@ -332,6 +332,9 @@ function startWallDrag(sx,sy){
   window.wallDragTurn = tile;
 }
 const WALL_TURN_MIN = 2;
+// Does a wall of the player's on this slant (slantRun, js/core.js) run right beside tile t?
+function slantBeside(t, way){ const own = (x, y) => !!buildingAtTile(x, y, b => b.team === myTeam && isWallLikeBtype(b.btype));
+  return !own(t.x, t.y) && [[1, 0], [0, 1], [-1, 0], [0, -1]].some(([u, v]) => own(t.x + u, t.y + v) && slantRun(own, t.x + u, t.y + v, way)); }
 function updateWallDrag(sx,sy){
   let tile = screenToTile(sx, sy);
   let start = window.wallDragStart;
@@ -350,6 +353,9 @@ function updateWallDrag(sx,sy){
   if ((y1 ? dx : dy) === 0) window.wallDragTurn = tile;
   const t = window.wallDragTurn, on = y1 ? Math.abs(tile.y - t.y) : Math.abs(tile.x - t.x), off = y1 ? ax : ay, len = y1 ? Math.abs(t.y - start.y) : Math.abs(t.x - start.x);
   if (len >= WALL_TURN_MIN && on * 2 < off) window.wallDragCorner = y1 ? { x: start.x, y: tile.y } : { x: tile.x, y: start.y };
+  else if (slantBeside(start, dx * dy > 0 ? 2 : 1) && Math.min(ax, ay) * 2 >= Math.max(ax, ay)) {   // beside a slanted wall of theirs: along it (one tile off, a straight step would set the line down on that very wall)
+    let k = Math.max(ax, ay); const at = i => ({ x: start.x + Math.sign(dx) * i, y: start.y + Math.sign(dy) * i }), out = q => q.x < 0 || q.y < 0 || q.x >= MAP || q.y >= MAP; while (k && out(at(k))) k--;
+    window.wallDragEnd = window.wallDragCorner = at(k); }
   else window.wallDragCorner = ax >= ay ? { x: start.x + Math.sign(dx) * n, y: start.y } : { x: start.x, y: start.y + Math.sign(dy) * n };
 }
 // Cancel a wall-drag in progress without placing anything (e.g. a second

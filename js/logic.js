@@ -2055,8 +2055,7 @@ function damageEntity(attacker, target){
     let lastHit = window.lastUnderAttackTick;
     window.lastUnderAttackTick = tick;
     if (lastHit === undefined || tick - lastHit > T30(600)) {
-      if (window.playSound) window.playSound('alert');
-      showMsg('We are under attack!');
+      feedbackFor(target.team, () => { if (window.playSound) window.playSound('alert'); showMsg('We are under attack!'); });
     }
   }
   
@@ -2698,11 +2697,11 @@ function ringTownBell(team, shelters, quiet){
     pathToContact(e,refuge);
     sent++;
   });
-  if(team===myTeam&&!quiet){
+  if(!quiet)feedbackFor(team,()=>{
     if(window.playSound)window.playSound('bell');
     showMsg(sent>0?'Town bell! Villagers run for cover':'Town bell! No garrison space for villagers');
     if(typeof updateUI==='function')updateUI();
-  }
+  });
   return sent;
 }
 function soundAllClear(team){
@@ -2718,11 +2717,11 @@ function soundAllClear(team){
       e.task=null;e.garrisonTarget=null;clearUnitPath(e);
     }
   });
-  if(team===myTeam){
+  feedbackFor(team,()=>{
     if(window.playSound)window.playSound('bell_clear');
     showMsg('All clear! Villagers return to work');
     if(typeof updateUI==='function')updateUI();
-  }
+  });
 }
 
 // Nearest completed Market for a trade cart. own=true finds the cart's own
@@ -2852,22 +2851,30 @@ function scoutEscape(e,M){
 function autoScoutShy(e){
   if(e.target){ e.target=null; e.explicitAttack=false; }
   if((tick+e.id)%AUTOSCOUT_REPICK_EVERY!==0)return;
-  const M=scoutDanger(e), rx=Math.round(e.x), ry=Math.round(e.y);
-  if(M[rx+ry*MAP]){
+  const M=scoutDanger(e), rx=Math.round(e.x), ry=Math.round(e.y), at=M[rx+ry*MAP];
+  if(e.order.through){ if(at&&e.path.length)return; if(at||!e.path.length)e.order.through=0; }   // (riding out through it: no turning back halfway)
+  if(at){
     scoutEscape(e,M);
     return;
   }
   // the way ahead now runs into danger (it came into sight, or moved): a new way, picked at once (updateAutoScoutTick)
   let ax=e.x, ay=e.y;
-  for(const n of e.path){ if(lineEnters(M,ax,ay,n.x,n.y)){ clearUnitPath(e); return; } ax=n.x; ay=n.y; }
+  for(const n of e.path){ if(lineEnters(M,ax,ay,n.x,n.y)){ if(!e.order.through)clearUnitPath(e); return; } ax=n.x; ay=n.y; }
+  e.order.through=0;   // (nothing of it left ahead)
 }
+const SCOUT_SHUT_TRIES=4, SCOUT_THROUGH_COST=12;
 function updateAutoScoutTick(e){
   if(e.target){ e.target=null; e.explicitAttack=false; }
   if(e.path.length===0 && (tick+e.id)%AUTOSCOUT_REPICK_EVERY===0){
     const M=scoutDanger(e), x=Math.round(e.x), y=Math.round(e.y);
     if(M[x+y*MAP])return;   // (no way out of it: autoScoutShy looked)
     const pt=pickExploreWaypoint(e.team, teamTC(e.team)||null, landmassNear(e.x,e.y), M);   // (the island it stands on)
-    if(pt&&!setUnitPath(e,findPath(x,y,pt.x,pt.y,e.id,0,null,null,false,M),M).length)scoutEscape(e,M);
+    if(!pt)return;
+    if(setUnitPath(e,findPath(x,y,pt.x,pt.y,e.id,0,null,null,false,M),M).length){ e.order.shut=0; return; }
+    // Try after try with no way round: shut in between a town's arrows and the sea, he rides through where it is thinnest.
+    e.order.shut=(e.order.shut||0)+1;
+    if(e.order.shut>=SCOUT_SHUT_TRIES&&setUnitPath(e,findPath(x,y,pt.x,pt.y,e.id,0,null,null,false,M,SCOUT_THROUGH_COST),M).length){ e.order.shut=0; e.order.through=1; }
+    else scoutEscape(e,M);
   }
 }
 
@@ -4277,8 +4284,8 @@ function handleDeath(e,killerTeam){
     }
     passabilityChangedAt(e.x,e.y,e.w,e.h);
     // A Town Center lost can be built again by the team's villagers (the knockout is decided below, once it is gone).
-    if(e.btype==='TC'&&e.team===localHumanTeam&&!window.__resim&&teamCanRebuild(e.team,e))
-      showMsg('Your Town Center has fallen: your villagers can build another!');
+    if(e.btype==='TC'&&teamCanRebuild(e.team,e))
+      feedbackFor(e.team,()=>showMsg('Your Town Center has fallen: your villagers can build another!'));
   }
   // Death blood burst — bigger than the per-hit spatter, marks the kill.
   // Bears get a heavier burst to match their bulk.
@@ -4361,8 +4368,8 @@ function checkKnockout(team,core){
       if(!window.__resim){
         let allyAlive=false;
         for(let t=0;t<NUM_TEAMS;t++)if(t!==team&&sameSide(t,team)&&!defeatedTeams[t])allyAlive=true;
-        if(team===localHumanTeam)showMsg(allyAlive?'Your town is lost: you are defeated! Your soldiers can still fight beside your ally.':'Your town is lost: you are defeated!');
-        else if(sameSide(team,localHumanTeam))showMsg('Your ally has been knocked out!');
+        feedbackFor(team,()=>showMsg(allyAlive?'Your town is lost: you are defeated! Your soldiers can still fight beside your ally.':'Your town is lost: you are defeated!'));
+        if(team!==localHumanTeam&&sameSide(team,localHumanTeam))showMsg('Your ally has been knocked out!');
       }
     }
     checkAllianceVictory();
@@ -4716,17 +4723,17 @@ function updateBuildingResearch(e){
         // AoE2-style power-spike aggression: an AI that just advanced presses
         // its (freshly bumped) army — controlAIMilitary reads this stamp.
         if(AI_STATES&&AI_STATES[e.team])AI_STATES[e.team].lastAgeUpTick=tick;
-        if(e.team===myTeam){
+        feedbackFor(e.team,()=>{
           showMsg('You have advanced to the '+AGES[target].name+'!'+
             (cardNames.length?' Gained: '+cardNames.join(', ')+'.':''));
           if(window.playSound)playSound('victory');
-        }
+        });
       }else{
         applyTech(e.team,target); // one-time sweep + set the teamTechs bit
-        if(e.team===myTeam){
+        feedbackFor(e.team,()=>{
           showMsg(UPGRADES[target].name+' researched!');
           if(window.playSound)playSound('build');
-        }
+        });
       }
       e.research=undefined;
       if(typeof updateUI==='function')updateUI();

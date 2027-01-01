@@ -2120,6 +2120,13 @@ async function withPage(browser, port, entry, fn){
       T.ok('a drag on the slant', drag([[20, 20], [21, 21], [23, 23]]) === '20,20 21,21 22,22 23,23');
       T.ok('…straight, then on the slant', drag([[20, 20], [22, 20], [24, 22]]) === '20,20 21,20 22,20 23,21 24,22');
       T.ok('…straight, then square to it: a corner', drag([[20, 20], [21, 20], [23, 20], [23, 21], [23, 23]]) === '20,20 21,20 22,20 23,20 23,21 23,22 23,23');
+      // a second slanted wall right beside the first (28,34)..(36,26): the hand a tile off or two, it runs along it
+      const beside = Array.from({ length: 9 }, (_, i) => (29 + i) + ',' + (34 - i)), ends = [[37, 26], [36, 26], [37, 27], [37, 28], [35, 26]];
+      T.ok('beside a slanted wall the drag runs along it, the hand off or not', ends.every(q => { const r = drag([[29, 34], [30, 33], [33, 30], q]).split(' '); return r.length >= 9 - 1 && r.every((t, i) => t === (29 + i) + ',' + (34 - i)); }));
+      for (const q of beside) { const [x, y] = q.split(',').map(Number), e = createBuilding('WALL', x, y, 0); e.complete = true; e.hp = e.maxHp; passabilityChangedAt(x, y, 1, 1); }
+      own.x = own.fromX = 29; own.y = own.fromY = 28; clearUnitPath(own); T.ok('doubled, the way is shut but for a gate in each', !over(own).some(q => q.x === 33 && q.y === 30));
+      const g2 = placeBuilding('GATE', 33, 30, 0).bldg; T.ok('…the second wall takes its own slanted gate', !!g2 && g2.w === 1 && g2.h === 1 && g2.gateRun === 1);
+      g2.complete = true; g2.hp = g2.maxHp; passabilityChangedAt(33, 30, 1, 1); pathUnitTo(own, 35, 32); run(300); T.ok('…and a knight rides through both', over(own).length > 0 && dist(own, { x: 35, y: 32 }) < 1);
       return T;
     })),
 
@@ -3419,6 +3426,38 @@ async function withPage(browser, port, entry, fn){
         const g = s.path.length ? s.path[s.path.length - 1] : null, k = g && g.x + ',' + g.y; if (k && k !== was) { turns++; was = k; } }
       T.ok('it gets out of the corner (' + far.toFixed(0) + ' tiles away, ' + turns + ' ways taken)', far > 25 && turns < 20);
       T.ok('…never within the Castle\'s reach (' + near.toFixed(1) + ' > ' + reach + ')', near > reach && s.hp === s.maxHp);
+      // shut in between a Town Center's arrows, a wood and the map's edge: no way round, so it rides out through them once
+      loadScenario({ map: 'medium', seed: 9, numTeams: 2, controllers: ['human', 'human'],
+        entities: [ { b: 'TC', x: 70, y: 70, team: 0 }, { b: 'TC', x: 12, y: 12, team: 1 } ] });
+      window.fogDisabled = true; for (let y = 0; y < 50; y++) for (let x = 0; x < 50; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+      for (let i = 0; i < 7; i++) for (let j = 19; j < 22; j++) for (const [x, y] of [[i, j], [j, i]]) { map[y][x].t = TERRAIN.FOREST; map[y][x].res = 100; }
+      entities.slice().forEach(e => { if (e.type === 'unit') { e.hp = 0; handleDeath(e, 0); } }); passabilityChangedAt(0, 0, 50, 50);
+      const p2 = createUnit('scout', 2, 2, 0); issueOrder(p2, { kind: 'scout' }); const shut = scoutDanger(p2)[2 + 2 * MAP] === 0; let out = 0, t = 0;
+      for (; t < TPS * 60 && p2.hp > 0 && out < 30; t++) { update(); out = Math.max(out, Math.hypot(p2.x - 2, p2.y - 2)); }
+      T.ok('shut in behind a Town Center it rides out through its arrows (' + out.toFixed(0) + ' tiles in ' + (t / TPS).toFixed(0) + ' s, ' + p2.hp + ' hp)', shut && out >= 30 && p2.hp > 0);
+      return T;
+    })),
+
+    // A group's march is led from its middle: one far behind, whatever his place in the formation, never turns them back
+    'march-straggler': () => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      let back = 0, ledBy = 0, lost = 0;
+      for (let k = 0; k < 9; k++) {
+        loadScenario({ map: 'medium', seed: 9, numTeams: 2, controllers: ['human', 'human'], entities: [ { b: 'TC', x: 8, y: 80, team: 0 }, { b: 'TC', x: 85, y: 85, team: 1 } ] });
+        gameStarted = true; gamePaused = false; myTeam = 0; window.fogDisabled = true;
+        for (let y = 10; y < 60; y++) for (let x = 5; x < 80; x++) { map[y][x].t = TERRAIN.GRASS; map[y][x].res = 0; }
+        entities.slice().forEach(e => { if (e.type === 'unit') { e.hp = 0; handleDeath(e, 0); } }); passabilityChangedAt(5, 10, 75, 50);
+        const U = []; for (let i = 0; i < 9; i++) U.push(createUnit(i < 5 ? 'spearman' : 'archer', i === k ? 14 : 30 + i % 3, i === k ? 34 : 30 + (i / 3 | 0), 0));
+        const slow = U[k], rest = U.filter(u => u !== slow);
+        execCommand({ kind: 'command', unitIds: U.map(u => u.id), tileX: 60, tileY: 31 }, 0);
+        if (rest.some(u => u.order && u.order.kind === 'follow' && u.order.id === slow.id)) ledBy++;
+        for (let i = 0; i < TPS * 4; i++) update();
+        if (rest.reduce((n, u) => n + u.x, 0) / 8 < 32) back++;
+        for (let i = 0; i < TPS * 60; i++) update();
+        if (U.some(u => Math.hypot(u.x - 60, u.y - 31) > 6)) lost++;
+      }
+      T.ok('a straggler in any of the 9 places never leads (' + ledBy + ') nor turns the rest back (' + back + ')', !ledBy && !back);
+      T.ok('…and all arrive, him too (' + lost + ' marches with someone left out)', !lost);
       return T;
     })),
 

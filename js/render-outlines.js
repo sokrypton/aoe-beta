@@ -357,7 +357,7 @@ function _drawTreeClip(ctx, occs, r){
 // (mask -> flat -> ring -> screen, ~4 per group) — that, not the drawing, was most of the pass.
 // jobs: [{infos, l, t, w, h (the group's logical screen rect), color, occs, lead (a units' ring moves with it: infos is the pool's, refilled by the next pass)}]
 const BSIL_ATLAS_W=2048;
-const _bsilAtlases={};   // by slot: 'units', 'blds'
+let _bsilAtlases={};   // by slot: 'units', 'blds'
 function _bsilAtlasFor(slot,w,h){
   const A=_bsilAtlases[slot];
   if(A && A.w>=w && A.h>=h) return A;
@@ -412,7 +412,10 @@ function _blitBehindRings(jobs, slot){ const A=_bsilAtlases[slot]; for(const j o
 // buildings' (whose trees only the wind moves, < 0.5 px in that time) with the view. Both reach RING_PAD past the screen
 // for that. A frame makes one set or the other, and few new poses with the units' (render): never all at once.
 const RING_PAD=96;
-const _ringSets={ units:{ every:45, view:'', at:0, x:0, y:0, jobs:[] }, blds:{ every:300, view:'', at:0, x:0, y:0, jobs:[] } };
+let _ringSets={ units:{ every:45, view:'', at:0, x:0, y:0, jobs:[] }, blds:{ every:300, view:'', at:0, x:0, y:0, jobs:[] } };
+// (a second view drawn beside the first keeps rings of its own: drawPanes, js/render.js)
+let _ringsOther={ sets:{ units:{ every:45, view:'', at:0, x:0, y:0, jobs:[] }, blds:{ every:300, view:'', at:0, x:0, y:0, jobs:[] } }, atlases:{} };
+function swapRings(){ const o=_ringsOther; _ringsOther={ sets:_ringSets, atlases:_bsilAtlases }; _ringSets=o.sets; _bsilAtlases=o.atlases; }
 const _ringView=()=>[ZOOM,dpr,W,H,topH,selected.length,selected.length?selected[0].id+','+selected[selected.length-1].id:''].join();
 // (late: how many times over its time a set may run; longer too while poses are coarse. A view on the move may outrun the
 // ready margin as far again: what's new shows its ring a tenth of a second in from the edge, and makes half as many)

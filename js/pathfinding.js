@@ -341,7 +341,7 @@ function shunnedGround(e){
     for(let y=Math.max(0,z.y-r);y<=Math.min(MAP-1,z.y+r);y++)for(let x=Math.max(0,z.x-r);x<=Math.min(MAP-1,z.x+r);x++) if((x-z.x)*(x-z.x)+(y-z.y)*(y-z.y)<=r*r)M[x+y*MAP]=1; }
   _shun.set(who,{key,mask:M}); return M;
 }
-function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid){
+function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid,avoidCost){   // avoid: a mask of barred tiles, or with avoidCost dear ones
   sx=Math.round(sx);sy=Math.round(sy);ex=Math.round(ex);ey=Math.round(ey);
   if(ex<0)ex=0;if(ey<0)ey=0;if(ex>=MAP)ex=MAP-1;if(ey>=MAP)ey=MAP-1;
   let sd=stopDist||0, sd2=sd*sd;
@@ -444,7 +444,7 @@ function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid){
   // walkable() per tile, asked once a search (a tile is a neighbour of up to 8 expansions; nothing it reads changes
   // mid-search): stamped by gen. Off the map it's asked straight — never aliased onto a real tile.
   if(!_pfWalkGen||_pfWalkGen.length!==N){_pfWalkGen=new Int32Array(N);_pfWalk=new Uint8Array(N);}
-  const walk=(x,y)=>{if(x<0||y<0||x>=MAP||y>=MAP)return false;const k=x+y*MAP;if(_pfWalkGen[k]!==gen){_pfWalkGen[k]=gen;_pfWalk[k]=walkable(x,y,ignore)&&!(avoid&&avoid[k])?1:0;}return _pfWalk[k]===1;};
+  const walk=(x,y)=>{if(x<0||y<0||x>=MAP||y>=MAP)return false;const k=x+y*MAP;if(_pfWalkGen[k]!==gen){_pfWalkGen[k]=gen;_pfWalk[k]=walkable(x,y,ignore)&&!(avoid&&!avoidCost&&avoid[k])?1:0;}return _pfWalk[k]===1;};
   // The start may sit off the map (its key then outside the arrays): its coords, g and h are kept here, never read back.
   const sk=sx+sy*MAP, sh=heur(sx,sy), shun=ignore==null?null:shunnedGround(entitiesById.get(ignore));
   G[sk]=0;H[sk]=sh;P[sk]=-1;S[sk]=0;open[0]=sk;nOpen=1;setF(0,sh);OG[sk]=gen;
@@ -475,7 +475,7 @@ function findPath(sx,sy,ex,ey,ignore,stopDist,goalBldg,claim,bestEffort,avoid){
       if(dx&&dy&&(!_pfW[4+dx]||!_pfW[(dy+1)*3+1]))continue;
       let k=nx+ny*MAP;
       if(CG[k]===gen)continue;
-      let g=cg+(dx&&dy?1.41:1)+(shun&&shun[k]?SHUN_COST:0);
+      let g=cg+(dx&&dy?1.41:1)+(shun&&shun[k]?SHUN_COST:0)+(avoidCost&&avoid[k]?avoidCost:0);
       if(OG[k]===gen){if(g<G[k]){G[k]=g;P[k]=ck;setF(S[k],g+H[k]);}}
       else{
         let h=heur(nx,ny);

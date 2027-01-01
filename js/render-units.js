@@ -1770,7 +1770,7 @@ function isDrawnMoving(e){
 // A soldier's or a cart's legs: the press steps into a strike walk too.
 const legsGoing = e => !!showing(e, 'walk', isUnitMoving(e));
 // An idle worker of ours, its "?" over it.
-const showsIdle = e => e.team === myTeam && isWorkerUnit(e) && !(isNavalUnit(e) && !boatFishes(e)) && !showing(e, 'work', !!(e.task || e.target || layingTrap(e)));
+const showsIdle = e => e.team === myTeam && !(typeof versus !== 'undefined' && versus) && isWorkerUnit(e) && !(isNavalUnit(e) && !boatFishes(e)) && !showing(e, 'work', !!(e.task || e.target || layingTrap(e)));
 // The ground a drawn animal covered since its last frame (a: its render state, px/py the spot last seen) → [mx, my];
 // a jump of a tile or more — out of a garrison, a snap, a gallery treadmill stepping back — isn't walking: [0, 0].
 function walkedSince(a, e){
@@ -4035,7 +4035,7 @@ function drawUnit(e){
   // the 3D eye view (window._povDraw, js/pov3d.js) leaves it out.
   if(e.__deathAge==null&&showsIdle(e)&&!window._povDraw&&!window.__cleanFrame){
     X.fillStyle='#ffd700';X.strokeStyle='#000';X.lineWidth=2;
-    X.font='bold 16px sans-serif';X.textAlign='center';
+    X.font='bold 13px sans-serif';X.textAlign='center';
     const qy=sy-(isNavalUnit(e)?(boatLook(e).oars?33:BOAT_MAST[1]*BOAT_K+9):24)*UNIT_SCALE;   // (clear of his hat; a boat: over its fisherman, or clear of its masthead — riding the swell — once it has one)
     X.strokeText('?',sx,qy);
     X.fillText('?',sx,qy);
