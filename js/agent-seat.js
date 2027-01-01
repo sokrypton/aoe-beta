@@ -175,7 +175,7 @@ window.PLAY = (function seat(D) {
     if (known.size) L.push(`enemy buildings known: ${keeps.concat([groups([...known.values()].filter(k => !isWallBtype(k.b) && !['TC', 'CASTLE', 'TOWER', 'PTOWER'].includes(k.b)).map(k => ({ btype: k.b, x: k.x, y: k.y })))].filter(g => g !== 'none')).join(' | ') || 'none'}; walls ${[...known.values()].filter(k => isWallBtype(k.b)).length}`);
     L.push(`animals in sight: ${groups(foes.filter(e => e.team === GAIA_TEAM || e.utype === 'sheep').filter(e => e.utype !== 'sheep_carcass'))}`);
     const dr = lair(); if (dr) L.push(`the dragon's lair: ${Math.round(dr.homeX)},${Math.round(dr.homeY)} (keep 9 tiles away)`);
-    const tc = mine(e => e.btype === 'TC' && e.complete)[0]; if (tc && !(tc.queue || []).length && !tc.research && !keep.some(k => k.what === 'villager')) L.push('NOTE: the Town Center stands idle (keep villager 40: trains them by itself)');
+    const tc = mine(e => e.btype === 'TC' && e.complete && !(e.queue || []).length && !e.research)[0]; if (tc && !keep.some(k => k.what === 'villager')) L.push('NOTE: a Town Center stands idle (keep villager 40: trains them by itself)');
     const T = tidings(); if (T.length) L.push('news: ' + T.join('; '));
     return L.join('\n');
   }
@@ -204,14 +204,14 @@ window.PLAY = (function seat(D) {
 How the game goes:
 - You start with 3 villagers and a scout. Villagers cost 50 food (Town Center). A house (25 wood) gives 5 population: build one before you reach the limit. Sheep and berries first, then farms (60 wood; "research auto_reseed", at a Mill from the Feudal Age, replants those that run out). "scout on" at the start, "land" after a few seconds to find resources.
 - Ages, at the Town Center: research age. Feudal 500 food; Castle 800 food, 200 gold.
-- Barracks (175 wood): militia (60 food 20 gold), spearman (35 food 25 wood, Feudal), archer (25 wood 45 gold, Feudal), scout (80 food, Feudal), ram (160 wood 75 gold, Castle: breaks buildings). Castle (650 stone): knights and trebuchets.
+- Barracks (175 wood): militia (60 food 20 gold), spearman (35 food 25 wood, Feudal), archer (25 wood 45 gold, Feudal), scout (80 food, Feudal), ram (160 wood 75 gold, Castle: breaks buildings). Castle (650 stone): knights and trebuchets. From the Castle Age you may build a second Town Center (275 wood, 100 stone), to train villagers twice as fast or work far fields.
 - Lumber Camp, Mining Camp and Mill are where villagers drop things off: build them right beside trees, ore, berries.
 - Say once, at the start: "keep villager 40; keep houses; keep busy wood", and later "keep farms 14": your hands then do it by themselves while you wait. What you can't pay yet waits on your to-do list. "wall town" rings your town with a palisade and gates (2 wood a piece): it keeps scouts and small raids out, not rams.
 - Keep the Town Center training and nobody idle. Gather soldiers at home and attack with 15 or more together, with rams.
 - The dragon asleep in the middle kills whoever comes close, and so does a bear by its den: keep villagers away from both, or bring a few soldiers for the bear.
 - An unfinished building is not paid for again: "repair #id 5" sends people to go on with it.
 - Once their Town Center is down, hunt the villagers at once: left alone, they build another.
-- You win by destroying the enemy's Town Center and the villagers who could build another. Play until the answer says GAME OVER, without asking whether to go on.`;
+- You win by destroying the enemy's Town Centers and the villagers who could build another. Play until the answer says GAME OVER, without asking whether to go on.`;
   const cur = c => [['f', 'f'], ['w', 'w'], ['g', 'g'], ['s', 's']].filter(([k]) => c[k]).map(([k, l]) => c[k] + l).join(' ');
   function costs() {
     const U = {}; for (const [b, B] of Object.entries(BLDGS)) for (const u of B.builds || []) if (UNITS[u]) (U[b] = U[b] || []).push(`${u} ${cur(UNITS[u].cost)}${ageReq(u) ? ' (' + AGES[ageReq(u)].name + ')' : ''}`);
@@ -307,7 +307,7 @@ ${costs()}`;
         const can = [...new Set(mine(b => b.type === 'building' && b.complete).flatMap(b => BLDGS[b.btype].researches || []))].filter(k => canResearch(ME, k)), by = UPGRADES[t] && Object.keys(BLDGS).find(k => (BLDGS[k].researches || []).includes(t)); return `${!t || t === 'list' ? '' : by ? `${t} needs a ${by}; ` : `nothing is called ${t}; `}to research now: ${[...(next ? [`age ${cur(next.cost)}`] : []), ...can.map(k => `${k} ${cur(UPGRADES[k].cost)}`)].join(', ')}`; }
       const c = priceOf(t); if (!canAfford(ME, c)) { st = 'short'; return `can't afford ${t}: ${missing(c)}`; }
       send({ kind: 'research', bldgId: B.id, target: t }); st = 'ok'; return 'ok'; },
-    build([type, ...rest]) { st = 'bad'; type = String(type || '').toUpperCase(); if (!BLDGS[type]) return `no building "${type}": ${Object.keys(BLDGS).filter(k => isUnlocked(ME, k)).join(', ')}`; if (type === 'TC' && teamHasTC(ME)) return 'you have a Town Center, and a town has only one (build a new one if it is lost)'; if (!isUnlocked(ME, type)) { st = 'wait'; return `${type} needs the ${AGES[ageReq(type)].name}`; }
+    build([type, ...rest]) { st = 'bad'; type = String(type || '').toUpperCase(); if (!BLDGS[type]) return `no building "${type}": ${Object.keys(BLDGS).filter(k => isUnlocked(ME, k)).join(', ')}`; if (type === 'TC' && tcRefusal(ME)) { st = teamAge[ME] < 2 ? 'wait' : 'bad'; return tcRefusal(ME); } if (!isUnlocked(ME, type)) { st = 'wait'; return `${type} needs the ${AGES[ageReq(type)].name}`; }
       const given = /^\d+,\d+$/.test(rest[0] || '') ? rest.shift() : null, of = RES[rest[0]] ? rest.shift() : null, n = /^\d+$/.test(rest[0]) ? +rest.shift() : 1, from = rest[0] === 'from' ? rest[1] : null;
       const going = given && !['HOUSE', 'FARM'].includes(type) && !isWallLikeBtype(type) && mine(b => b.btype === type && !b.complete && simHypot(b.x - xy(given).x, b.y - xy(given).y) < 4)[0];   // (one there already, not finished: more hands for it)
       if (going) { const V = pick(n, from, going); if (!V.length) return `the ${type} at ${at(going)} is still going up, and nobody is free to help`; settle(type, V, going); send({ kind: 'command', unitIds: ids(V), tileX: going.x, tileY: going.y, buildTargetId: going.id }); st = 'ok'; return `the ${type} at ${at(going)} is still going up: ${V.length} more on it`; }

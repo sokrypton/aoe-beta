@@ -2218,7 +2218,7 @@ function pageSuite() {
       const r = await ap.evaluate(`(async()=>{
         PLAY.start({by:'Ann',seed:171,diff:'easy',apm:60}); const res=resourceStore(0), out={}, say=l=>PLAY.act(l), kept=()=>PLAY.chores().keep.map(k=>k.what).join(), tc=teamTC(0), c=centerTile(tc), on=(x,y)=>x>1&&y>1&&x<MAP-6&&y<MAP-6;
         window.fogDisabled=true; await say('keep farms 9; keep busy gold; keep villager 9; keep off farms'); out.off1=kept()==='busy,villager'; await say('keep busy off'); out.off2=kept()==='villager'; out.off3=/archer was not kept/.test(await say('keep off archer')); await say('keep off');
-        teamAge[0]=2; res.food=res.wood=res.stone=5000; res.gold=0; out.tc=/has only one/.test(await say('build TC '+(c.x+6)+','+(c.y+6)));
+        teamAge[0]=1; res.food=res.wood=res.stone=5000; res.gold=0; out.tc=/needs the Castle Age/.test(await say('build TC '+(c.x+6)+','+(c.y+6)+'; todo drop all')); teamAge[0]=2;
         const mk=createBuilding('MARKET',c.x+(c.x<MAP/2?9:-9),c.y,0); mk.complete=true; mk.hp=mk.maxHp; out.buy=/not bought: 100 food cost/.test(await say('buy food 3')); res.gold=marketPrices.food; out.buy1=/bought 100 food \\(then: short of gold\\)/.test(await say('buy food 3'));
         // a Castle goes up where it was asked for or not at all
         let far=0; for(const [dx,dy] of [[8,0],[-8,0],[0,8],[0,-8],[10,6],[-10,-6]]){ const x=c.x+dx,y=c.y+dy; if(!on(x,y))continue; const n=entities.length; await say('build CASTLE '+x+','+y+'; todo drop all'); const b=entities.slice(n).find(e=>e.btype==='CASTLE'); if(b){ if(Math.hypot(b.x-x,b.y-y)>3.01)far++; b.hp=0; handleDeath(b,1); } } out.castle=far===0;
@@ -2260,6 +2260,22 @@ function pageSuite() {
         return { pill, led, hard, set:aiProfileFor(1).maxVils===41, text:said.includes('Claude: <b>hello</b>'), sees, chat, heard, log, down, on, off, back };
       })()`);
       await lp.close();
+      if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
+    });
+
+    await tapT('a second Town Center: offered from the Castle Age, one age at a time between the two', async () => {
+      const sp = await newAuxPage(); await sp.goto(base + '/index.html', { waitUntil: 'load' });
+      const r = await sp.evaluate(() => {
+        restartGame('easy'); gameStarted = true; const a = teamTC(0), v = entities.find(e => e.utype === 'villager' && e.team === 0);
+        const offered = () => { selected = [v]; window.currentVillagerMenu = 'eco'; updateUI(); return [...document.querySelectorAll('#actions .act-btn')].some(b => b.dataset.tipLabel === 'Town Center' || /Town Center/.test(b.textContent)); };
+        Object.assign(resourceStore(0), { food: 9000, wood: 9000, stone: 9000, gold: 9000 }); teamAge[0] = 1; const feudal = !offered(); teamAge[0] = 2; const castle = offered();
+        const t = createBuilding('TC', a.x + (a.x < MAP / 2 ? 9 : -9), a.y, 0);
+        const third = !offered(); t.complete = true; t.hp = t.maxHp; teamAge[0] = 1;
+        const grey = () => { selected = [t]; updateUI(); return document.querySelector('[data-research="age"]').parentNode.classList.contains('upg-busy'); };
+        const free = !grey(); execResearch(a, 'age'); const busy = grey(); a.research = null; const again = !grey(); teamAge[0] = 2; offered(); t.hp = 0; handleDeath(t);
+        return { feudal, castle, third, free, busy, again, lost: offered() };
+      });
+      await sp.close();
       if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
     });
 

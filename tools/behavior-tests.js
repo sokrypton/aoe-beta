@@ -2514,12 +2514,19 @@ async function withPage(browser, port, entry, fn){
         ...[0, 1, 2, 3].map(i => ({ u: 'villager', x: 44 + i, y: 44, team: 1 }))] });
       for (const t of [0, 1]) { const r = resourceStore(t); r.wood = 1000; r.stone = 500; }
       const tcOf = t => entities.find(e => e.btype === 'TC' && e.team === t);
-      T.ok('a second Town Center is refused while one stands', !!placeBuilding('TC', 14, 14, 0).fail);
+      teamAge[0] = 1; T.ok('a second Town Center is refused before the Castle Age', !!placeBuilding('TC', 14, 14, 0).fail); teamAge[0] = 2;
       const raze = b => { b.hp = 0; handleDeath(b); };
       raze(tcOf(0));
       T.ok('the Town Center falls: villagers alive, the team plays on', !defeatedTeams[0] && !gameOver);
       const site = placeBuilding('TC', 14, 14, 0).bldg;
-      T.ok('its villagers found another', !!site && site.btype === 'TC' && !!placeBuilding('TC', 22, 22, 0).fail);
+      T.ok('its villagers found another', !!site && site.btype === 'TC');
+      // two in the Castle Age: both train, no third; one lost, the team plays on and may found again
+      const two = placeBuilding('TC', 22, 22, 0).bldg; T.ok('in the Castle Age, a second one; no third', !!two && !!placeBuilding('TC', 30, 30, 0).fail);
+      for (const b of [site, two]) { b.complete = true; b.hp = b.maxHp; } passabilityChangedAt(0, 0, MAP, MAP); resourceStore(0).food = 500;
+      const n0 = entities.filter(e => e.team === 0 && e.utype === 'villager').length; for (const b of [site, two]) queueUnit(b, 'villager'); for (let i = 0; i < T30(1200); i++) update();
+      T.ok('both train villagers', entities.filter(e => e.team === 0 && e.utype === 'villager').length === n0 + 2);
+      resourceStore(0).food = 5000; resourceStore(0).gold = 5000; teamAge[0] = 1; execResearch(site, 'age'); execResearch(two, 'age'); T.ok('only one of them advances the age', !!site.research && !two.research); site.research = null; teamAge[0] = 2;
+      raze(two); T.ok('one of two lost: no knockout, and room for another', !defeatedTeams[0] && !tcRefusal(0) && teamTC(0) === site);
       raze(tcOf(1));
       for (let i = 0; i < T30(600) && !tcOf(1); i++) update();
       const aiSite = tcOf(1);

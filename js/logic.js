@@ -3049,7 +3049,7 @@ function isButchering(e){ const t=e.target&&entitiesById.get(e.target); return !
 // 'afford' | 'upgrade' } (applyStoneUpgrade reports its own failures). batchUpgrade: hand a finished counterpart back as
 // { upgrade } for the caller to swap with the rest of its batch (wall drag: one afford/salvage pass, like the button).
 function placeBuilding(btype, x, y, team, batchUpgrade){
-  if (btype === 'TC' && teamHasTC(team)) return { fail: 'place' };   // one Town Center a team: built only to replace a lost one
+  if (btype === 'TC' && tcRefusal(team)) return { fail: 'place' };
   if (!canPlace(btype, x, y, team)) return { fail: 'place' };
   let counterpart = stoneCounterpartAt(x, y, btype, team);
   if (counterpart && counterpart.complete) {
@@ -4376,8 +4376,11 @@ function checkKnockout(team,core){
   }
 }
 
-// One Town Center a team (placeBuilding: a foundation counts); lost, its villagers can build another. built: a
-// finished one only — the knockout's test (a foundation with no one left to build it trains no one).
+// One Town Center a team, two from the Castle Age (a foundation counts); lost, its villagers can build another.
+// → why no more may be founded, or ''.
+function tcRefusal(team){ const castle=teamAge[team]>=2; let n=0; for(const e of entities)if(e.type==='building'&&e.btype==='TC'&&e.team===team&&e.hp>0)n++;
+  return n<(castle?2:1)?'':castle?'Two Town Centers at most!':'A second Town Center needs the Castle Age!'; }
+// built: a finished one only — the knockout's test (a foundation with no one left to build it trains no one).
 function teamHasTC(team,except,built){ return entities.some(en=>en.type==='building'&&en.btype==='TC'&&en.team===team&&en.hp>0&&en!==except&&(!built||en.complete)); }
 function teamCanRebuild(team,except){ return entities.some(en=>en.utype==='villager'&&en.team===team&&en.hp>0&&en!==except); }
 

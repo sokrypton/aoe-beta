@@ -601,7 +601,7 @@ function updateUI(){
     // toggle lands (the button is derived from selected gates' .locked).
     if (e.type === 'building' && isGateBtype(e.btype)) currentSelectionDetails += ':gl' + selected.filter(s => s.locked).length;
     // Auto Scout state, so the toggle button label flips the instant it lands.
-    if (e.utype === 'villager') currentSelectionDetails += ':tc' + (teamHasTC(myTeam) ? 1 : 0);   // (the build menu offers a Town Center with none standing)
+    if (e.utype === 'villager') currentSelectionDetails += ':tc' + (tcRefusal(myTeam) ? 1 : 0);   // (the build menu offers a Town Center while one more may be founded)
     if (e.utype === 'wizard') currentSelectionDetails += ':cast' + (e.castT > 0 ? Math.floor(50 * castShare(e)) : '-') + '.' + Math.ceil((e.recharge || 0) / TPS);
     if (isLairBeast(e) && e.rideLeft !== undefined) currentSelectionDetails += ':ride' + dragonRideSeconds(e);
     if (e.type === 'unit' && e.utype === 'scout') currentSelectionDetails += ':as' + selected.filter(s => s.order && s.order.kind === 'scout').length;
@@ -850,6 +850,8 @@ function updateUI(){
     // bitmask (a tech completing anywhere drops it / reveals its successor).
     +':'+(teamAge?teamAge[myTeam]:0)+':'+(selected[0]&&selected[0].research?selected[0].research.target:'-')
     +':tech'+(teamTechs&&isPlayerTeam(myTeam)?teamTechs[myTeam]:0)
+    // (the age under way at the other Town Center; whether one more may be founded)
+    +':tc'+(selected[0]&&selected[0].btype==='TC'?+ageResearching(myTeam):selected[0]&&selected[0].utype==='villager'?tcRefusal(myTeam).length:'')
     // State the buttons DISPLAY that can change while the selection stays
     // put: the training queue (count badges + which button hosts the
     // progress fill), the Mill's banked-reseed badge, and market prices
@@ -1372,7 +1374,7 @@ function updateUI(){
                 tipLabel:'Researching '+AGES[r.target].name,
                 tipDesc:'Advancing to the next Age — villager training paused.'+(isClassicUI?' Click to cancel and refund.':'') });
             } else {
-              addItem({ state:r?'busy':'ready', target:'age', cost:next.cost,
+              addItem({ state:r||ageResearching(myTeam)?'busy':'ready', target:'age', cost:next.cost,   // (the other Town Center may be at it)
                 icon:`<div class="btn-emoji sprite-icon ${ico('age-'+next.key)}"></div>`,
                 tipLabel:'Advance to '+next.name,
                 tipDesc:(teamAge[myTeam]===0
@@ -1684,7 +1686,7 @@ function updateUI(){
           {type:'MONASTERY',label:'Monastery',key:'O'}, // (Castle-gated, likewise)
           {type:'TC',label:'Town Center',key:'U'},
           {type:'DOCK',label:'Dock',key:'I'}
-        ].filter(bi=>isUnlocked(myTeam,bi.type)&&(bi.type!=='TC'||!teamHasTC(myTeam))&&(bi.type!=='DOCK'||COAST_BELT>0)); // future-proofed via AGE_REQ; no sea, no Dock
+        ].filter(bi=>isUnlocked(myTeam,bi.type)&&(bi.type!=='TC'||!tcRefusal(myTeam))&&(bi.type!=='DOCK'||COAST_BELT>0)); // future-proofed via AGE_REQ; no sea, no Dock
         builds.forEach(bi=>{
           let btn=document.createElement('div');btn.className='act-btn';
           btn.dataset.tipType='building';

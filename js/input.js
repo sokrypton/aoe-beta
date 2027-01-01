@@ -214,7 +214,7 @@ document.addEventListener('keydown',e=>{
       else if(key==='t') { placing='MILL'; showMsg('Place Mill'); return; }
       else if(key==='y' && isUnlocked(myTeam,'MARKET')) { placing='MARKET'; showMsg('Place Market'); return; }
       else if(key==='o' && isUnlocked(myTeam,'MONASTERY')) { placing='MONASTERY'; showMsg('Place Monastery'); return; }
-      else if(key==='u' && !teamHasTC(myTeam)) { placing='TC'; showMsg('Place Town Center'); return; }
+      else if(key==='u' && !tcRefusal(myTeam)) { placing='TC'; showMsg('Place Town Center'); return; }
       else if(key==='i' && COAST_BELT>0) { placing='DOCK'; showMsg('Place Dock — on the water, against the shore'); return; }
     } else if(window.currentVillagerMenu === 'mil') {
       // Locked types are hidden from the menu, so their hotkeys are inert
@@ -2257,8 +2257,8 @@ function doCommand(sx,sy){
 function refuseMsg(m){ showMsg(m); if(window.playSound) playSound('error'); return true; }
 // Viewer-side pre-check mirroring placeBuilding (the sim still decides): true = refused, with its toast.
 function refusePlacement(btype,x,y){
-  if(!canPlace(btype,x,y,myTeam,window.__editorMode,window.__editorMode) || (btype==='TC' && teamHasTC(myTeam)))
-    return refuseMsg('Can\'t build here!');
+  if(!canPlace(btype,x,y,myTeam,window.__editorMode,window.__editorMode) || (btype==='TC' && tcRefusal(myTeam)))
+    return refuseMsg(btype==='TC' && tcRefusal(myTeam) || 'Can\'t build here!');
   if(stoneCounterpartAt(x,y,btype,myTeam)) return false;
   let plan=resolveBuildingPlacement(btype,x,y,myTeam);
   let cost=effectiveBuildCost(btype,(isGateBtype(btype)||isTowerBtype(btype))?plan.replaced:null);

@@ -1217,7 +1217,7 @@ function execBuildPlacement(cmd){
   let r = placeBuilding(btype, tile.x, tile.y, myTeam);
   if (r.bldg) { dispatchBuilders(vils, r.bldg); return; }
   if (r.fail === 'afford') feedbackFor(myTeam, () => showMsg('Not enough resources!'));
-  else if (r.fail === 'place') feedbackFor(myTeam, () => { showMsg(cmd.btype === 'TC' && teamHasTC(myTeam) ? 'You have a Town Center already!' : 'Can\'t build here!'); if (window.playSound) playSound('error'); });
+  else if (r.fail === 'place') feedbackFor(myTeam, () => { showMsg(cmd.btype === 'TC' && tcRefusal(myTeam) || 'Can\'t build here!'); if (window.playSound) playSound('error'); });
 }
 // Queue villagers onto a build target and send each idle one to it (pathToBuilding:
 // farm plot, else cheapest-walk contact tile).
