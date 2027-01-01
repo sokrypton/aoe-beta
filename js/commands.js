@@ -297,7 +297,7 @@ function execCommand(cmd, team, seat = team){
       const u = entitiesById.get(cmd.unitId), b = entitiesById.get(cmd.bldgId);
       if (!u || !isWorkerUnit(u) || u.team !== team || !u.possessed || u.hp <= 0 || u.garrisonedIn || !(u.carrying > 0) || !u.carryType) break;
       if (!b || b.type !== 'building' || b.team !== u.team || !b.complete || b.hp <= 0 || !dropAcceptsFrom(u, b, u.carryType) || !adjToBuilding(u.x, u.y, b)) break;   // (a boat: at a Dock)
-      resourceStore(u.team)[u.carryType] += u.carrying; u.carrying = 0;
+      resourceStore(u.team)[u.carryType] += u.carrying; recordGain(u.team, u.carryType, u.carrying); u.carrying = 0;
       if (u.task === 'return') { u.task = u.prevTask || null; u.prevTask = null; }
       break;
     }
@@ -481,6 +481,7 @@ function assignAttack(u, target){
 //   {kind:'escort', id, x, y}        guard a moving unit (zone rides on it;
 //                                    x/y = this escort's ring offset)
 //   {kind:'scout'}                   auto-explore, ignores combat
+//   {kind:'relic', id} / {kind:'enshrine', id}   a wizard to a relic, and with it to a Monastery (js/relics.js)
 //   {kind:'heal', id}                a wizard to a wounded unit, till it is whole (updateWizard)
 //   {kind:'convert', id}             a wizard to an enemy unit, till it is his side's (wizardConvert)
 // TEAM-AGNOSTIC by construction (no isHumanTeam/myTeam in here): the human
@@ -503,8 +504,12 @@ function execTrap(team, unitIds, tx, ty){
     return true; }   // (one boat a trap)
   return false;
 }
-const ORDER_KINDS = new Set(['move','follow','guard','guardBuilding','escort','scout','unload','trap','pickup','heal','convert']);   // (unload: a ferry sails to the shore at x/y and puts its people ashore there — boatUnload)
+const ORDER_KINDS = new Set(['move','follow','guard','guardBuilding','escort','scout','unload','trap','pickup','heal','convert','attackmove','patrol','relic','enshrine']);   // (unload: a ferry sails to the shore at x/y and puts its people ashore there — boatUnload)
 const GUARD_ORDER_KINDS = new Set(['guard','guardBuilding','escort']);
+// AoE2's attack move and patrol (updateMarch, js/logic.js): to x/y, fighting what they meet; a patrol's other end is gx/gy.
+const MARCH_ORDER_KINDS = new Set(['attackmove','patrol']);
+// Who fights on an attack move or a patrol; the rest of the group (wizards, trebuchets, carts) keeps its place by them.
+function marchFights(u){ return isSoldierUnit(u) || u.utype === 'ram'; }
 function issueOrder(e, order){
   if (order != null && !ORDER_KINDS.has(order.kind)) return false;
   // A guard-family order un-passives (a passive guard is an inert
@@ -838,6 +843,11 @@ function execUnitCommand(cmd){
   // (its own sites — and any planted farm run out: anyone's to replant)
   if (buildTarget && (buildTarget.type !== 'building' || (buildTarget.team !== myTeam && !(buildTarget.btype === 'FARM' && farmOpenTo(buildTarget, myTeam))))) buildTarget = null;
   let followTarget = cmd.followId != null ? entitiesById.get(cmd.followId) : null;
+  // a relic: one Wizard fetches it, the nearest without one; the rest walk over
+  const relic = cmd.relic != null && relics[cmd.relic] && relics[cmd.relic].at == null ? relics[cmd.relic] : null;
+  const fetcher = relic ? selected.filter(s => s.type === 'unit' && s.utype === 'wizard' && !carriedRelic(s)).sort((a, b) => dist(a, relic) - dist(b, relic) || a.id - b.id)[0] : null;
+  const march = MARCH_ORDER_KINDS.has(cmd.march) ? cmd.march : null;   // (a spot on the map: nothing under it is meant)
+  if (march) target = buildTarget = followTarget = null;
   const wounded = followTarget;   // (an ally's too: a wizard's to heal)
   if (followTarget && (followTarget.hp <= 0 || followTarget.team !== myTeam)) followTarget = null;
   // Alt + right-click on an own shelter (villagers go in: the town bell's walk) / a right-click on an own drop site
@@ -892,7 +902,7 @@ function execUnitCommand(cmd){
   // musters at once and travels together.
   let convoyLeader = null, leaderSlot = [0, 0];
   if (!target && !buildTarget && !followTarget && !ramTarget) {
-    let mil = movers.filter(m => isArmyUnit(m.utype) || m.utype === 'ram');
+    let mil = movers.filter(m => march ? marchFights(m) : isArmyUnit(m.utype) || m.utype === 'ram');
     if (mil.length > 1) {
       convoyLeader = midmost(mil);
       leaderSlot = slotFor(convoyLeader);
@@ -918,13 +928,13 @@ function execUnitCommand(cmd){
     s.explicitReseed = false;
     // A sheep sent AT the dragon is an offering (dragonOffering, js/wildlife.js): it walks up to it. Any other order
     // takes the offer back.
-    if (s.utype === 'sheep') { s.offerTo = target && target.utype === 'dragon' ? target.id : undefined;
+    if (s.utype === 'sheep') { s.offerTo = bringsOffering(s, target) ? target.id : undefined;
       if (s.offerTo !== undefined) { s.target = null; issueMoveOrder(s, Math.round(target.x), Math.round(target.y)); return; } }
     // The dragon ridden takes its order straight (js/wildlife.js): it flies, so no path is found for it — the ground
     // pathfinder can't start from over a forest or reach a spot inside one.
     // A boat with a sheep aboard sent AT the sea dragon brings it its offering (seadragonOffering, js/wildlife.js); any
     // other order takes the offer back.
-    if (isCarrierBoat(s)) { s.offerTo = target && target.utype === 'seadragon' && (s.garrison || []).some(id => (entitiesById.get(id) || {}).utype === 'sheep') ? target.id : undefined;
+    if (isCarrierBoat(s)) { s.offerTo = bringsOffering(s, target) ? target.id : undefined;
       if (s.offerTo !== undefined) { s.target = null; issueMoveOrder(s, Math.round(target.x), Math.round(target.y)); return; } }
     // (the sea dragon ridden: it flies too — no path found for it)
     if (seadragonRidden(s)) {
@@ -938,10 +948,15 @@ function execUnitCommand(cmd){
       if (target && dragonBurns(s, target)) s.flyTarget = target.id; else { s.flyTarget = undefined; s.flyX = tileX; s.flyY = tileY; }
       return;
     }
+    if (march && marchFights(s)) { const [ox, oy] = slotFor(s), at = v => Math.max(0, Math.min(MAP - 1, Math.round(v)));
+      s.target = null; s.task = null; issueOrder(s, { kind: march, x: at(tileX + ox), y: at(tileY + oy), gx: at(fcx + ox), gy: at(fcy + oy) });   // (the same places at a patrol's both ends: legs of one length, they stay together)
+      pathUnitToGoal(s, s.order.x, s.order.y); return; }
     if (enterAt && canGarrisonIn(enterAt, s.team, s)) {   // (the bell's walk-to-shelter: enterGarrison seats it on arrival)
       s.target = null; s.task = 'garrison'; s.garrisonTarget = enterAt.id; pathToBuilding(s, enterAt); return;
     }
     if (s.utype === 'wizard' && canHeal(s, wounded)) { s.target = null; s.task = null; clearUnitPath(s); issueOrder(s, { kind: 'heal', id: wounded.id }); return; }
+    if (s === fetcher) { s.target = null; s.task = null; clearUnitPath(s); issueOrder(s, { kind: 'relic', id: cmd.relic }); return; }
+    if (carriedRelic(s) && takesRelic(dropAt, s.team)) { s.target = null; s.task = null; clearUnitPath(s); issueOrder(s, { kind: 'enshrine', id: dropAt.id }); return; }
     if (dropAt && s.utype === 'villager' && s.carrying > 0 && dropAccepts(dropAt, s.carryType)) {
       s.target = null; s.task = 'return'; clearUnitPath(s);
       if (GATHER_TASKS[work] && GATHER_TASKS[work].resource === s.carryType) { s.prevTask = work; s.gatherX = wx; s.gatherY = wy; }

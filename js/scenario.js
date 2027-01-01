@@ -76,6 +76,8 @@ function loadScenario(spec){
   });
   if(spec.terrain && spec.terrain.length && typeof passabilityChanged==='function') passabilityChanged(); // whole-map rebuild, once
 
+  relics = (spec.relics || []).map((r, i) => ({ x: r.x, y: r.y, at: null, kind: r.kind ?? 1 + i % 5 }));
+
   // Per-team controllers (after restartGame's defaults).
   if(spec.controllers && spec.controllers.length){
     teamControllers = Array.from({length: NUM_TEAMS}, (_, t) => parseScenarioController(spec.controllers[t]));

@@ -14,6 +14,8 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `core.js` | constants (UNITS/BLDGS/AGES/AI_LEVELS), team model, sim PRNG + det-trig, per-team vision grids, market prices, elevation (`elevSpec` → `elev`/`groundH`: hills, viewer-only — 2D lifts through `mapToScreen`, 3D in the shaders: `initHills`) |
 | `logic.js` | the sim: updateUnit/updateBuilding, combat, gathering, garrison, trade carts, guard posts, stuck-watchdog |
 | `wildlife.js` | the map's animals: sheep graze/wander, bear den/maul, dragon body/turn/breath and its ride (a sheep offered: a minute aloft under a player's orders) |
+| `relics.js` | relics: placed with the map, carried by a Wizard, stored in a Monastery for gold |
+| `summary.js` | `matchRecord` (what each team gathered, killed, lost, a line a minute: sim-kept, saved, read by no decision) and the Match Summary window |
 | `triggers.js` | scenario triggers (AoE2 conditions → effects, objectives, instructions): `scenarioScript` static, `scenarioState` sim-hashed — see `docs/scenarios.md` |
 | `scenario.js` / `scenario-ui.js` | `loadScenario` world builder / the viewer's instruction card, objectives, Learn to Play menu |
 | `ai.js` | per-team AI (economy plan, walls, home + field squads, villager shelter, militia) — see `docs/aoe2-ai-behavior.md`, `docs/ai-redesign.md` |
@@ -25,7 +27,7 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `lockstep.js` | lockstep netcode: command scheduling, snapshot ring, rollback, resync/rejoin |
 | `net.js` / `net-sync.js` / `lobby.js` | PeerJS host-relay star, seat/token identity, lobby config |
 | `determinism.js` | `simChecksum` / `detEntityHash` — the desync tripwire |
-| `save.js` | save format **v15** (RLE map, derived `occupied`, RLE explored grids, scenario script + state, AI scripts, barracks guard, Fish Traps) |
+| `save.js` | save format **v16** (RLE map, derived `occupied`, RLE explored grids, scenario script + state, AI scripts, barracks guard, Fish Traps, relics, the match's record) |
 | `replay.js` | replays: a recorded match (start save + commands + checksums) run again, with pause, jumps and what the player read, said and ordered (`notes`); recorded by `tools/play.js`, opened with Load Game |
 | `terminal.js` | the terminal beside a match: what an agent reads, says and orders, its map in letters (`seatChart`) and its notes; live (`ai-claude.js`) and in replays (`replay.js`) |
 | `versus.js` | a two-agent replay as a showdown: both players' words side by side, armies over time, a director for camera and pace; `index.html?replay=<file.json>` opens one |
@@ -35,7 +37,7 @@ diffed — the long-term goal is agents improving `js/ai.js` through self-play.
 | `init.js` | boot, menus, match start paths |
 | `render*.js`, `ui.js`, `audio.js` | viewer-only (never read by the sim) |
 | `render-dragon.js`, `render-seadragon.js` | the dragons: one pose and one shape each (`dragonAnim` → `dragonShape`), which the 2D art and the 3D model (`pov3d.js`) both draw — change a dragon's look here, never in one view |
-| `render-wizard.js`, `render-monastery.js` | the Wizard's shape, colours and poses (both views draw from them) and the Monastery's layout + 2D drawing; its 3D model is `MODELS.MONASTERY` (`pov3d.js`) |
+| `render-wizard.js`, `render-monastery.js` | the Wizard's shape, colours and poses, the six relics' parts (`RELICS`; both views draw from them) and the Monastery's layout + 2D drawing; its 3D model is `MODELS.MONASTERY` (`pov3d.js`) |
 | `render-camps.js` | the Lumber and Mining Camps' looks (axe / bow saw; gold / stone by the nearest ore, `campLook`): shapes (`campThings`), motion (`campPose`) and the 2D drawing; the 3D builds the same shapes (`camp3`, `pov3d.js`) |
 | `HORSE`, `horseGait`, `horseFall`, `HORSE_BONES` (`render-units.js`) | the cavalry horse for both views: its shape, gaits, fall and bones — `artHorseRig2D` paints them, `pov3d.js`'s `artHorseKit` builds them |
 | `icons.js`, `icon-art.js` | the HUD's buttons: `ico(key, who)` draws one for whoever it shows (player's colour, soldiers' gear from `soldierGear`, a villager's own look) and keeps it; `icon-art.js` is GENERATED from `dev/clipart` (`tools/build-icons.js`) |

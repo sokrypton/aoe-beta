@@ -63,7 +63,7 @@ function worldToScreen(wx, wy){
 // ---------------------------------------------------------------- UI (DOM/CSS)
 function injectStyle(){
   let css = `
-    body.editor-ui #tutorial, body.editor-ui #see-map-btn, body.editor-ui #game-over-screen,
+    body.editor-ui #tutorial, body.editor-ui #end-btns, body.editor-ui #game-over-screen,
     body.editor-ui #chat-input-wrap, body.editor-ui #mp-status-panel,
     body.editor-ui #menu-btn { display: none !important; }
     body.editor-ui #game { cursor: crosshair; }
@@ -777,24 +777,46 @@ function tileDiamond(tx, ty, w, h, col, alpha){
   X.restore();
 }
 
+// The unit to place IS the mouse cursor: a still picture of it, its feet at the point. Drawn in the world it trailed the
+// mouse by a frame or more, and a villager walked after it.
+const HAND_MAX = 124;   // (browsers take a cursor of 128 at most: a dragon is shrunk to fit)
+let handKey = null, handRule = null;
+function syncHand(){
+  const on = tool.kind === 'unit' && !window.__editorGameInput, dpr = Math.min(3, Math.ceil(window.devicePixelRatio || 1)), zoom = window.world3D ? 1 : Math.round(Math.max(0.5, Math.min(2, ZOOM)) * 5) / 5;
+  const key = on ? [tool.key, tool.team, dpr, zoom].join() : ''; if (key === handKey) return; handKey = key;
+  if (!handRule) { const st = document.createElement('style'); document.head.appendChild(st); st.sheet.insertRule('#game, canvas[data-engine] {}'); handRule = st.sheet.cssRules[0]; }
+  handRule.style.cursor = '';
+  const g = on && unitGhost(); if (!g) return;
+  const S = 640, big = document.createElement('canvas'); big.width = big.height = S * dpr;
+  const c = big.getContext('2d', { willReadFrequently: true }), sv = { X, camX, camY, W, H, topH, ZOOM }, foot = S * 0.6; let at;
+  X = c; W = H = S; topH = 0; ZOOM = 1; g.x = g.y = MAP >> 1; g.path = [];
+  window._maskDraw = window._povDraw = window._flatDraw = true;   // (the figure alone: no shadow, bar or "?")
+  try { const iso = toIso(g.x, g.y); camX = iso.ix; camY = iso.iy; at = unitAnchorLogical(g); c.scale(dpr, dpr); c.translate(S / 2 - at.x, foot - at.y); drawUnit(g); }
+  finally { window._maskDraw = window._povDraw = window._flatDraw = false; ({ X, camX, camY, W, H, topH, ZOOM } = sv); }
+  const d = c.getImageData(0, 0, big.width, big.height).data; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  for (let i = 3, n = 0; i < d.length; i += 4, n++) if (d[i] > 8) { const x = n % big.width, y = n / big.width | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return;
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, k = Math.min(zoom, HAND_MAX * dpr / w, HAND_MAX * dpr / h), out = document.createElement('canvas');
+  out.width = Math.ceil(w * k); out.height = Math.ceil(h * k);
+  const o = out.getContext('2d'); o.imageSmoothingQuality = 'high'; o.globalAlpha = 0.85; o.drawImage(big, x0, y0, w, h, 0, 0, w * k, h * k);
+  const hot = (v, lo, size) => Math.max(0, Math.min(Math.floor((size - 1) / dpr), Math.round((v * dpr - lo) * k / dpr))), xy = hot(S / 2, x0, out.width) + ' ' + hot(foot, y0, out.height), url = out.toDataURL();
+  handRule.style.setProperty('cursor', `url(${url}) ${xy}, crosshair`, 'important');
+  if (dpr > 1) handRule.style.setProperty('cursor', `image-set(url(${url}) ${dpr}x) ${xy}, crosshair`, 'important');   // (not understood: the line above stands)
+}
+// Under the pointer now: the tile a click would take, and its colour. Both views show it (the 3D: updateEditorHover, pov3d.js).
+function editorHover(){
+  syncHand();
+  if (window.__editorGameInput || tool.kind === 'building') return null;   // (a building's preview is the game's own)
+  const t = screenToTile(mouseX, mouseY); if (!t || t.x < 0 || t.y < 0 || t.x >= MAP || t.y >= MAP) return null;
+  return { tile: t, color: tool.kind === 'unit' ? '#66ff66' : tool.kind === 'erase' ? '#ee4444' : '#44ccff' };
+}
+window.__editorHover = editorHover;
+
 function drawEditorCursor(){
-  if (window.__editorGameInput) return;            // Play / Select: no placement cursor
   if (map.length === 0 || typeof mouseX !== 'number') return;
-  let t = screenToTile(mouseX, mouseY);
-  if (!t || t.x < 0 || t.y < 0 || t.x >= MAP || t.y >= MAP) return;
-
-  // Buildings: render()'s drawGhost() already previews the real building (we
-  // keep `placing` set to the building key — see syncPlacing). Nothing to add.
-  if (tool.kind === 'building') return;
-
-  // Units: translucent real sprite at the hovered tile + a faint tile marker.
-  if (tool.kind === 'unit'){
-    tileDiamond(t.x, t.y, 1, 1, '#6f6', 0.18);
-    let g = unitGhost();
-    if (g){ g.x = t.x; g.y = t.y; g.path = []; g.moveT = 0;
-      inWorldTransform(() => { X.save(); X.globalAlpha = 0.6; drawUnit(g); X.globalAlpha = 1; X.restore(); }); }
-    return;
-  }
+  const at = editorHover(); if (!at) return;
+  const t = at.tile;
+  if (tool.kind === 'unit') { tileDiamond(t.x, t.y, 1, 1, '#6f6', 0.18); return; }
 
   // Terrain / erase: a tinted tile diamond + short label.
   let col = tool.kind === 'erase' ? '#e44' : '#4cf';

@@ -17,6 +17,7 @@ function applyUnitTechStats(e){
     e.speed = base.speed * (hasUpgrade(e.team, 'swift_boots') ? BOOTS_SPEED : 1);
   }
   if (e.utype === 'villager') {
+    const m = villagerMaxHp(hasUpgrade(e.team, 'loom')); e.hp = Math.max(1, e.hp + m - e.maxHp); e.maxHp = m;
     e.speed = base.speed * (hasUpgrade(e.team, 'wheelbarrow') ? 1.1 : 1);
     e.carryMax = 10 + (hasUpgrade(e.team, 'wheelbarrow') ? 3 : 0);
   }

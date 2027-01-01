@@ -274,6 +274,7 @@ function simChecksum(){
   // table (AoE2), sim state mutated by execMarketTrade; a diverged price
   // desyncs every future buy/sell.
   h = detMix(h, marketPrices.food); h = detMix(h, marketPrices.wood); h = detMix(h, marketPrices.stone);
+  for (const r of relics) { h = detMix(h, r.x); h = detMix(h, r.y); h = detMix(h, r.at == null ? -1 : r.at); h = detMix(h, r.kind ?? -1); }   // (js/relics.js)
   for (let i = 0; i < projectiles.length; i++) {
     let p = projectiles[i];
     h = detMix(h, p.id);

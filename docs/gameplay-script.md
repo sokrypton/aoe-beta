@@ -117,7 +117,7 @@ one Barracks that trains every military unit, no relics or Imperial Age. Times a
 | Berries + Mill, woodline + Lumber Camp, gold/stone + Mining Camp | ✅ | Drop sites claim distinct stands; AI places camps by the resource. |
 | Farms (175 food), reseed queue at the Mill, Horse Collar / Heavy Plow | ✅ | `FARM_RESEED_COST`; human prepay queue, or the Auto Reseed technology (Mill, Feudal, 75f 75w; AoE2 DE has it as a setting); AI auto-reseeds. |
 | **Hunting (boar, deer)** | ✖ | Only sheep + berries as wild food. Bears are a hazard, not food. Fine to leave out. |
-| **Loom** (Dark Age TC: villagers +15 HP, +1/+1 armor) | ✖ | The one Dark-Age tech every player clicks; it's what lets villagers survive a scout/militia raid. |
+| Loom (Dark Age TC, 50g, 25 s: villagers +15 HP, +1/+2P armor) | ✅ | `UPGRADES` (core.js); the AI researches it on its way to Feudal. |
 | Age-up at the TC, Feudal 500f / Castle 800f+200g, AoE2 research times | ✅ | One age-up per team (2026-10 fix). |
 | **Age-up building requirement** (AoE2: 2 buildings of the current age) | ✖ | You can click Feudal with only a house. AoE2 forces the eco/military groundwork first. |
 | All 16 techs at their owning buildings, prereq chains | ✅ | Archers' own line at spawn fixed 2026-10. |
@@ -127,10 +127,10 @@ one Barracks that trains every military unit, no relics or Imperial Age. Times a
 | Market buy/sell, trade carts, Guilds | ✅ | Distance-scaled gold; a route to any other player's Market (an ally's in practice — an enemy's gets raided). |
 | Rams: ride inside (soldiers on foot, not villagers), break buildings, helpless in melee | ✅ | AI loads its wave's foot soldiers. |
 | Victory: no TC and no villager left to rebuild it; a beaten AI resigns | ✅ | `handleDeath`, `aiGivesUp`, `teamHasTC`/`teamCanRebuild`. |
-| **Attack-move** (walk there, fight on the way) | ✖ | Players can only move or attack. The AI's recon march is a plain move. |
-| Second TC | ✅ players, ✖ AI | One more from the Castle Age (`tcRefusal`, logic.js; AoE2 sets no limit there); a lost one can be rebuilt. |
+| Attack move, patrol | ✅ players | `attackmove` / `patrol` orders (`updateMarch`, logic.js): A / Z or the buttons, AoE2 DE's own. The AI leads its squads itself. |
+| Second TC | ✅ players and Hard | One more from the Castle Age (`tcRefusal`, logic.js; AoE2 sets no limit there); a lost one can be rebuilt. Easy and Medium keep to one (`townCenters`, `planAISecondTC`). |
 | Imperial Age | ✖ by design | Out of scope. |
-| Healers: Monastery → Wizard | ✅ players, ✖ AI | `updateWizard` (logic.js): heals; converts an enemy unit (`wizardConvert`); several tame the dragon (`dragonTame`). No relics; the AI builds no Monastery. |
+| Healers: Monastery → Wizard | ✅ | `updateWizard` (logic.js): heals; converts an enemy unit (`wizardConvert`); several tame the dragon (`dragonTame`). Relics: js/relics.js (one is the dragon's egg, in its lair: it hunts the thief, and pays 60), 30 gold a minute each, up to 10 a Monastery, fetched by the AI's Wizards too. |
 | Wizard upgrades (Monastery) | ✅ players, ✖ AI | AoE2's Sanctity, Fervor, Illumination, Block Printing at their own costs: Enchanted Robe, Swift Boots, Spellbook, Crystal Orb (`UPGRADES`, core.js). |
 
 ### AI following the script (self-play, 1v1 hard, 40 games — round r28)
@@ -212,9 +212,9 @@ human's would.
    exists; it needs a Feudal trigger), so towers, walls, the bell and spearmen get used.
 4. **Castle power units** — with real gold income, the composition rules field knights/archers as the core and
    spearmen as the counter.
-5. **Loom** — Dark-Age TC tech (villagers +15 HP, +1/+1 armor): the answer to item 3's raids.
+5. **Loom** — done.
 6. **Age-up requires 2 buildings of the current age** (houses don't count) — AoE2 pacing.
-7. **Attack-move** — "walk there, fight on the way"; the AI's recon march uses it.
+7. **Attack-move** — done for players.
 
 Deliberately not recommended: hunting animals, more units (skirmishers, crossbows), a Castle building, a second TC
 — each adds systems without changing how the game feels at our scale.

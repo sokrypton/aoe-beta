@@ -137,10 +137,10 @@ function makePopupDraggable(pop, head, key){
 
 // ---- Formations + stances (js/commands.js FORMATIONS, set-formation / set-stance) ----
 const STANCE_BTNS=[
-  {stance:'aggressive', label:'Aggressive',   desc:'Attacks any enemy it sees and pursues.'},
-  {stance:'defensive',  label:'Defensive',    desc:'Attacks nearby enemies but returns to its post.'},
-  {stance:'standground',label:'Stand Ground', desc:'Holds position; attacks only what comes into range.'},
-  {stance:'passive',    label:'No Attack',    desc:'Never attacks or retaliates.'},
+  {stance:'aggressive', label:'Aggressive',   desc:'Chase every enemy they see.'},
+  {stance:'defensive',  label:'Defensive',    desc:'Fight what comes near, then go back.'},
+  {stance:'standground',label:'Stand Ground', desc:'Never take a step, hit what is in reach.'},
+  {stance:'passive',    label:'No Attack',    desc:'Never fight, not even back.'},
 ];
 const FORMATION_BTNS=[
   {key:'line',      label:'Line',      desc:'Ranks across the march: melee in front, archers behind, siege at the back.'},
@@ -173,22 +173,23 @@ function formationBtn(fb, cf, ids){
   btn.onclick=()=>{ if(gameOver)return; submitCommand({kind:'set-formation',unitIds:ids,formation:fb.key}); };
   return btn;
 }
-// The Formation popup (mobile skin, two or more units): the four formations over the four stances (siege in it: formations alone),
-// the selection's own lit. Open while window.__formPopupOpen and an own army selection lasts; rebuilt as commands land (updateUI → refreshFormPopup).
+// The behavior popup (mobile skin): the stances, each saying what it does, over the formations (a group's). Siege in the selection:
+// formations alone. Open while window.__formPopupOpen and an own army selection lasts, until one is picked; rebuilt as commands land.
 function refreshFormPopup(){
   let pop=byId('form-popup');
-  let sel=selected.filter(s=>s&&s.type==='unit'&&s.team===myTeam&&s.hp>0&&formsUp(s)), stances=sel.every(isSoldierUnit);   // (siege: formations alone)
-  let fits=sel.length>1 && sel.length===selected.length;   // (one soldier: its stances sit on the bar)
+  let sel=selected.filter(s=>s&&s.type==='unit'&&s.team===myTeam&&s.hp>0&&formsUp(s)), stances=sel.every(isSoldierUnit), forms=sel.length>1;
+  let fits=sel.length>0 && sel.length===selected.length && (stances||forms);
   let ok=!isClassicUI && !gameOver && window.__formPopupOpen && fits;
   if(!ok){ if(window.__formPopupOpen && !fits) window.__formPopupOpen=false; if(pop) pop.style.display='none'; return; }
   if(!pop){ pop=document.createElement('div'); pop.id='form-popup'; document.body.appendChild(pop); }
   pop.style.display='';
   let ids=sel.map(s=>s.id), cf=commonFormation(sel), st=s=>(s.order&&s.order.kind==='scout')?'auto':(s.stance||'aggressive'), cs=sel.every(s=>st(s)===st(sel[0]))?st(sel[0]):null;   // (auto-scouting: its own tile lit, no stance — the bar's posture rule)
-  pop.innerHTML=`<div class="form-popup-head"><span>Formation</span><button type="button" class="form-popup-x">✕</button></div><div class="form-row"></div>`+(stances?`<div class="form-popup-sub">Stance</div><div class="form-row"></div>`:'');
-  pop.querySelector('.form-popup-x').onclick=()=>{ window.__formPopupOpen=false; updateUI(); };
-  let rows=pop.querySelectorAll('.form-row');
-  FORMATION_BTNS.forEach(fb=>rows[0].appendChild(formationBtn(fb, cf, ids)));
-  if(stances) STANCE_BTNS.forEach(sb=>rows[1].appendChild(stanceBtn(sb, cs, ids)));
+  let close=()=>{ window.__formPopupOpen=false; updateUI(); };
+  pop.innerHTML=`<div class="form-popup-head"><span>${stances?'When they see an enemy':'Formation'}</span><button type="button" class="form-popup-x">✕</button></div>`+(stances?'<div class="stance-list"></div>':'')+(forms?(stances?'<div class="form-popup-sub">Formation</div>':'')+'<div class="form-row"></div>':'');
+  pop.querySelector('.form-popup-x').onclick=close;
+  let pick=(box,b)=>{ let go=b.onclick; b.onclick=()=>{ go(); close(); }; box.appendChild(b); };
+  if(stances) STANCE_BTNS.forEach(sb=>{ let b=stanceBtn(sb, cs, ids); b.classList.add('stance-pick'); b.dataset.tipType=''; b.querySelector('.btn-label').innerHTML=`<b>${sb.label}</b>${sb.desc.slice(0,-1)}`; pick(pop.querySelector('.stance-list'), b); });
+  if(forms) FORMATION_BTNS.forEach(fb=>pick(pop.querySelector('.form-row'), formationBtn(fb, cf, ids)));
   applyPopupPos(pop, 'form'); makePopupDraggable(pop, pop.querySelector('.form-popup-head'), 'form');
 }
 
@@ -525,7 +526,7 @@ function refreshPlayerList(){
 
 function updateUI(){
   refreshPlayerList();
-  refreshViewBtn(); refreshDragonTimer();
+  refreshViewBtn(); refreshDragonTimer(); refreshGroupBar();
   // resourceStore(myTeam): team 0's `res` for the host/single-player, or
   // `aiRes` for a multiplayer guest playing team 1 — so the topbar shows
   // whichever side THIS browser tab actually controls.
@@ -588,7 +589,7 @@ function updateUI(){
   // Selected detail key
   let currentSelectionDetails = '';
   const selRes = selectedResource();
-  if (selRes) currentSelectionDetails = `res${selRes.x},${selRes.y}:${selRes.res}`;
+  if (selRes) currentSelectionDetails = `res${selRes.x},${selRes.y}:${selRes.relic ? 'relic' + relicKindOf(selRes.relic) : selRes.res}`;
   if (selected.length > 0) {
     let e = selected[0];
     currentSelectionDetails = `${e.id}:${e.hp}:${e.maxHp}:${e.complete ? 1 : 0}:${e.buildProgress || 0}`;
@@ -596,13 +597,13 @@ function updateUI(){
     // strip rebuilds the instant research starts/ends on the selected building:
     // train buttons grey out (paused) and the research grid refreshes. Covers any
     // researching building (TC age-up, Barracks tech), not just the TC's ageKey.
-    if (e.type === 'building') currentSelectionDetails += ':r' + (e.research ? e.research.target : '-');
+    if (e.type === 'building') currentSelectionDetails += ':r' + (e.research ? e.research.target : '-') + (e.btype === 'MONASTERY' ? ':rl' + relicGoldIn(e) : '');
     // Gate lock state, so the Lock/Unlock button label flips the instant the
     // toggle lands (the button is derived from selected gates' .locked).
     if (e.type === 'building' && isGateBtype(e.btype)) currentSelectionDetails += ':gl' + selected.filter(s => s.locked).length;
     // Auto Scout state, so the toggle button label flips the instant it lands.
     if (e.utype === 'villager') currentSelectionDetails += ':tc' + (tcRefusal(myTeam) ? 1 : 0);   // (the build menu offers a Town Center while one more may be founded)
-    if (e.utype === 'wizard') currentSelectionDetails += ':cast' + (e.castT > 0 ? Math.floor(50 * castShare(e)) : '-') + '.' + Math.ceil((e.recharge || 0) / TPS);
+    if (e.utype === 'wizard') currentSelectionDetails += (carriedRelic(e) ? ':relic' + relicKindOf(carriedRelic(e)) : '') + ':cast' + (e.castT > 0 ? Math.floor(50 * castShare(e)) : '-') + '.' + Math.ceil((e.recharge || 0) / TPS);
     if (isLairBeast(e) && e.rideLeft !== undefined) currentSelectionDetails += ':ride' + dragonRideSeconds(e);
     if (e.type === 'unit' && e.utype === 'scout') currentSelectionDetails += ':as' + selected.filter(s => s.order && s.order.kind === 'scout').length;
     // Stance, so the highlighted stance button moves the instant a set-stance
@@ -612,7 +613,7 @@ function updateUI(){
     if (e.type === 'unit') currentSelectionDetails += ':fp' + (window.__formPopupOpen ? 1 : 0);   // (the Formation popup opened or closed)
     // Guard state (posture highlight): whether each unit holds a post, so the
     // Guard tile lights/unlights the instant a guard or stance command lands.
-    if (e.type === 'unit') currentSelectionDetails += ':gd' + selected.filter(s => s.type === 'unit').map(s => (s.order && GUARD_ORDER_KINDS.has(s.order.kind)) ? 1 : 0).join('');
+    if (e.type === 'unit') currentSelectionDetails += ':gd' + selected.filter(s => s.type === 'unit').map(s => !s.order ? 0 : GUARD_ORDER_KINDS.has(s.order.kind) ? 1 : MARCH_ORDER_KINDS.has(s.order.kind) ? s.order.kind[0] : 0).join('') + groupOfSelection() + 'n' + nextGroup();
     if (e.queue) {
       // Structural signature only (queue contents), NOT trainTick: progress
       // changes every tick, and keying on it rebuilt the whole details panel
@@ -697,7 +698,7 @@ function updateUI(){
     currentSelectionDetails !== lu.selectionDetails || placing !== lu.placing ||
     window.currentVillagerMenu !== lu.currentVillagerMenu ||
     !!window.settingRally !== !!lu.settingRally ||
-    !!window.settingGuard !== !!lu.settingGuard ||
+    (window.settingGuard||false) !== lu.settingGuard ||
     window.settingGarrison !== lu.settingGarrison ||
     window.settingTrap !== lu.settingTrap ||
     myBellActive() !== !!lu.bellActive ||
@@ -758,7 +759,7 @@ function updateUI(){
   lu.undoAvail = undoNow;
   lu.eyesUnit = eyesNow;
   lu.settingRally = !!window.settingRally;
-  lu.settingGuard = !!window.settingGuard;
+  lu.settingGuard = window.settingGuard||false;
   lu.settingGarrison = window.settingGarrison;
   lu.settingTrap = window.settingTrap;
   lu.bellActive = myBellActive();
@@ -839,7 +840,7 @@ function updateUI(){
   }
 
   let act=byId('actions');
-  let selKey=currentSelListKey+':'+placing+':'+(window.currentVillagerMenu||'main')+':'+currentIdleCount+':'+!!window.settingRally+':'+!!window.settingGuard
+  let selKey=currentSelListKey+':'+placing+':'+(window.currentVillagerMenu||'main')+':'+currentIdleCount+':'+!!window.settingRally+':'+(window.settingGuard||'')
     +':u'+(undoNow?1:0)
     +':'+myBellActive()+':'+(selected[0]&&selected[0].garrison?selected[0].garrison.length:0)
     +':garr'+(window.settingGarrison||0)+':trap'+(window.settingTrap||0)+(canAfford(myTeam,TRAP_COST)?'t':'')
@@ -868,7 +869,7 @@ function updateUI(){
     +':fp'+(window.__formPopupOpen?1:0)   // (the Formation popup opened or closed: its button lit, the popup built)
     // Guard state: the Guard tile's highlight (and the fact that a stance clears
     // it) must refresh the strip when a guard/stance command lands.
-    +':gd'+selected.filter(s=>s.type==='unit').map(s=>(s.order&&GUARD_ORDER_KINDS.has(s.order.kind))?1:0).join('')
+    +':gd'+selected.filter(s=>s.type==='unit').map(s=>!s.order?0:GUARD_ORDER_KINDS.has(s.order.kind)?1:MARCH_ORDER_KINDS.has(s.order.kind)?s.order.kind[0]:0).join('')+groupOfSelection()+'n'+nextGroup()
     +':'+(selected[0]&&selected[0].btype==='MILL'?(resourceStore(myTeam).prepaidFarms||0):'')
     +':'+(selected[0]&&selected[0].btype==='MARKET'?(mp=>mp.food+'.'+mp.wood+'.'+mp.stone)(marketPricesFor(myTeam)):'')
     // Construction state flips the whole strip: an in-progress foundation
@@ -1059,6 +1060,11 @@ function updateUI(){
   }
 
   if(selected.length===0 && selRes){   // a resource picked (input.js selectedResource): its kind, what's left of it
+    if (selRes.relic) { const k = relicKindOf(selRes.relic);
+      if (port) { setPortraitIcon(port, RELIC_ICONS[k], '🏺'); port.classList.remove('cam-locked'); }
+      byId('sel-name').textContent = relicTitle(k); setSelHp('');
+      byId('sel-details').innerHTML = `Relic<div class="det-stats"><span class="stat-chip" title="What it pays in a Monastery: a Wizard carries it there"><span class="res-mini-icon ${ico('gold')}"></span>+${relicGoldPerMinute(selRes.relic)}/min</span></div>`;
+      return; }
     const trap = !!map[selRes.y][selRes.x].trap, R = RES_CARD[selRes.t], max = Math.max(selRes.res, trap ? TRAP_FOOD : SCENARIO_RES_DEFAULT[R.key] || 0), pct = Math.round(selRes.res / max * 100);
     if (port) { setPortraitIcon(port, trap ? 'fishtrap' : R.icon, R.emoji); port.classList.remove('cam-locked'); }
     byId('sel-name').textContent = trap ? 'Fish Trap' : R.name;
@@ -1127,6 +1133,10 @@ function updateUI(){
           : [`⚔️ ${arrows.atk}`, arrows.guard ? `🔱 Yard` : `🏹 ${arrows.range}`];
         det += `<div class="det-stats"><span class="sel-combat-stats">${aChips.map(c=>`<span class="stat-chip">${c}</span>`).join('')}</span></div>`;
       }
+      // (each relic kept, by its own picture, and what they pay)
+      if (e.btype === 'MONASTERY' && e.complete) { const kept = relics.filter(r => r.at === e.id);
+        det += `<div class="det-stats">${kept.length ? `<span class="stat-chip relic-row" style="--n:${kept.length};--most:14px">${kept.map(relicIcon).join('')}</span><span class="stat-chip" title="Gold a minute from its relics"><span class="res-mini-icon ${ico('gold')}"></span>+${relicGoldIn(e)}/min</span>`
+          : `<span class="stat-chip" title="No relics yet: a Wizard brings them in, each pays 30 gold a minute"><span class="res-mini-icon ${ico('relic')}"></span>${isClassicUI ? 'Relics ' : ''}0</span>`}</div>`; }
       // The TC card skips the garrison line — its count already shows on the
       // building itself (the number by the flag) and in the garrison grid.
       if((e.type!=='building'||e.complete) && garrisonCap(e) > 0 && e.btype !== 'TC') {
@@ -1520,7 +1530,8 @@ function updateUI(){
       } else if(e.task==='build') stats.push(`<span class="stat-chip" title="Building">🔨${isClassicUI?' Building':''}</span>`);
       else if(e.task==='garrison') stats.push(`<span class="stat-chip" title="Running to shelter">🏰${isClassicUI?' Sheltering':''}</span>`);
       else if(e.utype==='villager' && !e.task && !e.target && e.path.length===0) stats.push(`<span class="stat-chip" title="Idle">💤${isClassicUI?' Idle':''}</span>`);
-      if(e.utype==='wizard'&&e.team===myTeam) stats.push(e.castT>0?`<span class="stat-chip" title="Converting">🔮${Math.floor(100*castShare(e))}%</span>`
+      if(carriedRelic(e)) stats.push(`<span class="stat-chip relic-row" title="Carrying a relic: he neither heals nor converts till it is in a Monastery">${relicIcon(carriedRelic(e))}${isClassicUI?'Relic':''}</span>`);
+      else if(e.utype==='wizard'&&e.team===myTeam) stats.push(e.castT>0?`<span class="stat-chip" title="Converting">🔮${Math.floor(100*castShare(e))}%</span>`
         :e.recharge>0?`<span class="stat-chip" title="Gathering his power: can convert again when it is back">⏳${Math.ceil(e.recharge/TPS/GAME_SPEED)}s</span>`
         :`<span class="stat-chip" title="Ready to convert an enemy unit">🔮${isClassicUI?' Ready':''}</span>`);
       // A boat's card is its crew's too: who is aboard and their health (they go down with it)
@@ -1582,31 +1593,47 @@ function updateUI(){
       let posture = s => (s.order&&s.order.kind==='scout') ? 'auto' : ((showGuard && s.order && GUARD_ORDER_KINDS.has(s.order.kind)) ? 'guard' : (s.stance||'aggressive'));
       let common = selected.every(s=>posture(s)===posture(selected[0])) ? posture(selected[0]) : null;
 
-      // Stances and formations (soldiers only — rams carry neither). Classic: AoE2's inline rows. Mobile: ONE button
-      // (the current formation) that opens the Formation popup — four stance buttons and
-      // four formation buttons buried everything else on a phone.
-      // A formation needs a group: one soldier gets its four stances on the bar (one siege engine: nothing).
-      let forms = allArmy && selected.length>1;
+      // How they behave, before what to do now. Classic: a row each, its name beside it. Mobile: ONE button, the stance they are in
+      // (siege: their formation), that opens the popup. A formation needs a group; siege has no stance.
+      let forms = allArmy && selected.length>1, rowName=t=>{ let n=document.createElement('span'); n.className='cmd-row'; n.textContent=t; act.appendChild(n); };
       if(allArmy && (forms || allSoldiers)){
-        if(isClassicUI || !forms){
-          if(allSoldiers) STANCE_BTNS.forEach(sb=>act.appendChild(stanceBtn(sb, common, ids)));
-          let cf=commonFormation(selected);
-          if(forms) FORMATION_BTNS.forEach(fb=>act.appendChild(formationBtn(fb, cf, ids)));
+        let cf=commonFormation(selected);
+        if(isClassicUI){
+          if(allSoldiers){ STANCE_BTNS.forEach(sb=>act.appendChild(stanceBtn(sb, common, ids))); rowName('Stance'); }
+          if(forms){ FORMATION_BTNS.forEach(fb=>act.appendChild(formationBtn(fb, cf, ids))); rowName('Formation'); }
         } else {
-          let cf=commonFormation(selected), fb=FORMATION_BTNS.find(f=>f.key===cf)||FORMATION_BTNS[0];
-          let btn=document.createElement('div');btn.className='act-btn'+(window.__formPopupOpen?' stance-on':'');
-          btn.dataset.tipType='action'; btn.dataset.tipLabel='Formation'; btn.dataset.tipDesc=allSoldiers?'Formation and stance.':'Formation.';
-          btn.innerHTML=`<div class="btn-emoji form-ico">${formationSVG(fb.key)}</div><div class="btn-label">${fb.label}</div>`;
+          let what=allSoldiers?'Stance':'Formation', sb=STANCE_BTNS.find(b=>b.stance===(selected[0].stance||'aggressive')), fb=FORMATION_BTNS.find(f=>f.key===cf)||FORMATION_BTNS[0];
+          let btn=document.createElement('div');btn.className='act-btn opens'+(window.__formPopupOpen?' stance-on':'');
+          btn.dataset.tipType='action'; btn.dataset.tipLabel=what; btn.dataset.tipDesc=allSoldiers?'How they behave when they see an enemy'+(forms?', and their formation.':'.'):'Formation.';
+          btn.innerHTML=(allSoldiers?`<div class="btn-emoji sprite-icon ${ico('stance-'+sb.stance)}"></div>`:`<div class="btn-emoji form-ico">${formationSVG(fb.key)}</div>`)+`<div class="btn-label">${what}</div>`;
           btn.onclick=()=>{ if(gameOver)return; window.__formPopupOpen=!window.__formPopupOpen; updateUI(); };
           act.appendChild(btn);
         }
+      }
+
+      // Attack move and patrol: armed by the button, the next click on the map says where (dropGuardFlagAt, js/input.js)
+      if(canMarch(selected)) for(const [kind,label,key,desc] of [['attackmove','Attack Move','A','They walk there and fight every enemy on the way.'],['patrol','Patrol','Z','They go back and forth between here and there, and fight every enemy they meet.']]){
+        const on=window.settingGuard===kind, btn=document.createElement('div'); btn.className='act-btn'+(on||selected.every(s=>s.order&&s.order.kind===kind)?' stance-on':'');
+        btn.dataset.tipType='action'; btn.dataset.tipLabel=label+' ('+key+')'; btn.dataset.tipDesc=on?'Click again to cancel.':desc;
+        btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico(kind)}"></div><div class="btn-label">${on?'Tap the map':label}</div>`;
+        btn.onclick=()=>{ if(!gameOver)armMarch(kind); };
+        act.appendChild(btn);
+      }
+
+      // Group: the army to call back with one tap (armyGroups)
+      if(canMarch(selected)&&(selected.length>1||groupOfSelection())){
+        const n=groupOfSelection(), btn=document.createElement('div'); btn.className='act-btn'+(n?' stance-on':'');
+        btn.dataset.tipType='action'; btn.dataset.tipLabel=n?'Group '+n:'Group'; btn.dataset.tipDesc=n?'Click to disband the group. They stay where they are.':'Keep these together as a numbered group: its tile, or its number key, selects them again. Ctrl + a number picks the number.';
+        btn.innerHTML=`<div class="btn-emoji sprite-icon ${ico('group',{team:myTeam,n:n||nextGroup()})}"></div><div class="btn-label">${n?'Ungroup':'Group'}</div>`;
+        btn.onclick=()=>{ if(!gameOver)groupButton(); };
+        act.appendChild(btn);
       }
 
       // Guard — a flag-the-ground order (rams for now; soldiers hidden via
       // GUARD_FOR_SOLDIERS above). Highlighted while the selection holds a
       // post; while arming it flips to a Cancel tile.
       if(showGuard){
-        if(window.settingGuard){
+        if(window.settingGuard===true){
           let btn=document.createElement('div');btn.className='act-btn stance-on rally-btn';
           btn.dataset.tipType='action';
           btn.dataset.tipLabel='Cancel Guard';
@@ -1640,6 +1667,7 @@ function updateUI(){
         btn.onclick=()=>{ if(gameOver)return; submitCommand({kind:'auto-scout',unitIds:ids,on:true}); deselectAfterTask(); };
         act.appendChild(btn);
       }
+      if(isClassicUI && canMarch(selected)) rowName('Orders');
     }
     let allVillagers = selected.every(s=>s.type==='unit'&&s.utype==='villager'&&s.team===myTeam);
     if(rebuildActions&&allVillagers){
@@ -1833,7 +1861,7 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
     // myAgeUpBldg was already computed for the age dirty-key at the top of
     // this function — no second full-entities scan.
     gridKey += ':idleage' + (myAgeUpBldg ? 'adv' + myAgeUpBldg.research.target : teamAge[myTeam])
-      + ':res' + (selRes ? selRes.t : '');   // (a picked resource's tile stands in for the crest)
+      + ':res' + (selRes ? selRes.relic ? 'relic' + relicKindOf(selRes.relic) : selRes.t : '');   // (a picked resource's tile stands in for the crest)
   }
   if (gameOverTile) gridKey += ':over' + (iWonOutcome ? 1 : 0);
   if (garrisonSel) gridKey += ':gar' + garrisonSel.garrison.map(id => {
@@ -1939,7 +1967,8 @@ function renderSelectionGrid(currentSelListKey, myAgeUpBldg){
       let crestIdx = advU ? advU.research.target : teamAge[myTeam];
       let icon = document.createElement('div');
       icon.className = 'sel-unit-icon';
-      if (selRes) setPortraitIcon(icon, RES_CARD[selRes.t].icon, RES_CARD[selRes.t].emoji);   // (a picked resource: its own tile)
+      if (selRes && selRes.relic) setPortraitIcon(icon, RELIC_ICONS[relicKindOf(selRes.relic)], '🏺');
+      else if (selRes) setPortraitIcon(icon, RES_CARD[selRes.t].icon, RES_CARD[selRes.t].emoji);   // (a picked resource: its own tile)
       else setPortraitIcon(icon, 'age-' + AGES[crestIdx].key, '🏛️');
       // No tooltip: the expanded card (desktop) shows the age name beside the
       // crest; narrow widths keep the crest alone.
@@ -2102,6 +2131,53 @@ window.selectIdleVillager = function() {
   showMsg('Selected idle villager');
   updateUI();
 };
+
+// ---- Groups (AoE2's control groups) ----
+// number → the ids in it; one is in a single group at most. Viewer-only. Made with Ctrl+number or the Group button,
+// called by the number or its row in the Groups list (#group-bar); called again at once, the camera goes there.
+const armyGroups = new Map();
+let _groupCall = { n: 0, at: 0 }, _groupSig = '';
+function groupUnits(n){ return (armyGroups.get(n) || []).map(id => entitiesById.get(id)).filter(u => u && u.hp > 0 && u.team === myTeam); }
+function groupOf(u){ for (const [n, L] of armyGroups) if (L.includes(u.id)) return n; return 0; }
+function groupOfSelection(){ const n = selected.length ? groupOf(selected[0]) : 0; return n && selected.every(u => groupOf(u) === n) && groupUnits(n).filter(u => !u.garrisonedIn).length === selected.length ? n : 0; }
+function makeGroup(n){
+  const ids = selected.map(u => u.id), on = new Set(ids);
+  for (const [k, L] of armyGroups) { const rest = L.filter(id => !on.has(id)); if (rest.length) armyGroups.set(k, rest); else armyGroups.delete(k); }
+  armyGroups.set(n, ids); if (window.playSound) playSound('click'); showMsg(`Group ${n}: ${ids.length}`); updateUI();
+}
+function nextGroup(){ let k = 1; while (k < 9 && groupUnits(k).length) k++; return k; }
+function groupButton(){   // the selection becomes the first free group, or, one already, is let go
+  const n = groupOfSelection(); if (n) { armyGroups.delete(n); showMsg(`Group ${n} disbanded`); updateUI(); return; }
+  makeGroup(nextGroup());
+}
+function callGroup(n, add = false){
+  if (gameOver || !gameStarted) return;
+  const U = groupUnits(n).filter(u => !u.garrisonedIn); if (!U.length) { showMsg(groupUnits(n).length ? `Group ${n} is inside` : `Group ${n} is empty`); return; }
+  const now = performance.now(), again = _groupCall.n === n && now - _groupCall.at < 450 || groupOfSelection() === n; _groupCall = { n, at: now };
+  selected = add ? [...selected.filter(s => s.type === 'unit' && s.team === myTeam && !U.includes(s)), ...U] : U; window.settingRally = window.settingGuard = false; placing = null; if (again && !add) centerCameraOnSelection(); else if (window.playSound) playSound('click');
+  updateUI();
+}
+const relicTitle = k => RELIC_NAMES[k].replace(/^an? /, '').replace(/^./, c => c.toUpperCase());
+// One relic's picture, its name and pay in its tip
+const relicIcon = r => `<span class="res-mini-icon ${ico(RELIC_ICONS[relicKindOf(r)])}" title="${relicTitle(relicKindOf(r))}: ${relicGoldPerMinute(r)} gold a minute"></span>`;
+// The button beside the bell, with how many groups there are, and the list it opens: a row a group, who is in it
+let _groupsOpen = false;
+function toggleGroups(on = !_groupsOpen){ _groupsOpen = on; if (on && window.__formPopupOpen) { window.__formPopupOpen = false; updateUI(); } refreshGroupBar(); }
+document.addEventListener('pointerdown', e => { if (_groupsOpen && !e.target.closest('#group-bar, #group-btn')) toggleGroups(false); }, true);
+function refreshGroupBar(){
+  const bar = byId('group-bar'), btn = byId('group-btn'); if (!bar || !btn) return;
+  const G = []; if (!gameOver && !(typeof replay !== 'undefined' && replay)) for (const n of [...armyGroups.keys()].sort((a, b) => a - b)) {
+    const U = groupUnits(n), by = new Map(); if (!U.length) { armyGroups.delete(n); continue; }
+    for (const u of U) { const k = u.utype || u.btype; if (by.has(k)) by.get(k).n++; else by.set(k, { u, n: 1 }); }
+    G.push({ n, kinds: [...by.values()].sort((a, b) => b.n - a.n || a.u.id - b.u.id).map(({ u, n }) => `<span class="sprite-icon ${ico(iconKey(u.utype || u.btype), u)}"></span><i>${n}</i>`).join('') }); }
+  if (!G.length) _groupsOpen = false;
+  const on = G.length ? groupOfSelection() : 0, sig = JSON.stringify(G) + on + _groupsOpen + teamColor(myTeam);
+  if (sig === _groupSig) return; _groupSig = sig;
+  show(btn, G.length > 0, 'flex'); btn.classList.toggle('open', _groupsOpen); btn.innerHTML = `<span class="btn-emoji sprite-icon ${ico('group', { team: myTeam, n: 0 })}"></span><div class="idle-badge">${G.length}</div>`;
+  show(bar, _groupsOpen, 'flex'); bar.textContent = '';
+  for (const g of G) { const b = document.createElement('button'); b.type = 'button'; b.className = 'group-tile' + (on === g.n ? ' on' : ''); b.innerHTML = `<b>${g.n}</b>${g.kinds}`;
+    b.onclick = () => { callGroup(g.n); toggleGroups(false); }; bar.appendChild(b); }
+}
 
 // ',' hotkey — AoE2's idle-military cycle, the army-side twin of
 // selectIdleVillager above. "Idle" = no target, no task, standing still.

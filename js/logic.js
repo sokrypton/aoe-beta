@@ -41,7 +41,7 @@ function canPlace(type,x,y,team=0,ignoreAge=false,rejectUnits=false){
     // sim state computed identically on every peer — js/core.js). Applies
     // to EVERY team, AI included (information parity — the AI's wall ring
     // waits for its scout's base-survey lap, js/ai.js planAIWalls).
-    if(tileHiddenForTeam(team, ny*MAP+nx))return false;
+    if(tileHiddenForTeam(team, ny*MAP+nx)||relicAt(nx,ny))return false;
     let t=map[ny][nx];
     // (a Dock stands on open sea — no school under it; everything else on open land)
     if(b.onWater?t.t!==TERRAIN.WATER:(isSeaTile(t)||t.t===TERRAIN.FOREST||t.t===TERRAIN.GOLD||t.t===TERRAIN.STONE||t.t===TERRAIN.BERRIES))return false;
@@ -327,7 +327,7 @@ const RETRY = Object.freeze({
   CHASE_BLOCKED:'chaseBlocked', HARVEST_WAIT:'harvestWait',
   FLEE_RAID:'fleeRaid', FLEE_BEAR:'fleeBear', GUARD_RETURN:'guardret',
   DROP_WAIT:'dropWait', DROP_TUCK:'dropTuck', DROP_THROW:'dropThrow', GARRISON:'garrison', FOLLOW:'follow',
-  MOVE:'move', BUILD:'build', REAIM:'reaim', REACT:'react', HEAL:'heal', CONVERT:'convert',
+  MOVE:'move', BUILD:'build', REAIM:'reaim', REACT:'react', HEAL:'heal', CONVERT:'convert', RELIC:'relic',
 });
 
 // An AI unit acts on being hit only once it has been under attack for its reaction time (aiReactTicks: real seconds,
@@ -727,7 +727,7 @@ function unitMoveSpeed(e){
       // unit at group pace for the rest of its walk.
       if(!t||distToTarget(e,t)<10){e.groupSpeed=undefined;return sp;}
     }
-    if(!e.target&&e.path.length===0&&!(e.order&&e.order.kind==='move')){e.groupSpeed=undefined;return sp;} // arrived
+    if(!e.target&&e.path.length===0&&!(e.order&&(e.order.kind==='move'||marching(e)))){e.groupSpeed=undefined;return sp;} // arrived
     return e.groupSpeed;
   }
   return sp;
@@ -844,7 +844,7 @@ function aiSparesVillager(unit, foe){
 // own pace drew an army across the map.
 const CHASE_FAR = 16;
 function ownFight(e, foe){
-  if(isHumanTeam(e.team)&&isSoldierUnit(e)&&!e.order){
+  if(isHumanTeam(e.team)&&(isSoldierUnit(e)&&!e.order||marching(e))){
     if(!e.stray&&!e.target)e.stray={x:Math.round(e.x),y:Math.round(e.y)};
   }
   e.target=foe.id;
@@ -1835,6 +1835,7 @@ function tryBuildElsewhere(e, blockedId){
 // path-or-order move tests; folding them in would change behavior.
 // Marching on a player's order: its leader, or in a column behind one still on his way. AoE2: such a one walks, he picks no
 // fight — a column's rear stopped to hack at houses, came in one by one, and plugged the way out for its own leader.
+function marching(e){ return !!e.order&&MARCH_ORDER_KINDS.has(e.order.kind); }   // (an attack move, a patrol: it fights on its way)
 function onMarch(e){
   const o=e.order; if(!o)return false;
   if(o.kind==='move')return true;
@@ -1860,7 +1861,7 @@ function shouldRetaliate(target, attacker){
   let hasActiveMoveOrder = target.type==='unit' && (target.task==='garrison' || (
     target.utype==='villager'
       ? (target.order&&target.order.kind==='move')
-      : ((target.path.length>0&&!(target.stray&&!target.target)) || onMarch(target))));   // (walking back from a fight of its own is no order)
+      : ((target.path.length>0&&!(target.stray&&!target.target)&&!marching(target)) || onMarch(target))));   // (walking back from a fight of its own is no order)
   // AoE2: villagers fight back against melee attackers — INCLUDING bears:
   // gatherers mob-retaliate as a group (a flee reflex instead let bears
   // outrun and pick off runners one at a time). They don't chase ranged
@@ -1932,6 +1933,7 @@ function blowDamage(attacker, target){
     ? (UNITS[target.utype].armor || {m:0,p:0})
     : (BLDGS[target.btype].armor || {m:0,p:0});
   let ageArm = (target.type === 'unit' && MILITARY.has(target.utype)) ? upgradeArmorBonus(target.team) : 0;
+  if (target.utype === 'villager' && hasUpgrade(target.team, 'loom')) ageArm = blowPierces(attacker) ? 2 : 1;
   return Math.max(1, dmg - ((blowPierces(attacker) ? armor.p : armor.m) + ageArm));
 }
 // Ticks for `unit`, alone, to bring `target` down: its blows on that armour, at its rate.
@@ -2096,7 +2098,7 @@ function damageEntity(attacker, target){
       if(!isSoldierUnit(en))return;
       if(en.target||en.task||!stanceOf(en).acquires)return;
       if(isRetreatingUnit(en))return; // tactical retreat (js/ai.js) — keeps running
-      if(en.path.length>0||(en.order&&en.order.kind==='move'))return; // obeying a move order
+      if((en.path.length>0&&!marching(en))||(en.order&&en.order.kind==='move'))return; // obeying a move order
       if(distToTarget(en,target)>8)return;
       // Same fog gate the acquire scan enforces — ONE rule for humans and
       // AI (information parity): don't lock a defender onto an attacker
@@ -2565,7 +2567,7 @@ function enterGarrison(e,b){
   // that aren't a drop-off for the carried type (towers) don't; the villager
   // keeps the load while sheltered and drops it off after the all-clear.
   if(e.carrying>0&&e.carryType&&b.type==='building'&&dropAccepts(b,e.carryType)){
-    resourceStore(e.team)[e.carryType]+=e.carrying;
+    resourceStore(e.team)[e.carryType]+=e.carrying; recordGain(e.team,e.carryType,e.carrying);
     e.carrying=0;
   }
   e.garrisonedIn=b.id; e.stray=undefined;
@@ -2790,7 +2792,7 @@ function updateTradeCart(e){
       pathToContact(e,home);   // cheapest-to-walk Market edge, not the straight-line-nearest
     } else {
       // Paid for the route it ends on: a load picked up for a far Market isn't cashed at a nearer one.
-      resourceStore(e.team).gold += Math.min(e.carrying, tradeGold(home,dest));
+      resourceStore(e.team).gold += Math.min(e.carrying, tradeGold(home,dest)); recordGain(e.team, 'gold', Math.min(e.carrying, tradeGold(home,dest)));
       e.carrying=0; e.carryType=null;
       e.tradePhase='toDest';
       pathToContact(e,dest);
@@ -2880,6 +2882,114 @@ function updateAutoScoutTick(e){
 
 // ---- IDLE MILITARY (auto-attack acquire + guard return + anchor drift) ----
 // Runs only when the unit reached the end of its tick with nothing else to do.
+// A unit looks about it, as far as its stance does, and takes up the nearest foe it can get at — none, and a player's:
+// an enemy building. (A ram on an attack move: buildings alone.) Sets e.target, or leaves it.
+function acquireFoe(e){
+  let stanceScan = stanceOf(e).scan;
+  let scanRange = stanceScan === 'range' ? (e.range > 0 ? e.range : 1.5) : stanceScan;
+  let reachAtk=(e.range>0?e.range:1.6);
+  // A guarding unit's aggro is scoped to what it PROTECTS, not to
+  // itself: it only engages enemies inside its leash zone (GUARD_LEASH)
+  // of the post/building — same zone + radius as the leash above — so
+  // it never chases a foe that isn't threatening the guarded thing.
+  // Matches AoE2 Guard, vs. plain defensive stance which aggros on
+  // anything near the unit. An explicit attack REPLACES any guard order
+  // (last order wins).
+  let guardZone = guardOrderOf(e) ? guardZoneOf(e) : null;
+  let closest=!isSoldierUnit(e)?null:closestUnitNear(e,scanRange+0.1,en=>{
+    if(sameSide(en.team,e.team))return false;
+    if(isLairBeast(en)&&!(en.rideLeft!==undefined&&e.range>1))return false; // never picked a fight with on its own: only an explicit order attacks the dragon — but an enemy's, ridden, is shot at
+    if(aiSparesVillager(e,en))return false;
+    if(guardZone && guardZoneDist(guardZone, en.x, en.y) > GUARD_LEASH)return false; // outside the guard zone → not our fight
+    // Skip a foe we recently proved unreachable — UNLESS we can hit it
+    // RIGHT NOW without moving (canStrikeInPlace: firing range for
+    // ranged, strike-adjacent with a clear corner for melee). A foe
+    // that's merely CLOSE but not strikable is the wedge itself —
+    // re-grabbing it just thrashes give-up→re-acquire in place. Keep
+    // skipping until the flag expires and the crowd may have changed.
+    if(foundUnreachable(e,en.id) && !canStrikeInPlace(e,en))return false;
+    let ey=Math.round(en.y),ex=Math.round(en.x);
+    if(ey<0||ey>=MAP||ex<0||ex>=MAP)return false;
+    // Fog gate, symmetric per team via the sim's deterministic
+    // visibility (entityVisibleToTeam, js/core.js) — never the
+    // viewer-local fog grid, which differs between lockstep peers.
+    // ONE rule for humans and AI (information parity); gaia (bears)
+    // has no vision grid and keeps its own aggro rules.
+    if(e.team!==GAIA_TEAM && !entityVisibleToTeam(en, e.team))return false;
+    return true;
+  }, foeTeamMask(e.team));
+  if(closest) {
+    if(e.range>0 ? dist(e,closest)<=reachAtk+0.5 : canStrikeInPlace(e,closest)){
+      // Already in attack range → engage directly; no pathing needed (also
+      // skips the findPath below, the auto-acquire hotspot at a wall standoff).
+      // Melee must be able to STRIKE from here: 2 tiles across a wall is not "in range".
+      ownFight(e, closest);
+    } else {
+      // Only lock on if we can actually GET there — an idle unit grabbing a foe it can't reach (a raider outside
+      // our sealed wall ring) re-acquires every few ticks and freezes chasing an impossible target. Regions, units
+      // ignored: a crowd round the foe clears (combatApproach queues us in), a wall doesn't. RANGED needs a firing
+      // tile, not its tile (inside our own walls only the first is ever true); MELEE a tile strike-ADJACENT to it.
+      let ok=e.range>0 ? regionReachesWithin(e,closest.x,closest.y,reachAtk+0.5)
+                       : regionReaches(e.x,e.y,closest.x,closest.y,e.id,1);
+      if(ok) ownFight(e, closest);
+      else stampUnreachable(e, closest.id, UNREACH_UNIT_TICKS);   // (remembered a while: no re-check every acquire)
+    }
+  } else if (isHumanTeam(e.team)) {
+    // No enemy unit in range: engage enemy BUILDINGS (AoE2 aggressive
+    // behavior — soldiers parked in an enemy town shouldn't soak
+    // tower/TC fire without answering). Arrow-firing structures take
+    // priority; walls/gates are excluded so armies don't spontaneously
+    // whittle fortifications they're merely standing near. Same
+    // visibility gate as units; ties broken by lowest id
+    // (deterministic). The AI keeps its own attack planning.
+    let bestB = null, bestD = Infinity, bestPri = -1;
+    const blds = tickBuildings();
+    for (let bi = 0; bi < blds.length; bi++) {
+      let b = blds[bi];
+      if (sameSide(b.team, e.team) || b.team === GAIA_TEAM || b.hp <= 0 || isIndestructible(b)) continue;
+      if (isWallBtype(b.btype) || isGateBtype(b.btype)) continue;
+      if (guardZone && guardZoneDist(guardZone, b.x + b.w/2, b.y + b.h/2) > GUARD_LEASH) continue; // outside the guard zone
+      if (foundUnreachable(e, b.id)) continue;   // (found unreachable lately: don't let it hide a reachable one)
+      let d = distToTarget(e, b);
+      if (d > scanRange + 0.1) continue;
+      if (!entityVisibleToTeam(b, e.team)) continue;
+      let pri = firesArrows(b.btype) ? 1 : 0;
+      if (pri > bestPri || (pri === bestPri && (d < bestD || (d === bestD && bestB && b.id < bestB.id)))) {
+        bestPri = pri; bestD = d; bestB = b;
+      }
+    }
+    if (bestB) {
+      // Only commit if we can actually reach it. A human unit never
+      // auto-gives-up (combatApproach's drop is AI-only), so locking onto a
+      // building behind a wall makes it wall-hump forever. Require a path
+      // that lands adjacent to the building's footprint.
+      if(e.range>0){
+        // Ranged: a reachable tile within firing range of the FOOTPRINT is
+        // the commit test (same geometry as the ordered approach) — walking
+        // adjacent to the building isn't required to shoot it.
+        if(inWeaponRange(e,bestB) || regionReachesWithin(e,0,0,e.range+0.5,bestB)) ownFight(e, bestB);
+      } else {
+        if(canReachBuilding(e,bestB)) ownFight(e, bestB); // a path onto its CONTACT ring, not merely "near"
+      }
+      // Unreachable: remembered a while (a failed A* every acquire tick, forever, for a parked army behind a wall)
+      if(e.target!==bestB.id) stampUnreachable(e, bestB.id, T30(300));
+    }
+  }
+}
+// On an attack move or a patrol: it walks on till it meets a foe (acquireFoe), fights, and takes up its way again. Done
+// where it was sent, or as near as it can get; a patrol turns round there.
+function updateMarch(e){
+  const o=e.order; if(!o||!MARCH_ORDER_KINDS.has(o.kind)||e.target||e.task)return;
+  e.stray=undefined; e.defendX=e.x; e.defendY=e.y;
+  if(stanceOf(e).acquires&&e.atk>0&&(tick+e.id)%ACQUIRE_STAGGER===0){ acquireFoe(e); if(e.target){ clearUnitPath(e); return; } }
+  if(e.path.length||!retryReady(e,RETRY.MOVE))return;
+  let there=Math.round(e.x)===o.x&&Math.round(e.y)===o.y;
+  if(!there){ retryStamp(e,RETRY.MOVE,T30(10)); pathUnitToGoal(e,o.x,o.y); there=!e.path.length; }
+  if(!there)return;
+  if(o.kind==='attackmove'){ issueOrder(e,null); return; }
+  retryStamp(e,RETRY.MOVE,T30(60)); issueOrder(e,{kind:'patrol',x:o.gx,y:o.gy,gx:o.x,gy:o.y}); pathUnitToGoal(e,o.gx,o.gy);
+}
+
 function updateIdleMilitary(e){
   // Auto-attack: idle military engage nearby enemies. Bears are excluded
   // (own leashed aggro logic, not this never-give-up chase). Rams never
@@ -2937,96 +3047,7 @@ function updateIdleMilitary(e){
     // Nothing unarmed takes a target of its own (a ferry: it sailed into whoever came near — its archers shoot from it
     // where it lies, boatArcherFire).
     if (stanceOf(e).acquires && e.atk > 0 && !onMarch(e) && !isRetreatingUnit(e) && (tick + e.id) % ACQUIRE_STAGGER === 0 && !(e.utype==='scout'&&aiDrives(e))) {
-      let stanceScan = stanceOf(e).scan;
-      let scanRange = stanceScan === 'range' ? (e.range > 0 ? e.range : 1.5) : stanceScan;
-      let reachAtk=(e.range>0?e.range:1.6);
-      // A guarding unit's aggro is scoped to what it PROTECTS, not to
-      // itself: it only engages enemies inside its leash zone (GUARD_LEASH)
-      // of the post/building — same zone + radius as the leash above — so
-      // it never chases a foe that isn't threatening the guarded thing.
-      // Matches AoE2 Guard, vs. plain defensive stance which aggros on
-      // anything near the unit. An explicit attack REPLACES any guard order
-      // (last order wins).
-      let guardZone = guardOrderOf(e) ? guardZoneOf(e) : null;
-      let closest=closestUnitNear(e,scanRange+0.1,en=>{
-        if(sameSide(en.team,e.team))return false;
-        if(isLairBeast(en)&&!(en.rideLeft!==undefined&&e.range>1))return false; // never picked a fight with on its own: only an explicit order attacks the dragon — but an enemy's, ridden, is shot at
-        if(aiSparesVillager(e,en))return false;
-        if(guardZone && guardZoneDist(guardZone, en.x, en.y) > GUARD_LEASH)return false; // outside the guard zone → not our fight
-        // Skip a foe we recently proved unreachable — UNLESS we can hit it
-        // RIGHT NOW without moving (canStrikeInPlace: firing range for
-        // ranged, strike-adjacent with a clear corner for melee). A foe
-        // that's merely CLOSE but not strikable is the wedge itself —
-        // re-grabbing it just thrashes give-up→re-acquire in place. Keep
-        // skipping until the flag expires and the crowd may have changed.
-        if(foundUnreachable(e,en.id) && !canStrikeInPlace(e,en))return false;
-        let ey=Math.round(en.y),ex=Math.round(en.x);
-        if(ey<0||ey>=MAP||ex<0||ex>=MAP)return false;
-        // Fog gate, symmetric per team via the sim's deterministic
-        // visibility (entityVisibleToTeam, js/core.js) — never the
-        // viewer-local fog grid, which differs between lockstep peers.
-        // ONE rule for humans and AI (information parity); gaia (bears)
-        // has no vision grid and keeps its own aggro rules.
-        if(e.team!==GAIA_TEAM && !entityVisibleToTeam(en, e.team))return false;
-        return true;
-      }, foeTeamMask(e.team));
-      if(closest) {
-        if(e.range>0 ? dist(e,closest)<=reachAtk+0.5 : canStrikeInPlace(e,closest)){
-          // Already in attack range → engage directly; no pathing needed (also
-          // skips the findPath below, the auto-acquire hotspot at a wall standoff).
-          // Melee must be able to STRIKE from here: 2 tiles across a wall is not "in range".
-          ownFight(e, closest);
-        } else {
-          // Only lock on if we can actually GET there — an idle unit grabbing a foe it can't reach (a raider outside
-          // our sealed wall ring) re-acquires every few ticks and freezes chasing an impossible target. Regions, units
-          // ignored: a crowd round the foe clears (combatApproach queues us in), a wall doesn't. RANGED needs a firing
-          // tile, not its tile (inside our own walls only the first is ever true); MELEE a tile strike-ADJACENT to it.
-          let ok=e.range>0 ? regionReachesWithin(e,closest.x,closest.y,reachAtk+0.5)
-                           : regionReaches(e.x,e.y,closest.x,closest.y,e.id,1);
-          if(ok) ownFight(e, closest);
-          else stampUnreachable(e, closest.id, UNREACH_UNIT_TICKS);   // (remembered a while: no re-check every acquire)
-        }
-      } else if (isHumanTeam(e.team)) {
-        // No enemy unit in range: engage enemy BUILDINGS (AoE2 aggressive
-        // behavior — soldiers parked in an enemy town shouldn't soak
-        // tower/TC fire without answering). Arrow-firing structures take
-        // priority; walls/gates are excluded so armies don't spontaneously
-        // whittle fortifications they're merely standing near. Same
-        // visibility gate as units; ties broken by lowest id
-        // (deterministic). The AI keeps its own attack planning.
-        let bestB = null, bestD = Infinity, bestPri = -1;
-        const blds = tickBuildings();
-        for (let bi = 0; bi < blds.length; bi++) {
-          let b = blds[bi];
-          if (sameSide(b.team, e.team) || b.team === GAIA_TEAM || b.hp <= 0 || isIndestructible(b)) continue;
-          if (isWallBtype(b.btype) || isGateBtype(b.btype)) continue;
-          if (guardZone && guardZoneDist(guardZone, b.x + b.w/2, b.y + b.h/2) > GUARD_LEASH) continue; // outside the guard zone
-          if (foundUnreachable(e, b.id)) continue;   // (found unreachable lately: don't let it hide a reachable one)
-          let d = distToTarget(e, b);
-          if (d > scanRange + 0.1) continue;
-          if (!entityVisibleToTeam(b, e.team)) continue;
-          let pri = firesArrows(b.btype) ? 1 : 0;
-          if (pri > bestPri || (pri === bestPri && (d < bestD || (d === bestD && bestB && b.id < bestB.id)))) {
-            bestPri = pri; bestD = d; bestB = b;
-          }
-        }
-        if (bestB) {
-          // Only commit if we can actually reach it. A human unit never
-          // auto-gives-up (combatApproach's drop is AI-only), so locking onto a
-          // building behind a wall makes it wall-hump forever. Require a path
-          // that lands adjacent to the building's footprint.
-          if(e.range>0){
-            // Ranged: a reachable tile within firing range of the FOOTPRINT is
-            // the commit test (same geometry as the ordered approach) — walking
-            // adjacent to the building isn't required to shoot it.
-            if(inWeaponRange(e,bestB) || regionReachesWithin(e,0,0,e.range+0.5,bestB)) ownFight(e, bestB);
-          } else {
-            if(canReachBuilding(e,bestB)) ownFight(e, bestB); // a path onto its CONTACT ring, not merely "near"
-          }
-          // Unreachable: remembered a while (a failed A* every acquire tick, forever, for a parked army behind a wall)
-          if(e.target!==bestB.id) stampUnreachable(e, bestB.id, T30(300));
-        }
-      }
+      acquireFoe(e);
       // (the way back barred: it stays)
       if(e.stray && !e.target && !stanceOf(e).leashed)e.stray=undefined;
       else if(e.stray && !e.target){
@@ -3150,7 +3171,7 @@ function updateVillagerDropoff(e){
     if(!th||tick>th.next+DROP_THROW_TICKS){ retryStamp(e,RETRY.DROP_THROW,DROP_THROW_TICKS); return; }
     if(tick<th.next) return;
     retryClear(e,RETRY.DROP_THROW);
-    resourceStore(e.team)[e.carryType]+=e.carrying;
+    resourceStore(e.team)[e.carryType]+=e.carrying; recordGain(e.team,e.carryType,e.carrying);
     e.carrying=0; drop.lastDropTick=tick;   // (for the renderers: a camp is set to work by it, campWork)
     avoidClear(e,'drops');
     if(e.prevTask){e.task=e.prevTask;e.prevTask=null;}
@@ -3788,7 +3809,7 @@ function updateFollowOrder(e){
     // which clears itself on arrival. A standing follow here meant moving
     // the ex-leader alone later dragged every former follower along
     // (deliberate click-to-follow orders have no gx and persist).
-    if(e.order.gx!=null && !f.target && !(f.path&&f.path.length) && !(f.order&&f.order.kind==='move')){
+    if(e.order.gx!=null && !f.target && !(f.path&&f.path.length) && !(f.order&&(f.order.kind==='move'||marching(f)))){
       issueMoveOrder(e,sx,sy);
       return;
     }
@@ -3871,6 +3892,7 @@ function onConvertBegun(w,t){
 // done, the order ends — else the nearest wounded in reach. One with no order goes to a wounded one in sight.
 function updateWizard(e){
   if(e.recharge>0)e.recharge--;
+  if(e.order&&(e.order.kind==='relic'||e.order.kind==='enshrine')){ e.castT=0; e.healId=null; wizardRelic(e); return; }
   if(e.order&&e.order.kind==='convert'){ wizardConvert(e); return; }
   e.castT=0;
   const o=e.order&&e.order.kind==='heal'?e.order:null;
@@ -4041,6 +4063,8 @@ function updateUnit(e){
   updateFollowOrder(e);
 
   resumeMultiLegMove(e);
+
+  updateMarch(e);
 
   adjustTargetApproach(e);
 
@@ -4228,6 +4252,7 @@ function deleteOwnedEntity(en){
 }
 
 function handleDeath(e,killerTeam){
+  recordDeath(e,killerTeam);   // (js/summary.js)
   // Guard-order conversion sweep (same pattern as the shepherd retarget
   // below): an ESCORTEE dying freezes each escort into a ground post at the
   // spot it fell — "guard this thing" degrades to "guard where it fell",

@@ -103,7 +103,7 @@ canvas {
   display: flex;
   gap: 6px;
 }
-#home-btn, #map-btn, #idle-btn, #bell-btn, #eye-btn, #chat-btn, #menu-btn {
+#home-btn, #map-btn, #idle-btn, #group-btn, #bell-btn, #eye-btn, #chat-btn, #menu-btn {
   background: linear-gradient(180deg, #5c3d24 0%, #301f10 100%);
   border: 1px solid #bfa054;
   border-radius: 4px;
@@ -117,7 +117,7 @@ canvas {
   transition: all 0.15s;
   position: relative;
 }
-#home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #bell-btn .btn-emoji, #eye-btn .btn-emoji, #chat-btn .btn-emoji, #menu-btn .btn-emoji{
+#home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #group-btn .btn-emoji, #bell-btn .btn-emoji, #eye-btn .btn-emoji, #chat-btn .btn-emoji, #menu-btn .btn-emoji{
   font-size: 22px;
   line-height: 1;
 }
@@ -139,6 +139,7 @@ canvas {
 #home-btn:hover, #home-btn:active,
 #map-btn:hover, #map-btn:active,
 #idle-btn:hover, #idle-btn:active,
+#group-btn:hover, #group-btn:active,
 #menu-btn:hover, #menu-btn:active {
   background: linear-gradient(180deg, #7c5837 0%, #442d18 100%);
   border-color: #ffebad;
@@ -1122,22 +1123,15 @@ canvas {
 #game-over-line {
   font: italic 16px Georgia, serif; color: #ffebad; text-shadow: 1px 1px 3px rgba(0,0,0,0.8);
 }
-/* Standalone game-over "See Map" button, centered just below the
+/* The end screen's buttons (See Map, Match Summary), centered just below the
    VICTORY/DEFEAT band (the band spans the vertical middle). */
-#see-map-btn {
-  position: fixed;
-  left: 50%;
-  top: calc(50% + 74px);
-  transform: translateX(-50%);
+#end-btns {
+  position: fixed; left: 0; right: 0; top: calc(50% + 74px);
   z-index: 95; /* above the end screen (8), below the menu (#tutorial 100): the open menu covers it */
-  width: auto;
-  min-width: 160px;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; pointer-events: none;
 }
-/* Preserve the centering transform on hover/press so the button doesn't jump
-   (the base :active swaps in translateY, dropping the horizontal centering). */
-#see-map-btn:hover, #see-map-btn:active {
-  transform: translateX(-50%);
-}
+#end-btns.low { top: 84px; }   /* (See Map: off the middle of it) */
+#end-btns button { width: auto; min-width: 160px; pointer-events: auto; }
 /* ---- HOW TO PLAY overlay ---- */
 #help-overlay {
   position: fixed;
@@ -1359,8 +1353,8 @@ canvas {
     text-align: left;
   }
   #pop{font-size:13px;padding:3px 5px;height:30px}
-  #home-btn, #map-btn, #idle-btn, #bell-btn, #eye-btn, #chat-btn {height:32px;width:32px}
-  #home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #bell-btn .btn-emoji{font-size:24px}
+  #home-btn, #map-btn, #idle-btn, #group-btn, #bell-btn, #eye-btn, #chat-btn {height:32px;width:32px}
+  #home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #group-btn .btn-emoji, #bell-btn .btn-emoji{font-size:24px}
   #bell-btn .btn-emoji{
     font-size: 24px;
     transform: scale(1.1);
@@ -1379,8 +1373,8 @@ canvas {
   #sel-portrait{width:50px;height:50px;font-size:24px}
   #sel-details{font-size:10px}
   .act-btn{min-width:70px;height:70px;font-size:13px}
-  #home-btn, #map-btn, #idle-btn, #bell-btn, #eye-btn, #chat-btn {height:30px;width:30px}
-  #home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #bell-btn .btn-emoji{font-size:22px}
+  #home-btn, #map-btn, #idle-btn, #group-btn, #bell-btn, #eye-btn, #chat-btn {height:30px;width:30px}
+  #home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #group-btn .btn-emoji, #bell-btn .btn-emoji{font-size:22px}
   #bell-btn .btn-emoji{
     font-size: 22px;
     transform: scale(1.1);
@@ -1398,7 +1392,7 @@ canvas {
   #sel-portrait{width:44px;height:44px;font-size:20px}
   #sel-details{font-size:9px}
   .act-btn{min-width:64px;height:64px;font-size:12px}
-  #home-btn, #map-btn, #idle-btn, #bell-btn, #eye-btn, #chat-btn {height:30px;width:30px;font-size:14px}
+  #home-btn, #map-btn, #idle-btn, #group-btn, #bell-btn, #eye-btn, #chat-btn {height:30px;width:30px;font-size:14px}
   #pop{font-size:12px;padding:3px 4px;height:27px}
   #pop-wrap{bottom:94px}
 }
@@ -1696,6 +1690,8 @@ canvas {
   background-repeat: no-repeat;
   background-size:100% 100%;
 }
+.relic-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.relic-row .res-mini-icon { width: 22px; height: 22px; }
 #tooltip .tip-cost-icon {
   display: inline-block;
   width: 14px;
@@ -1925,7 +1921,7 @@ canvas {
   background: linear-gradient(180deg, #57544a 0%, #2b2924 100%);
   border-color: #8f8560;
 }
-#home-btn, #map-btn, #idle-btn, #bell-btn, #eye-btn, #chat-btn, #menu-btn, #fs-btn, #view-btn{
+#home-btn, #map-btn, #idle-btn, #group-btn, #bell-btn, #eye-btn, #chat-btn, #menu-btn, #fs-btn, #view-btn{
   border-radius: 2px;
   border-color: #8f8560;
   background: linear-gradient(180deg, #504e46 0%, #24231f 100%);
@@ -1936,6 +1932,7 @@ canvas {
 #home-btn:hover, #home-btn:active,
 #map-btn:hover, #map-btn:active,
 #idle-btn:hover, #idle-btn:active,
+#group-btn:hover, #group-btn:active,
 #menu-btn:hover, #menu-btn:active,
 #fs-btn:hover, #view-btn:hover{
   background: linear-gradient(180deg, #726d5c 0%, #3c392f 100%);
@@ -2156,6 +2153,8 @@ canvas {
   width: 52px;
   height: 52px;
 }
+/* the name of a row of army commands, in the last column */
+#actions .cmd-row{ grid-column: 5; align-self: center; font: bold 9px Georgia, serif; color: #e8d39a; letter-spacing: 0; white-space: nowrap; }
 /* Research techs are plain AoE2-style COMMAND BUTTONS in the grid — NO scroll, no
    parchment. They look and behave exactly like the train buttons: icon only, the
    standard .act-btn frame + hover, cost shown in the tooltip (`.cost` is hidden on
@@ -2740,3 +2739,41 @@ canvas {
 .map-card input:focus-visible + .map-card-in { outline: 2px solid #c9a743; outline-offset: 1px; }
 .map-card-in { background: rgba(0, 0, 0, .35); box-shadow: inset 0 0 0 1px rgba(143, 133, 96, .4); color: #cfc39a; }
 .map-card input:checked + .map-card-in { background: linear-gradient(180deg, #8a7434, #4f421d); box-shadow: inset 0 0 0 1px #c9a743; color: #ffe9a8; }
+
+/* The army's groups (js/ui.js, refreshGroupBar): the list the Groups button opens, above the shortcuts (#pop-wrap) */
+#group-bar { position: absolute; right: 0; bottom: calc(100% + 8px); flex-direction: column; gap: 5px; width: max-content; max-width: calc(100vw - 16px); max-height: 60vh; overflow-y: auto; padding: 7px; border: 2px solid #bfa054; border-radius: 8px; background: linear-gradient(180deg, #3d2310, #1f0f04); box-shadow: 0 6px 22px rgba(0,0,0,.65); }
+.group-tile { display: flex; flex: none; align-items: center; gap: 2px; min-width: 130px; height: 42px; padding: 0 12px 0 0; cursor: pointer; border: 1px solid #6b4a26; border-radius: 5px; background: rgba(0,0,0,.28); color: #fff3cf; font: bold 13px/1 Inter, system-ui, sans-serif; }
+.group-tile.on { border-color: #ffe27a; background: rgba(185,138,58,.35); }
+.group-tile b { width: 30px; font: bold 18px/1 'Cinzel', Georgia, serif; color: #ffd700; text-align: center; }
+.group-tile .sprite-icon { width: 34px; height: 34px; }
+.group-tile i { font-style: normal; margin: 0 7px 0 1px; }
+#group-btn.open { border-color: #ffe27a; box-shadow: 0 0 6px #ffd84a; }
+
+/* ---- Match Summary (js/summary.js) ---- */
+#summary { position: fixed; inset: 0; z-index: 160; display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(0,0,0,0.6); }
+#sum-box { position: relative; box-sizing: border-box; width: 700px; max-width: 100%; max-height: 92vh; overflow: auto; padding: 16px 20px 14px; background: linear-gradient(180deg, #3d2812 0%, #241505 100%); border: 2px solid #bfa054; border-radius: 8px; box-shadow: 0 8px 40px rgba(0,0,0,0.8); color: #e8dcb8; font: 14px/1.4 Inter, system-ui, sans-serif; }
+#sum-box h2 { margin: 0; font: bold 20px 'Cinzel', serif; color: #ffd700; text-align: center; }
+#sum-time { text-align: center; opacity: 0.75; font-size: 12px; margin-bottom: 10px; }
+#sum-close { position: absolute; top: 8px; right: 8px; width: 36px; height: 36px; background: none; border: 0; color: #e8dcb8; font-size: 18px; cursor: pointer; }
+#sum-tabs, #sum-lines { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 10px; }
+.sum-tab { font: 600 13px Inter, system-ui, sans-serif; color: #e8dcb8; background: #2a1a0a; border: 1px solid #8b6c43; border-radius: 5px; padding: 7px 12px; cursor: pointer; }
+.sum-tab.on { background: #b98a3a; color: #1c140c; }
+#sum-body { overflow-x: auto; min-height: 240px; }
+#sum-body table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#sum-body th { font-size: 11px; font-weight: 600; opacity: 0.8; padding: 4px 6px; text-align: right; vertical-align: bottom; }
+#sum-body th .res-mini-icon { display: block; width: 20px; height: 20px; margin: 0 0 2px auto; }
+#sum-body td { padding: 8px 6px; text-align: right; border-top: 1px solid rgba(191,160,84,0.3); white-space: nowrap; }
+#sum-body td:first-child { text-align: left; font-weight: 600; }
+#sum-body td.best { color: #ffd700; font-weight: 700; }
+.sum-dot { display: inline-block; width: 11px; height: 11px; margin-right: 7px; border: 1px solid #000; border-radius: 2px; vertical-align: -1px; }
+#sum-body svg { display: block; width: 100%; height: auto; max-height: calc(92vh - 210px); }
+#sum-body svg .grid { stroke: rgba(232,220,184,0.16); }
+#sum-body svg polyline { fill: none; stroke-width: 3; stroke-linejoin: round; }
+#sum-body svg polyline.under { stroke: #120a03; stroke-width: 6; }
+#sum-body svg text { fill: #cdbf97; font: 11px Inter, system-ui, sans-serif; }
+#sum-body svg circle { stroke: #120a03; stroke-width: 1.5; }
+#sum-body svg text.age { fill: #fff; font-size: 9px; font-weight: 700; }
+#sum-key { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin-top: 6px; font-weight: 600; }
+.sum-note { opacity: 0.65; font-weight: 400; }
+@media (max-width: 560px) { #sum-box { padding: 14px 10px 12px; } #sum-body { font-size: 12px; } #sum-body td, #sum-body th { padding-inline: 4px; } .sum-tab { padding: 9px 10px; } #sum-body svg text { font-size: 16px; } #sum-body svg text.age { font-size: 10px; } }
+@media (max-height: 500px) { #sum-box { padding-block: 8px; } #sum-time { margin-bottom: 4px; } #sum-tabs, #sum-lines { margin-bottom: 5px; } .sum-tab { padding: 5px 12px; } #sum-body { min-height: 0; } #sum-body svg { max-height: calc(92vh - 150px); } #sum-body svg text { font-size: 15px; } }

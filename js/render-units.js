@@ -3105,7 +3105,7 @@ function drawPerson2D(e){
   const sameBuild = !dying && !horse && !act.legs && (!soldier || !!act.opt.eq);
   if (sameBuild && !openTally) { const k = tkey + '@' + Math.round(act.t * PERSON_STEPS) % PERSON_STEPS, b = tallyBuilt.get(k);
     if (b && b.tc === teamColor(e.team)) { tallyBuilt.delete(k); if (b.settle) settleOrder(b.nodes, loop); return b.parts.sort((p, q) => p.d - q.d); } }
-  const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : act.kind === 'row' ? t => rowPose(t, false, !!act.opt.aft) : mk ? WIZARD_POSE[act.kind] : VIL2D_POSE[act.kind];
+  const pose = fallen ? () => riderPose('die', thrown, eq) : dying ? () => villagerDeathPose(e.__deathAge) : horse ? () => riderPose(act.kind, act.t, eq, horse.gait) : soldier ? () => soldierPose2D(e.utype, act, eq) : act.kind === 'row' ? t => rowPose(t, false, !!act.opt.aft) : mk ? t => wizPose(act.kind, t, act.opt) : VIL2D_POSE[act.kind];
   const o = pose(act.t), laden = act.opt.load && (act.kind === 'carry' || o.laden), tool = !soldier && (VIL2D_TOOL[act.kind] || (act.kind === 'walk' && act.opt.tool)), up = act.opt.up || {};
   if (act.kind === 'walk' && tool) o.hands = [o.hands[0], VIL_SHOULDER];              // a work tool on the shoulder, the other arm swinging
   if (mk && dying) o.feet = wizFallFeet(o);
@@ -3392,6 +3392,7 @@ function drawPerson2D(e){
     const headParts = parts.splice(marked + 2); mark('tool', steps(toolK.at(b, 0), toolK.at(e, 0), 14), 0.9, 0.7);   // (its handle and the shade on it, the first drawn; then its head)
     parts.push(...headParts); mark('toolhead', knife ? steps(toolK.at(1.4, 0), toolK.at(6.5, 0), 5) : steps(toolK.at(T.top - 0.5, -1), toolK.at(T.top - 0.5, tool === 'scythe' ? 7 : 3), 5), knife ? 0.9 : tool === 'mallet' ? 2.2 : 1.4, tool === 'mallet' ? 2 : 0.7, { over: ['tool'] }); }
   if (mk) wizStaff2D({ add, tube, P, view, mG, mark, steps }, (dying ? nearer(dropXf(e.__deathAge, WIZ_DROP)([0, 0, 0]).map((v, i) => i === 1 ? 5 - v : v)) : toolFront) ? FRONT_TOOL : BACK_TOOL, dying ? null : o, e.__deathAge);
+  if (mk && act.opt.relic) relicHand2D({ add, P, view, mU, front: nearer(o.hands[0]) }, o, act.opt.relic - 1);
   if (wK) wK.draw({ tube, add, blob, P, faces, quadPts, mG, tc, eq, d: wL != null ? wL : toolFront ? FRONT_TOOL : BACK_TOOL, nearer, depth: q => depth(q[0], q[2]), mark: wL === FAR_SIDE ? null : mark, steps, layers: { BACK_TOOL, BODY, NEAR_ARM, FRONT_TOOL } });
   skip();
   if (shield) { drawShield2D({ add, blob, P, faces, mG, tc, shieldL }, shield, eq.shield); const { c, n } = shield, ax = [-n[2], 0, n[0]], q = eq.shield === 'round' ? 3.8 : 4.4;

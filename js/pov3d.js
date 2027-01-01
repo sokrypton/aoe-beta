@@ -3499,7 +3499,32 @@ if ( vShW.w > 0.5 ) {
   let wizBall = null;   // (its far half only: a light behind the staff, never a haze over it)
   const isGlow = o => !!(o.material && o.material.userData && o.material.userData.glow);   // (a mesh of several materials: a list, no userData)
   const wizGlows = new Map(), wizGlow = (col, o) => { let m = wizGlows.get(col + o); if (!m) wizGlows.set(col + o, m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: o, depthWrite: false, side: THREE.BackSide })), m.userData.glow = true; return m; };   // (glow: light, not a shape — no outline round it)
-  function wizardFrame(g, body, kind, t, tc, who0){
+  // a relic (render-wizard RELICS), its foot at the group's origin, its face to +z
+  function relicModel(kind, k = 1){
+    const g = new THREE.Group(), S = RELICS[kind], f = new THREE.Group(), u = v => ar(v * k); f.rotation.x = -S.lean; g.add(f);
+    for (const p of S.parts) { if (p.front) continue;
+      if (p.rim) { const [x, h, z, rx, rh, rz] = p.dab, o = new THREE.Group(); o.position.set(u(x), u(h), u(z)); o.rotation.set(p.out[1], p.out[0], 0, 'YXZ'); f.add(o);   // (a scale: its dark edge, and its face a little up and out of it)
+        artDab(o, p.rim, 0, 0, 0, u(rx), u(rz), u(rh), [14, 4]).rotation.x = Math.PI / 2; artDab(o, p.col, 0, u(rh * 0.14), u(0.07), u(rx * 0.87), u(rz), u(rh * 0.87), [14, 4]).rotation.x = Math.PI / 2; }
+      else if (p.loft) ringLoft(f, p.col, p.loft.map(([r, h]) => [0, 5 - h * k, r * k]), 0, 1, true);
+      else if (p.ball || p.dab) { const [x, h, z, rx, rh = rx, rz = rx] = p.ball || p.dab; const m = (p.ball ? blob : artDab)(f, p.col, u(x), u(h), u(z), u(rx), u(rh), u(rz), HEAD_RES); }
+      else if (p.limb) for (const Q of p.straight ? p.limb.slice(1).map((q, i) => [p.limb[i], q]) : [p.limb]) artLimb(f, p.col, Q.map(q => [u(q[0]), u(q[1]), u(q[2])]), Q.map(q => u(q[3])));
+      else if (p.skin) { const n = p.skin[0].length, V = p.skin.flat(), I = []; for (let i = 0; i + 1 < p.skin.length; i++) for (let j = 0; j + 1 < n; j++) { const a = i * n + j; I.push(a, a + 1, a + n, a + 1, a + n + 1, a + n); }
+        const geo = own(new THREE.BufferGeometry()); geo.setAttribute('position', new THREE.Float32BufferAttribute(V.flatMap(q => q.map(u)), 3)); geo.setIndex(I); geo.computeVertexNormals(); f.add(new THREE.Mesh(geo, flatOf(p.col))); }
+      else if (p.glow) { const [x0, h0, x1, h1] = p.glow, L = Math.hypot(x1 - x0, h1 - h0), m = new THREE.Mesh(own(new THREE.BoxGeometry(u(L + 2 * p.w), u(2 * p.w), u(0.3))), flatOf(p.col));
+        m.position.set(u((x0 + x1) / 2), u((h0 + h1) / 2), u(p.z)); m.rotation.z = Math.atan2(h1 - h0, x1 - x0); f.add(m); }
+      else { const P = THREE.ShapeUtils.isClockWise(p.slab.map(q => new THREE.Vector2(...q))) ? p.slab.slice().reverse() : p.slab, geo = own(new THREE.ExtrudeGeometry(new THREE.Shape(P.map(([x, h]) => new THREE.Vector2(u(x), u(h)))), { depth: u(p.z[1] - p.z[0]), bevelEnabled: false }).translate(0, 0, u(p.z[0])));
+        const m = new THREE.Mesh(geo, mat(p.col)); m.userData.hullGeo = geo; m.rotation.order = 'YXZ'; m.rotation.y = p.yaw || 0; m.rotation.x = -(p.lean || 0); if (p.at) m.position.set(u(p.at[0]), u(p.at[1]), u(p.at[2])); f.add(m); } }
+    return g;
+  }
+  const skinMats = new Map(), flatOf = c => { let m = skinMats.get(c); if (!m) skinMats.set(c, m = new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); return m; };
+  const relicObjs = [];   // (one a place in `relics`, moved to where it lies)
+  function updateRelicObjs(){
+    for (let i = 0; i < Math.max(relics.length, relicObjs.length); i++) { const r = relics[i], on = !!r && relicShown(r); let o = relicObjs[i];
+      if (o && r && o.userData.kind !== relicKindOf(r)) { scene.remove(o); o = relicObjs[i] = null; }
+      if (on && !o) { o = relicObjs[i] = relicModel(relicKindOf(r), RELIC_BIG * 1.2); o.rotation.y = Math.PI / 4; o.userData.kind = relicKindOf(r); addHulls(o, true); bakeWhole(o); scene.add(o); }
+      if (o) { o.visible = on; if (on) o.position.set(r.x + 0.5, 0, r.y + 0.5); } }
+  }
+  function wizardFrame(g, body, kind, t, tc, who0, opt = {}){
     const who = { ...who0, hat: null, dress: 'tunic', wizard: true };   // (his own hat, not a villager's straw one under it)
     if (kind === 'die') { const age = t * DIE_LAB.life, { skel, life } = DIE_LAB, fade = age < skel ? 1 : Math.max(0, Math.min(1, (life - age) / 1500));
       const tg = new THREE.Group(); tg.userData.fade = fade; g.add(tg); droppedItem(tg, age, WIZ_DROP, it => wizStaff(it));
@@ -3507,9 +3532,10 @@ if ( vShW.w > 0.5 ) {
         human(body, tc, { ...who, hands: p.hands, torso: p.torso, headYaw: p.headYaw, feet: wizFallFeet(p) }); }
       else { const sk = bonesModel(HUMAN_BONES); sk.userData.fade = fade; g.add(sk); }
       return; }
-    const p = (WIZARD_POSE[kind] || WIZARD_POSE.idle)(t), h = p.hands[1], tilt = Math.atan(p.staff);
+    const p = wizPose(kind, t, opt), h = p.hands[1], tilt = Math.atan(p.staff);
     if (p.bob) body.position.y = p.bob * UNIT_SCALE / PX;
     human(body, tc, { ...who, hands: p.hands, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds: [{ at: h, dir: [Math.sin(tilt), Math.cos(tilt), 0], hand: 1 }] });
+    if (opt.relic) { const c = relicModel(opt.relic - 1, RELIC_HELD), q = p.hands[0]; c.rotation.y = Math.PI / 2; c.position.set(...at(q[0] + 0.8, q[1] + 2, q[2])); body.add(c); }
     const s = wizStaff(body, p.glow || 0, p.light); s.position.set(...at(...h)); s.rotation.z = -tilt;
   }
   // The lines a soldier's hands grip (human's o.holds): the weapon's shaft, the bow's stave and the arrow at the string,
@@ -4529,7 +4555,7 @@ if ( vShW.w > 0.5 ) {
       addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
     if (opt.unit && SOLDIER_POSE[opt.unit]) { const eq = opt.eq || soldierEquip(opt.unit, 0, 0, 0, false); soldierFrame(g, body, opt.unit, kind, t, eq, tc, opt, who);
       addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
-    if (opt.unit === 'wizard') { wizardFrame(g, body, kind, t, tc, who); addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
+    if (opt.unit === 'wizard') { wizardFrame(g, body, kind, t, tc, who, opt); addHulls(g, true); g.traverse(o => { if (o.userData.fade != null) fadeTo(o, o.userData.fade); }); return g; }
     const person = (p, holds) => human(body, tc, { ...who, hands: p.hands, elbows: p.elbows, torso: p.torso, headYaw: p.headYaw, feet: p.feet, holds, laden: p.laden });
     if (kind === 'walk' || kind === 'barrow' || kind === 'plow') { const p = walkPose(kind === 'plow' ? t : t); body.position.y = p.bob * UNIT_SCALE / PX;
       const push = kind !== 'walk', grips = [[6.5, -6.5, -3.9], [6.5, -6.5, 3.9]];
@@ -6119,7 +6145,7 @@ if ( vShW.w > 0.5 ) {
     const until = performance.now() + AHEAD_MS, far = farLeft && solids.size < PREBUILD_MAX ? entities.filter(e => e.type === 'building' && e.hp > 0 && !solids.has(e.id) && bldgVisible(e)).map(e => { const c = centerOf(e); return [(c.x - eye.x) ** 2 + (c.y - eye.y) ** 2, e]; }).sort((a, b) => a[0] - b[0] || a[1].id - b[1].id) : [];
     farLeft = far.length > 0;
     for (const [, e] of far) { bldSpent = 0; const rec = makeBuilding(e); bldLeft = false; if (rec && rec.obj) { rec.obj.visible = false; warmCompile(rec.obj).catch(() => {}); } if (!rec || performance.now() > until) return; }   // (none: its site is made a few ms a frame)
-    for (let n = 40, all = entities.length + corpses.length; n > 0 && performance.now() < until; n--) { const i = bodyAt++ % all, e = entities[i] || corpses[i - entities.length], fallen = i >= entities.length;
+    for (let all = entities.length + corpses.length, n = Math.min(40, all); n > 0 && performance.now() < until; n--) { const i = bodyAt++ % all, e = entities[i] || corpses[i - entities.length], fallen = i >= entities.length;
       if (!fallen && e.type !== 'unit' || !RIG_UNITS(e.utype) || !(e.utype === 'villager' || MIL3D.has(e.utype))) continue;
       if (fallen ? vilCorpses.has(e.id) || corpseAge(e) >= CORPSE_LIFE : drawnUnits.has(e.id) || !unitVisible(e)) continue;
       const v = { lookId: e.id, x: e.x, z: e.y, stride: 0 };
@@ -6327,7 +6353,7 @@ if ( vShW.w > 0.5 ) {
       return swing != null ? { kind: 'attack', t: swing, opt } : { kind: 'idle', t: workPhase(e, 'idle'), opt }; }
     const a = soldierAction(e, v.stride, aTick); if (a.kind === 'attack') a.target = true; return a;   // (render-units: one reading for both views)
   }
-  const vilKey = (kind, step, female, opt) => (opt.unit ? opt.unit + JSON.stringify(opt.eq) + (opt.load === false ? '|e' : '') + '|' : '') + kind + '|' + step + '|' + (female ? 'f' : 'm') + '|' + (opt.load || '') + '|' + (opt.tool || '') + '|' + (opt.up ? (opt.up.double ? 'd' : '') + (opt.up.bright ? 'b' : '') : '') + (opt.noBlood ? '|nb' : '') + (opt.noFly ? '|nf' : '') + (opt.haul ? '|h' : '') + (opt.eye ? '|eye' : '') + (opt.aft ? '|aft' : '');
+  const vilKey = (kind, step, female, opt) => (opt.unit ? opt.unit + JSON.stringify(opt.eq) + (opt.load === false ? '|e' : '') + '|' : '') + kind + '|' + step + '|' + (female ? 'f' : 'm') + '|' + (opt.load || '') + '|' + (opt.tool || '') + '|' + (opt.up ? (opt.up.double ? 'd' : '') + (opt.up.bright ? 'b' : '') : '') + (opt.noBlood ? '|nb' : '') + (opt.noFly ? '|nf' : '') + (opt.haul ? '|h' : '') + (opt.eye ? '|eye' : '') + (opt.aft ? '|aft' : '') + (opt.relic ? '|rl' + opt.relic : '');
   const STEP_KEEP = 20, dropStep = (K, key) => { disposeFaded(K.get(key).obj); K.delete(key); vilRefs.set(key, (vilRefs.get(key) || 1) - 1); };
   // (a trebuchet throwing from the fog, render-units' trebShades: every part one flat dark colour, the fog's own shade kept off it)
   const shadeMats = {};
@@ -7331,7 +7357,17 @@ if ( vShW.w > 0.5 ) {
     const [tx, tz] = posOf(e); r.obj.position.set(tx, 0, tz); r.obj.visible = true;
     r.obj.userData.lay(e, SEADRAGON.pose(e, tx - 0.5, tz - 0.5));
   }
+  // The scenario editor's pointer (editorHover, editor.js): the tile a click would take.
+  let editTile = null;
+  function updateEditorHover(){
+    const p = world && window.__editorHover && hoverXY ? pick(hoverXY.x, hoverXY.y) : null; let editHover = null; window.__pick3D = p;
+    try { editHover = p && p.tile ? window.__editorHover() : null; } finally { window.__pick3D = null; }
+    if (editTile) editTile.visible = !!editHover; if (!editHover) return;
+    if (!editTile) { editTile = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.35, depthWrite: false })); editTile.renderOrder = 4; scene.add(editTile); }
+    editTile.visible = true; editTile.material.color.set(editHover.color); editTile.position.set(editHover.tile.x + 0.5, 0.02, editHover.tile.y + 0.5);
+  }
   function updateUnits(){
+    updateEditorHover();
     const now = artNow(), dtF = lastUnitsAt ? Math.min(0.25, Math.max(0, now - lastUnitsAt) / 1000) : 0;   // (the art's clock: units animate with the sim)
     lastUnitsAt = now;
     const near = [];
@@ -7802,7 +7838,7 @@ if ( vShW.w > 0.5 ) {
       camera.fov = fov; camera.updateProjectionMatrix();
       const hz = oDist > ORBIT_MAX ? 1e4 : RANGE + oDist + 6; scene.fog.near = orbit ? hz * 0.8 : far * 0.45; scene.fog.far = orbit ? hz + 20 : far - 6; } // the world view: only a light haze
     if (scene.background !== bg) { scene.background = bg; scene.fog.color = bg; }
-    clouds.visible = skyDome.visible = sky; updateSea(); updateRangeTiles(); updateFish(); thickCache.clear();
+    clouds.visible = skyDome.visible = sky; updateSea(); updateRangeTiles(); updateFish(); updateRelicObjs(); thickCache.clear();
     blendCamera(); viewReach(orbit);
     if (camShake > 1e-3) { const t = performance.now() * 0.001;
       camera.position.x += Math.sin(t * 71) * camShake; camera.position.y += Math.sin(t * 93 + 1) * camShake * 0.7; camera.position.z += Math.sin(t * 57 + 2) * camShake;
@@ -8019,7 +8055,7 @@ if ( vShW.w > 0.5 ) {
   window.__povPickAt = (x, y) => world ? pick(x, y) : null;   // (the scenario editor: its placing, on the 3D view's ground)
   let lastTap = null;
   function tapAt(cx, cy, shift){
-    const p = pick(cx, cy), now = performance.now(), same = lastTap && now - lastTap.t < 380 && ((p.unit && p.unit === lastTap.unit) || (p.building && p.building === lastTap.building));
+    const p = pick(cx, cy), now = performance.now(), same = !withPick(p, () => groupFlagUnder(cx, cy)) && lastTap && now - lastTap.t < 380 && ((p.unit && p.unit === lastTap.unit) || (p.building && p.building === lastTap.building));
     lastTap = same ? null : { t: now, unit: p.unit, building: p.building };
     if (same) { withPick(p, () => doubleSelectAt(cx, cy)); return; }      // double-click / double-tap: every one of that type on screen (as 2D)
     withPick(p, () => {
@@ -8431,6 +8467,7 @@ if ( vShW.w > 0.5 ) {
   const resProxy = new Map(); let resSlab = null;   // (kept: a twin is keyed by its source, so one per instance, reused)
   function resProxies(r){
     const ti = r.y * MAP + r.x, out = [], get = (k, geo) => { let o = resProxy.get(k); if (!o) resProxy.set(k, o = { isMesh: true, geometry: geo, matrixWorld: new THREE.Matrix4() }); o.geometry = geo; return o; };
+    if (r.relic) { const g = relicObjs[relics.indexOf(r.relic)]; if (g) { g.updateWorldMatrix(true, true); g.traverse(o => { if (o.isMesh && !(o.material.side === THREE.BackSide)) out.push(o); }); } return out; }
     if (r.t === TERRAIN.FISH) { resSlab = resSlab || new THREE.BoxGeometry(1, 0.03, 1);
       const o = get('slab', resSlab); o.matrixWorld.makeTranslation(r.x + 0.5, 0.015, r.y + 0.5); return [o]; }
     for (const n of RES_PARTS) { const f = feat[n]; if (!f) continue;

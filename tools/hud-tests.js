@@ -1664,14 +1664,16 @@ function pageSuite() {
       const r = await page.evaluate(tapStage(`
         const sc=createUnit('scout',30,30,0); selected=[sc];
         window.__pts=()=>({});`) + `;(()=>{
-        // (one soldier: its stances sit on the bar; a group's live in the Formation popup)
-        const lit=()=>[...document.querySelectorAll('#actions .act-btn.stance-on, #form-popup .act-btn.stance-on')].map(b=>b.dataset.tipLabel).filter(l=>!/Formation$/.test(l));
+        // (the stances live in the popup the Stance button opens)
+        window.__formPopupOpen=true;
+        const lit=()=>[...document.querySelectorAll('#actions .act-btn.stance-on, #form-popup .act-btn.stance-on')].map(b=>b.dataset.tipLabel).filter(l=>!/Formation$|^Stance$/.test(l));
         const has=(l)=>[...document.querySelectorAll('#actions .act-btn')].some(b=>b.dataset.tipLabel===l);
         const sc=selected[0];
         updateUI(); const dflt=lit(); const guardShown=has('Guard');
         sc.stance='standground'; updateUI(); const st=lit();
         sc.guardX=20; sc.guardY=20; updateUI(); const gd=lit();   // guard hidden → folds to stance
         sc.order={kind:'scout'}; updateUI(); const au=lit();            // auto overrides everything
+        window.__formPopupOpen=false; updateUI();
         return {dflt, st, gd, au, guardShown};
       })()`);
       assertEq(r.guardShown, false, 'Guard tile is hidden for soldiers');
@@ -2201,7 +2203,7 @@ function pageSuite() {
         await say('gather sheep 3; keep villager 12; keep houses; keep busy wood; wait 5'); res.food=2000; res.wood=0;
         const short=await say('build mill 1; build FARM x2; research auto_reseed; wait 10'), n0=PLAY.chores().todo.length;
         res.wood=900; await say('wait 100'); const town={ vils:of('villager').length>=6, houses:of('HOUSE').length>=1, mill:of('MILL').length===1, farms:entities.filter(e=>e.btype==='FARM').length===2, left:PLAY.chores().todo.map(q=>q.k).join() };
-        const idle=of('villager').filter(v=>!v.task&&!v.path.length&&!v.garrisonedIn).length;
+        const idle=of('villager').filter(v=>!v.task&&!v.target&&!v.path.length&&!v.garrisonedIn).length;
         res.wood=900; const wall=await say('wall town; keep wall; wait 150'), state=/town wall: ([^\\n]*)/.exec(await say('wait 60'));
         const w=of('WALL')[0]; w.hp=0; handleDeath(w,1); const hole=!buildingAtTile(w.x,w.y,e=>e.team===0&&e.hp>0); res.wood=900; await say('wait 70'); const mended=!!buildingAtTile(w.x,w.y,e=>e.team===0&&e.hp>0);
         const v=of('villager').length; await say('keep off; todo drop all'); const none=PLAY.chores(); res.food=2000; await say('wait 40');
@@ -2230,6 +2232,9 @@ function pageSuite() {
         await say('gather wood 8; wait 5'); const p={x:c.x+s*5,y:c.y+s*5}; const foes=[0,1].map(i=>{ const m=createUnit('spearman',p.x+i*s*3,p.y,1); m.hp=20; m.stance='standground'; return m; }); await say('villagers fight '+p.x+','+p.y+' 8'); await say('wait 45');
         out.fight=foes.every(m=>!(m.hp>0)); await say('wait 20'); out.back=!entities.some(e=>e.team===0&&e.btype==='LCAMP'&&!e.complete)&&v().filter(u=>u.task).length>=4;   /* (their site first, then their old work) */
         for(let i=0;i<2;i++)createUnit('militia',p.x+i,p.y,0); createUnit('archer',p.x,p.y+s,0); out.kinds=/^army go [^→]*→ 3 /m.test(await say('army go '+p.x+','+p.y+' militia archer'));
+        const near=await say('army group 2 militia archer'), G=entities.filter(e=>e.team===0&&(e.utype==='militia'||e.utype==='archer')); await say('army patrol '+(c.x+s*9)+','+(c.y+s*4)+' g2; wait 1'); out.group=/^army group [^→]*→ g2: .*archer/m.test(near)&&G.length===3&&G.every(u=>u.order&&u.order.kind==='patrol')&&/\\[g2: /.test(PLAY.look());
+        await say('army attack '+(c.x+s*9)+','+(c.y+s*4)+' g2; wait 1'); out.march=G.some(u=>u.order&&u.order.kind==='attackmove');
+        out.nowiz=/needs a wizard/.test(await say('relic')); relics=[{x:c.x+s*7,y:c.y+s*2,at:null}]; const wz=createUnit('wizard',c.x+s*6,c.y+s*4,0), mo=createBuilding('MONASTERY',c.x+s*3,c.y+s*9,0); mo.complete=true; mo.hp=mo.maxHp; out.fetch=/a wizard to the relic/.test(await say('relic; wait 12'))&&relics[0].at===wz.id; out.store=/bringing a relic/.test(await say('relic; wait 25'))&&relicsIn(mo)===1&&/1 in your Monasteries/.test(PLAY.look());
         const ram=createUnit('trebuchet',p.x+s*6,p.y,1); out.hit=/at the trebuchet/.test(await say('army hit trebuchet')); return out;
       })()`);
       await ap.close();
@@ -2261,6 +2266,52 @@ function pageSuite() {
       })()`);
       await lp.close();
       if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
+    });
+
+    await tapT('the editor: an empty map in 3D draws, and the character to place is the mouse cursor in both views', async () => {
+      const ep = await newAuxPage(), errs = []; ep.on('pageerror', e => errs.push(e.message)); await ep.setViewportSize({ width: 1200, height: 800 });
+      for (const v of ['2d', '3d']) {
+        await ep.goto(base + '/editor.html?view=' + v, { waitUntil: 'load' }); await ep.waitForFunction(v => v === '2d' ? gameStarted : document.querySelector('canvas[data-engine]') && window.world3D, v); await ep.mouse.move(700, 420); await ep.waitForTimeout(400);
+        const cur = () => ep.evaluate(() => getComputedStyle(document.querySelector(window.world3D ? 'canvas[data-engine]' : '#game')).cursor), tab = k => ep.evaluate(k => [...document.querySelectorAll('.ed-cats button')].find(b => b.textContent.trim().endsWith(k)).click(), k);
+        if (!/data:image/.test(await cur())) throw new Error(v + ': no character in hand'); await ep.mouse.click(700, 420); await ep.waitForTimeout(200);
+        if (await ep.evaluate(() => entities.length) !== 1) throw new Error(v + ': not placed');
+        await tab('Buildings'); await ep.mouse.move(705, 425); await ep.waitForTimeout(200); if (/data:image/.test(await cur())) throw new Error(v + ': still in hand with a building picked');
+      }
+      await ep.close(); if (errs.length) throw new Error(errs.length + ' errors: ' + errs[0]);
+    });
+
+    await tapT('a stone picked lets go at a click on the ground, and a sheep sent to the dragon stays in hand till the ride', async () => {
+      const gp = await newAuxPage(), errs = []; gp.on('pageerror', e => errs.push(e.message)); await gp.goto(base + '/index.html?autostart=1', { waitUntil: 'load' }); await gp.waitForFunction(() => gameStarted);
+      const r = await gp.evaluate(() => {
+        const out = {}, go = n => { for (let i = 0; i < n; i++) update(); }, at = (x, y) => { const q = mapToScreen(x + 0.5, y + 0.5); return [q.sx, q.sy]; };
+        const c = { x: Math.floor(MAP / 2), y: Math.floor(MAP / 2) }; window.fogDisabled = true; entities = entities.filter(e => !['bear', 'sheep', 'dragon'].includes(e.utype)); entitiesById = new Map(entities.map(e => [e.id, e])); relics = [];
+        for (let a = -9; a < 10; a++) for (let b = -9; b < 10; b++) { map[c.y + b][c.x + a].t = TERRAIN.GRASS; map[c.y + b][c.x + a].res = 0; }
+        const k = toIso(c.x, c.y); camX = k.ix; camY = k.iy; selected = []; map[c.y][c.x].t = TERRAIN.STONE; map[c.y][c.x].res = 350; passabilityChangedAt(c.x, c.y, 1, 1);
+        handleTap(...at(c.x, c.y)); out.picked = !!selectedResource(); handleTap(...at(c.x + 4, c.y + 4)); out.let_go = selectedResource() === null;
+        const d = createUnit('dragon', c.x - 4, c.y - 4, GAIA_TEAM), s = [0, 1].map(i => createUnit('sheep', c.x + 3 + i, c.y + 3, 0)), q = mapToScreen(d.x, d.y), dy = [0, -10, -20, -30, 10].find(v => getUnitUnderCursor(q.sx, q.sy + v) === d);
+        selected = s.slice(); handleTap(q.sx, q.sy + (dy || 0)); out.sent = selected.length === 2; for (let i = 0; i < 40 && d.rideLeft === undefined; i++) { go(TPS); out.held = selected.length > 0; }
+        out.rides = selected.length === 1 && selected[0] === d; return out; });
+      await gp.close(); if (errs.length || Object.values(r).some(v => !v)) throw new Error(JSON.stringify(r) + ' ' + errs[0]);
+    });
+
+    await tapT('groups, a march by key, a relic by clicks, and the match summary', async () => {
+      const gp = await newAuxPage(), errs = []; gp.on('pageerror', e => errs.push(e.message)); await gp.goto(base + '/index.html', { waitUntil: 'load' });
+      const r = await gp.evaluate(async () => {
+        restartGame('easy'); gameStarted = true; gamePaused = false; window.fogDisabled = true; const out = {}, a = teamTC(0), s = a.x < MAP / 2 ? 1 : -1, q = a.y < MAP / 2 ? 1 : -1, go = n => { for (let i = 0; i < n; i++) update(); }, key = (k, o = {}) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...o }));
+        const M = [0, 1, 2].map(i => createUnit('militia', a.x + s * (7 + i), a.y + q * 7, 0)), A = createUnit('archer', a.x + s * 7, a.y + q * 9, 0), tiles = () => [...document.querySelectorAll('#group-bar .group-tile')];
+        selected = M.slice(); key('1', { ctrlKey: true }); selected = [A]; updateUI(); out.single = ![...document.querySelectorAll('#actions .act-btn')].some(b => b.dataset.tipLabel === 'Group'); selected = [A, createUnit('archer', A.x + s, A.y, 0)]; updateUI(); [...document.querySelectorAll('#actions .act-btn')].find(b => b.dataset.tipLabel === 'Group' || /Group/.test(b.textContent)).click(); refreshGroupBar(); out.made = tiles().length === 2 && groupOf(M[0]) === 1 && groupOf(A) === 2;
+        { const F = [0, 1, 2].map(i => createUnit('spearman', a.x + s * (9 + i), a.y + q * 9, 0)); selected = F.slice(); makeGroup(5); selected = []; camX = toIso(F[0].x, F[0].y).ix; camY = toIso(F[0].x, F[0].y).iy; const rf = () => new Promise(f => requestAnimationFrame(() => requestAnimationFrame(f))); await rf(); const at = groupFlagAt(groupFlags.get(5)), p = logicalToScreen(at.x, at.y + 9 * at.s), all = () => selected.length === 3 && selected.every(u => F.includes(u)); handleTap(p.sx, p.sy); out.flag = all();
+          selected = [A]; handleTap(p.sx, p.sy, true); out.flagAdds = selected.length === 4; selected = []; const o = unitAnchorLogical(F[2]), c = logicalToScreen(o.x, o.y - 8), one = getUnitUnderCursor(c.sx, c.sy); handleTap(c.sx, c.sy); out.member = all(); handleTap(c.sx, c.sy); out.alone = selected.length === 1 && selected[0] === one;
+          armyGroups.delete(5); selected = []; refreshGroupBar(); }
+        selected = []; byId('group-btn').click(); out.listed = getComputedStyle(byId('group-bar')).display === 'flex' && byId('group-btn').textContent === '2'; tiles()[0].click(); out.called = selected.length === 3 && getComputedStyle(byId('group-bar')).display === 'none'; key('2'); out.key = selected.length === 2 && selected.includes(A);
+        groupButton(); refreshGroupBar(); out.letgo = tiles().length === 1; M.forEach(u => { u.hp = 0; handleDeath(u, 1); }); go(1); refreshGroupBar(); out.dead = tiles().length === 0;
+        selected = [A]; key('a'); out.armed = !!window.settingGuard; key('Escape');
+        teamAge[0] = 2; const spot = { x: a.x + s * 8, y: a.y + q * 4 }; relics = [{ ...spot, at: null }]; map[spot.y][spot.x].t = TERRAIN.GRASS; const w = createUnit('wizard', spot.x, spot.y + q * 2, 0);
+        { const was = selected, over = (x, y) => { camX = toIso(x, y).ix; camY = toIso(x, y).iy; const q = mapToScreen(x + 0.5, y + 0.5); return hoverActionAt(q.sx, q.sy - 4); }; selected = [w]; out.hand = over(spot.x, spot.y) === 'relic'; const m = createBuilding('MONASTERY', spot.x + s * 5, spot.y, 0); m.complete = true; m.hp = m.maxHp; relics[0].at = w.id; out.door = over(m.x + 1, m.y + 1) === 'enter'; relics[0].at = null; m.hp = 0; entities = entities.filter(e => e !== m); entitiesById.delete(m.id); selected = was; } { const was = selected; selectResourceAt(spot.x, spot.y, 0); updateUI(); const c = selectedResource(), txt = document.getElementById('sel-name').textContent; out.picked = !!c && c.relic === relics[0] && /spells/i.test(txt); relics[0].at = w.id; out.unpicked = selectedResource() === null; relics[0].at = null; selected = was; } submitCommand({ kind: 'command', unitIds: [w.id], tileX: spot.x, tileY: spot.y, relic: 0 }); go(20 * TPS); out.held = relics[0].at === w.id;
+        byId('summary-btn').click(); out.table = /Player 1|You/.test(byId('sum-body').textContent) && !!document.querySelector('#sum-body svg polyline'); for (const b of ['Economy', 'Military', 'Town']) { [...document.querySelectorAll('#sum-tabs button')].find(x => x.textContent === b).click(); if (document.querySelectorAll('#sum-body tr').length !== 3) out['tab' + b] = false; } out.losses = matchRecord[0].lost === 3 && matchRecord[1].killed === 3;
+        byId('sum-close').click(); out.closed = getComputedStyle(byId('summary')).display === 'none'; restartGame('easy'); out.fresh = matchRecord[0].lost === 0 && !armyGroups.size; return out;
+      });
+      await gp.close(); if (errs.length) throw new Error(errs[0]); if (Object.values(r).includes(false)) throw new Error(JSON.stringify(r));
     });
 
     await tapT('a second Town Center: offered from the Castle Age, one age at a time between the two', async () => {

@@ -95,6 +95,8 @@ function update(){
     if(e.type==='unit')updateUnit(e);
     else updateBuilding(e);
   }
+  updateRelics();   // (js/relics.js)
+  updateRecord();   // (js/summary.js)
   // Separation/nudging on a 2-tick cadence (alternating phases so the cost
   // spreads): both passes CONVERGE over ticks anyway — overlapping units
   // keep separating until clear, dodgers keep dodging while traffic

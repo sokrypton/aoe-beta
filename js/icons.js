@@ -1,9 +1,9 @@
 // ---- The buttons' pictures ----
 // Every button is drawn from its shapes (ICON_ART) for whoever it shows: a player's colour, the clothes and weapons their
-// soldiers have on the map (soldierGear), a person's own hair and skin (artLook). Each different picture is made once, on
+// soldiers have on the map (soldierGear), a person's own hair and skin (artLook). A relic's is its drawing on the map (relicSvg). Each different picture is made once, on
 // first need, and kept as a CSS class that hands its url to the skins (--ico). Viewer-only.
 const ICON_ALIAS = { sheep_carcass: 'food' };   // (a carcass is a pile of food)
-const ICON_KEYS = new Set([...ICON_ART.names, ...Object.keys(ICON_ALIAS)]);
+const ICON_KEYS = new Set([...ICON_ART.names, ...RELIC_ICONS, ...Object.keys(ICON_ALIAS)]);
 const _iconCls = new Map(), _iconKept = [];   // what was asked for → its class; the images, held so none is decoded twice
 let _iconSheet = null;
 // Whose picture: a team, or an entity (a person shown as themselves)
@@ -12,6 +12,7 @@ function iconLook(key, who){
   if (teamColorMap && teamColor(team) !== PLAYER_TEAM_COLORS[0]) w.team = teamColor(team);   // (the drawings are blue already)
   if (SOLDIER_ICONS.has(key) && teamAge && isPlayerTeam(team)) w.eq = soldierGear({ utype: key, team });
   if (one && (key === 'villager' || w.eq)) { Object.assign(w, artLook(one.id)); if (key === 'villager' && !one.female) w.man = 1; }
+  if (key === 'group' && one && one.n !== 1) w.n = one.n;
   return w;
 }
 const SOLDIER_ICONS = new Set(['militia', 'spearman', 'archer', 'scout', 'knight']);
@@ -21,7 +22,7 @@ function ico(key, who = myTeam){
   const name = ICON_ALIAS[key] || key, w = iconLook(key, who), ask = name + JSON.stringify(w);
   let c = _iconCls.get(ask);
   if (!c) {
-    const svg = ICON_ART.svg(name, w); c = _iconCls.get(svg);   // (many have nobody's colour in them: one picture for all)
+    const relic = RELIC_ICONS.indexOf(name), svg = relic < 0 ? ICON_ART.svg(name, w) : relicSvg(relic); c = _iconCls.get(svg);   // (many have nobody's colour in them: one picture for all)
     if (!c) {
       const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })), im = new Image(); im.src = url; _iconKept.push(im);
       if (!_iconSheet) document.head.appendChild(_iconSheet = document.createElement('style'));

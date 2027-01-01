@@ -7,7 +7,7 @@ function init(){
   // "combat right now".
   window.lastDangerTick=undefined;
   window.lastWarTick=undefined;
-  genMap();
+  genMap(); relics=[]; matchRecord=freshRecord();
   initFog(); // Initialize Fog of War grid
   // Scenario loader (js/scenario.js) provides its OWN entities on the blank
   // base — skip the default starting town + wildlife.
@@ -28,6 +28,7 @@ function init(){
   placeStartingSheep();
   placeWildBears();
   placeDragonLair();
+  placeRelics();
   }
   // Open on YOUR town, midway between its TC and the people standing below it — centred on the TC alone, the
   // starting villagers sat under the bottom HUD.
@@ -1404,6 +1405,7 @@ function restartGame(difficulty){
   treeFellTicks.clear(); // fresh map, fresh tree-fall animation state — see js/core.js
   corpseImpactFxDone.clear();
   if (typeof sweepDrawStates !== 'undefined') sweepDrawStates(() => true);   // (kept by unit id, and ids start over)
+  armyGroups.clear();
   workSwingCycles.clear();
   buildingFxTick.clear();
 
@@ -1441,7 +1443,7 @@ function restartGame(difficulty){
   window.playedGameOverSound = false;
   window.__gameOverBannerDismissed = false; // fresh match → banner armed again
   window.seeMapMode = false; // exit the finished-map review mode
-  { let sm = byId('see-map-btn'); if (sm) sm.style.display = 'none'; }
+  show('see-map-btn', false); show('summary-btn', false); if (byId('summary')) closeSummary();
   { let sb = byId('scn-end-btn'); if (sb) sb.style.display = 'none'; }
   { let gos = byId('game-over-screen'); if (gos) gos.style.display = 'none'; }
 
@@ -1493,8 +1495,7 @@ function seeMap(){
   // revealed above is actually seen (otherwise buildings keep their stale
   // fog-level-0 and stay hidden).
   if (typeof invalidateBuildingFogMemo === 'function') invalidateBuildingFogMemo();
-  let btn = byId('see-map-btn');
-  if (btn) btn.style.display = 'none';
+  show('see-map-btn', false); byId('end-btns').classList.add('low');   // (the Match Summary stays at hand)
 }
 
 function isFullscreen(){
@@ -1687,7 +1688,7 @@ function gameLoop(vsync){
     // restartGame). See Map (seeMap()) dismisses the banner to show the map.
     if (!window.gameOverMenuShown) {
       window.gameOverMenuShown = true;
-      show('see-map-btn', true);
+      byId('end-btns').classList.remove('low'); show('see-map-btn', true); show('summary-btn', true);
       if (window.scenarioGameOver) scenarioGameOver(iWon); // a lesson's Next/Try Again (js/scenario-ui.js)
     }
     let gos = byId('game-over-screen');

@@ -91,9 +91,11 @@ document.body.insertAdjacentHTML('afterbegin', `
 </div>
 </div>
 <div id="pop-wrap">
+  <div id="group-bar" style="display:none;"></div>
   <div id="chat-btn" onclick="openChatInput()" style="display:none;" data-tip-label="Chat" data-tip-desc="Send a message to your opponent."><span class="btn-emoji">💬</span></div>
   <div id="idle-btn" style="display:none;" onclick="selectIdleVillager()"><span class="btn-emoji sprite-icon icon-idle"></span></div>
   <div id="bell-btn" style="display:none;" onclick="toggleTownBell()"><span class="btn-emoji sprite-icon icon-bell"></span></div>
+  <div id="group-btn" style="display:none;" onclick="toggleGroups()" aria-label="Groups"></div>
   <div id="eye-btn" style="display:none;" onclick="eyeBtnClick()"></div>
   <div id="map-btn" onclick="toggleMinimap()" data-tip-label="Toggle Map" data-tip-desc="Show or hide the minimap."><span class="btn-emoji sprite-icon icon-map"></span></div>
   <div id="home-btn" onclick="focusTownCenter()" data-tip-label="Go to Town Center" data-tip-desc="Center the camera on your Town Center."><span class="btn-emoji sprite-icon icon-home"></span></div>
@@ -134,7 +136,13 @@ document.body.insertAdjacentHTML('afterbegin', `
 <div id="game-over-screen" style="display:none;"><div id="game-over-band">
   <div id="game-over-word"></div><div id="game-over-line"></div>
 </div></div>
-<button type="button" id="see-map-btn" class="menu-action-btn" style="display:none;" onclick="seeMap()">${menuIcon('map')}See Map</button>
+<div id="end-btns"><button type="button" id="see-map-btn" class="menu-action-btn" style="display:none;" onclick="seeMap()">${menuIcon('map')}See Map</button>
+<button type="button" id="summary-btn" class="menu-action-btn" style="display:none;" onclick="openSummary()">Match Summary</button></div>
+<!-- The match's summary (js/summary.js) -->
+<div id="summary" style="display:none;" onclick="if(event.target===this)closeSummary()"><div id="sum-box">
+  <button type="button" id="sum-close" onclick="closeSummary()" aria-label="Close">✕</button>
+  <h2>Match Summary</h2><div id="sum-time"></div><div id="sum-tabs"></div><div id="sum-body"></div>
+</div></div>
 <button type="button" id="scn-end-btn" class="menu-action-btn" style="display:none;" onclick="scenarioEndButton()"></button>
 <!-- Scenario instructions + objectives (js/scenario-ui.js); hidden outside scenarios. -->
 <div id="scn-card" style="display:none;">
@@ -243,8 +251,9 @@ document.body.insertAdjacentHTML('afterbegin', `
       <div class="help-row">${hi('knight')}<span>Knight &mdash; strong, fast cavalry, trained at the Castle; watch out for spearmen</span></div>
       <div class="help-row">${hi('militia')}<span>Militia &mdash; a solid all-rounder, with bonus damage against buildings</span></div>
       <div class="help-row">${hi('ram')}<span>Ram &mdash; smashes buildings and walls and shrugs off arrows, but is helpless in melee (Castle Age). Foot soldiers can ride inside: select them and tap your ram.</span></div>
-      <div class="help-row">${hi('wizard')}<span>Wizard &mdash; unarmed; heals your wounded units nearby, trained at the Monastery (Castle Age). Right-click or tap a wounded unit to send him to it, or an enemy unit to turn it to your side (he then needs time to gather his power). The Monastery researches his upgrades: health, speed, power and reach. Several together can tame the dragon.</span></div>
+      <div class="help-row">${hi('wizard')}<span>Wizard &mdash; unarmed; heals your wounded units nearby, trained at the Monastery (Castle Age). Right-click or tap a wounded unit to send him to it, or an enemy unit to turn it to your side (he then needs time to gather his power). The Monastery researches his upgrades: health, speed, power and reach. Several together can tame the dragon. Golden <b>relics</b> lie about the map: send him to pick one up and bring it to your Monastery, where each earns 30 gold a minute.</span></div>
       <p>Mix your army! One unit type alone gets countered.</p>
+      <p><b>Attack Move</b> sends soldiers somewhere fighting all they meet on the way; <b>Patrol</b> keeps them going back and forth. <b>Group</b> keeps the selected units together under a number: the flag beside the bell lists your groups, pick one to select it, again to go there. Its flag hovers over the group: click that, or any one of them, to select them all; click again for just that one.</p>
     </div>
 
     <div class="help-section">
@@ -255,6 +264,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="help-section">
       <h4>The Dragon</h4>
       <p>A dragon sleeps at the heart of the map. Walk up to it and it wakes and burns whatever is near. But select one of your <b>sheep</b> and send it at the dragon, as you would order an attack, and it takes the offering: it eats the sheep, and for <b>a minute</b> it is yours, in the air (30 seconds at 4x speed, two minutes at 1x). Order it like any unit: it flies over walls and forests and burns what it is sent at, and only arrows can reach it: archers, towers and Town Centers. Then it flies home to sleep, and won't take another sheep for a few minutes.</p>
+      <p>One of the map's relics is its <b>egg</b>, beside it in the lair. It pays double, 60 gold a minute, but the dragon goes after the Wizard who takes it.</p>
     </div>
 
     <div class="help-section">

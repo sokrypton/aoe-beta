@@ -429,7 +429,7 @@ function lockstepFlushLate(){
 
 function lockstepCaptureState(){
   return structuredClone({
-    entities, projectiles, corpses, resources, map: packMap(), marketPrices,   // (packed: js/entities.js packMap)
+    entities, projectiles, corpses, resources, map: packMap(), marketPrices, relics, matchRecord,   // (packed: js/entities.js packMap)
     popUsed, popCap, tick, gameOver, won,
     nextId, nextProjectileId, simRngState,
     numTeams: NUM_TEAMS, // (a resync's fresh page must size its per-team state to the match)
@@ -469,6 +469,7 @@ function lockstepRestore(snap){
   corpses = st.corpses;
   resources = st.resources;
   if (st.marketPrices) marketPrices = st.marketPrices; // global commodity exchange (js/core.js)
+  relics = st.relics; matchRecord = st.matchRecord;
   unpackMap(st.map, prevBld); // (after entities: it re-stamps their footprints)
   popUsed = st.popUsed; popCap = st.popCap;
   tick = st.tick;
@@ -567,6 +568,7 @@ function lockstepApplyResync(state){
   corpses = state.corpses || [];   // (aged by deathTick against the shipped tick: corpseAge)
   resources = state.resources;
   if (state.marketPrices) marketPrices = state.marketPrices; // global commodity exchange (js/core.js)
+  relics = state.relics; matchRecord = state.matchRecord;
   unpackMap({ size: state.map.size, t: Uint8Array.from(state.map.t), res: Float64Array.from(state.map.res), trap: state.map.trap }); // (wire arrays → typed)
   popUsed = state.popUsed; popCap = state.popCap;
   tick = state.tick;

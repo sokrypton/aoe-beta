@@ -154,7 +154,8 @@ function _drawInfosMask(ctx, infos, originLeft, originTop, stubs=false){
       const bufAnchorX = sx-originLeft, bufAnchorY = sy-originTop;
       if(info.res){ const r=info.res, iso=toIso(r.x,r.y);
         camX=iso.ix+W/2-bufAnchorX; camY=iso.iy+H/2-bufAnchorY;
-        if(r.t===TERRAIN.FOREST) drawTreeEntity(r.x,r.y);
+        if(r.relic) drawRelicAt(r.relic);
+        else if(r.t===TERRAIN.FOREST) drawTreeEntity(r.x,r.y);
         else if(r.t===TERRAIN.FISH){ const q=mapToScreen(r.x,r.y); X.fillStyle='#000'; X.beginPath(); X.moveTo(q.sx,q.sy); X.lineTo(q.sx+HALF_TW,q.sy+HALF_TH); X.lineTo(q.sx,q.sy+TH); X.lineTo(q.sx-HALF_TW,q.sy+HALF_TH); X.closePath(); X.fill(); }
         else drawTileResourceAt(r.x,r.y);
       } else if(isUnit){

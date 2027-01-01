@@ -33,12 +33,118 @@ const WIZARD_POSE = {
 const wizFallFeet = p => p.feet.map(([x, l]) => [x, l - 3.6 * Math.min(1, (p.fall || 0) / (Math.PI / 2)) ** 2]);
 // …converting: the same gesture. light: which magic it is, its colour the light's all the while (WIZ_LIGHT)
 WIZARD_POSE.convert = t => ({ ...WIZARD_POSE.heal(t), light: 'convert' });
+// ---- The relics (js/relics.js), both views ----
+// Six of them, by `kind`: a dragon's egg, a book of spells, a lost crown, an orb, a golden shrine, a shard of runes. Each
+// a list of parts in art px — x across, h up from its foot, z toward who looks at it — back to front:
+//   { loft: [[radius, h]…] } rings round its middle (front: the 2D's near half only, over what stands in it)
+//   { ball: [x, h, z, rx, rh, rz] }   { dab: … } the same without an outline (out: [yaw, tilt] a flat scale facing that way, rim: its edge)   { limb: [[x, h, z, thickness]…] }
+//   { skin: [[[x, h, z]…]…] } rows of points: a patch of colour laid on a round thing (onBall)
+//   { glow: [x, h, x, h], z, w } a bright line on a face
+//   { slab: [[x, h]…], z: [back, front], edge: its sides' colour } upright, then leant back, turned (yaw) and set down (at)
+// Its size: RELIC_BIG on the ground, RELIC_HELD in his hand.
+const RELIC_BIG = 1.35, RELIC_HELD = 0.85, RELIC_NAMES = ["a dragon's egg", 'a book of spells', 'a lost crown', 'a seeing orb', 'a golden shrine', 'a shard of runes'],
+  RELIC_ICONS = ['relic', 'relic-book', 'relic-crown', 'relic-orb', 'relic-shrine', 'relic-shard'];
+// a strip on a ball of radius R round (0, h, 0), drawn as its viewer sees it: [u, v, half its width]… in a disc of 1
+const onBall = (h, R, pts, tilt = 0.58) => pts.map(([u, v, w], i) => {
+  const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L, c = Math.cos(tilt), s = Math.sin(tilt);
+  return Array.from({ length: 7 }, (_, j) => { const q = (j / 3 - 1) * w, x = u + nx * q, y = v + ny * q, z = Math.sqrt(Math.max(0, 1 - x * x - y * y)); return [R * x, h + R * (y * c + z * s), R * (z * c - y * s)]; });
+});
+const RELICS = (() => {
+  const gold = '#f6c443', pale = '#ffe07a', deep = '#d1922a', teal = '#3fc4c6', red = '#e0383e', blue = '#3a78cc', round = (n, f, o = 0) => Array.from({ length: n }, (_, i) => f((i + o) / n * Math.PI * 2, i));
+  const byZ = L => L.sort((a, b) => a[0] - b[0]).map(q => q[1]), box = (x, h, w, t) => [[x - w / 2, h - t / 2], [x + w / 2, h - t / 2], [x + w / 2, h + t / 2], [x - w / 2, h + t / 2]], lozenge = (x, h, r, t = r) => [[x, h - t], [x + r, h], [x, h + t], [x - r, h]];
+  // the egg: girth(c) at each height c (-1..1); overlapping scales in rows, each upper one over the lower; the nest's rim and claws
+  const girth = c => 4 * Math.sqrt(Math.max(0, 1 - c * c)) * (1 - 0.16 * c), nest = [[2.6, 0], [4.4, 0.6], [5, 2], [5.1, 3.1]], scales = [];
+  for (let r = 0; r < 8; r++) { const c = [-0.62, -0.38, -0.14, 0.1, 0.34, 0.57, 0.78, 0.96][r], R = girth(c), n = Math.max(3, Math.round(R * 2.5)), w = Math.min(1.45, R * 3.5 / n);
+    round(n, a => scales.push({ dab: [(R - 0.2) * Math.sin(a), 6.9 + c * 5.15, (R - 0.2) * Math.cos(a), w, 1.15, 0.2], out: [a, -Math.asin(c) * 0.85 - 0.2], col: r % 2 ? '#f4735c' : '#e5544a', rim: '#9c2230' }), (r % 2) / 2); }
+  const claw = a => [Math.cos(a), { limb: [[4.6, 2.2, 0.7], [5.3, 3.8, 0.55], [4.9, 5.1, 0.22]].map(([r, h, w]) => [r * Math.sin(a), h, r * Math.cos(a), w]), col: '#eeb035' }], claws = round(8, claw, 0.5);
+  const egg = [{ loft: nest, col: gold }, ...byZ(claws.filter(q => q[0] < 0)), { loft: Array.from({ length: 13 }, (_, i) => { const c = -Math.cos(i / 12 * Math.PI); return [Math.max(0.02, girth(c)), 6.9 + 5.3 * c]; }), col: '#a32733' }, ...scales,
+    { loft: nest, col: gold, front: true }, ...byZ(claws.filter(q => q[0] >= 0)), ...byZ(round(8, (a, i) => [Math.cos(a), { dab: [4.95 * Math.sin(a), 1.7, 4.95 * Math.cos(a), 0.62], col: i % 2 ? '#fff0ae' : teal }]))];
+  // the book: two boards and the pages between, gold at its corners, a stone in its middle
+  const W = 4.2, H = 10.4, tri = (sx, sy) => [[0, 0], [-sx * 2.5, 0], [0, -sy * 2.5]].map(([x, y]) => [sx * (W + 0.1) + x, H / 2 + sy * (H / 2 + 0.1) + y]);
+  const frame = (w, h) => { const q = [[w - 1.9, h], [w, h - 1.9], [w, 1.9 - h], [w - 1.9, -h], [1.9 - w, -h], [-w, 1.9 - h], [-w, h - 1.9], [1.9 - w, h]]; return q.map(([x, y], i) => [x, H / 2 + y, q[(i + 1) % 8][0], H / 2 + q[(i + 1) % 8][1]]); };
+  const book = [{ slab: box(0, H / 2, 2 * W, H), z: [-1.7, -1], col: '#54288c' }, { slab: box(0.3, H / 2, 2 * W - 0.8, H - 0.9), z: [-1, 1], col: '#f3e3b8', edge: '#dcc48c' }, { slab: box(-W, H / 2, 0.8, H), z: [-1.7, 1.7], col: '#54288c' }, { slab: box(0, H / 2, 2 * W, H), z: [1, 1.7], col: '#7a3fc0', edge: '#54288c' },
+    ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => ({ slab: tri(x, y), z: [1.5, 2], col: gold, edge: deep })), { slab: box(W, H / 2, 0.8, 2), z: [-1.5, 2.1], col: gold, edge: deep },
+    ...frame(3.15, 4.15).map(l => ({ glow: l, z: 1.72, w: 0.13, col: '#b48af0' })), { slab: round(22, a => [2.3 * Math.sin(a), H / 2 + 2.3 * Math.cos(a)]), z: [1.6, 2.2], col: gold, edge: deep }, { slab: round(22, a => [1.75 * Math.sin(a), H / 2 + 1.75 * Math.cos(a)]), z: [2.15, 2.25], col: deep }, { dab: [0, H / 2, 2.1, 1.45, 1.45, 0.8], col: teal }, { dab: [-0.5, H / 2 + 0.5, 2.8, 0.42, 0.42, 0.2], col: '#f2fffc' }];
+  // the crown: a band, red velvet in it, eight points, tall and short in turn
+  const point = (a, i) => { const t = i % 2 ? 3.6 : 5.6, at = [4.35 * Math.sin(a), 2.3, 4.35 * Math.cos(a)], c = Math.cos(a); return [c, [{ slab: [[-1.85, 0], [1.85, 0], [0, t]], z: [-0.3, 0.3], lean: -0.16, yaw: a, at, col: c < 0 ? deep : '#ffd257', edge: deep }, { ball: [(4.35 + 0.16 * t) * Math.sin(a), t + 2.55, (4.35 + 0.16 * t) * c, 0.85], col: i % 2 ? '#3f86d8' : red }]]; };
+  const points = round(8, point), band = [[4.5, 0], [4.6, 0.3], [4.6, 2.4], [4.5, 2.7]];
+  const crown = [{ loft: band, col: gold }, ...byZ(points.filter(q => q[0] < -0.1)).flat(), { ball: [0, 2.6, 0, 3.9, 3.1, 3.9], col: '#a3203a' }, { loft: band, col: gold, front: true }, ...byZ(points.filter(q => q[0] >= -0.1)).flat(), ...round(8, (a, i) => ({ dab: [4.6 * Math.sin(a), 1.35, 4.6 * Math.cos(a), i % 2 ? 0.7 : 0.9], col: i % 2 ? '#4fb04a' : red }))];
+  // the orb: two lights curling into a bright heart, on a ring with four feet
+  const O = 7.5, B = 4.4, lay = (k, pts, col) => ({ skin: onBall(O, B * (1.012 + 0.01 * k), pts), col }), disc = (u, v, r) => Array.from({ length: 19 }, (_, i) => { const a = i / 18 * Math.PI; return [u - r * Math.cos(a), v, Math.max(0.001, r * Math.sin(a))]; });
+  const curl = (from, turn, r0, r1, w) => Array.from({ length: 23 }, (_, i) => { const t = i / 22, a = from + turn * t, r = r0 + (r1 - r0) * t; return [r * Math.cos(a), r * Math.sin(a), Math.max(0.004, w * Math.sin(Math.PI * t ** 0.7))]; });
+  const foot = a => [Math.cos(a), { limb: [[2.9, 3.3, 0.75], [4.2, 2.5, 0.7], [4.5, 1.2, 0.6], [5, 0.5, 0.75]].map(([r, h, w]) => [r * Math.sin(a), h, r * Math.cos(a), w]), col: gold }], feet = round(4, foot, 0.5);
+  const orb = [...byZ(feet.filter(q => q[0] < 0)), { loft: [[2.9, 2.6], [3.7, 2.9], [3.75, 3.7], [3.5, 4]], col: gold }, { ball: [0, O, 0, B, B, B], col: '#5b2aa8' }, lay(0, disc(0, -0.02, 0.8), '#7438c8'), lay(1, curl(0.2, 3.9, 0.72, 0.1, 0.17), '#e07af0'), lay(2, curl(3.35, 3.9, 0.72, 0.1, 0.17), '#9fd0ff'),
+    lay(3, disc(0, 0, 0.15), '#fff6ff'), lay(4, curl(2.95, -1.05, 0.8, 0.8, 0.075), '#f6ecff'), lay(4, disc(-0.3, 0.78, 0.05), '#f6ecff'), ...byZ(feet.filter(q => q[0] >= 0))];
+  // the shrine: a little golden chapel, its gable to the front, a red window, two blue doors
+  const gable = (w, e, t) => [[-w, 1.2], [w, 1.2], [w, e], [0, t], [-w, e]];
+  const shrine = [{ slab: box(0, 0.7, 9.4, 1.4), z: [-4, 4], col: pale, edge: deep }, { slab: gable(3.9, 5.6, 10.6), z: [-3.3, 3.1], col: gold, edge: deep }, { limb: [[-4.9, 4.9, 3.1, 0.65], [0, 11.1, 3.1, 0.65], [4.9, 4.9, 3.1, 0.65]], col: pale, straight: true }, { limb: [[0, 11.1, 3.1, 0.65], [0, 11.1, -3.3, 0.65]], col: pale, straight: true },
+    ...[-1, 1].map(x => ({ slab: [[x * 1.75 - 1.25, 1.4], [x * 1.75 + 1.25, 1.4], [x * 1.75 + 1.25, 4], [x * 1.75, 5.1], [x * 1.75 - 1.25, 4]], z: [3, 3.5], col: blue, edge: '#24447f' })), ...[-1, 1].flatMap(x => [[x * 1.75, 1.6, x * 1.75, 4.7], [x * 1.75 - 1.05, 3.3, x * 1.75 + 1.05, 3.3]].map(l => ({ glow: l, z: 3.55, w: 0.12, col: '#9cc4f4' }))), { glow: [-3.6, 5.55, 3.6, 5.55], z: 3.15, w: 0.16, col: deep }, { slab: lozenge(0, 7.3, 1.45, 1.8), z: [3, 3.7], col: red, edge: '#8f1f2c' }, ...[-4.9, 4.9].map(x => ({ ball: [x, 4.9, 3.1, 0.9], col: pale })), { ball: [0, 12, 3, 1.15], col: pale }];
+  // the shard: broken slantwise from some great stone, its runes alight, two splinters at its foot
+  const rune = [[-1.5, 1.8, -1.5, 7], [-1.5, 7, 0.3, 5.6], [-1.5, 4.9, 0.3, 3.5], [1.9, 2, 1.9, 6.4], [0.7, 4.3, 1.9, 5.4], [0.4, 10.3, 1.3, 9], [1.3, 9, 0.4, 7.7], [0.4, 7.7, -0.5, 9], [-0.5, 9, 0.4, 10.3]];
+  const shard = [{ slab: [[-3.9, 0], [3.9, 0], [3.5, 8], [0.9, 13], [-3, 8.4]], z: [-1.4, 1.2], col: '#7d8aa6', edge: '#5a6480' }, { slab: [[2.2, 0], [5.4, 0], [4.9, 2.4], [3.6, 4.2]], z: [0.4, 2.2], col: '#95a2bd', edge: '#66718e' }, { slab: [[-5.2, 0], [-2.7, 0], [-3.4, 1.8], [-4.6, 2.9]], z: [0.5, 2.1], col: '#95a2bd', edge: '#66718e' },
+    { slab: [[-3.9, 0], [-2.5, 0], [-1.9, 8.1], [0.9, 13], [-3, 8.4]], z: [1.1, 1.26], col: '#9aa8c4' }, ...[[2.3, 0.3, 2.9, 1.9], [2.9, 1.9, 2.5, 3.1]].map(l => ({ glow: l, z: 1.24, w: 0.11, col: '#4d5670' })),
+    ...rune.map(([x0, h0, x1, h1]) => ({ glow: [x0, h0, x1, h1], z: 1.3, w: 0.36, col: '#8ffff0' }))];
+  return [egg, { lean: 0.5, parts: book }, crown, orb, shrine, shard].map(q => Array.isArray(q) ? { lean: 0, parts: q } : q);
+})();
+const relicKindOf = r => (r.kind ?? 1) % RELICS.length;
+const wizPose = (kind, t, opt) => { const p = (WIZARD_POSE[kind] || WIZARD_POSE.idle)(t); return opt && opt.relic && (kind === 'walk' || kind === 'idle') ? { ...p, hands: [[5.6, -7.4, -2.6], p.hands[1]] } : p; };
+// its parts painted: to(x, h, z) → a point on screen; part(colour, points, outlined, a part of its own: edged on a button)
+const relicTone = (c, k, to = '#ffffff') => '#' + [1, 3, 5].map(i => { const v = parseInt(c.slice(i, i + 2), 16); return Math.round(k < 0 ? v * (1 + k) : v + (parseInt(to.slice(i, i + 2), 16) - v) * k).toString(16).padStart(2, '0'); }).join('');
+function relicParts2D(kind, to, part){
+  const S = RELICS[kind], lc = Math.cos(S.lean), ls = Math.sin(S.lean), P = (x, h, z) => to(x, h * lc + z * ls, z * lc - h * ls);
+  const ring = (r, h, a) => P(r * Math.sin(a), h, r * Math.cos(a)), arc = (r, h, a, b, n) => Array.from({ length: n + 1 }, (_, i) => ring(r, h, a + (b - a) * i / n)), T = Math.PI * 2;
+  const disc = (x, h, z, rx, rh = rx, rz = rx) => { const v = Math.hypot(rh, rz * 0.577), n = rx > 2 ? 20 : 7; return Array.from({ length: 2 * n }, (_, i) => P(x + rx * Math.cos(i / n * Math.PI), h + v * Math.sin(i / n * Math.PI), z)); };
+  // (a flat scale: an oval facing `out`, k of its size, pushed up it; seen from above and lit from the upper left)
+  const scale = ([x, h, z, rx, rh], [yaw, tilt], k, up) => Array.from({ length: 16 }, (_, i) => { const X = rx * k * Math.cos(i / 8 * Math.PI), Y = rh * (k * Math.sin(i / 8 * Math.PI) + up), d = Y * Math.sin(tilt); return P(x + X * Math.cos(yaw) + d * Math.sin(yaw), h + Y * Math.cos(tilt), z - X * Math.sin(yaw) + d * Math.cos(yaw)); });
+  for (const p of S.parts) {
+    const dark = relicTone(p.col, -0.22), lit = relicTone(p.col, 0.5);
+    if (p.loft) for (let i = 0, Q = p.loft; i + 1 < Q.length; i++) { const band = (a, b, n) => [...arc(...Q[i], a, b, n), ...arc(...Q[i + 1], a, b, n).reverse()];
+      part(p.col, p.front ? band(-1.5, 1.5, 10) : loadHull([...arc(...Q[i], 0, T, 20), ...arc(...Q[i + 1], 0, T, 20)]), true); part(dark, band(0.5, 1.5, 5)); part(lit, band(-1.15, -0.75, 3)); }
+    else if (p.ball) { part(p.col, disc(...p.ball), true, true); const [x, h, z, r, rh = r] = p.ball; if (r > 2) part(dark, disc(x + r * 0.3, h - rh * 0.2, z, r * 0.68, rh * 0.74, 0.1)); else part(lit, disc(x - r * 0.3, h + rh * 0.35, z, r * 0.34)); }
+    else if (p.rim) { const [a, t] = p.out, nx = Math.cos(t) * Math.sin(a), ny = -Math.sin(t), nz = Math.cos(t) * Math.cos(a), l = -0.55 * nx + 0.5 * ny + 0.45 * nz;
+      if (ny * 0.5 + nz * 0.866 > 0.04) { part(p.rim, scale(p.dab, p.out, 1, 0)); part(relicTone(p.col, Math.max(-0.28, Math.min(0.6, l * 1.1 - 0.35)), '#ffb257'), scale(p.dab, p.out, 0.86, 0.14)); } }
+    else if (p.dab) { if (p.dab[2] > 0.2) part(p.col, disc(...p.dab), false, p.dab[3] > 0.5); }
+    else if (p.limb) for (let fat = p.straight ? 0 : 0.28; fat >= 0; fat = fat ? 0 : -1) for (let i = 0, Q = p.limb; i + 1 < Q.length; i++) part(fat ? relicTone(p.col, -0.5) : p.col, loadHull([...disc(...Q[i].slice(0, 3), Q[i][3] + fat), ...disc(...Q[i + 1].slice(0, 3), Q[i + 1][3] + fat)]), true);
+    else if (p.skin) part(p.col, [...p.skin.map(r => P(...r[0])), ...p.skin.map(r => P(...r[r.length - 1])).reverse()]);
+    else if (p.glow) { const [x0, h0, x1, h1] = p.glow; part(p.col, loadHull([...disc(x0, h0, p.z, p.w), ...disc(x1, h1, p.z, p.w)])); }
+    else { const c = Math.cos(p.lean || 0), n = Math.sin(p.lean || 0), yc = Math.cos(p.yaw || 0), ys = Math.sin(p.yaw || 0), at = p.at || [0, 0, 0];
+      const side = z => p.slab.map(([x, h]) => { const H = h * c + z * n, Z = z * c - h * n; return P(at[0] + x * yc + Z * ys, at[1] + H, at[2] + Z * yc - x * ys); }), near = side(p.z[1]);
+      part(p.edge || relicTone(p.col, -0.15), loadHull([...side(p.z[0]), ...near]), true, true); part(p.col, near, false, true); }
+  }
+}
+// …as a button's picture (js/icons.js): the same drawing, 256 px square, in the buttons' ink
+function relicSvg(kind){
+  const all = []; relicParts2D(kind, (x, h, z) => [x, z * 0.5 - h * Math.sqrt(3) / 2], (c, pts, out, own) => all.push([c, pts, out, own]));
+  const xs = all.flatMap(q => q[1].map(p => p[0])), ys = all.flatMap(q => q[1].map(p => p[1])), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), k = 226 / Math.max(x1 - x0, y1 - y0);
+  const d = pts => 'M' + pts.map(([x, y]) => (128 + (x - (x0 + x1) / 2) * k).toFixed(1) + ' ' + (128 + (y - (y0 + y1) / 2) * k).toFixed(1)).join('L') + 'z';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><path d="${all.filter(q => q[2]).map(q => d(q[1])).join('')}" stroke="#23171c" stroke-width="22" stroke-linejoin="round"/>${all.map(q => `<path d="${d(q[1])}" fill="${q[0]}"${q[3] ? ` stroke="${relicTone(q[0], -0.62)}" stroke-width="4" stroke-linejoin="round"` : ''}/>`).join('')}</svg>`;
+}
+function relicHand2D(k, o, kind){
+  const h = o.hands[0], d = k.front ? FRONT_TOOL + 0.5 : BACK_TOOL, v = Math.atan2(k.view[2], k.view[0]), c = Math.cos(v), s = Math.sin(v); let n = 0;
+  relicParts2D(kind, (x, y, z) => k.P(...k.mU(h[0] + 0.8 + (z * c - x * s) * RELIC_HELD, h[1] + 2 - y * RELIC_HELD, h[2] + (z * s + x * c) * RELIC_HELD)), (col, pts, line) => k.add(col, d + 0.001 * ++n, loadPoly(pts), 'tool', !!line));
+}
+// on the ground at its tile (render.js sorts it in), a glint on it now and then
+function drawRelicAt(r){
+  const bare = window._maskDraw;   // (an outline's: itself alone)
+  const p = mapToScreen(r.x + 0.5, r.y + 0.5), s = UNIT_SCALE * RELIC_BIG, all = [];
+  if (isOffscreen(p.sx, p.sy, 40)) return;
+  relicParts2D(relicKindOf(r), (x, h, z) => [p.sx + x * s, p.sy + z * s * 0.5 - h * s * Math.sqrt(3) / 2], (c, pts, out) => all.push([c, pts, out]));
+  const trace = pts => { X.moveTo(...pts[0]); for (const q of pts.slice(1)) X.lineTo(...q); X.closePath(); };
+  X.save(); if (!bare) { X.fillStyle = SHADOW_FILL; X.beginPath(); X.ellipse(p.sx + 2, p.sy + 1, 6 * s, 2.9 * s, 0, 0, 7); X.fill(); }
+  X.strokeStyle = '#000'; X.lineWidth = 2.6; X.lineJoin = 'round'; X.beginPath(); for (const [, q, out] of all) if (out) trace(q); X.stroke();
+  for (const [c, q] of all) { X.fillStyle = c; X.beginPath(); trace(q); X.fill(); }
+  const t = ((animTick + r.x * 37 + r.y * 61) % T30(150)) / T30(26); if (t < 1 && !bare) { const g = Math.sin(t * Math.PI) * 5, x = p.sx - 2.6 * s, y = p.sy - 9 * s;
+    X.fillStyle = '#fffbe6'; X.beginPath(); for (let i = 0; i < 8; i++) { const a = i / 4 * Math.PI, q = i % 2 ? g * 0.28 : g; X[i ? 'lineTo' : 'moveTo'](x + q * Math.cos(a), y + q * Math.sin(a)); } X.closePath(); X.fill(); }
+  X.restore();
+}
+const relicShown = r => r.at == null && (window.fogDisabled || !!(fog[r.y] && fog[r.y][r.x]));
 // The light in his staff by what he is doing: [itself, its shade, its glow]
 const WIZ_LIGHT = { rest: [WIZ_COL.light, 'rgba(20,90,110,0.3)', '#beffeb'], heal: ['#5fd862', 'rgba(10,80,30,0.35)', '#b4ff9e'], convert: ['#a764f5', 'rgba(50,10,110,0.38)', '#d9adff'] };
 // What a wizard is doing ({ kind, t, opt }, as soldierAction): a healing gesture once begun is played to its end.
 const WIZ_CAST = T30(80), wizCasts = new Map();   // id → { t0, till, kind }: animTicks
 function wizardAction(e, stride, clk){
-  const opt = { unit: 'wizard' };
+  const held = carriedRelic(e);   // (opt.relic: its kind + 1)
+  const opt = { unit: 'wizard', ...(held && { relic: 1 + relicKindOf(held) }) };
   if (legsGoing(e)) { wizCasts.delete(e.id); return { kind: 'walk', t: ((stride / WALK_TILES.walk) % 1 + 1) % 1, opt }; }
   let c = wizCasts.get(e.id); if (c && (clk < c.t0 || clk > c.till + WIZ_CAST)) { wizCasts.delete(e.id); c = null; }
   if (e.healId != null && !c) wizCasts.set(e.id, c = { t0: clk, till: clk + WIZ_CAST, kind: 'heal' });

@@ -57,6 +57,7 @@ These are the AI profile's own keys (`AI_LEVELS` in `js/core.js`) plus three str
 | lever | type | meaning |
 |---|---|---|
 | `maxBarracks` | int 0–8 | barracks cap |
+| `townCenters` | int 1–2 | 2: a second Town Center in the Castle Age, its wood saved for from the age-up's click |
 | `barracksVil` | int | villagers before the first barracks |
 | `walls` | bool | wall the town |
 | `wallAge` | int 0–2 | age walls start |

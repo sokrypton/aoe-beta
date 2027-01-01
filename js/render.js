@@ -604,6 +604,7 @@ function* frameParts(rings = true){
     allDrawable.push(a);
   });
 
+  for (const r of relics) if (relicShown(r)) allDrawable.push({ type: 'relic', kind: r.kind, x: r.x, y: r.y, sortVal: r.x + r.y + 0.1 });
   trees.forEach(t => {
     if (t.type === 'tree') t.sortVal = t.y + t.x + (t.part === 'crown' ? 0.7 : 0.1);   // (the crown: ~0.4 tiles of canopy toward the viewer)
     allDrawable.push(t);
@@ -696,6 +697,7 @@ function* frameParts(rings = true){
     else if(e.type==='tree'){ drawTreeEntity(e.x, e.y, e.part); silOccs.push(e); } // trees occlude units too (AoE2)
     else if(e.type==='res') drawTileResourceAt(e.x, e.y);
     else if(e.type==='trap') drawTrapAt(e.x, e.y);
+    else if(e.type==='relic') drawRelicAt(e);
     else {
       if (unitUnderFog(e)) continue;   // (drawn under the fog overlay: drawFoggedUnits)
       drawUnit(e); wheatOverUnit(e);
@@ -834,6 +836,12 @@ function drawOrderOverlays(){
         return;
       }
       let uo = u.order;
+      if (uo && MARCH_ORDER_KINDS.has(uo.kind)) {   // (where it's going; a patrol's two ends, the way between them)
+        const ends = uo.kind === 'patrol' ? [[uo.x, uo.y], [uo.gx, uo.gy]] : [[uo.x, uo.y]];
+        if (uo.kind === 'patrol') drawWorldFlagLine(uo.gx + 0.5, uo.gy + 0.5, uo.x + 0.5, uo.y + 0.5, 0.4); else drawWorldFlagLine(u.x, u.y, uo.x + 0.5, uo.y + 0.5, 0.4);
+        for (const [x, y] of ends) { const key = Math.round(x / 4) + '_' + Math.round(y / 4); if (drawnFlags.has(key)) continue; drawnFlags.add(key); const to = flagScreen(x + 0.5, y + 0.5); drawFlagMarker(to.x, to.y, false); }
+        return;
+      }
       if (!uo || !(uo.kind === 'guard' || uo.kind === 'guardBuilding' || uo.kind === 'escort')) return;
       // Guarding a BUILDING: outline the whole footprint and draw the line to
       // its center, instead of a flag at the single perimeter post tile — the
@@ -870,6 +878,8 @@ function drawOrderOverlays(){
       }
     });
   }
+
+  drawGroupFlags();
 
   // Garrison-boarding lines: an own unit walking INTO a container — a ram, a boat, a Town Center or tower — traces a
   // white dashed line to it, so you see who's going in and their route. Not while the town bell rings: every villager

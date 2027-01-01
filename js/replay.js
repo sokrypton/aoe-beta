@@ -66,7 +66,7 @@ function replayLoad(key) {
   for (const [t, seat, seq, cmd] of r.data.cmds) if (t > tick) scheduleCommand(t, seat, seq, JSON.parse(JSON.stringify(cmd)));
   // (the finished-match screen of a later moment)
   window.gameOverMenuShown = window.playedGameOverSound = window.__gameOverBannerDismissed = window.seeMapMode = false;
-  show('see-map-btn', false); const gos = byId('game-over-screen'); if (gos) gos.style.display = 'none';
+  show('see-map-btn', false); show('summary-btn', false); const gos = byId('game-over-screen'); if (gos) gos.style.display = 'none';
   replayCursor(); replayRate(r.rate); replayShowAll(r.all); if (versus) versusSync();
 }
 function replayCursor() {
@@ -184,11 +184,12 @@ function replayBar() {
   r.ui.all = btn('All', 'See the whole map, or only what the player saw', () => replayShowAll(!replay.all));
   if (r.data.players) r.ui.seat = btn('', 'Watch the match from the other player’s side', () => replaySeat(1 - replay.seat));
   if (r.data.players) btn('Versus', 'Both players side by side', () => versusOpen());
+  btn('Summary', 'How the match went up to here', () => openSummary());
   btn('✕', 'Leave the replay', () => location.reload());
   for (const k of ['did', 'say']) { r.ui[k] = document.createElement('div'); r.ui[k].className = k; bar.append(r.ui[k]); }
   document.body.append(bar); replayShow();
 }
-const replayClock = t => { const s = Math.floor(t / TPS); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const replayClock = summaryClock;
 function replayShow() {
   const r = replay, u = r && r.ui; if (!u) return;
   const set = (el, k, v) => { if (el[k] !== v) el[k] = v; }, now = performance.now(), hud = byId('bottom').getBoundingClientRect();

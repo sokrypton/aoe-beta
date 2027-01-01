@@ -258,6 +258,7 @@ function drawMinimap(){
       LX.fillRect(p.x-dot/2,p.y-dot/2,dot,dot);
     }
   });
+  for (const r of relics) if (relicShown(r)) { const p = miniPoint(r.x + 0.5, r.y + 0.5), d = Math.max(3, HALF_TW * mt.scale + 1); LX.fillStyle = '#3a2408'; LX.fillRect(p.x - d / 2 - 1, p.y - d / 2 - 1, d + 2, d + 2); LX.fillStyle = '#ffe066'; LX.fillRect(p.x - d / 2, p.y - d / 2, d, d); }
   // Scenario objective flags (js/triggers.js markers): a gold ring at each area's center.
   if(typeof scenarioState!=='undefined'&&scenarioState&&scenarioState.markers.length){
     scenarioState.markers.forEach(m=>{
@@ -574,3 +575,38 @@ function drawStoneShot(p, sx, sy, prog){
   X.restore(); path(); X.strokeStyle = '#000'; X.lineWidth = 1.3; X.stroke();
 }
 
+// ---- A group's flag (js/ui.js, armyGroups) ----
+// The Group button's banner, hovering over the middle of the group; its own player's alone. A mark drawn over everything,
+// the same in both views; a click on it takes the group (js/input.js, groupFlagUnder).
+const FLAG_INK = '#23171c', FLAG_UP = 92, FLAG_REACH = 7, groupFlags = new Map();   // (FLAG_UP: its bar over the ground, px; groupFlags: number → where it hangs, eased)
+// the middle of the group's main body: those within FLAG_REACH tiles of its most central one (a straggler doesn't drag it off)
+function groupMiddle(U){
+  const mid = k => U.map(u => u[k]).sort((a, b) => a - b)[U.length >> 1], mx = mid('x'), my = mid('y'), d = (u, x, y) => Math.hypot(u.x - x, u.y - y);
+  const c = U.reduce((a, b) => d(b, mx, my) < d(a, mx, my) ? b : a), near = U.filter(u => d(u, c.x, c.y) <= FLAG_REACH);
+  return { x: near.reduce((a, u) => a + u.x, 0) / near.length, y: near.reduce((a, u) => a + u.y, 0) / near.length };
+}
+// where a flag shows, in the view's px, and how large: as the ground there, never smaller than its own size on screen
+function groupFlagAt(f){
+  const o = window.world3D ? 0.5 : 0, a = mapToScreen(f.x + o, f.y + o), b = mapToScreen(f.x + o + 1, f.y + o), k = Math.min(2.5, Math.hypot(a.sx - b.sx, a.sy - b.sy) / Math.hypot(HALF_TW, HALF_TH));
+  return { x: a.sx, y: a.sy + (window.world3D ? 0 : HALF_TH) - FLAG_UP * k, s: Math.max(k, 1 / ZOOM) };
+}
+function drawGroupFlags(){
+  for (const n of groupFlags.keys()) if (!armyGroups.has(n)) groupFlags.delete(n);
+  if (!armyGroups.size || window.__cleanFrame) return;
+  const now = performance.now(), on = selected.length ? groupOfSelection() : 0, rect = window.world3D ? X.canvas.getBoundingClientRect() : null;
+  for (const n of armyGroups.keys()) {
+    const U = groupUnits(n).filter(u => !u.garrisonedIn); if (!U.length) { groupFlags.delete(n); continue; }
+    const m = groupMiddle(U); let f = groupFlags.get(n); if (!f) groupFlags.set(n, f = { ...m, at: now });
+    const e = Math.hypot(m.x - f.x, m.y - f.y) > 12 ? 1 : 1 - Math.exp(-(now - f.at) / 160); f.x += (m.x - f.x) * e; f.y += (m.y - f.y) * e; f.at = now;
+    const p = groupFlagAt(f); f.px = rect ? { x: rect.left + p.x, y: rect.top + p.y, s: p.s } : null;
+    if (p.x < -60 || p.x > W + 60) { if (rect) continue; }
+    X.save(); X.translate(p.x, p.y + Math.sin(animTick * 0.05 + n) * p.s); X.scale(p.s, p.s); bannerMark(n, teamColor(myTeam), on === n, Math.sin(animTick * 0.07 + n * 1.7)); X.restore();
+  }
+}
+// the bar at (0, 0), the cloth hung from it: t sways its point; lit: the group in hand
+function bannerMark(n, col, lit, t){
+  const P = new Path2D(`M-8.5 1H8.5V16L${t} 21.5L-8.5 16z`), bar = (w, c) => { X.lineWidth = w; X.strokeStyle = c; X.beginPath(); X.moveTo(-10, 0); X.lineTo(10, 0); X.stroke(); };
+  X.lineJoin = X.lineCap = 'round'; if (lit) { X.strokeStyle = '#fff'; X.lineWidth = 4.5; X.stroke(P); bar(6.4, '#fff'); }
+  X.fillStyle = col; X.fill(P); X.fillStyle = '#f5d77a'; X.fillRect(-8, 1.8, 16, 2); X.strokeStyle = FLAG_INK; X.lineWidth = 1.5; X.stroke(P); bar(3.8, FLAG_INK); bar(2, '#c98a2c');
+  X.fillStyle = '#fff3cf'; X.font = 'bold 13.5px Georgia,serif'; X.textAlign = 'center'; X.textBaseline = 'alphabetic'; X.fillText(n, 0, 15);
+}

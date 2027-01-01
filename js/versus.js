@@ -10,7 +10,7 @@ let versus = null;   // {ui, pace, cam, at, ...}
 
 const VERSUS_CSS = `
 body.versus #pov-pip.world{top:0!important}
-body.versus #ui>*:not(#versus),body.versus #replay-bar,body.versus #term,body.versus #topbar,body.versus #bottom,body.versus #player-list,body.versus #minimap-wrap,body.versus #pop-wrap,body.versus #menu-btn,body.versus #fs-btn,body.versus #view-btn,body.versus #msg,body.versus #help-hint,body.versus #chat-log,body.versus #game-over-screen,body.versus #see-map-btn,body.versus #tooltip{display:none!important}
+body.versus #ui>*:not(#versus),body.versus #group-bar,body.versus #end-btns,body.versus #replay-bar,body.versus #term,body.versus #topbar,body.versus #bottom,body.versus #player-list,body.versus #minimap-wrap,body.versus #pop-wrap,body.versus #menu-btn,body.versus #fs-btn,body.versus #view-btn,body.versus #msg,body.versus #help-hint,body.versus #chat-log,body.versus #game-over-screen,body.versus #see-map-btn,body.versus #tooltip{display:none!important}
 #versus{--a:#2266bb;--b:#dd3b3b;position:fixed;inset:0;z-index:70;pointer-events:none;display:grid;grid-template:auto 1fr auto/clamp(220px,22vw,312px) 1fr clamp(220px,22vw,312px);font:14px/1.42 Inter,system-ui,sans-serif;color:#f3e6c4}
 #versus .side{--c:var(--a);grid-row:1/3;grid-column:1;display:flex;flex-direction:column;gap:10px;min-height:0;padding:14px 26px 10px 14px;background:linear-gradient(90deg,rgba(20,14,9,.95) 95%,rgba(20,14,9,0));pointer-events:auto}
 #versus .side.b{--c:var(--b);grid-column:3;padding:14px 14px 10px 26px;background:linear-gradient(270deg,rgba(20,14,9,.95) 95%,rgba(20,14,9,0));text-align:right}

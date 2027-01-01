@@ -164,7 +164,7 @@ canvas {
   justify-content: center;
 }
 
-#home-btn, #map-btn, #idle-btn, #bell-btn, #eye-btn, #chat-btn, #menu-btn {
+#home-btn, #map-btn, #idle-btn, #group-btn, #bell-btn, #eye-btn, #chat-btn, #menu-btn {
   /* Slightly translucent so the map reads through the corner controls */
   background: linear-gradient(180deg, rgba(92,61,36,0.82) 0%, rgba(48,31,16,0.82) 100%);
   border: 1px solid #bfa054;
@@ -179,7 +179,7 @@ canvas {
   transition: all 0.15s;
   position: relative;
 }
-#home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #bell-btn .btn-emoji, #eye-btn .btn-emoji, #chat-btn .btn-emoji, #menu-btn .btn-emoji{
+#home-btn .btn-emoji, #map-btn .btn-emoji, #idle-btn .btn-emoji, #group-btn .btn-emoji, #bell-btn .btn-emoji, #eye-btn .btn-emoji, #chat-btn .btn-emoji, #menu-btn .btn-emoji{
   font-size: calc(var(--corner-size) * 0.68);
   line-height: 1;
 }
@@ -201,6 +201,7 @@ canvas {
 #home-btn:hover, #home-btn:active,
 #map-btn:hover, #map-btn:active,
 #idle-btn:hover, #idle-btn:active,
+#group-btn:hover, #group-btn:active,
 #menu-btn:hover, #menu-btn:active {
   background: linear-gradient(180deg, rgba(124,88,55,0.9) 0%, rgba(68,45,24,0.9) 100%);
   border-color: #ffebad;
@@ -511,6 +512,9 @@ canvas {
   #sel-info.single-sel .det-stats { margin-top: 2px; font-size: 11px; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
   #sel-info.single-sel .det-stats .sel-combat-stats { display: contents; }
   #sel-info.single-sel .det-stats .stat-chip { margin: 0; }
+  /* (the relics on one line, smaller the more there are: the card has room for no second one) */
+  #sel-info.single-sel .det-stats .relic-row { --w: min(var(--most, 18px), calc(var(--tile-size) * 2 / var(--n, 1) - 2px)); flex-wrap: nowrap; gap: 2px; margin-block: -1px; }
+  #sel-info.single-sel .relic-row .res-mini-icon { width: var(--w); height: var(--w); }
 }
 #actions {
   flex: 1;
@@ -891,8 +895,8 @@ canvas {
   #mkt-popup{ bottom: 14px; left: calc(50% + 48px); }
 }
 
-/* ---- Formation POPUP (mobile skin, js/ui.js refreshFormPopup): the army's four formations over its four stances,
-   opened from the one Formation button (the Market popup's card). ---- */
+/* ---- Behavior POPUP (mobile skin, js/ui.js refreshFormPopup): the stances, each with what it does, over the formations,
+   opened from the Stance button (the Market popup's card). ---- */
 #form-popup{
   position: fixed; left: 50%; transform: translateX(-50%); bottom: 158px; z-index: 60;
   background: linear-gradient(180deg, #3d2310 0%, #1f0f04 100%); border: 2px solid #bfa054; border-radius: 10px;
@@ -901,10 +905,21 @@ canvas {
 #form-popup .form-popup-head{ display: flex; align-items: center; gap: 6px; color: #ffd700; font: bold 14px 'Cinzel', Georgia, serif; margin-bottom: 6px; }
 #form-popup .form-popup-head span{ flex: 1; }
 #form-popup .form-popup-x{ background: none; border: 1px solid #bfa054; color: #ffebad; border-radius: 4px; width: 24px; height: 24px; font-size: 13px; cursor: pointer; line-height: 1; }
-#form-popup .form-popup-sub{ color: #e8d39a; font: bold 11px 'Cinzel', Georgia, serif; margin: 6px 0 4px; }
-#form-popup .form-row{ display: flex; gap: 6px; }
+#form-popup .form-popup-sub{ color: #ffd700; font: bold 14px 'Cinzel', Georgia, serif; margin: 10px 0 6px; }
+#form-popup .form-row{ display: flex; gap: 6px; justify-content: center; }
+#form-popup .stance-list{ display: grid; gap: 5px; }
+#form-popup .stance-pick{ display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; width: auto; min-width: 314px; height: 50px; padding: 3px 10px; text-align: left; box-sizing: border-box; }
+#form-popup .stance-pick .btn-emoji{ width: 38px; height: 38px; flex: none; margin: 0; }
+#form-popup .stance-pick .btn-label{ display: block; position: static; font: 13px/1.25 Inter, system-ui, sans-serif; white-space: nowrap; text-align: left; color: #e8dcb8; }
+#form-popup .stance-pick b{ display: block; font-size: 14px; color: #fff3d0; }
+/* a button that opens a popup */
+.act-btn.opens::after{ content: '▴'; position: absolute; right: 5px; top: 1px; color: #ffd700; font-size: 13px; line-height: 1; }
 @media (orientation: landscape) and (max-height: 500px) {
   #form-popup{ bottom: 14px; left: calc(50% + 48px); }
+  #form-popup .stance-list{ grid-template-columns: 1fr 1fr; }
+  #form-popup{ width: 460px; box-sizing: border-box; }
+  #form-popup .stance-pick{ min-width: 0; height: 58px; }
+  #form-popup .stance-pick .btn-label{ white-space: normal; }
 }
 .btn-emoji.form-ico{ display: block; width: 100%; height: 100%; margin-bottom: 0; }   /* (fills the tile, as a sprite icon) */
 
@@ -1466,21 +1481,19 @@ canvas {
 #game-over-line {
   font: italic 16px Georgia, serif; color: #ffebad; text-shadow: 1px 1px 3px rgba(0,0,0,0.8);
 }
-/* Standalone game-over "See Map" button, centered just below the
+/* The end screen's buttons (See Map, Match Summary), centered just below the
    VICTORY/DEFEAT band (the band spans the vertical middle). */
-#see-map-btn {
-  position: fixed;
-  left: 50%;
-  top: calc(50% + 74px);
-  transform: translateX(-50%);
+#end-btns {
+  position: fixed; left: 0; right: 0; top: calc(50% + 74px);
   z-index: 95; /* above the end screen (8), below the menu (#tutorial 100): the open menu covers it */
-  width: auto;
-  min-width: 160px;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; pointer-events: none;
 }
+#end-btns.low { top: 84px; }   /* (See Map: off the middle of it) */
+#end-btns button { width: auto; min-width: 160px; pointer-events: auto; }
 /* Keep a SOLID background on hover/press (the default hover swaps in a
    translucent fill that reads as "faded" over the map), and preserve the
    centering transform so the button doesn't jump. */
-#see-map-btn:hover, #see-map-btn:active, #scn-end-btn:hover, #scn-end-btn:active {
+#scn-end-btn:hover, #scn-end-btn:active {
   background: #e0c586;
   border-color: #5c3b1e;
   transform: translateX(-50%);
@@ -2047,6 +2060,8 @@ canvas {
   background-repeat: no-repeat;
   background-size:100% 100%;
 }
+.relic-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.relic-row .res-mini-icon { width: 22px; height: 22px; }
 #tooltip .tip-cost-icon {
   display: inline-block;
   width: 14px;
@@ -2441,6 +2456,7 @@ canvas {
      the column grows upward as chat/idle/bell toggle in, so the back button
      never moves. */
   #pop-wrap { bottom: 6px; right: 6px; flex-direction: column; gap: 6px; }
+  #pop-wrap #group-bar { right: calc(100% + 8px); bottom: 0; }
   :root { --corner-size: 42px; }
   /* Back arrow in the UPPER-right, tucked under the topbar's ☰/⛶ corner —
      the bottom-right corner stays with the shortcut column. */
@@ -2761,3 +2777,41 @@ canvas {
 .map-card input:focus-visible + .map-card-in { outline: 2px solid #c9a743; outline-offset: 1px; }
 .map-card-in { background: rgba(92, 59, 30, .13); color: #5c3b1e; }
 .map-card input:checked + .map-card-in { background: #8c1d1d; color: #fbeed0; }
+
+/* The army's groups (js/ui.js, refreshGroupBar): the list the Groups button opens, above the shortcuts (#pop-wrap) */
+#group-bar { position: absolute; right: 0; bottom: calc(100% + 8px); flex-direction: column; gap: 5px; width: max-content; max-width: calc(100vw - 16px); max-height: 60vh; overflow-y: auto; padding: 7px; border: 2px solid #bfa054; border-radius: 8px; background: linear-gradient(180deg, #3d2310, #1f0f04); box-shadow: 0 6px 22px rgba(0,0,0,.65); }
+.group-tile { display: flex; flex: none; align-items: center; gap: 2px; min-width: 130px; height: 42px; padding: 0 12px 0 0; cursor: pointer; border: 1px solid #6b4a26; border-radius: 5px; background: rgba(0,0,0,.28); color: #fff3cf; font: bold 13px/1 Inter, system-ui, sans-serif; }
+.group-tile.on { border-color: #ffe27a; background: rgba(185,138,58,.35); }
+.group-tile b { width: 30px; font: bold 18px/1 'Cinzel', Georgia, serif; color: #ffd700; text-align: center; }
+.group-tile .sprite-icon { width: 34px; height: 34px; }
+.group-tile i { font-style: normal; margin: 0 7px 0 1px; }
+#group-btn.open { border-color: #ffe27a; box-shadow: 0 0 6px #ffd84a; }
+
+/* ---- Match Summary (js/summary.js) ---- */
+#summary { position: fixed; inset: 0; z-index: 160; display: flex; align-items: center; justify-content: center; padding: 12px; background: rgba(0,0,0,0.6); }
+#sum-box { position: relative; box-sizing: border-box; width: 700px; max-width: 100%; max-height: 92vh; overflow: auto; padding: 16px 20px 14px; background: linear-gradient(180deg, #3d2812 0%, #241505 100%); border: 2px solid #bfa054; border-radius: 8px; box-shadow: 0 8px 40px rgba(0,0,0,0.8); color: #e8dcb8; font: 14px/1.4 Inter, system-ui, sans-serif; }
+#sum-box h2 { margin: 0; font: bold 20px 'Cinzel', serif; color: #ffd700; text-align: center; }
+#sum-time { text-align: center; opacity: 0.75; font-size: 12px; margin-bottom: 10px; }
+#sum-close { position: absolute; top: 8px; right: 8px; width: 36px; height: 36px; background: none; border: 0; color: #e8dcb8; font-size: 18px; cursor: pointer; }
+#sum-tabs, #sum-lines { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 10px; }
+.sum-tab { font: 600 13px Inter, system-ui, sans-serif; color: #e8dcb8; background: #2a1a0a; border: 1px solid #8b6c43; border-radius: 5px; padding: 7px 12px; cursor: pointer; }
+.sum-tab.on { background: #b98a3a; color: #1c140c; }
+#sum-body { overflow-x: auto; min-height: 240px; }
+#sum-body table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#sum-body th { font-size: 11px; font-weight: 600; opacity: 0.8; padding: 4px 6px; text-align: right; vertical-align: bottom; }
+#sum-body th .res-mini-icon { display: block; width: 20px; height: 20px; margin: 0 0 2px auto; }
+#sum-body td { padding: 8px 6px; text-align: right; border-top: 1px solid rgba(191,160,84,0.3); white-space: nowrap; }
+#sum-body td:first-child { text-align: left; font-weight: 600; }
+#sum-body td.best { color: #ffd700; font-weight: 700; }
+.sum-dot { display: inline-block; width: 11px; height: 11px; margin-right: 7px; border: 1px solid #000; border-radius: 2px; vertical-align: -1px; }
+#sum-body svg { display: block; width: 100%; height: auto; max-height: calc(92vh - 210px); }
+#sum-body svg .grid { stroke: rgba(232,220,184,0.16); }
+#sum-body svg polyline { fill: none; stroke-width: 3; stroke-linejoin: round; }
+#sum-body svg polyline.under { stroke: #120a03; stroke-width: 6; }
+#sum-body svg text { fill: #cdbf97; font: 11px Inter, system-ui, sans-serif; }
+#sum-body svg circle { stroke: #120a03; stroke-width: 1.5; }
+#sum-body svg text.age { fill: #fff; font-size: 9px; font-weight: 700; }
+#sum-key { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin-top: 6px; font-weight: 600; }
+.sum-note { opacity: 0.65; font-weight: 400; }
+@media (max-width: 560px) { #sum-box { padding: 14px 10px 12px; } #sum-body { font-size: 12px; } #sum-body td, #sum-body th { padding-inline: 4px; } .sum-tab { padding: 9px 10px; } #sum-body svg text { font-size: 16px; } #sum-body svg text.age { font-size: 10px; } }
+@media (max-height: 500px) { #sum-box { padding-block: 8px; } #sum-time { margin-bottom: 4px; } #sum-tabs, #sum-lines { margin-bottom: 5px; } .sum-tab { padding: 5px 12px; } #sum-body { min-height: 0; } #sum-body svg { max-height: calc(92vh - 150px); } #sum-body svg text { font-size: 15px; } }

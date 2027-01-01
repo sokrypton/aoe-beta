@@ -389,8 +389,13 @@ const UPGRADES = {
   spellbook: {age:2, cost:{g:120}, researchTicks:T30(1950), name:'Spellbook', desc:'Wizards gather their power twice as fast after converting'}, // live: wizardRecharge
   crystal_orb: {age:2, cost:{g:200}, researchTicks:T30(1650), name:'Crystal Orb', desc:'Wizards convert from 3 tiles further away'}, // live: wizardCastReach
   auto_reseed: {age:1, cost:{f:75, w:75}, researchTicks:T30(900), name:'Auto Reseed', desc:'Farms that run out are replanted by themselves (60 wood each time)'}, // live: reseedsItself
+  // AoE2's: cost, time, hit points and armour (the armour live: blowDamage)
+  loom: {age:0, cost:{g:50}, researchTicks:T30(750), name:'Loom', desc:'Villagers +15 hit points, +1/+2 armor', apply(team){
+    entities.forEach(u => { if (u.team===team && u.utype==='villager' && u.hp>0) { const more = Math.max(0, villagerMaxHp(true) - u.maxHp); u.maxHp += more; u.hp += more; } });
+  }},
 };
 const SAILS_SPEED = 1.2, BOOTS_SPEED = 1.15;
+function villagerMaxHp(loom){ return UNITS.villager.hp + (loom ? 15 : 0); }
 function wizardMaxHp(robed){ return UNITS.wizard.hp + (robed ? 15 : 0); }
 // Stable bit index per tech (UPGRADES registry order) — teamTechs is a
 // per-team bitmask of researched cards. A 32-bit int holds 31.
@@ -898,7 +903,7 @@ const BLDGS={
   // buildTime is villager-work ticks (1 builder = 1 tick of progress per game
   // tick, 30 ticks/game-second), matching AoE2 1-villager build times.
   // armor is {m: melee, p: pierce} — see damageEntity() in logic.js.
-  TC:{name:'Town Center',w:4,h:4,hp:2400,cost:{w:275,s:100},builds:['villager'],researches:['wheelbarrow'],buildTime:T30(4500),range:6,atk:5,garrisonCap:15,maxArrows:10,armor:{m:3,p:5},desc:'Trains villagers, advances ages, and accepts resource drop-off. Garrison units for shelter and extra arrows.',icon:'🏰'},
+  TC:{name:'Town Center',w:4,h:4,hp:2400,cost:{w:275,s:100},builds:['villager'],researches:['loom','wheelbarrow'],buildTime:T30(4500),range:6,atk:5,garrisonCap:15,maxArrows:10,armor:{m:3,p:5},desc:'Trains villagers, advances ages, and accepts resource drop-off. Garrison units for shelter and extra arrows.',icon:'🏰'},
   HOUSE:{name:'House',w:1,h:1,hp:550,hpAge:[550,750,900],cost:{w:25},pop:5,buildTime:T30(750),armor:{m:0,p:7},desc:'Increases population capacity by 5.',icon:'🏠'},
   LCAMP:{name:'Lumber Camp',w:1,h:1,hp:600,hpAge:[600,800,1000],cost:{w:100},drop:'wood',researches:['double_bit_axe','bow_saw'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Drop site for Wood. Researches wood-gathering upgrades.',icon:'🪓'},
   MCAMP:{name:'Mining Camp',w:1,h:1,hp:600,hpAge:[600,800,1000],cost:{w:100},drop:'gold,stone',researches:['gold_mining'],buildTime:T30(1050),armor:{m:0,p:7},desc:'Drop site for Gold and Stone. Researches mining upgrades.',icon:'⛏️'},
@@ -1032,7 +1037,7 @@ function isWildPredator(u){ return u.utype === 'bear' || u.utype === 'dragon' ||
 function isLairBeast(u){ return u.utype === 'dragon' || u.utype === 'seadragon'; }
 // What a wizard can heal: a wounded creature of its own side, out in the open — nothing of timber (AoE2: repaired instead).
 const WIZARD_REACH = 4, WIZARD_SIGHT = 7, WIZARD_HEAL_EVERY = T30(12);   // (WIZARD_SIGHT: how far off an idle one goes to help)
-function canHeal(w, u){ return !!u && u !== w && u.type === 'unit' && u.hp > 0 && u.hp < u.maxHp && !u.garrisonedIn && isPlayerTeam(u.team) && sameSide(u.team, w.team)
+function canHeal(w, u){ return !!u && !carriedRelic(w) && u !== w && u.type === 'unit' && u.hp > 0 && u.hp < u.maxHp && !u.garrisonedIn && isPlayerTeam(u.team) && sameSide(u.team, w.team)
   && !isWoodVehicle(u) && !isNavalUnit(u) && !isHarmlessAnimal(u); }
 // Converting (AoE2's Monk: 4-10 s by chance, a 62 s recharge; ours a fixed time): WIZARD_CAST ticks unbroken within
 // wizardCastReach of him, then wizardRecharge before the next.
@@ -1046,7 +1051,7 @@ function canTame(u){ return u.utype === 'dragon' && u.team === GAIA_TEAM && u.hp
 function castersOn(w, t){ return entities.filter(o => o.castT > 0 && o.healId === t.id && sameSide(o.team, w.team)); }
 // How far along a wizard's magic is, 0..1 (his bar and his card)
 function castShare(w){ const t = entitiesById.get(w.healId); return !t ? 0 : Math.min(1, t.utype === 'dragon' ? castersOn(w, t).reduce((n, o) => n + o.castT, 0) / TAME_POWER : w.castT / WIZARD_CAST); }
-function canConvert(w, u){ return !!u && canTame(u) || !!u && u.type === 'unit' && u.hp > 0 && !u.garrisonedIn && isPlayerTeam(u.team) && !sameSide(u.team, w.team)
+function canConvert(w, u){ return carriedRelic(w) ? false : !!u && canTame(u) || !!u && u.type === 'unit' && u.hp > 0 && !u.garrisonedIn && isPlayerTeam(u.team) && !sameSide(u.team, w.team)
   && !isWoodVehicle(u) && !isNavalUnit(u) && !isHarmlessAnimal(u) && !isWildPredator(u); }
 function isWoodVehicle(u){ return WOOD_VEHICLES.has(u.utype); }
 // Afloat: the sea is its ground, the land its wall (tilePassable). A unit, or a walker stand-in ({team, naval}).
@@ -1138,6 +1143,7 @@ const AI_BASE = {
   dockVil: 12,              // a Dock once the town has this many villagers (and fish in reach)
   maxFishingShips: 5,
   wizards: 2,               // healers kept once in the Castle Age (planAIWizards); 0: no Monastery
+  townCenters: 1,           // 2: a second Town Center in the Castle Age (planAISecondTC)
   stoneForts: true,         // a Castle (its trebuchets and knights) and stone walls; without: palisades only
   navy: 1,                  // its boats in a fight (aiNavy): 0 none; 1 archers aboard a ferry — the shore's defence, a raid by sea; 2 a landing beside its attack's objective too
   ecoRatios: {forage:4,chop:4,mine_gold:4,mine_stone:1},
@@ -1152,7 +1158,7 @@ const AI_BASE = {
 const AI_LEVELS = {
   easy: { ...AI_BASE, stoneForts:false, navy:0, wizards:1, aiTimeMult:2, name:'Easy', reactSec:2.5, apm:15, decisionInterval:T30(300), maxVils:25, attackSize:2, waveCap:5, armyCap:8, armyMax:15, civilianMilitia:4, commitPercent:38, armyPerVil:0.3, attacksVillagers:false, wallRadius:4, wallAge:2, maxTowers:1, ageUpVils:[0,18,24], ageUpTick:[0,T30(21600),T30(63000)] },
   standard: { ...AI_BASE, aiTimeMult:1.33, name:'Medium', reactSec:1.5, apm:26, decisionInterval:T30(180), maxVils:40, attackSize:3, waveCap:8, armyCap:12, commitPercent:56, armyPerVil:0.6, wallRadius:6, wallAge:2, maxTowers:1, ageUpVils:[0,20,28], ageUpTick:[0,T30(12600),T30(27000)] },
-  hard: { ...AI_BASE, navy:2, aiTimeMult:1, name:'Hard', reactSec:0.8, apm:50, decisionInterval:T30(120), maxVils:60, attackSize:4, waveCap:10, armyCap:24, commitPercent:75, armyPerVil:0.9, wallRadius:7, wallAge:2, maxTowers:2, ageUpVils:[0,21,30], ageUpTick:[0,T30(9000),T30(19800)] },
+  hard: { ...AI_BASE, navy:2, townCenters:2, aiTimeMult:1, name:'Hard', reactSec:0.8, apm:50, decisionInterval:T30(120), maxVils:60, attackSize:4, waveCap:10, armyCap:24, commitPercent:75, armyPerVil:0.9, wallRadius:7, wallAge:2, maxTowers:2, ageUpVils:[0,21,30], ageUpTick:[0,T30(9000),T30(19800)] },
 };
 // The AI's human limits are REAL time, so a faster game speed never makes it a faster opponent: it reacts to being hit
 // after reactSec real seconds, and its planning keeps the real-time pace it has at 2x. (GAME_SPEED is

@@ -4,7 +4,7 @@
 // order and a line of chat (the 'ai-lead' command, js/aiscript.js). Viewer-side: the match never waits for an answer,
 // and without one the seat plays on as a plain Hard AI. Single player only.
 const LEAD_EVERY = 60e3, LEAD_SOONEST = 15e3, LEAD_MAX = 90;   // (real ms between calls; sooner on news; calls a match)
-const LEAD_LEVERS = ['maxVils', 'maxAge', 'ageUpVils', 'ecoRatios', 'unitMix', 'counterPick', 'maxBarracks', 'maxTowers', 'walls', 'wizards', 'darkAgeArmy', 'armyCap', 'armyPerVil', 'armyReserve', 'attackSize', 'commitPercent', 'attacksVillagers', 'techOrder'];
+const LEAD_LEVERS = ['maxVils', 'maxAge', 'ageUpVils', 'ecoRatios', 'unitMix', 'counterPick', 'maxBarracks', 'townCenters', 'maxTowers', 'walls', 'wizards', 'darkAgeArmy', 'armyCap', 'armyPerVil', 'armyReserve', 'attackSize', 'commitPercent', 'attacksVillagers', 'techOrder'];
 let lead = null;   // {t, gen, busy, last, calls, past, said, heard, known, was, fail, log, own, seen, told, world, id}
 
 const leadSeat = () => teamControllers.findIndex(c => c && c.type === 'ai' && c.claude);

@@ -147,7 +147,7 @@ async function withPage(browser, port, entry, fn){
       T.ok('one steered unit per team', !steered.possessed && vils[1].possessed);
       execCommand({ kind: 'possess', unitId: vils[1].id, on: false }, 0);
       for (let i = 0; i < 1500; i++) update();
-      T.ok('released, the AI takes it back', !!steered.task);
+      T.ok('released, the AI takes it back', !!steered.task || steered.target != null);
       execCommand({ kind: 'possess', unitId: steered.id, on: true }, 0);
       applySavedGame(serializeGameForWire());
       T.ok('a save load clears steering', entities.every(e => !e.possessed));
@@ -2504,6 +2504,104 @@ async function withPage(browser, port, entry, fn){
       return T;
     })),
 
+    // Attack move and patrol (AoE2): they fight what they meet, then go on; a plain move walks past. A patrol goes back and forth.
+    'march-orders': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T, near = (u, x, y, r = 2.5) => simHypot(u.x - x, u.y - y) <= r, run = (n, f) => { for (let i = 0; i < n; i++) { update(); if (f && f()) return true; } return false; };
+      const field = (mine, foes) => { loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], ages: [2, 2], entities: [
+          { b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }, ...mine.map(([u, x, y]) => ({ u, x, y, team: 0 })), ...foes.map(f => ({ ...(BLDGS[f[0]] ? { b: f[0] } : { u: f[0] }), x: f[1], y: f[2], team: 1 }))] });
+        return [entities.filter(e => e.type === 'unit' && e.team === 0), entities.filter(e => e.team === 1 && e.btype !== 'TC')]; };
+      const send = (U, x, y, march) => execCommand({ kind: 'command', unitIds: U.map(u => u.id), tileX: x, tileY: y, march }, 0);
+      const six = Array.from({ length: 6 }, (_, i) => ['militia', 14 + i % 3, 30 + (i / 3 | 0)]);
+      let [A, F] = field(six, [['villager', 27, 33]]); send(A, 42, 30); run(T30(1800), () => A.every(u => near(u, 42, 30, 4)));
+      T.ok('a plain move walks past an enemy', F[0].hp > 0 && A.every(u => near(u, 42, 30, 4)));
+      [A, F] = field(six, [['villager', 27, 33]]); send(A, 42, 30, 'attackmove'); run(T30(2400), () => F[0].hp <= 0);
+      T.ok('an attack move stops to fight it', F[0].hp <= 0);
+      run(T30(1800), () => A.every(u => !u.order)); T.ok('and then goes on to where it was sent', A.every(u => near(u, 42, 30, 4) && !u.order));
+      [A, F] = field(six, [['HOUSE', 27, 29]]); send(A, 42, 30, 'attackmove'); run(T30(6000), () => F[0].hp <= 0 && A.every(u => near(u, 42, 30, 4)));
+      T.ok('a building on the way is razed, then on', F[0].hp <= 0 && A.every(u => near(u, 42, 30, 4)));
+      [A, F] = field([...six, ['ram', 13, 30], ['wizard', 13, 31]], [['HOUSE', 27, 29]]); const ram = A.find(u => u.utype === 'ram'), wiz = A.find(u => u.utype === 'wizard'); send(A, 42, 30, 'attackmove');
+      let hit = false; run(T30(6000), () => { hit = hit || ram.target === F[0].id; return A.every(u => near(u, 42, 30, 5)); });
+      T.ok('a ram joins in, the wizard comes along', hit && near(wiz, 42, 30, 5) && near(ram, 42, 30, 5), [hit, wiz.x, wiz.y, ram.x, ram.y].join());
+      [A, F] = field(six, []); send(A, 30, 30, 'patrol'); let legs = 0, out = true; const turns = n => { legs = 0; out = A[0].order.x > 22; run(n, () => { if (A.every(u => out ? near(u, 30, 30, 4) : near(u, 15, 30, 4))) { legs++; out = !out; } }); }; turns(T30(3600));
+      T.ok('a patrol goes back and forth', legs >= 4 && A.every(u => u.order && u.order.kind === 'patrol'), 'legs ' + legs);
+      const foe = createUnit('villager', 23, 33, 1); run(T30(2400), () => foe.hp <= 0); T.ok('kills who crosses it', foe.hp <= 0);
+      turns(T30(3000)); T.ok('and carries on', legs >= 2, 'legs ' + legs);
+      const r = createUnit('scout', 24, 33, 1); execCommand({ kind: 'command', unitIds: [r.id], tileX: 24, tileY: 58 }, 1); run(T30(1800)); T.ok('no runaway draws them off', A.every(u => u.y < 30 + CHASE_FAR + 4 && u.order));
+      send(A, 20, 20); run(T30(1500)); T.ok('another order ends it', A.every(u => !u.order && near(u, 20, 20, 4)));
+      [A, F] = field(six, [['villager', 27, 33]]); execCommand({ kind: 'set-stance', unitIds: A.map(u => u.id), stance: 'passive' }, 0); send(A, 42, 30, 'attackmove'); run(T30(1800));
+      T.ok('No Attack only walks', F[0].hp > 0 && A.every(u => near(u, 42, 30, 4)));
+      return T;
+    })),
+
+    // Relics: laid out fair, fetched and stored by a Wizard, gold for as long as the Monastery stands, dropped with who had them.
+    'relics': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T, run = (n, f) => { for (let i = 0; i < n; i++) { update(); if (f && f()) return true; } return false; };
+      const world = (lvl, extra = []) => { loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', lvl], ages: [2, 2], relics: [{ x: 30, y: 30 }, { x: 40, y: 30 }], entities: [
+          { b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }, { b: 'MONASTERY', x: 20, y: 26, team: 0 }, { u: 'wizard', x: 26, y: 33, team: 0 }, ...extra] });
+        return [entities.find(e => e.btype === 'MONASTERY' && e.team === 0), entities.find(e => e.utype === 'wizard' && e.team === 0)]; };
+      const cmd = (w, o) => execCommand({ kind: 'command', unitIds: [w.id], tileX: 30, tileY: 30, ...o }, w.team), gold = t => resourceStore(t).gold;
+      let [m, w] = world('human'); cmd(w, { relic: 0 });
+      T.ok('a Wizard sent at a relic picks it up', run(T30(900), () => relics[0].at === w.id) && !w.order);
+      const hurt = createUnit('militia', Math.round(w.x) + 1, Math.round(w.y), 0), foe = createUnit('militia', Math.round(w.x) - 2, Math.round(w.y), 1); hurt.hp = 5; foe.stance = 'passive';
+      T.ok('carrying, he neither heals nor converts', !canHeal(w, hurt) && !canConvert(w, foe)); foe.hp = 1; damageEntity(hurt, foe);
+      cmd(w, { relic: 1 }); run(T30(600)); T.ok('nor takes a second', relics[1].at == null && relics[0].at === w.id);
+      let g = gold(0); cmd(w, { dropId: m.id }); T.ok('stored in the Monastery', run(T30(1500), () => relics[0].at === m.id) && !carriedRelic(w));
+      g = gold(0); run(60 * TPS); T.ok('30 gold a minute', gold(0) - g === 30, gold(0) - g);
+      cmd(w, { relic: 1 }); run(T30(1500), () => relics[1].at === w.id); w.hp = 1; damageEntity(createUnit('knight', 44, 44, 1), w); run(3);
+      T.ok('dropped where he fell', relics[1].at == null && simHypot(relics[1].x - w.x, relics[1].y - w.y) < 3, JSON.stringify(relics[1]));
+      const snap = { t: tick, state: lockstepCaptureState() }, c0 = simChecksum(); relics[1].x = 1; T.ok('in the checksum', simChecksum() !== c0); lockstepRestore(snap); T.ok('and the snapshot', simChecksum() === c0);
+      const save = serializeGameForWire(); T.ok('and the save', JSON.stringify(save.relics) === JSON.stringify(relics));
+      T.ok('nothing is built on one', !canPlace('HOUSE', relics[1].x, relics[1].y, 0, true));
+      m = entities.find(e => e.btype === 'MONASTERY'); const ram = createUnit('ram', 30, 40, 1); m.hp = 1; damageEntity(ram, m); run(3);
+      T.ok('a fallen Monastery gives its relics up', relics[0].at == null && map[relics[0].y][relics[0].x].occupied == null && simHypot(relics[0].x - 21, relics[0].y - 27) < 5, JSON.stringify(relics[0]));
+      g = gold(0); run(T30(300)); T.ok('and its gold stops', gold(0) === g);
+      // the computer's own errand
+      [m, w] = world('ai', [{ b: 'MONASTERY', x: 44, y: 44, team: 1 }, { u: 'wizard', x: 47, y: 48, team: 1 }, ...[0, 1, 2, 3].map(i => ({ u: 'villager', x: 47 + i, y: 56, team: 1 }))]);
+      const aim = entities.find(e => e.btype === 'MONASTERY' && e.team === 1); T.ok('the computer stores them too', run(T30(9000), () => relicsIn(aim) === 2), relicsIn(aim));
+      // the map's own
+      for (const [size, n, teams, isl] of [['small', 5, 2], ['medium', 5, 4], ['huge', 9, 8], ['medium', 5, 2, true]]) { NUM_TEAMS = teams; window.mapIslands = !!isl; window.__pendingMatchSeed = 7; setMapSize(size); restartGame('standard');
+        const far = Math.min(...relics.flatMap(r => STARTS.map(s => simHypot(r.x - s.x - 1.5, r.y - s.y - 1.5)))), apart = Math.min(...relics.flatMap((r, i) => relics.slice(i + 1).map(q => simHypot(r.x - q.x, r.y - q.y))));
+        T.ok(size + (isl ? ' islands' : '') + ': ' + n + ' relics, off every town, apart', relics.length === n && far > 9 && apart > 7 && relics.every(r => walkable(r.x, r.y, null, true)), [relics.length, far.toFixed(1), apart.toFixed(1)].join()); }
+      // the dragon's egg: in its lair, the thief its prey, left alone by the computer
+      window.mapIslands = false; window.dragonDisabled = false; NUM_TEAMS = 2; window.__pendingMatchSeed = 3; setMapSize('medium'); restartGame('standard');
+      const d = entities.find(e => e.utype === 'dragon'), egg = relics[0]; T.ok('the egg lies by the dragon, the only one', isEgg(egg) && lairOf(egg) === d && relics.filter(isEgg).length === 1 && new Set(relics.map(r => r.kind)).size === 5, relics.map(r => r.kind).join());
+      for (const e of entities) if (e.utype === 'bear') e.hp = 0;
+      const thief = createUnit('wizard', egg.x + 4, egg.y + 2, 0); cmd(thief, { relic: 0 }); T.ok('a Wizard takes it, and the dragon goes for him', run(T30(600), () => egg.at === thief.id) && d.target === thief.id);
+      cmd(thief, { tileX: egg.x + 12, tileY: egg.y + 7 }); T.ok('its fire finds one who only runs', run(T30(1800), () => thief.hp < thief.maxHp), thief.hp);
+      const keep = createBuilding('MONASTERY', 6, 30, 0); keep.complete = true; keep.hp = keep.maxHp; egg.at = keep.id; relics[1].at = keep.id; const g0 = gold(0); run(60 * TPS); T.ok('the egg pays double: 90 with another relic', gold(0) - g0 === 90 && relicGoldIn(keep) === 90, gold(0) - g0);
+      window.dragonDisabled = true; window.__pendingMatchSeed = 3; restartGame('standard'); T.ok('no dragon, no egg', relics.length === 5 && !relics.some(isEgg)); window.dragonDisabled = false;
+      return T;
+    })),
+
+    // The Loom: villagers tougher, those standing and those born after
+    'loom': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T; loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'human'], entities: [{ b: 'TC', x: 6, y: 6, team: 0 }, { b: 'TC', x: 50, y: 50, team: 1 }, { u: 'villager', x: 14, y: 14, team: 0 }, { u: 'militia', x: 20, y: 14, team: 0 }] });
+      const v = entities.find(e => e.utype === 'villager'), s = entities.find(e => e.utype === 'militia'), tc = entities.find(e => e.btype === 'TC'), hp = v.maxHp, sh = s.maxHp, blow = () => { const q = createUnit('villager', 16, 16, 0), h = q.hp; damageEntity(createUnit('militia', 17, 16, 1), q); return h - q.hp; }, b0 = blow();
+      resourceStore(0).gold = 60; execCommand({ kind: 'research', bldgId: tc.id, tech: 'loom', target: 'loom' }, 0); const on = tc.research != null; for (let i = 0; i < T30(760); i++) update();
+      T.ok('researched at the Town Center for 50 gold', on && hasUpgrade(0, 'loom') && resourceStore(0).gold === 10, [on, resourceStore(0).gold].join());
+      T.ok('+15 hit points, standing and new', v.maxHp === hp + 15 && v.hp === hp + 15 && createUnit('villager', 18, 18, 0).maxHp === hp + 15, v.maxHp);
+      T.ok('and a little armour', blow() === b0 - 1, b0); T.ok('villagers only', s.maxHp === sh); return T;
+    })),
+
+    // Hard founds a second Town Center in the Castle Age and trains at both; Medium keeps to one, and so does a Hard town with its villagers trained.
+    'ai-second-tc': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
+      const T = window.__T;
+      const town = (lvl, age, vils) => { loadScenario({ map: 'small', seed: 4, numTeams: 2, controllers: ['human', 'ai'], ages: [2, age], entities: [
+          { b: 'TC', x: 6, y: 6, team: 0 }, { u: 'villager', x: 12, y: 12, team: 0 }, { b: 'TC', x: 40, y: 40, team: 1 }, { b: 'BARRACKS', x: 34, y: 40, team: 1 },
+          ...Array.from({ length: 12 }, (_, i) => ({ b: 'HOUSE', x: 24 + 3 * (i % 6), y: 50 + 3 * (i / 6 | 0), team: 1 })),
+          ...Array.from({ length: vils }, (_, i) => ({ u: 'villager', x: 36 + i % 10, y: 46 + (i / 10 | 0), team: 1 }))] });
+        teamControllers[1].difficulty = lvl; Object.assign(resourceStore(1), { food: 4000, wood: 2000, gold: 300, stone: 300 }); return () => entities.filter(e => e.btype === 'TC' && e.team === 1); };
+      let tcs = town('hard', 2, 30);
+      for (let i = 0; i < T30(1800) && tcs().length < 2; i++) update();
+      T.ok('Hard founds a second Town Center in the Castle Age', tcs().length === 2);
+      for (let i = 0; i < T30(6000) && tcs().length > 1 && !tcs()[1].complete; i++) update();
+      let both = false; for (let i = 0; i < T30(1200) && !both; i++) { update(); both = tcs().length === 2 && tcs().every(b => b.queue.includes('villager')); }
+      T.ok('and trains villagers at both', both);
+      for (const [name, lvl, age, vils] of [['Medium keeps to one', 'standard', 2, 24], ['Hard has none in the Feudal Age', 'hard', 1, 24], ['none with its villagers trained', 'hard', 2, 56]]) {
+        tcs = town(lvl, age, vils); if (age < 2) resourceStore(1).gold = 0; for (let i = 0; i < T30(1800); i++) update(); T.ok(name, tcs().length === 1); }
+      return T;
+    })),
+
     // A Town Center lost is not the end while a villager lives: they build another (one a team), the AI does too; the
     // knockout is the last villager falling with no Town Center standing.
     'tc-rebuild': (page) => withPage(browser, port, '/tools/sim.html', p => p.evaluate(() => {
@@ -3384,7 +3482,7 @@ async function withPage(browser, port, entry, fn){
       planAIWizards(ai, tc, prof); const m = mine('MONASTERY')[0]; T.ok('its army standing, it lays one', !!m);
       planAIWizards(ai, tc, prof); T.ok('one only', mine('MONASTERY').length === 1);
       m.complete = true; m.hp = m.maxHp; planAIWizards(ai, tc, prof); T.ok('and trains a wizard there', m.queue[0] === 'wizard');
-      m.queue.length = 0; Object.assign(resourceStore(1), { food: 0 }); planAIWizards(ai, tc, prof); T.ok('not while its next tech is still being saved for', !m.queue.length);
+      m.queue.length = 0; applyTech(1, 'loom'); Object.assign(resourceStore(1), { food: 0 }); planAIWizards(ai, tc, prof); T.ok('not while its next tech is still being saved for', !m.queue.length);
       const w = createUnit('wizard', 63, 57, 1), hurt = men[0]; hurt.x = 50; hurt.y = 60; hurt.hp = 10; clearUnitPath(hurt);
       controlAIWizards(ai, entities.filter(e => e.type === 'unit' && e.team === 1), tc);
       T.ok('he is sent to the hurt across the town', w.order && w.order.kind === 'heal' && w.order.id === hurt.id);
@@ -3620,7 +3718,7 @@ async function withPage(browser, port, entry, fn){
       const occ = map.map(r => r.map(c => c.occupied).join(',')).join(';');
       const grids = teamExploredGrid.map(g => Array.from(g).join('')).join('|');
       const save = serializeGameForWire();
-      T.ok('v15 stamp + tps', save.version === 15 && save.tps === TPS);
+      T.ok('v16 stamp + tps', save.version === 16 && save.tps === TPS);
       T.ok('fog-on save carries RLE grids', Array.isArray(save.teamExploredGrids));
       T.ok(`compact (${(JSON.stringify(save).length / 1024).toFixed(1)}KB < 40KB)`, JSON.stringify(save).length < 40 * 1024);
       T.ok('occupied never serialized', JSON.stringify(save.map).indexOf('occupied') < 0);

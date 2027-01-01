@@ -2,7 +2,7 @@
 // The picture is a function of the choices and the time alone: any change takes the scene down and stages it anew, played
 // from its start to the moment shown (restage). A view (js/lab2d.js, js/lab3d.js) only stages, steps and draws. The choices
 // ride in the address, so the 2D / 3D switch keeps them and a link reopens them (always playing). Viewer-only.
-const LAB_SCRIPTS = ['page-shell', 'audio', 'core', 'map', 'entities', 'pathfinding', 'iso', 'render-terrain', 'render-buildings', 'render-monastery', 'render-camps', 'render-units', 'render-wizard',
+const LAB_SCRIPTS = ['page-shell', 'audio', 'core', 'map', 'entities', 'pathfinding', 'iso', 'render-terrain', 'render-buildings', 'render-monastery', 'render-camps', 'render-units', 'render-wizard', 'relics',
   'render-rigs', 'render-dragon', 'render-seadragon', 'render-outlines', 'render-fx', 'render', 'logic', 'wildlife', 'triggers', 'aiscript', 'loop'];
 const LAB_SUBJECTS = [
   ['People', { villager: 'Villager', militia: 'Militia', spearman: 'Spearman', archer: 'Archer', wizard: 'Wizard' }],

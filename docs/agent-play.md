@@ -35,6 +35,12 @@ At the pace of a person's clicks (`apm`), between your own orders and while you 
 - `wall town [stone] [radius]` rings the town, gates included, using trees and water. It keeps out scouts and small
   raids, not rams.
 
+### Groups, patrols, relics
+
+- `army group 1 knight 10` names a group; `g1` then stands for it in any army order (`army attack 40,52 g1`).
+- `army attack <x,y>` fights everything on the way there, `army go` walks; `army patrol <x,y>` goes to and fro.
+- `relic`: each Wizard fetches the nearest relic seen, or brings the one he holds to your Monastery (30 gold a minute each; the dragon's egg 60, never fetched from its lair).
+
 ## Claude as the computer player
 
 **Claude** under Difficulty (single player; shown where `/lead` answers). The first enemy seat is a Hard AI, and Claude

@@ -268,6 +268,7 @@ function updateAI(ai){
   ensureAIHousing(ai,aiTC,profile);
   planAIDropSites(ai,aiTC,vils,profile);
   planAIMarket(ai,aiTC,vils,profile);          // Feudal Market — reserve wood BEFORE walls/towers/military drain it
+  planAISecondTC(ai,aiTC,vils,profile);         // Castle Age: a second Town Center while there are villagers left to train
   planAICastle(ai,aiTC);                        // Castle Age: one Castle once the stone is banked; it trains the trebuchets
   planAIWizards(ai,aiTC,profile);               // Castle Age: a Monastery and a healer or two, from what the rest leaves
   planAIDock(ai,aiTC,vils,profile);             // a Dock on the shore by the fish, once the town can spare the wood
@@ -515,8 +516,9 @@ function aiEcoFund(ai,profile,skipBastion){
     }
     if(rams<Math.ceil((army+(profile.armyReserve||0))/3))add(UNITS.ram.cost);
   }
+  const second=aiWantsSecondTC(ai,profile); if(second)add(BLDGS.TC.cost);   // (before the Castle: it pays back by the minute)
   // The Castle (planAICastle): its stone banked once the age allows one and none stands (walls and towers wait for it)
-  if(profile.stoneForts&&isUnlocked(ai.team,'CASTLE')&&!entities.some(b=>b.type==='building'&&b.team===ai.team&&b.btype==='CASTLE'&&b.hp>0))add(BLDGS.CASTLE.cost);
+  if(!second&&profile.stoneForts&&isUnlocked(ai.team,'CASTLE')&&!entities.some(b=>b.type==='building'&&b.team===ai.team&&b.btype==='CASTLE'&&b.hp>0))add(BLDGS.CASTLE.cost);
   let plan=(profile.techOrder||AI_TECH_ORDER).slice();   // (a script's order, else the default)
   for(let k of plan){if(canResearch(ai.team,k)){add(UPGRADES[k].cost);break;}}
   return fund;
@@ -543,7 +545,7 @@ function aiCanAffordBoth(team,a,b){
   for(let c of [a,b])for(let[k,v]of Object.entries(c||{}))need[k]=(need[k]||0)+v;
   return Object.entries(need).every(([k,v])=>st[resourceName(k)]>=v);
 }
-const AI_TECH_ORDER=['forging','scale_armor','fletching','wheelbarrow','double_bit_axe','horse_collar','gold_mining','iron_casting','bodkin_arrow','ballistics','chain_mail','bow_saw','heavy_plow','masonry','fortified_wall','guilds','sails','net_mending'];   // (the Dock's last: researched only where one stands)
+const AI_TECH_ORDER=['loom','forging','scale_armor','fletching','wheelbarrow','double_bit_axe','horse_collar','gold_mining','iron_casting','bodkin_arrow','ballistics','chain_mail','bow_saw','heavy_plow','masonry','fortified_wall','guilds','sails','net_mending'];   // (the Dock's last: researched only where one stands)
 function planAIResearch(ai,profile){
   // While hoarding for the age-up, techs may still fire if the bank covers
   // the AGE COST *and* the tech — a hard stop here starved everything past
@@ -555,6 +557,7 @@ function planAIResearch(ai,profile){
     reserve=(next<AGES.length&&AGES[next].cost)||null;
   }
   if(aiUnderRealPressure(ai))return;                       // spend on the army, not tech, while attacked
+  const second=aiWantsSecondTC(ai,profile);               // (its wood first: the cards that cost wood wait)
   let plan=(profile.techOrder||AI_TECH_ORDER).slice();   // (a script's order, else the default)
   // Techs live on the buildings that own them (Barracks/Mill/Lumber/Mining/
   // Market/TC), so research runs in PARALLEL — start one per idle owning
@@ -565,6 +568,7 @@ function planAIResearch(ai,profile){
     if(!canResearch(ai.team,k))continue;                   // owned / age-locked / prereq-missing
     if(TECH_PRICES&&!canAfford(ai.team,UPGRADES[k].cost))continue;
     if(reserve&&!aiCanAffordBoth(ai.team,UPGRADES[k].cost,reserve))continue; // never break the age fund
+    if(second&&UPGRADES[k].cost.w&&!aiCanAffordBoth(ai.team,UPGRADES[k].cost,BLDGS.TC.cost))continue;
     let host=aiIdleResearchBuilding(ai.team,k,used);
     if(!host)continue;                                     // its building is busy/training/absent — try later
     if(!aiHand(ai,'tech'+k,HAND.GROW))break;
@@ -582,13 +586,34 @@ function queueAIVillagers(ai,aiTC,vils,profile){
   // same window, so the reserve can't starve villager growth.
   let nextA=teamAge[ai.team]+1;
   let ecoT=(nextA<AGES.length&&profile.ageUpVils&&profile.ageUpVils[nextA])||0;
-  if(hasReadyBarracks&&vils.length>=Math.max(6,ecoT)&&resourceStore(ai.team).food<profile.militaryFoodReserve)return;
+  // (a second Town Center is there for villagers: in peace they come before the soldiers' food)
+  const boom=entities.reduce((n,b)=>n+(b.type==='building'&&b.btype==='TC'&&b.team===ai.team&&b.complete&&b.hp>0),0)>1&&!aiUnderRealPressure(ai);
+  if(!boom&&hasReadyBarracks&&vils.length>=Math.max(6,ecoT)&&resourceStore(ai.team).food<profile.militaryFoodReserve)return;
   // At the next age's benchmark and saving for it: the food goes to the age-up, not more villagers (AoE2 clicks up at
   // ~21; training on through the saving clicked at ~29, minutes late). The age research then pauses the TC anyway.
   if(ai.savingForAge&&ecoT&&vils.length>=ecoT)return;
-  while(aiTC.queue.length<profile.queueLimit&&vils.length+aiTC.queue.filter(u=>u==='villager').length<profile.maxVils){
-    if(!aiQueueUnit(ai,aiTC,'villager'))break;
+  // (two Town Centers share the work: the next one goes to the shorter queue, one busy with research last)
+  const tcs=entities.filter(b=>b.type==='building'&&b.btype==='TC'&&b.team===ai.team&&b.hp>0&&(b.complete||b===aiTC));
+  let coming=tcs.reduce((n,b)=>n+b.queue.filter(u=>u==='villager').length,0);
+  for(;vils.length+coming<profile.maxVils;coming++){
+    const tc=tcs.sort((a,b)=>!!a.research-!!b.research||a.queue.length-b.queue.length||a.id-b.id)[0];
+    if(tc.queue.length>=profile.queueLimit||!aiQueueUnit(ai,tc,'villager'))break;
   }
+}
+
+// ---- A SECOND TOWN CENTER (AoE2's Castle Age boom) ----
+// Wanted while a good part of the villagers are still to be trained (one Town Center takes ten minutes over them), in
+// peace; by the town, on the side away from the enemy, so one home guard covers both.
+const AI_SECOND_TC_VILS=12;
+function aiWantsSecondTC(ai,profile){
+  if(!(profile.townCenters>1)||aiUnderRealPressure(ai))return false;
+  const tcs=entities.filter(b=>b.type==='building'&&b.btype==='TC'&&b.team===ai.team&&b.hp>0);
+  if(tcs.length!==1||teamAge[ai.team]<2&&!(tcs[0].research&&tcs[0].research.target===2))return false;   // (saved for from the click on)
+  return entities.reduce((n,e)=>n+(e.type==='unit'&&e.utype==='villager'&&e.team===ai.team&&e.hp>0),0)<=profile.maxVils-AI_SECOND_TC_VILS;
+}
+function planAISecondTC(ai,aiTC,vils,profile){
+  if(!aiTC.complete||tcRefusal(ai.team)||!aiWantsSecondTC(ai,profile)||!canAfford(ai.team,BLDGS.TC.cost))return;
+  const pos=findAIBuildSpot(ai,aiTC,'TC'); if(pos&&aiQuietAt(ai,pos))placeAIBuilding(ai,'TC',pos.x,pos.y);
 }
 
 const AI_HOUSE_AHEAD=10;   // the housing margin kept with wood to spare (profile.houseBuffer without)
@@ -602,6 +627,7 @@ function ensureAIHousing(ai,aiTC,profile){
   // opening's wood is the lumber camp's and the barracks'.)
   let ahead=teamAge[ai.team]>=1&&resourceStore(ai.team).wood>=BLDGS.HOUSE.cost.w*6;
   let buffer=ahead?Math.max(profile.houseBuffer,AI_HOUSE_AHEAD):profile.houseBuffer;
+  if(entities.some(b=>b.type==='building'&&b.btype==='TC'&&b.team===ai.team&&b!==aiTC&&b.complete&&b.hp>0))buffer=Math.max(buffer,2*profile.houseBuffer);   // (two Town Centers fill houses twice as fast)
   if(requested<plannedCap-buffer||pendingHouses>(ahead?2:1)||!canAfford(ai.team,BLDGS.HOUSE.cost))return;
   // (its wood beside the fund's wood only: a claim in another resource — a Castle's stone, never filling — held every
   // house back, and with them its population and its army)
@@ -628,11 +654,12 @@ function planAIDropSites(ai,aiTC,vils,profile){
   // of any food drop-off's farm belt.
   // A camp whose resource has run out is retired: it neither counts against the cap nor "covers" the ground the
   // receding wood/ore line moved to (AoE2: a new camp at the new edge) — else late-game trips grew without bound.
+  const tcs=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='TC');
   const campLive=(c,terrs)=>terrs.some(t=>countResourceTilesNear(t,c.x,c.y,4)>=AI_CAMP_LIVE_MIN);
   let lcamps=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='LCAMP'&&campLive(e,[TERRAIN.FOREST]));
   // (one in the Dark Age — AoE2's single woodline: three by minute 3 sank 300 wood into 4 choppers)
   if(lcamps.length<(teamAge[ai.team]===0?1:AI_MAX_LCAMP)&&canAfford(ai.team,BLDGS.LCAMP.cost)&&aiEcoFundClear(ai,profile,BLDGS.LCAMP.cost)){
-    let woodDrops=[aiTC,...lcamps], allL=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='LCAMP');
+    let woodDrops=[...tcs,...lcamps], allL=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='LCAMP');
     let pos=findAIDropSite(ai,TERRAIN.FOREST,'LCAMP',aiTC,true,woodDrops,AI_DROP_COVER,allL);
     if(pos)placeAIBuilding(ai,'LCAMP',pos.x,pos.y);
   }
@@ -658,7 +685,7 @@ function planAIDropSites(ai,aiTC,vils,profile){
   // existing camp) — from Feudal, when gold and stone start to matter.
   let mcamps=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='MCAMP'&&campLive(e,[TERRAIN.GOLD,TERRAIN.STONE]));
   if(vils.length>=7&&hasBarracks&&teamAge[ai.team]>=1&&mcamps.length<AI_MAX_MCAMP){
-    let drops=[aiTC,...mcamps], allM=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='MCAMP');
+    let drops=[...tcs,...mcamps], allM=entities.filter(e=>e.type==='building'&&e.team===ai.team&&e.btype==='MCAMP');
     for(let ore of [TERRAIN.GOLD,TERRAIN.STONE]){
       // (the FIRST camp skips the fund, like the Mill: the claims are techs whose gold the camp mines — waiting on them
       // kept miners walking to the TC for 25 000 ticks)
@@ -1510,6 +1537,16 @@ function planAIWizards(ai,aiTC,profile){
 // They wait a little behind the army's picket, healing who is near (updateWizard), and go to the hurt anywhere in the
 // town; struck, a wizard runs home.
 const AI_WIZARD_BACK=3;
+// One of them at a time brings in the nearest relic the team knows of (never the dragon's egg from its lair), by safe ground, while a Monastery of its has room.
+function aiFetchesRelic(ai,w,ws){
+  let home=null; for(const b of entities)if(takesRelic(b,ai.team)&&(!home||dist(w,b)<dist(w,home)))home=b; if(!home)return false;
+  if(carriedRelic(w)){ issueOrder(w,{kind:'enshrine',id:home.id}); return true; }
+  if(ws.some(o=>o!==w&&(carriedRelic(o)||o.order&&o.order.kind==='relic'))||!retryReady(w,RETRY.RELIC))return false;
+  let k=-1, best=Infinity;
+  relics.forEach((r,i)=>{ if(r.at!=null||lairOf(r)||tileHiddenForTeam(ai.team,r.x+r.y*MAP)||!aiVillagerSafeAt(ai.team,r.x,r.y)||!regionReaches(w.x,w.y,r.x,r.y,w.id))return; const d=dist(w,r); if(d<best){ best=d; k=i; } });
+  retryStamp(w,RETRY.RELIC,T30(90)); if(k<0)return false;
+  retryClear(w,RETRY.RELIC); issueOrder(w,{kind:'relic',id:k}); return true;
+}
 function controlAIWizards(ai,aiUnits,aiTC){
   const ws=aiUnits.filter(u=>u.utype==='wizard'&&!u.garrisonedIn); if(!ws.length)return;
   const at=aiRallyPoint(ai,aiTC), home=footprintCenter(aiTC), R=AI_BASE_ALARM_RADIUS*aiScale();
@@ -1517,6 +1554,7 @@ function controlAIWizards(ai,aiUnits,aiTC){
     if(isRetreatingUnit(w))return;
     if(w.lastEnemyHitTick!=null&&tick-w.lastEnemyHitTick<T30(90)){ issueOrder(w,null); aiRetreatUnit(w,aiTC); return; }
     if(w.healId!=null||w.path.length>0||w.order&&w.order.kind!=='guard')return;
+    if(aiFetchesRelic(ai,w,ws))return;
     let hurt=null, best=Infinity;
     for(const u of aiUnits){ if(!canHeal(w,u)||u.hp>u.maxHp*0.8||dist(u,home)>R)continue; const d=dist(w,u); if(d<best){ best=d; hurt=u; } }
     if(hurt){ if(best>WIZARD_REACH)issueOrder(w,{kind:'heal',id:hurt.id}); return; }
@@ -1590,7 +1628,7 @@ function planAIDock(ai,aiTC,vils,profile){
   { const every=aiPace(profile.decisionInterval); if(Math.floor(ai.tick/every)%Math.max(1,Math.round(T30(150)/every))!==0)return; }
   // (soldiers waiting to cross — ai.ferryOwed — want one whatever the fishing: by the fish if it knows of any, else nearest the town)
   const owed=!!ai.ferryOwed;
-  if(aiDock(ai.team)||(!owed&&(!(profile.maxFishingShips>0)||vils.length<profile.dockVil||aiRecentlyRaided(ai))))return;   // (not in a war: its wood is soldiers)
+  if(aiDock(ai.team)||(!owed&&(!(profile.maxFishingShips>0)||vils.length<profile.dockVil||aiRecentlyRaided(ai)||aiWantsSecondTC(ai,profile))))return;   // (not in a war: its wood is soldiers; nor before a second Town Center)
   aiClaimSpend(()=>{
     if(!canAfford(ai.team,BLDGS.DOCK.cost)||(!owed&&!aiBarracksFundClear(ai,BLDGS.DOCK.cost.w)))return;
     const fish=aiNearestFish(ai,aiTC)||(owed?centerTile(aiTC):null); if(!fish)return;
@@ -1598,7 +1636,7 @@ function planAIDock(ai,aiTC,vils,profile){
 }
 function queueAIFishingShips(ai,aiTC,profile){
   const dock=aiDock(ai.team); if(!dock||!dock.complete||dock.queue.length||dock.research)return;
-  if(aiRecentlyRaided(ai)||ai.savingForAge)return;   // (a town at war, then the age-up, as the carts)
+  if(aiRecentlyRaided(ai)||ai.savingForAge||aiWantsSecondTC(ai,profile))return;   // (a town at war, then the age-up, as the carts; a second Town Center)
   let n=0; for(let i=0;i<entities.length;i++){ const e=entities[i]; if(e.team===ai.team&&e.utype==='fishingship'&&e.hp>0)n++; }
   // (work for it: a school in reach — or, from Feudal, a Fish Trap it can lay)
   if(n>=profile.maxFishingShips||!(aiNearestFish(ai,aiTC)||isUnlocked(ai.team,'fishtrap'))||!canAfford(ai.team,UNITS.fishingship.cost))return;
@@ -1833,7 +1871,7 @@ function queueAIMilitary(ai,readyBarracks,profile){
   // so the train deepens from 1-per-6 slots to 1-per-3 while the field squad is at the enemy town.
   let ramShare=aiSieging(ai)?3:6;
   let ramTarget=Math.ceil((aiWaveSize(ai,profile)+profile.armyReserve)/ramShare);   // (from the base army: a rich army's extra is fighters)
-  let wantRam=isUnlocked(ai.team,'ram')&&ramCount<ramTarget;
+  let wantRam=isUnlocked(ai.team,'ram')&&ramCount<ramTarget&&(aiSieging(ai)||!aiWantsSecondTC(ai,profile));   // (a second Town Center's wood first, but in an assault)
   let pickUnitType=()=>{
     // NOTE: don't mutate ramCount/wantRam here — the actual queueUnit can still
     // fail (pop cap) and fall back to spearman/militia, which would leave ram
@@ -2012,7 +2050,7 @@ function neededAIBuildingWork(ai,incompleteBuilds,vils,profile,v){
     // A site in a danger zone waits, as gathering does: a raid's battered wall drew idle villagers out to die at it.
     { const c = footprintCenter(build); if (!aiVillagerSafeAt(ai.team, c.x, c.y)) return false; }
     let assigned=vils.filter(u=>u.task==='build'&&u.buildTarget===build.id).length;
-    if (assigned >= profile.buildersPerBuilding) return false;
+    if (assigned >= profile.buildersPerBuilding * (build.btype === 'TC' ? 2 : 1)) return false;   // (a Town Center takes minutes: twice the hands)
 
     // Reachability is checked from the ACTUAL builder v, not the TC: a villager
     // sealed off from the ring (caught outside when the wall closed, boxed in a
@@ -2219,6 +2257,7 @@ function aiEcoPlan(ai,vilCount,profile){
   // from food for wood nothing will spend.
   let wallPlan=ai.wallPlan;
   if(wallPlan&&!wallPlan.every(t=>t.done)&&!aiRecentlyRaided(ai))base.chop=(base.chop||1)+3;
+  else if(aiWantsSecondTC(ai,profile))base.chop=(base.chop||1)+3;
   // Demand rebalancing (AoE2 AIs re-task gatherers by need): a fat stockpile
   // stops attracting hands — fixed ratios chopped forever while the age cost
   // stayed out of reach.
@@ -3560,12 +3599,12 @@ function findAIBuildSpot(ai,tc,type){
   // FARM BELT around every food drop-off (freestanding towers were eating
   // future farm plots, user caught it). Barracks additionally prefers the
   // enemy-facing side (the army rallies toward the front, not the eco).
-  let reserve=(type==='HOUSE'||type==='BARRACKS'||type==='MILL'||type==='MARKET'||isTowerBtype(type));
+  let reserve=(type==='HOUSE'||type==='BARRACKS'||type==='MILL'||type==='MARKET'||type==='TC'||isTowerBtype(type));
   let drops=reserve?aiFarmBeltDrops(ai.team):null;
   let angles=[...Array(16).keys()];
-  if(type==='BARRACKS'){
-    let ed=getEnemyDirection(ai,tc);
-    let dot=a=>simCos(a*Math.PI*2/16)*ed.dx+simSin(a*Math.PI*2/16)*ed.dy;
+  if(type==='BARRACKS'||type==='TC'){   // (a Town Center: the other side)
+    let ed=getEnemyDirection(ai,tc), way=type==='TC'?-1:1;
+    let dot=a=>way*(simCos(a*Math.PI*2/16)*ed.dx+simSin(a*Math.PI*2/16)*ed.dy);
     angles.sort((a1,a2)=>dot(a2)-dot(a1)||a1-a2); // equal dots come in symmetric pairs — order them
   }
   let scan=(respectBelt,lane=true,R=maxR)=>{

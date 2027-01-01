@@ -58,7 +58,9 @@ const oreLit = (hex, n) => { const l = Math.hypot(...n), f = 0.69 + Math.max(0, 
 // A fixed 0..1 value per tile and channel n: natural variety that never flickers (both views)
 function tileHash(x, y, n){ let v = (x * 73856093) ^ (y * 19349663) ^ (n * 83492791); v = Math.imul(v ^ (v >>> 13), 1274126177); return ((v ^ (v >>> 16)) >>> 0) / 4294967296; }
 function drawOreTile(t, x, y, sx, cy){
-  const gold = t.t === TERRAIN.GOLD, lvl = Math.round(Math.min(1, t.res / (gold ? 800 : 350)) * 16), sc = Math.max(0.25, Math.round((Math.abs(X.getTransform().a) || 1) * 8) / 8);   // (the zoom in eighths: a pinch reuses the images)
+  const gold = t.t === TERRAIN.GOLD, lvl = Math.round(Math.min(1, t.res / (gold ? 800 : 350)) * 16);
+  if (window._maskDraw) { X.save(); X.translate(sx, cy); oreRocks(gold, lvl / 16, x, y); X.restore(); return; }   // (an outline's: the rocks alone, no shadow or glint)
+  const sc = Math.max(0.25, Math.round((Math.abs(X.getTransform().a) || 1) * 8) / 8);   // (the zoom in eighths: a pinch reuses the images)
   const key = x + ',' + y + ',' + gold + ',' + lvl + ',' + sc.toFixed(2), W = 96, H = 72, OX = 48, OY = 52;
   let c = oreCache.get(key);
   if (!c) { if (oreCache.size > 3000) oreCache.clear(); c = document.createElement('canvas'); c.width = Math.ceil(W * sc); c.height = Math.ceil(H * sc);
@@ -120,9 +122,9 @@ function oreRocks(gold, p, x, y){
     return { bx, bz, ax: half * sx * w * V[i], ay: h * kh * size * (0.9 + r(3 + i * 5) * 0.2), az: half * sz * w * V[i], rot: i * 0.7 + r(5 + i * 5) * 6.283, col: cols[i], R: R[i], half, v: V[i] }; });
   rocks.sort((a, b) => k.depth(a.bx, a.bz) - k.depth(b.bx, b.bz));
   // their shadows on the ground: an oval reaching out past each rock's foot (as the 3D's: 1.7 × its radius), the pile's in ONE fill
-  X.fillStyle = SHADOW_FILL; X.beginPath();
+  if (!window._maskDraw) { X.fillStyle = SHADOW_FILL; X.beginPath();
   for (const q of rocks) { const g = k.P(q.bx * T, 0, q.bz * T), rx = q.R * T * 1.7; X.moveTo(g[0] + rx, g[1]); X.ellipse(g[0], g[1], rx, rx * 0.5, 0, 0, Math.PI * 2); }
-  X.fill();
+  X.fill(); }
   const glints = [];   // [x, y (px from the tile's centre), radius]: where the gold glints (the 3D's spots) — drawOreTile twinkles them
   for (const q of rocks) {
     oreBoulder(q);
@@ -144,7 +146,7 @@ function drawBerryBush(t, x, y, sx, cy){
   for (let i = 0, n = Math.round(12 * p); i < n; i++) { const q = puffs[(seed + i * 5) % puffs.length], a = (seed + i) * 2.39996, up = 0.15 + 0.5 * (((seed + i * 3) % 4) / 4), h = Math.sqrt(1 - up * up);
     items.push({ berry: true, s: scr(q.dx + Math.cos(a) * h * q.r, q.dy + up * q.r, q.dz + Math.sin(a) * h * q.r), rr: 2.6 }); }
   items.sort((a, b) => a.s[2] - b.s[2]);
-  X.fillStyle = SHADOW_FILL; X.beginPath(); X.ellipse(sx, cy + 1.5, 13, 4, 0, 0, Math.PI * 2); X.fill();   // on the ground, not floating
+  if (!window._maskDraw) { X.fillStyle = SHADOW_FILL; X.beginPath(); X.ellipse(sx, cy + 1.5, 13, 4, 0, 0, Math.PI * 2); X.fill(); }   // on the ground, not floating
   X.strokeStyle = '#000'; X.lineWidth = 2.6; X.beginPath(); for (const it of items) if (!it.berry) { X.moveTo(it.s[0] + it.rr, it.s[1]); X.arc(it.s[0], it.s[1], it.rr, 0, Math.PI * 2); } X.stroke();   // one outline round the leaves
   // the leaves one lit mass (as the trees); a berry over them unless a nearer leaf puff covers it (round the back)
   const leafs = items.filter(it => !it.berry);

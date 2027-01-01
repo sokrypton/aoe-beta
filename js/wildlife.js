@@ -147,7 +147,7 @@ function dragonShove(){
   }
 }
 const DRAGON_TURN=(Math.PI/6)/TPS, DRAGON_TURN_STAND=(Math.PI/3)/TPS, DRAGON_REGEN=T30(3),     // (turns 30° a game-second walking, 60° standing)
-      DRAGON_WAKE_R=3, DRAGON_AGGRO_R=7, DRAGON_LEASH=12, DRAGON_BREATH_R=2.6, DRAGON_BREATH_COS=0.77, DRAGON_SLEEP_AFTER=T30(600), DRAGON_STEP_COS=0.82;
+      DRAGON_WAKE_R=3, DRAGON_AGGRO_R=7, DRAGON_LEASH=12, DRAGON_LEASH_EGG=17, DRAGON_BREATH_R=2.6, DRAGON_BREATH_COS=0.77, DRAGON_SLEEP_AFTER=T30(600), DRAGON_STEP_COS=0.82;
 // The dragon ridden. A player's own sheep sent at the dragon (ordered onto it, as an attack) is eaten when it comes
 // within DRAGON_FEED_R of it on the ground, and
 // the dragon is that player's for DRAGON_RIDE (game time): one of their units (e.team), ordered like any other — and aloft: it
@@ -166,6 +166,11 @@ function dragonRideSeconds(e){ return Math.max(0, Math.ceil(e.rideLeft / TPS / G
 function dragonSeenByAll(e){ return isLairBeast(e)&&!!e.homing; }
 // (the sea dragon: only while its way is over land — e.air, its ride below)
 function dragonAloft(e){ return e.utype==='seadragon'?e.air>0:e.utype==='dragon'&&(e.rideLeft!==undefined||!!e.homing); }
+// s sent at t brings it an offering: a sheep to the dragon, a boat with a sheep aboard to the sea dragon.
+function bringsOffering(s,t){
+  if(!t)return false;
+  return s.utype==='sheep'?t.utype==='dragon':t.utype==='seadragon'&&isCarrierBoat(s)&&(s.garrison||[]).some(id=>(entitiesById.get(id)||{}).utype==='sheep');
+}
 // The sheep offered to it, if any: the lowest-id live sheep a player has SENT at it (offerTo: execUnitCommand) that has
 // come within DRAGON_FEED_R of it (entities are in id order) — one merely grazing by is left alone. Asleep or awake, so long as it is on the ground and whole; resting after a ride, it says so and waits.
 function dragonOffering(e){
@@ -188,8 +193,8 @@ function dragonTakeOffering(e,s){
   if(window.playSound)window.playSound('dragon',e.x,e.y);
   if(!window.__resim){
     if(typeof showMsg==='function')showMsg(e.team===myTeam?'The dragon takes your offering: it is yours to fly!':teamName(e.team)+' rides the dragon!');
-    // (in the rider's hand at once: nothing else, or only the sheep, was selected)
-    if(e.team===myTeam&&selected.every(u=>u.id===s.id)){ selected=[e]; if(typeof updateUI==='function')updateUI(); }
+    // (in the rider's hand at once: nothing else, or only sheep sent to it, was selected)
+    if(e.team===myTeam&&selected.every(u=>u.id===s.id||u.offerTo===e.id)){ selected=[e]; if(typeof updateUI==='function')updateUI(); }
   }
 }
 // Tamed by magic (wizardConvert): its rider's side's for DRAGON_TAME, as long as one of the wizards who did it lives
@@ -339,7 +344,8 @@ function updateDragonBehavior(e){
   }
   if(e.target){
     let t=entitiesById.get(e.target);
-    if(!t||t.hp<=0||t.garrisonedIn||dist(e,t)>10||dist(e,home)>DRAGON_LEASH){
+    const leash=t&&hasEgg(t)?DRAGON_LEASH_EGG:DRAGON_LEASH;   // (after its egg it goes further: js/relics.js)
+    if(!t||t.hp<=0||t.garrisonedIn||dist(e,t)>10||dist(e,home)>leash){
       // its prey gone (burnt, or sheltered): the next in reach at once — only a chase run too far draws it home
       let lost=!t||t.hp<=0||t.garrisonedIn, next=lost&&dist(e,home)<=DRAGON_LEASH?closestUnitNear(e,DRAGON_AGGRO_R,en=>isPlayerTeam(en.team)):null;
       e.target=null; clearUnitPath(e);
@@ -457,7 +463,7 @@ function seadragonOffering(e){
 function seadragonTakeOffering(e,b,s){
   b.garrison=b.garrison.filter(id=>id!==s.id); b.offerTo=undefined;
   s.hp=0; dropFromSelection(s.id); entities=entities.filter(v=>v.id!==s.id); entitiesById.delete(s.id);   // eaten whole: no carcass
-  const mine=b.team===myTeam&&selected.length>0&&selected.every(u=>u.id===b.id);   // (viewer: the boat alone was in hand)
+  const mine=b.team===myTeam&&selected.length>0&&selected.every(u=>u.id===b.id||u.offerTo===e.id);   // (viewer: only boats sent to it were in hand)
   e.team=b.team; e.rideLeft=DRAGON_RIDE; e.awake=true; e.calmSince=tick; e.leashCooling=false; e.target=null; e.flyTarget=undefined; e.flyX=e.x; e.flyY=e.y; clearUnitPath(e);
   // (the boat is the offering too: it goes down, and any others aboard with it — handleDeath, js/logic.js)
   b.hp=0; handleDeath(b,GAIA_TEAM);
@@ -465,7 +471,7 @@ function seadragonTakeOffering(e,b,s){
   if(!window.__resim){
     if(typeof spawnParticles==='function')spawnParticles(b.x,b.y,'#f4f1e6',12,0.05,1.4);
     if(typeof showMsg==='function')showMsg(e.team===myTeam?'The sea dragon takes your offering: it is yours to command!':teamName(e.team)+' commands the sea dragon!');
-    // (in the rider's hand at once: nothing, or only the boat that went down, was selected)
+    // (in the rider's hand at once: nothing, or only boats sent to it, was selected)
     if(e.team===myTeam&&(mine||!selected.length)){ selected=[e]; if(typeof updateUI==='function')updateUI(); }
   }
 }
